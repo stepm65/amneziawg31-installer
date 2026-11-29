@@ -1775,7 +1775,7 @@ TEXT['ru'].update({
     'speed':'Ограничение скорости (Мбит/с; 0 = без ограничения)',
     'speed_down':'Скачивание, Мбит/с (к клиенту)', 'speed_up':'Загрузка, Мбит/с (от клиента)',
     'speed_down_hint':'0 — без ограничения. Ограничивается очередью, скорость ровная.',
-    'speed_up_hint':'0 — без ограничения. Лишнее отбрасывается, скорость может быть чуть ниже заданной.',
+    'speed_up_hint':'0 — без ограничения. Загрузка идёт через очередь (ifb), ровно, как и скачивание; без модуля ifb лишнее отбрасывается.',
     'quota_monthly':'Сбрасывать счётчик трафика каждый месяц (UTC)',
     'batch_title':'Добавить несколько клиентов', 'batch_prefix':'Префикс имени', 'batch_count':'Сколько (1–50)',
     'batch_start':'Начать с номера', 'batch_create':'Добавить клиентов и скачать ZIP',
@@ -1854,7 +1854,7 @@ TEXT['en'].update({
     'speed':'Speed limit (Mbit/s; 0 = unlimited)',
     'speed_down':'Download, Mbit/s (to the client)', 'speed_up':'Upload, Mbit/s (from the client)',
     'speed_down_hint':'0 means no limit. Queued, so the speed stays smooth.',
-    'speed_up_hint':'0 means no limit. The excess is dropped, so it may come out slightly lower.',
+    'speed_up_hint':'0 means no limit. The upload is queued (ifb) and runs evenly, like the download; without the ifb module the excess is dropped.',
     'quota_monthly':'Reset the traffic counter every month (UTC)',
     'batch_title':'Add several clients', 'batch_prefix':'Name prefix', 'batch_count':'How many (1–50)',
     'batch_start':'First number', 'batch_create':'Add clients and download ZIP',
@@ -3971,7 +3971,7 @@ DIAG_LABELS = {
     'loaded_module':('maint_mod_loaded','shield'), 'dkms':('maint_dkms','hard-drive'),
     'device':('maint_device','server'), 'forwarding':('maint_forward','route'),
     'service':('maint_service','activity'), 'secure_boot':('maint_secureboot','lock'),
-    'panel':('maint_panel','globe'),
+    'panel':('maint_panel','globe'), 'upload_shaping':('maint_upload','activity'),
 }
 
 
@@ -3991,6 +3991,7 @@ def diagnostic_card(lang, key, value):
     elif len(short)>80:short=short[:77]+'…'
     if key=='forwarding': short=t('maint_status_enabled') if short=='1' else t('maint_status_disabled') if short=='0' else short
     if key in ('service','panel') and short=='active':short=t('maint_status_active')
+    if key=='upload_shaping': short=t('maint_upload_'+short) if short in ('ifb','police','none') else short
     return f'''<div class="diag-row {'diag-ok' if ok else 'diag-bad'}">
       <span class="diag-icon">{icon(icon_name,18)}</span>
       <div class="diag-entry"><strong>{h(title)}</strong><span>{h(short)}</span></div>
@@ -4033,7 +4034,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
             passed=sum(v.get('ok') is True for _,v in items)
             if tab=='diagnostics':
                 core_keys=('kernel','installed_module','loaded_module','dkms','secure_boot')
-                runtime_keys=('device','forwarding','service','panel')
+                runtime_keys=('device','forwarding','service','panel','upload_shaping')
                 known_keys=set(core_keys+runtime_keys)
                 def diag_group(title,keys):
                     rows=''.join(diagnostic_card(lang,k,diag[k]) for k in keys if k in diag)
@@ -6838,7 +6839,7 @@ TEXT['en'].update({
 
 
 # ------------------------------------------------------------------ 0.30: a client's own routing
-ROUTE_LIMIT_CHOICES = (100, 400, 1500)
+ROUTE_LIMIT_CHOICES = (100, 500, 2000, 5000, 0)
 
 
 def routing_rule(raw):
@@ -6854,11 +6855,11 @@ def routing_summary(obj, t, lang='ru'):
     n = int(info.get('count') or 0)
     form = ('one' if n == 1 else 'many') if lang != 'ru' else 'one' if n % 10 == 1 and n % 100 != 11 else 'few' if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else 'many'
     parts = [t('route_count_' + form).format(n=n)]
-    if rule.get('countries'):
+    if rule.get('countries') or rule.get('asns'):
         accuracy = info.get('accuracy')
-        if accuracy is not None and accuracy < 100: parts.append(t('route_accuracy').format(p=f'{accuracy:g}'))
+        if rule.get('countries') and accuracy is not None and accuracy < 100: parts.append(t('route_accuracy').format(p=f'{accuracy:g}'))
         dates = info.get('geo') or {}
-        parts.append(', '.join(f'{c.upper()} {dates[c]}' if dates.get(c) else c.upper() for c in rule['countries']))
+        parts.append(', '.join(f'{c.upper()} {dates[c]}' if dates.get(c) else c.upper() for c in (rule.get('countries') or []) + (rule.get('asns') or [])))
     if info.get('missing'): parts.append(t('route_missing').format(c=', '.join(x.upper() for x in info['missing'])))
     if info.get('unresolved'): parts.append(t('route_unresolved').format(d=', '.join(info['unresolved'][:5])))
     return ' · '.join(parts)
@@ -6879,7 +6880,7 @@ def routing_card(request, name, obj, t, lang):
     current = (f'<p class="route-summary">{icon("info",14)}<span>{h(summary)}</span></p>' if summary else '')
     modes = ''.join(f'<option value="{key}"{" selected" if key == mode else ""}>{h(t("route_mode_" + (key or "server")))}</option>'
                     for key in ('', 'except', 'only'))
-    limit = int(rule.get('limit') or 400)
+    limit = int(rule['limit']) if str(rule.get('limit', '')).isdigit() else 2000
     limits = ''.join(f'<option value="{n}"{" selected" if n == limit else ""}>{h(t("route_limit_" + str(n)))}</option>'
                      for n in ROUTE_LIMIT_CHOICES)
     lan_checked = ' checked' if rule.get('lan') or not mode else ''
@@ -6892,6 +6893,9 @@ def routing_card(request, name, obj, t, lang):
         <label class="field"><span>{h(t("route_countries"))}</span>
           <input name="routing_countries" type="text" autocomplete="off" spellcheck="false" maxlength="60" placeholder="ru, by"
            value="{h(', '.join(rule.get('countries') or []))}"><small>{h(t("route_countries_hint"))}</small></label>
+        <label class="field"><span>{h(t("route_asns"))}</span>
+          <input name="routing_asns" type="text" autocomplete="off" spellcheck="false" maxlength="200" placeholder="AS13238"
+           value="{h(', '.join(a.upper() for a in rule.get('asns') or []))}"><small>{h(t("route_asns_hint"))}</small></label>
         <label class="field"><span>{h(t("route_networks"))}</span>
           <textarea name="routing_networks" rows="3" spellcheck="false" placeholder="203.0.113.0/24">{h(chr(10).join(rule.get('networks') or []))}</textarea>
           <small>{h(t("route_networks_hint"))}</small></label>
@@ -6914,6 +6918,7 @@ async def client_routing(request: Request, name: str, interface: str = ''):
     routing = {} if mode not in ('except', 'only') else {
         'mode': mode, 'lan': form.get('routing_lan') == '1',
         'countries': str(form.get('routing_countries', ''))[:200],
+        'asns': str(form.get('routing_asns', ''))[:300],
         'networks': str(form.get('routing_networks', ''))[:12000],
         'domains': str(form.get('routing_domains', ''))[:4000],
         'limit': str(form.get('routing_limit', '400'))[:5]}
@@ -6937,8 +6942,10 @@ TEXT['ru'].update({
     'route_networks': 'Сети', 'route_networks_hint': 'IPv4-адреса или CIDR, по одному на строку.',
     'route_domains': 'Сайты', 'route_domains_hint': 'Имена сайтов, по одному на строку. Адреса узнаются на сервере и проверяются раз в день.',
     'route_lan': 'Локальные сети мимо VPN (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, мультикаст) — для режима «Всё, кроме»',
-    'route_limit': 'Сколько маршрутов', 'route_limit_hint': 'Длинный список стран объединяется в крупные сети, чтобы уложиться в лимит. Локальные сети, ваши сети и сайты не объединяются.',
-    'route_limit_100': 'До 100 — помещается в QR', 'route_limit_400': 'До 400 — обычно', 'route_limit_1500': 'До 1500 — точнее, только файлом',
+    'route_limit': 'Сколько маршрутов', 'route_limit_hint': 'Чтобы уложиться в лимит, мелкие сети стран объединяются в крупные, и часть адресов страны идёт не той стороной; процент виден после сохранения. Для «всё, кроме России» точный список — около 22 000 маршрутов: роутеры и компьютеры его выдерживают, телефоны — не всегда. Компании, ваши сети, сайты и локальные сети не объединяются никогда.',
+    'route_limit_100': 'До 100 — помещается в QR', 'route_limit_500': 'До 500', 'route_limit_2000': 'До 2000 — обычно',
+    'route_limit_5000': 'До 5000 — точнее', 'route_limit_0': 'Точно, без ограничения — для роутеров и компьютеров',
+    'route_asns': 'Компании (номера AS)', 'route_asns_hint': 'Все сети компании по номеру её автономной системы, например AS13238 — Яндекс. Учитываются точно. Номер можно узнать по адресу сайта, например на bgp.he.net.',
     'route_note': 'Работает на сервере в режиме full. DNS, подсеть VPN и сети других клиентов всегда идут через VPN, адрес самого сервера — всегда напрямую. Сайты на CDN часто меняют адреса: при изменении клиент получает новую конфигурацию (бот присылает её владельцу, роутер с подпиской забирает сам). После сохранения конфигурацию нужно выдать заново.',
     'route_save': 'Сохранить маршрутизацию', 'route_saved': 'Маршрутизация сохранена. Выдайте клиенту новую конфигурацию.',
     'route_count_one': '{n} маршрут', 'route_count_few': '{n} маршрута', 'route_count_many': '{n} маршрутов', 'route_accuracy': 'страны учтены на {p}%', 'route_missing': 'нет данных: {c}',
@@ -6955,8 +6962,10 @@ TEXT['en'].update({
     'route_networks': 'Networks', 'route_networks_hint': 'IPv4 addresses or CIDRs, one per line.',
     'route_domains': 'Sites', 'route_domains_hint': 'Site names, one per line. The server resolves them and checks them again daily.',
     'route_lan': 'Local networks bypass the VPN (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, multicast) — for “Everything except”',
-    'route_limit': 'How many routes', 'route_limit_hint': 'A long country list is merged into larger networks to fit the limit. Local networks, your networks and sites are never merged.',
-    'route_limit_100': 'Up to 100 — fits a QR code', 'route_limit_400': 'Up to 400 — usual', 'route_limit_1500': 'Up to 1500 — more exact, file only',
+    'route_limit': 'How many routes', 'route_limit_hint': 'To fit the limit, small country networks are merged into larger ones and part of the country ends up on the other side; the share shows after saving. For “everything except Russia” the exact list is about 22,000 routes: routers and computers take it, phones not always. Companies, your networks, sites and local networks are never merged.',
+    'route_limit_100': 'Up to 100 — fits a QR code', 'route_limit_500': 'Up to 500', 'route_limit_2000': 'Up to 2000 — usual',
+    'route_limit_5000': 'Up to 5000 — more exact', 'route_limit_0': 'Exact, no limit — for routers and computers',
+    'route_asns': 'Companies (AS numbers)', 'route_asns_hint': 'All networks of a company by its autonomous system number, e.g. AS13238 for Yandex. Never merged. Look the number up by the site’s address, e.g. at bgp.he.net.',
     'route_note': 'Works on a full-tunnel server. DNS, the VPN subnet and the networks of other clients always go through the VPN, the server’s own address always goes direct. Sites on a CDN often change addresses: when they do, the client gets a new configuration (the bot sends it to the owner, a router with a subscription fetches it). After saving, hand the client its configuration again.',
     'route_save': 'Save routing', 'route_saved': 'Routing saved. Give the client its new configuration.',
     'route_count_one': '{n} route', 'route_count_few': '{n} routes', 'route_count_many': '{n} routes', 'route_accuracy': 'countries covered at {p}%', 'route_missing': 'no data: {c}',
@@ -6964,3 +6973,9 @@ TEXT['en'].update({
     'route_split_server': 'A client’s own routing works on a full-tunnel server. In split mode clients already send only the VPN subnet and the other clients’ networks through the VPN.',
     'filter_routing': 'Own routing',
 })
+
+
+TEXT['ru'].update({'maint_upload': 'Ограничение загрузки', 'maint_upload_ifb': 'очередь через ifb (ровно)',
+                   'maint_upload_police': 'отбрасывание лишнего: модуль ifb недоступен', 'maint_upload_none': 'лимитов загрузки нет'})
+TEXT['en'].update({'maint_upload': 'Upload limits', 'maint_upload_ifb': 'queued through ifb (even)',
+                   'maint_upload_police': 'excess dropped: the ifb module is unavailable', 'maint_upload_none': 'no upload limits'})

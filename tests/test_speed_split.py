@@ -22,9 +22,13 @@ def test_each_direction_gets_its_own_rule(monkeypatch):
                                                  peer('10.77.10.4', down=40, up=8, routes='192.168.50.0/24'),
                                                  peer('10.77.10.5')]))
     assert 'classid 1:2 htb rate 50mbit ceil 50mbit' in rules and 'match ip src 10.77.10.2/32' not in rules
-    assert 'match ip src 10.77.10.3/32 police rate 10mbit' in rules and 'classid 1:3 ' not in rules
-    assert 'classid 1:4 htb rate 40mbit' in rules and 'match ip src 10.77.10.4/32 police rate 8mbit' in rules
-    assert 'match ip dst 192.168.50.0/24 flowid 1:4' in rules and 'match ip src 192.168.50.0/24 police rate 8mbit' in rules
+    # 0.31: the upload goes to awg0-up and is queued there; the policer stays only as the fallback.
+    assert 'dev awg0-up parent 1: classid 1:3 htb rate 10mbit' in rules and 'dev awg0 parent 1: classid 1:3 ' not in rules
+    assert ('match ip src 10.77.10.3/32 action mirred egress redirect dev awg0-up || tc filter add dev awg0 parent ffff: '
+            'protocol ip prio 1 u32 match ip src 10.77.10.3/32 police rate 10mbit') in rules
+    assert 'dev awg0 parent 1: classid 1:4 htb rate 40mbit' in rules and 'dev awg0-up parent 1: classid 1:4 htb rate 8mbit' in rules
+    assert 'match ip dst 192.168.50.0/24 flowid 1:4' in rules and 'dev awg0-up parent 1: protocol ip prio 1 u32 match ip src 192.168.50.0/24 flowid 1:4' in rules
+    assert rules.index('ip link del awg0-up') < rules.index('ip link add awg0-up type ifb') < rules.index('tc qdisc add dev awg0-up root')
     assert '10.77.10.5' not in rules
     assert ctl.shaping_commands(cfg, [peer('10.77.10.5')]) == []
 
@@ -106,3 +110,27 @@ def test_history_reports_its_interval_and_the_page_has_a_scale(db, ui):
         assert needle in page.text, needle
     js = (ROOT_JS := __import__('pathlib').Path(__file__).resolve().parents[1] / 'src/panel.js').read_text()
     assert 'niceMax' in js and 'data.bucket' in js and "awgChart.rate" in js
+
+
+def test_upload_limits_use_ifb_and_fall_back_to_the_policer(monkeypatch):
+    monkeypatch.setattr(ctl, 'IFACE', 'awg0')
+    cfg = profile()
+    only_down = ctl.shaping_commands(cfg, [peer('10.77.10.2', down=50)])
+    assert not any('ifb' in c or 'awg0-up' in c for c in only_down)               # no upload limit: no ifb device
+    conf = ctl.server_config({**cfg, 'mode': 'split'}, [{**peer('10.77.10.3', up=10), 'name': 'up', 'public_key': 'P', 'psk': 'S'}])
+    assert 'PostUp = ip link add awg0-up type ifb || true' in conf and 'PostDown = ip link del awg0-up || true' in conf
+    assert 'PostDown = ip link del' not in ctl.server_config({**cfg, 'mode': 'split'}, [{**peer('10.77.10.2', down=5), 'name': 'd', 'public_key': 'P', 'psk': 'S'}])
+    ran = []
+    def fake(args, **kw):
+        ran.append(' '.join(args))
+        failed = 'mirred' in args or args[:3] == ['ip', 'link', 'add']
+        return type('R', (), {'returncode': 1 if failed else 0, 'stdout': '', 'stderr': ''})()
+    monkeypatch.setattr(ctl.subprocess, 'run', fake)
+    ctl.shape_now(cfg, [peer('10.77.10.3', up=10)])
+    assert ran[:3] == ['tc qdisc del dev awg0 root', 'tc qdisc del dev awg0 ingress', 'ip link del awg0-up']
+    assert any('police rate 10mbit' in r for r in ran)                             # no ifb here: the policer took over
+    ran.clear()
+    monkeypatch.setattr(ctl.subprocess, 'run', lambda args, **kw: ran.append(' '.join(args)) or type('R', (), {'returncode': 0, 'stdout': '', 'stderr': ''})())
+    ctl.shape_now(cfg, [peer('10.77.10.3', up=10)])
+    assert any('mirred egress redirect dev awg0-up' in r for r in ran) and not any('police' in r for r in ran)
+    assert ctl.ifb_name() == 'awg0-up' and len((('awg99') + '-up')[:15]) <= 15

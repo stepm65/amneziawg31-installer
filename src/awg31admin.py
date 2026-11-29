@@ -1823,7 +1823,20 @@ def diagnose(manager,iface):
             'service':command(['systemctl','is-active',f'awg-quick@{iface}.service']),
             'secure_boot':command(['mokutil','--sb-state']),
             'panel':command(['systemctl','is-active','awg31-panel.service']),
+            'upload_shaping':upload_shaping_state(iface),
             'next_kernel':next_kernel_state()}
+
+
+def upload_shaping_state(iface):
+    """How the upload limits of this server work (0.31): queued through ifb, or policed without it."""
+    ifb=(iface+'-up')[:15]
+    try:
+        if subprocess.run(['ip','link','show',ifb],capture_output=True,timeout=10).returncode==0:
+            return {'ok':True,'output':'ifb'}
+        shown=subprocess.run(['tc','filter','show','dev',iface,'parent','ffff:'],capture_output=True,text=True,timeout=10).stdout
+    except (OSError,subprocess.TimeoutExpired) as exc:
+        return {'ok':True,'output':str(exc)[:200]}
+    return {'ok':False,'output':'police'} if 'police' in shown else {'ok':True,'output':'none'}
 
 
 def next_kernel_state():
@@ -2668,6 +2681,9 @@ def clients_import(manager, iface, data):
 
 GEO_SOURCES=('https://stat.ripe.net/data/country-resource-list/data.json?resource={cc}&v4_format=prefix&sourceapp=awg31-console',
              'https://www.ipdeny.com/ipblocks/data/aggregated/{cc}-aggregated.zone')
+# A company's networks by its AS number: the prefixes it announces (RIPEstat sees every RIR).
+ASN_SOURCES=('https://stat.ripe.net/data/announced-prefixes/data.json?resource={cc}&sourceapp=awg31-console',)
+GEO_CODE=re.compile(r'[a-z]{2}|as[1-9][0-9]{0,9}')
 GEO_MAX_AGE=7*86400          # a country list older than a week is fetched again
 GEO_LIMIT=8<<20
 ROUTES_EVERY=86400           # sites are resolved again and lists checked once a day
@@ -2683,8 +2699,8 @@ def _geo_parse(body):
     text=body.decode('utf-8','replace')
     items=[]
     if text.lstrip().startswith('{'):
-        data=json.loads(text)
-        items=((data.get('data') or {}).get('resources') or {}).get('ipv4') or []
+        data=json.loads(text).get('data') or {}
+        items=(data.get('resources') or {}).get('ipv4') or [x.get('prefix','') for x in data.get('prefixes') or () if isinstance(x,dict)]
     else:
         items=[line.split('#',1)[0].strip() for line in text.splitlines()]
     nets=[]
@@ -2706,10 +2722,10 @@ def _geo_parse(body):
 def geo_fetch(code,opener=None):
     """Download the IPv4 networks of one country; the first source that answers wins."""
     import urllib.request
-    if not re.fullmatch(r'[a-z]{2}',code): raise ValueError('Неверный код страны')
+    if not GEO_CODE.fullmatch(code): raise ValueError('Неверный код страны или AS')
     opener=opener or urllib.request.urlopen
     errors=[]
-    for template in GEO_SOURCES:
+    for template in (ASN_SOURCES if code.startswith('as') else GEO_SOURCES):
         url=template.format(cc=code)
         try:
             request=urllib.request.Request(url,headers={'User-Agent':'awg31-console'})
@@ -2725,7 +2741,8 @@ def geo_fetch(code,opener=None):
         tmp=folder/f'.{code}.json.tmp'
         tmp.write_text(json.dumps(record,separators=(',',':'))); os.chmod(tmp,0o644); os.replace(tmp,folder/f'{code}.json')
         return record
-    raise RuntimeError(f'Не удалось получить сети страны {code.upper()}: '+'; '.join(errors))
+    what=f'компании {code.upper()}' if code.startswith('as') else f'страны {code.upper()}'
+    raise RuntimeError(f'Не удалось получить сети {what}: '+'; '.join(errors))
 
 
 def geo_ensure(codes,force=False,opener=None,deadline=100.0):
@@ -2787,8 +2804,9 @@ def routing_prepare(payload):
     """Before the controller saves a client's routing: the country lists it needs and its sites' addresses."""
     rule=_routing_rule(payload.get('routing'))
     if not rule.get('mode'): return payload
-    countries=[c for c in _rule_items(rule,'countries') if re.fullmatch(r'[a-z]{2}',c)]
-    geo_ensure(countries)
+    codes=[c for c in _rule_items(rule,'countries') if re.fullmatch(r'[a-z]{2}',c)]
+    codes+=['as'+re.sub(r'^as','',c) for c in _rule_items(rule,'asns')]
+    geo_ensure([c for c in codes if GEO_CODE.fullmatch(c)])
     domains=[]
     for item in _rule_items(rule,'domains'):
         item=item.rstrip('.')
@@ -2815,7 +2833,7 @@ def routing_refresh(manager,now=None,force=False):
             summary['failed'].append(f'{iface}: {exc}'); continue
         rules=[_routing_rule(c.get('routing')) for c in clients if c.get('routing')]
         if not rules: continue
-        countries=sorted({c for r in rules for c in _rule_items(r,'countries') if re.fullmatch(r'[a-z]{2}',c)})
+        countries=sorted({c for r in rules for c in _rule_items(r,'countries')+_rule_items(r,'asns') if GEO_CODE.fullmatch(c)})
         try: summary['failed']+=geo_ensure(countries)
         except ValueError as exc: summary['failed'].append(str(exc))
         domains=sorted({d for r in rules for d in _rule_items(r,'domains')})

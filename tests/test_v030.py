@@ -39,21 +39,23 @@ def geo(tmp_path, monkeypatch):
 
 
 def rule(**fields):
-    return ctl.valid_routing({'mode': 'except', 'lan': True, 'limit': 400, **fields})
+    return ctl.valid_routing({'mode': 'except', 'lan': True, 'limit': 2000, **fields})
 
 
 # ------------------------------------------------------------------ settings
 def test_routing_settings_are_validated_and_normalised():
     stored = json.loads(ctl.valid_routing({'mode': 'except', 'lan': '1', 'countries': 'RU, by ru', 'networks': '203.0.113.7\n198.51.100.0/24',
-                                           'domains': 'https://Example.COM/path\nпример.рф\nexample.com', 'limit': '1500'}))
-    assert stored == {'mode': 'except', 'lan': True, 'countries': ['ru', 'by'], 'networks': ['203.0.113.7/32', '198.51.100.0/24'],
-                      'domains': ['example.com', 'xn--e1afmkfd.xn--p1ai'], 'limit': 1500}
+                                           'asns': 'AS13238, 47541 as13238', 'domains': 'https://Example.COM/path\nпример.рф\nexample.com', 'limit': '0'}))
+    assert stored == {'mode': 'except', 'lan': True, 'countries': ['ru', 'by'], 'asns': ['as13238', 'as47541'],
+                      'networks': ['203.0.113.7/32', '198.51.100.0/24'], 'domains': ['example.com', 'xn--e1afmkfd.xn--p1ai'], 'limit': 0}
+    assert json.loads(ctl.valid_routing({'mode': 'only', 'asns': '13238'}))['limit'] == ctl.ROUTE_LIMIT_DEFAULT == 2000
     assert json.loads(ctl.valid_routing({'mode': 'only', 'lan': True, 'domains': 'a.example'}))['lan'] is False
     assert ctl.valid_routing('') == '' and ctl.valid_routing({'mode': ''}) == '' and ctl.valid_routing(None) == ''
     for bad, why in (({'mode': 'some'}, 'режим'), ({'mode': 'only'}, 'укажите'), ({'mode': 'except'}, 'укажите'),
                      ({'mode': 'only', 'countries': 'rus'}, 'двухбуквенный'), ({'mode': 'only', 'networks': '300.1.1.1'}, 'IPv4'),
                      ({'mode': 'only', 'networks': '0.0.0.0/0'}, 'IPv4'), ({'mode': 'only', 'networks': '2001:db8::/32'}, 'IPv4'),
                      ({'mode': 'only', 'domains': 'bad_name!'}, 'неверное'), ({'mode': 'only', 'domains': 'a.example', 'limit': 50}, 'лимит'),
+                     ({'mode': 'only', 'asns': 'AS0'}, 'номер AS'), ({'mode': 'only', 'asns': 'ASX1'}, 'номер AS'),
                      ({'mode': 'only', 'countries': ','.join(f'a{c}' for c in 'abcdefghijk')}, 'не больше'), ('[1]', 'формат')):
         with pytest.raises(ValueError, match=why):
             ctl.valid_routing(bad)
@@ -69,18 +71,33 @@ def test_complement_covers_everything_else_exactly():
 
 # ------------------------------------------------------------------ computing the list
 def test_everything_except_a_country_fits_the_limit_and_keeps_hard_networks(geo):
-    for limit in (100, 400, 1500):
+    for limit in (100, 500, 2000):
         result = ctl.compute_routes(rule(countries='zz', networks='203.0.113.0/24', limit=limit))
         tunnel = [ipaddress.ip_network(n) for n in result['nets']]
         assert len(tunnel) <= limit - ctl.ROUTE_RESERVE
         assert not any(t.overlaps(lan) for t in tunnel for lan in LAN)                 # local networks never in the tunnel
         assert not covered(tunnel, '203.0.113.9')                                       # the admin's own network is exact
         assert covered(tunnel, '8.8.8.8') and covered(tunnel, '1.1.1.1')                # the rest of the world goes through
-        if limit >= 400:
+        if limit >= 500:
             assert not covered(tunnel, '5.1.2.3') and not covered(tunnel, '77.40.0.1')  # big country blocks go direct
         assert result['geo'] == {'zz': '2026-11-29'} and result['missing'] == []
-    small, large = (ctl.compute_routes(rule(countries='zz', limit=n))['accuracy'] for n in (100, 1500))
+    small, large = (ctl.compute_routes(rule(countries='zz', limit=n))['accuracy'] for n in (100, 2000))
     assert 0 < small < large and large > 95                                             # more routes, closer to the real list
+
+
+def test_the_exact_list_and_company_networks(geo):
+    (geo / 'as64500.json').write_text(json.dumps({'cc': 'as64500', 'at': '2026-11-29T05:00:00Z', 'v4': ['185.14.0.0/24', '185.21.7.0/24']}))
+    exact = ctl.compute_routes(rule(countries='zz', limit=0))
+    assert exact['accuracy'] == 100.0 and len(exact['nets']) > 1000
+    whole = sum(ipaddress.ip_network(n).num_addresses for n in exact['nets'])
+    listed = sum(n.num_addresses for n in ipaddress.collapse_addresses([ipaddress.ip_network(n) for n in COUNTRY + [str(x) for x in LAN]
+                                                                         + ['169.254.0.0/16', '100.64.0.0/10', '224.0.0.0/3']]))
+    assert whole + listed == 2 ** 32                                                     # nothing listed in the tunnel, nothing else out
+    # A company's networks stay exact even when the country around them is merged.
+    merged = ctl.compute_routes(rule(countries='zz', asns='AS64500, as64501', limit=100))
+    tunnel = [ipaddress.ip_network(n) for n in merged['nets']]
+    assert not covered(tunnel, '185.14.0.9') and not covered(tunnel, '185.21.7.200') and len(tunnel) <= 60
+    assert merged['missing'] == ['as64501'] and merged['geo']['as64500'] == '2026-11-29'
 
 
 def test_only_listed_networks_and_missing_countries(geo):
@@ -179,6 +196,10 @@ def test_country_lists_come_from_ripestat_or_the_fallback(admin, monkeypatch):
         seen.append(request.full_url)
         if 'ripe' in request.full_url: return Reply(ripe)
         raise OSError('offline')
+    announced = json.dumps({'data': {'prefixes': [{'prefix': '77.88.0.0/18'}, {'prefix': '2a02:6b8::/32'}, {'prefix': '5.45.192.0/18'}]}}).encode()
+    company = module.geo_fetch('as13238', lambda request, timeout: seen.append(request.full_url) or Reply(announced))
+    assert company['v4'] == ['5.45.192.0/18', '77.88.0.0/18'] and 'announced-prefixes' in seen[-1] and 'resource=as13238' in seen[-1]
+    seen.clear()
     record = module.geo_fetch('zz', opener)
     assert record['v4'] == ['5.0.0.0/11', '31.0.0.0/23'] and record['source'] == 'stat.ripe.net'
     stored = json.loads((tmp / 'geo/zz.json').read_text())
@@ -212,7 +233,7 @@ def test_sites_are_resolved_together_with_a_deadline(admin):
     started = time.monotonic()
     result = module.resolve_sites(['a.example', 'slow.example', 'gone.example'], deadline=0.5, lookup=lookup)
     assert result == {'a.example': ['203.0.113.9']} and time.monotonic() - started < 1.4
-    payload = module.routing_prepare({'name': 'x', 'routing': {'mode': 'only', 'domains': 'HTTPS://A.Example/x', 'countries': ''}})
+    payload = module.routing_prepare({'name': 'x', 'routing': {'mode': 'only', 'domains': 'HTTPS://A.Example/x', 'countries': '', 'asns': ''}})
     assert set(payload) == {'name', 'routing', 'resolved'}
     assert module.routing_prepare({'name': 'x', 'routing': {}}) == {'name': 'x', 'routing': {}}
 
@@ -254,7 +275,7 @@ def test_the_client_page_edits_routing(ui):
     def fake(op, data=None):
         if op == 'download':
             return {**original(op, data), 'server_mode': 'full',
-                    'routing': json.dumps({'mode': 'except', 'lan': True, 'countries': ['ru'], 'networks': [], 'domains': ['a.example'], 'limit': 400}),
+                    'routing': json.dumps({'mode': 'except', 'lan': True, 'countries': ['ru'], 'asns': ['as13238'], 'networks': [], 'domains': ['a.example'], 'limit': 0}),
                     'routing_info': {'count': 342, 'accuracy': 97.5, 'geo': {'ru': '2026-11-29'}, 'missing': [], 'unresolved': ['a.example']}}
         if op == 'client-routing':
             calls.append((op, dict(data))); return {'ok': True, 'config_changed': True}
@@ -262,14 +283,16 @@ def test_the_client_page_edits_routing(ui):
     app.ctl = fake
     page = client.get('/servers/awg0/clients/alpha')
     assert 'Маршрутизация клиента' in page.text and 'name="routing_mode"' in page.text
-    assert '342 маршрута · страны учтены на 97.5% · RU 2026-11-29 · не нашлись адреса: a.example' in page.text
+    assert '342 маршрута · страны учтены на 97.5% · RU 2026-11-29, AS13238 · не нашлись адреса: a.example' in page.text
+    assert 'value="AS13238"' in page.text and '<option value="0" selected>' in page.text
     assert '<option value="except" selected>' in page.text and 'value="ru"' in page.text
     answer = client.post('/servers/awg0/clients/alpha/routing', data={
-        'csrf': token(page), 'routing_mode': 'only', 'routing_countries': 'by', 'routing_networks': '8.8.8.0/24',
+        'csrf': token(page), 'routing_mode': 'only', 'routing_countries': 'by', 'routing_asns': 'AS64500', 'routing_networks': '8.8.8.0/24',
         'routing_domains': 'b.example', 'routing_limit': '100'}, follow_redirects=False)
     assert answer.status_code == 303 and answer.headers['location'].endswith('/servers/awg0/clients/alpha?routed=1#routing')
     sent = [d for op, d in calls if op == 'client-routing'][-1]
-    assert sent['routing'] == {'mode': 'only', 'lan': False, 'countries': 'by', 'networks': '8.8.8.0/24', 'domains': 'b.example', 'limit': '100'}
+    assert sent['routing'] == {'mode': 'only', 'lan': False, 'countries': 'by', 'asns': 'AS64500', 'networks': '8.8.8.0/24',
+                               'domains': 'b.example', 'limit': '100'}
     assert any(op == 'audit' and d.get('event') == 'client_routes_updated' and d.get('target') == 'awg0/alpha' for op, d in calls)
     client.post('/servers/awg0/clients/alpha/routing', data={'csrf': token(page), 'routing_mode': ''})
     assert [d for op, d in calls if op == 'client-routing'][-1]['routing'] == {}

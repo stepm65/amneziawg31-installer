@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.31.0] — 2026-11-29
+
+- **Own routing, better for long country lists:** route limits 100, 500, 2000 (default), 5000 or exact (no merging, e.g. about 22,000 routes for everything except Russia); **companies by AS number** (their announced prefixes from RIPEstat), never merged; the route reduction now takes well under a second.
+- **Smooth upload limit:** a client's upload is redirected to an `ifb` device (`awgN-up`) and queued with HTB and fq_codel like the download, instead of dropping the excess. Without the `ifb` module the old policer is used; Diagnostics shows which.
+
 ## [0.30.0] — 2026-11-29
 
 - **A client's own routing:** “everything except” or “only” countries, networks and sites, per client on a full-tunnel server. Country lists from RIPEstat (ipdeny as a fallback), refreshed weekly; sites resolved daily; the route list fits a chosen limit (100 for a QR code, 400, 1500) with as few addresses as possible on the wrong side; the bot sends owners the new configuration when it changes; `sudo awg31 routes-refresh`.

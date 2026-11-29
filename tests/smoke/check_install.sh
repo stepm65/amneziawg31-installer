@@ -171,19 +171,28 @@ step 'Speed limit of one client'
 echo '{"interface":"awg0","name":"ci-client","speed_limit_mbit":10}' | "$MGR" client-policy >/dev/null
 tc -s qdisc show dev awg0
 tc class show dev awg0 | grep -qi 'rate 10Mbit' || fail 'no HTB class for the limited client'
-tc filter show dev awg0 parent ffff: | grep -qi 'police' || fail 'no upload policer for the limited client'
+# 0.31: the upload goes through the ifb device awg0-up and is queued there like the download.
+ip link show awg0-up >/dev/null || fail 'no ifb device for the upload limit'
+tc filter show dev awg0 parent ffff: | grep -qi 'mirred' || fail 'the upload is not redirected to the ifb device'
+tc class show dev awg0-up | grep -qi 'rate 10Mbit' || fail 'no HTB class for the upload on the ifb device'
+if tc filter show dev awg0 parent ffff: | grep -qi 'police'; then fail 'the policer is used although ifb works'; fi
+echo '{"interface":"awg0"}' | "$MGR" diagnostics | grep -q '"upload_shaping": {"ok": true, "output": "ifb"}' || fail 'diagnostics do not show the ifb shaping'
 echo '{"interface":"awg0"}' | "$MGR" server-restart >/dev/null
+ip link show awg0-up >/dev/null || fail 'the ifb device is lost after a restart'
 awg show awg0 >/dev/null || fail 'awg0 did not come back with a speed limit configured'
 tc class show dev awg0 | grep -qi 'rate 10Mbit' || fail 'the limit is lost after a restart'
 # Download and upload apart: 20 Mbit/s to the client, upload not limited, then the other way round.
 echo '{"interface":"awg0","name":"ci-client","speed_limit_mbit":20,"speed_up_mbit":0}' | "$MGR" client-policy >/dev/null
 tc class show dev awg0 | grep -qi 'rate 20Mbit' || fail 'no HTB class for the download limit'
-if tc filter show dev awg0 parent ffff: | grep -qi 'police'; then fail 'an upload policer without an upload limit'; fi
+if tc filter show dev awg0 parent ffff: | grep -qiE 'police|mirred'; then fail 'an upload rule without an upload limit'; fi
+if ip link show awg0-up >/dev/null 2>&1; then fail 'the ifb device stays without an upload limit'; fi
 echo '{"interface":"awg0","name":"ci-client","speed_limit_mbit":0,"speed_up_mbit":5}' | "$MGR" client-policy >/dev/null
-tc filter show dev awg0 parent ffff: | grep -qi 'police' || fail 'no upload policer for the upload limit'
+tc class show dev awg0-up | grep -qi 'rate 5Mbit' || fail 'no queue for the upload limit'
 if tc class show dev awg0 | grep -qi 'rate 20Mbit'; then fail 'the download class stays without a download limit'; fi
 echo '{"interface":"awg0","name":"ci-client","speed_limit_mbit":0,"speed_up_mbit":0}' | "$MGR" client-policy >/dev/null
 if tc qdisc show dev awg0 | grep -q htb; then fail 'shaping stays after the limit was removed'; fi
+if ip link show awg0-up >/dev/null 2>&1; then fail 'the ifb device stays after the limit was removed'; fi
+
 
 step 'Several clients at once'
 echo '{"interface":"awg0","prefix":"team","count":3,"quota_period":"monthly","traffic_limit_bytes":1073741824}' | "$MGR" add-batch \
@@ -512,9 +521,14 @@ echo '{"interface":"awg0","name":"ci-client","schedule":{"days":[1],"from":"08:0
 step '0.30: own routing of a client'
 # The real country list comes from RIPEstat (or ipdeny); the route count fits the limit; local networks,
 # the server's own address and the client's network stay out of the tunnel; clearing restores the full tunnel.
-reply="$(echo '{"interface":"awg0","name":"ci-client","routing":{"mode":"except","lan":true,"countries":"ru","networks":"203.0.113.0/24","domains":"example.com","limit":400}}' \
+# The exact list first (no limit), then 2000 routes with a company's networks (Yandex, AS13238) kept exact.
+reply="$(echo '{"interface":"awg0","name":"ci-client","routing":{"mode":"except","lan":true,"countries":"ru","limit":0}}' | "$MGR" client-routing)" \
+  || fail 'the exact routing was not accepted'
+python3 -c 'import json,sys; i=json.load(sys.stdin)["info"]; print("RU exact:", i["count"], "routes"); assert i["count"] > 10000 and i["accuracy"] == 100, i' <<<"$reply" \
+  || fail "the exact list is wrong: $reply"
+reply="$(echo '{"interface":"awg0","name":"ci-client","routing":{"mode":"except","lan":true,"countries":"ru","asns":"AS13238","networks":"203.0.113.0/24","domains":"example.com","limit":2000}}' \
   | "$MGR" client-routing)" || fail 'the routing was not accepted'
-python3 -c 'import json,sys; r=json.load(sys.stdin); i=r["info"]; print("RU:", i["count"], "routes,", i["accuracy"], "% exact, list of", i["geo"].get("ru")); assert r["config_changed"] and 30 < i["count"] <= 360 and i["geo"].get("ru") and not i["missing"], r' <<<"$reply" \
+python3 -c 'import json,sys; r=json.load(sys.stdin); i=r["info"]; print("RU in 2000:", i["count"], "routes,", i["accuracy"], "% of the country, lists", i["geo"]); assert 30 < i["count"] <= 1960 and i["geo"].get("ru") and i["geo"].get("as13238") and not i["missing"], r' <<<"$reply" \
   || fail "the routing result is wrong: $reply"
 [[ "$(stat -c '%a' /var/lib/awg31-panel/geo/ru.json)" == 644 ]] || fail 'the country list has unexpected permissions'
 endpoint="$("$MGR" status <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["endpoint"])')"
@@ -524,7 +538,7 @@ config=json.load(sys.stdin)["config"]
 line=[l for l in config.splitlines() if l.startswith("AllowedIPs = ")][0]
 nets=[ipaddress.ip_network(x.strip()) for x in line[13:].split(",") if ":" not in x]
 inside=lambda a: any(ipaddress.ip_address(a) in n for n in nets)
-assert not inside("192.168.1.1") and not inside("203.0.113.5") and inside("8.8.8.8"), line[:300]
+assert not inside("192.168.1.1") and not inside("203.0.113.5") and inside("8.8.8.8") and not inside("77.88.8.8"), line[:300]
 print("Yandex 77.88.8.8 direct:", not inside("77.88.8.8"), "/ VK 87.240.190.67 direct:", not inside("87.240.190.67"))
 try: assert not inside(os.environ["ENDPOINT"]), "the endpoint is in the tunnel"
 except ValueError: pass

@@ -52,7 +52,7 @@ The AmneziaWG module is built by DKMS for each kernel. The console checks a new 
 
 - The client is marked “Need a new configuration”: it has the old route list. Give it the configuration again.
 - A site still takes the wrong path: sites on a CDN have many addresses that change. Add the networks to the Networks field, or run `sudo awg31 routes-refresh` so the server resolves the names again.
-- A country is covered below 90%: choose a larger limit (400 or 1500), so fewer small networks are merged.
+- A country is covered below 90%: choose a larger limit (5000 or exact), and list important services under Companies (AS), Networks or Sites, which are never merged.
 - “No data” for a country: the server could not download its list from RIPEstat or ipdeny. Check that `stat.ripe.net` and `www.ipdeny.com` open from the server, then save again.
 
 ## A port or the protocol got blocked

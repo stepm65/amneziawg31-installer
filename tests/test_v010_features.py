@@ -74,8 +74,8 @@ def test_speed_limit_becomes_tc_rules_for_both_directions(db):
     free = next(p for p in peers if p['name'] == 'free')
     assert not any(free['ip'] + '/32' in c for c in commands)
     conf = ctl.CONF.read_text()
-    assert conf.count('PostUp = tc ') == len(commands)
-    assert all(line.endswith('|| true') for line in conf.splitlines() if line.startswith('PostUp = tc ')), \
+    assert conf.count('PostUp = tc ') + conf.count('PostUp = ip link ') == len(commands)
+    assert all(line.endswith('|| true') for line in conf.splitlines() if line.startswith(('PostUp = tc ', 'PostUp = ip link '))), \
         'a failed limit must not keep the VPN from starting'
 
 
