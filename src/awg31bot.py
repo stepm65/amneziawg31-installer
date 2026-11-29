@@ -1207,6 +1207,10 @@ class Bot:
         if event == 'client_moved':
             match = re.match(r'awg[0-9]{1,2}/([A-Za-z0-9_-]{1,32}) → (awg[0-9]{1,2})/', target)
             return self.deliver_new_configs(match.group(2), {match.group(1)}) if match else 0
+        if event == 'client_routes_updated':
+            # A client's own routing changed (the panel, or the daily refresh of sites and country lists).
+            match = re.match(r'(awg[0-9]{1,2})/([A-Za-z0-9_-]{1,32})(?: |$)', target)
+            return self.deliver_new_configs(match.group(1), {match.group(2)}) if match else 0
         match = re.match(r'(awg[0-9]{1,2}): ', target)
         if not match:
             return 0
@@ -1643,7 +1647,7 @@ class Bot:
             self.notify(self.t('n_login_failed', count=len(failed), target=failed[-1].get('target', '')))
         for entry in fresh:
             event, target = entry.get('event'), str(entry.get('target', ''))
-            if event in ('server_rotated', 'mask_profile_applied', 'client_moved', 'server_settings_changed'):
+            if event in ('server_rotated', 'mask_profile_applied', 'client_moved', 'server_settings_changed', 'client_routes_updated'):
                 # Owners get their new configuration whoever made the change, the bot included.
                 delivered = self.after_server_change(event, target)
                 if delivered and self.on('rotation'):

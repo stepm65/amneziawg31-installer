@@ -4,7 +4,7 @@
 
 An installer and a web console for running **AmneziaWG 3.1** on your own server: a kernel module built with DKMS, an interactive setup wizard and a bilingual (EN/RU) panel for servers, clients, traffic and backups. No Docker, no control plane in the cloud, nothing loaded from a CDN.
 
-Version **0.29.0** · MIT licence · not affiliated with the AmneziaVPN developers.
+Version **0.30.0** · MIT licence · not affiliated with the AmneziaVPN developers.
 
 ![Infrastructure overview](docs/screenshots/en-dashboard.png)
 
@@ -201,6 +201,18 @@ Templates only set the shape of the first packets. Whether they help against a p
 
 The client page has an **Access schedule** in its limits: days of the week, from and to times and a time zone (the server's by default). Outside that time the client switches off by itself (“Outside its schedule” in the list, a “With a schedule” filter) and comes back as soon as the time comes; the check runs every minute with the limits. A window may run over midnight, e.g. 22:00–07:00 — the days then say on which days it starts. A client that expired or used up its quota meanwhile is not switched back on by the schedule. Removing the schedule switches a client it stopped back on at once. The owner sees the schedule on their bot screen.
 
+### A client's own routing
+
+The **Client routing** card on the client page decides what this client sends through the VPN (on a full-tunnel server):
+
+- **All traffic** — as before, `0.0.0.0/0`.
+- **Everything except the listed** — e.g. local networks and `ru`: Russian sites open directly, everything else goes through the VPN.
+- **Only the listed** — only the given countries, networks and sites go through the VPN.
+
+Countries are two-letter codes; the server takes their networks from RIPEstat (ipdeny as a fallback), keeps them in `/var/lib/awg31-panel/geo` and refreshes them weekly. Sites are resolved by the server and checked again daily. Networks are IPv4 addresses or CIDRs.
+
+A country list can be longer than apps and QR codes can take, so there is a limit: up to 100 routes (fits a QR code), up to 400, or up to 1500 (file only). To fit, the server merges small country networks into larger ones so that as few addresses as possible end up on the wrong side, and shows how much of the countries is covered. It tries hardest not to let addresses that belong in the VPN go direct. Local networks, your networks and sites are never merged. DNS, the VPN subnet and other clients' networks always go through the VPN, the server's own address always goes direct. When the sites' addresses or the country lists change, the client is marked “Needs a new configuration”; the bot sends it to the owner (where allowed), a router with a subscription fetches it. To refresh now: `sudo awg31 routes-refresh`.
+
 ### Groups, filters, actions on the selected clients and CSV
 
 A client can have a **group** (“office”, “family”, …): set it in the creation form, on the client page, or for the selected clients with the **Group** button. The group is shown next to the name. Above the list there are the chips All, Online, Offline and Off, a group filter (including “No group”) and a flag filter: expires within 3 days, needs a new configuration, routers with a subscription, with a Telegram owner. The search also looks at the group and the comment. “Select all” selects only the visible rows, so a group can be filtered and then extended, switched off or reconfigured at once.
@@ -315,6 +327,7 @@ sudo awg31 backups          list backups
 sudo awg31 restore-check N  verify a backup
 sudo awg31 backup-verify [N] check the newest (or the named) backup and its copy in the remote storage
 sudo awg31 db-vacuum        compact the databases now
+sudo awg31 routes-refresh   refresh country lists and site addresses for own routing
 sudo awg31 restore N        restore a backup (VPN restarts)
 sudo awg31 reset-password   set a new panel password (and, if you like, the sign-in name)
 sudo awg31 totp-off         turn off two-factor sign-in (lost authenticator)

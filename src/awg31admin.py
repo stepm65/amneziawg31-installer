@@ -36,7 +36,8 @@ VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_adde
                'owner_created', 'owner_changed', 'owner_deleted', 'owner_blocked', 'owner_unblocked', 'clients_imported',
                'snapshot_deleted', 'account_created', 'account_changed', 'account_deleted', 'session_ended',
                'passkey_added', 'passkey_deleted', 'backup_verified', 'backup_verify_failed', 'databases_compacted',
-               'metrics_changed', 'access_request_granted', 'access_request_refused', 'owners_broadcast'}
+               'metrics_changed', 'access_request_granted', 'access_request_refused', 'owners_broadcast',
+               'client_routes_updated', 'country_lists_failed'}
 ACCOUNT_RE=re.compile(r'^[a-z][a-z0-9_.-]{1,31}$')
 ROLES=('admin','viewer')
 MAX_ACCOUNTS=20
@@ -2661,3 +2662,171 @@ def clients_import(manager, iface, data):
                                                'keep_addresses':data.get('keep_addresses') is not False,'owners_blocked':blocked})
     audit({'event':'clients_imported','target':f'{iface}: {len(result.get("created",[]))} clients from {source}'})
     return {**result,'owners_created':made}
+
+
+# ---- Per-client routing (0.30): country network lists and the addresses of sites.
+
+GEO_SOURCES=('https://stat.ripe.net/data/country-resource-list/data.json?resource={cc}&v4_format=prefix&sourceapp=awg31-console',
+             'https://www.ipdeny.com/ipblocks/data/aggregated/{cc}-aggregated.zone')
+GEO_MAX_AGE=7*86400          # a country list older than a week is fetched again
+GEO_LIMIT=8<<20
+ROUTES_EVERY=86400           # sites are resolved again and lists checked once a day
+
+
+def geo_dir():
+    return Path(os.environ.get('AWG31_GEO_DIR',str(base_dir()/'geo')))
+
+
+def _geo_parse(body):
+    """IPv4 networks from a RIPEstat answer (JSON) or a plain list of CIDRs, one per line."""
+    import ipaddress
+    text=body.decode('utf-8','replace')
+    items=[]
+    if text.lstrip().startswith('{'):
+        data=json.loads(text)
+        items=((data.get('data') or {}).get('resources') or {}).get('ipv4') or []
+    else:
+        items=[line.split('#',1)[0].strip() for line in text.splitlines()]
+    nets=[]
+    for item in items:
+        item=str(item).strip()
+        if not item: continue
+        try:
+            if '-' in item:
+                first,last=(ipaddress.IPv4Address(x.strip()) for x in item.split('-',1))
+                nets.extend(ipaddress.summarize_address_range(first,last))
+            else:
+                net=ipaddress.ip_network(item,strict=False)
+                if net.version==4 and net.prefixlen: nets.append(net)
+        except ValueError:
+            continue
+    return [str(n) for n in ipaddress.collapse_addresses(nets)]
+
+
+def geo_fetch(code,opener=None):
+    """Download the IPv4 networks of one country; the first source that answers wins."""
+    import urllib.request
+    if not re.fullmatch(r'[a-z]{2}',code): raise ValueError('Неверный код страны')
+    opener=opener or urllib.request.urlopen
+    errors=[]
+    for template in GEO_SOURCES:
+        url=template.format(cc=code)
+        try:
+            request=urllib.request.Request(url,headers={'User-Agent':'awg31-console'})
+            with opener(request,timeout=25) as reply:
+                body=reply.read(GEO_LIMIT+1)
+            if len(body)>GEO_LIMIT: raise ValueError('ответ слишком большой')
+            nets=_geo_parse(body)
+            if not nets: raise ValueError('пустой список')
+        except (OSError,ValueError) as exc:
+            errors.append(f'{url.split("/")[2]}: {str(exc)[:80]}'); continue
+        folder=geo_dir(); folder.mkdir(parents=True,exist_ok=True,mode=0o755)
+        record={'cc':code,'source':url.split('/')[2],'at':datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'v4':nets}
+        tmp=folder/f'.{code}.json.tmp'
+        tmp.write_text(json.dumps(record,separators=(',',':'))); os.chmod(tmp,0o644); os.replace(tmp,folder/f'{code}.json')
+        return record
+    raise RuntimeError(f'Не удалось получить сети страны {code.upper()}: '+'; '.join(errors))
+
+
+def geo_ensure(codes,force=False,opener=None,deadline=100.0):
+    """Country lists for these codes, fetched when missing or older than a week.
+    A list that cannot be refreshed stays as it was; a missing one is an error."""
+    failed=[]
+    until=time.monotonic()+deadline
+    for code in codes:
+        if time.monotonic()>until:
+            raise ValueError('Списки стран загружаются слишком долго; повторите позже')
+        path=geo_dir()/f'{code}.json'
+        try: fresh=not force and time.time()-path.stat().st_mtime<GEO_MAX_AGE
+        except OSError: fresh=False
+        if fresh: continue
+        try: geo_fetch(code,opener)
+        except RuntimeError as exc:
+            if not path.exists(): raise ValueError(str(exc)) from None
+            failed.append(str(exc))
+    return failed
+
+
+def resolve_sites(domains,deadline=15.0,lookup=None):
+    """IPv4 addresses of sites, all looked up at once; a name that does not answer in time is left out.
+    Daemon threads: a resolver that hangs cannot keep the manager from exiting."""
+    import queue,socket,threading
+    lookup=lookup or (lambda name:sorted({info[4][0] for info in socket.getaddrinfo(name,None,socket.AF_INET,socket.SOCK_STREAM)}))
+    answers=queue.Queue()
+    def worker(names):
+        for name in names:
+            try: answers.put((name,list(lookup(name))[:32]))
+            except (OSError,UnicodeError,ValueError): answers.put((name,None))
+    names=list(dict.fromkeys(domains))
+    lanes=min(8,len(names))
+    for i in range(lanes):
+        threading.Thread(target=worker,args=(names[i::lanes],),daemon=True).start()
+    result,left,until=({},len(names),time.monotonic()+deadline)
+    while left:
+        try: name,found=answers.get(timeout=max(0.0,until-time.monotonic()))
+        except queue.Empty: break
+        left-=1
+        if found: result[name]=found
+    return result
+
+
+def _routing_rule(raw):
+    if isinstance(raw,str):
+        try: raw=json.loads(raw) if raw else {}
+        except ValueError: return {}
+    return raw if isinstance(raw,dict) else {}
+
+
+def _rule_items(raw,key):
+    value=raw.get(key) or []
+    items=value if isinstance(value,list) else re.split(r'[\s,;]+',str(value))
+    return [str(x).strip().lower() for x in items if str(x).strip()][:60]
+
+
+def routing_prepare(payload):
+    """Before the controller saves a client's routing: the country lists it needs and its sites' addresses."""
+    rule=_routing_rule(payload.get('routing'))
+    if not rule.get('mode'): return payload
+    countries=[c for c in _rule_items(rule,'countries') if re.fullmatch(r'[a-z]{2}',c)]
+    geo_ensure(countries)
+    domains=[]
+    for item in _rule_items(rule,'domains'):
+        item=item.rstrip('.')
+        if item.startswith(('http://','https://')): item=item.split('//',1)[1].split('/',1)[0]
+        try: domains.append(item.encode('idna').decode('ascii'))
+        except UnicodeError: pass
+    payload['resolved']=resolve_sites(domains)
+    return payload
+
+
+def routing_refresh(manager,now=None,force=False):
+    """Once a day: country lists older than a week are fetched again, sites are resolved again,
+    and clients whose list changed get a new configuration (the bot sends it where allowed)."""
+    now=time.time() if now is None else now
+    stamp=geo_dir()/'refreshed'
+    try: last=stamp.stat().st_mtime
+    except OSError: last=0
+    if not force and now-last<ROUTES_EVERY: return {'ok':True,'skipped':True}
+    stamp.parent.mkdir(parents=True,exist_ok=True,mode=0o755); stamp.touch(); os.utime(stamp,(now,now))
+    summary={'ok':True,'changed':{},'failed':[]}
+    for iface in manager.interfaces():
+        try: clients=manager.child(iface,'list',{}).get('clients') or []
+        except (RuntimeError,ValueError,OSError) as exc:
+            summary['failed'].append(f'{iface}: {exc}'); continue
+        rules=[_routing_rule(c.get('routing')) for c in clients if c.get('routing')]
+        if not rules: continue
+        countries=sorted({c for r in rules for c in _rule_items(r,'countries') if re.fullmatch(r'[a-z]{2}',c)})
+        try: summary['failed']+=geo_ensure(countries)
+        except ValueError as exc: summary['failed'].append(str(exc))
+        domains=sorted({d for r in rules for d in _rule_items(r,'domains')})
+        try: result=manager.child(iface,'routing-refresh',{'resolved':resolve_sites(domains)})
+        except (RuntimeError,ValueError,OSError) as exc:
+            summary['failed'].append(f'{iface}: {exc}'); continue
+        summary['failed']+=result.get('failed') or []
+        summary['changed'][iface]=result.get('changed') or []
+        for name in result.get('changed') or []:
+            audit({'event':'client_routes_updated','target':f'{iface}/{name} (auto)'})
+    if summary['failed']:
+        try: audit({'event':'country_lists_failed','target':'; '.join(summary['failed'])[:120]})
+        except ValueError: pass
+    return summary

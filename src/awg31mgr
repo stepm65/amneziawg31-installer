@@ -24,7 +24,8 @@ VALID = re.compile(r'^awg(?:0|[1-9][0-9]?)$')
 OPTIONAL_PROFILE = ('client_to_client', 'private_access', 'ipv6_block', 'host_access', 'mss_clamp', 'endpoint_domain', 'use_domain')
 OPS = {'status', 'list', 'add', 'add-batch', 'download', 'enable', 'disable', 'delete', 'delete-batch', 'settings', 'client-network', 'client-extra', 'client-policy', 'history', 'sessions',
        'client-rekey', 'client-batch', 'client-invite', 'invite-redeem',
-       'sub-token', 'sub-fetch', 'rotate', 'rotate-schedule', 'mask-apply', 'probe', 'watch-set', 'client-history', 'once-link', 'once-fetch'}
+       'sub-token', 'sub-fetch', 'rotate', 'rotate-schedule', 'mask-apply', 'probe', 'watch-set', 'client-history', 'once-link', 'once-fetch',
+       'client-routing'}
 ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop', 'server-restart', 'server-delete',
          'sample-all','host-history','backup-create','backup-list','backup-export','backup-check','backup-restore','profile-export',
          'profile-import','audit','audit-list','password-change','diagnostics',
@@ -35,7 +36,7 @@ ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop
          'backup-encryption-change','backup-remote','backup-remote-set','backup-remote-test',
          'audit-search','logging-status','logging-set','logs-read','handshake-debug','support-report',
          'owners','owner-set','owner-delete','owner-device-add','clients-import','snapshot-delete','account-set','account-delete','session-save','passkey-add','passkey-delete','passkey-used',
-         'backup-verify','db-status','db-vacuum','metrics','metrics-set','telegram-broadcast'}
+         'backup-verify','db-status','db-vacuum','metrics','metrics-set','telegram-broadcast','routes-refresh'}
 # Ops that may give a client an owner, and ops that must know which owners are blocked.
 OWNER_OPS = {'add', 'client-policy', 'client-batch'}
 BLOCK_AWARE = {'enable', 'client-batch'}
@@ -249,6 +250,7 @@ def main():
     if op=='metrics': return admin.metrics_collect(sys.modules[__name__])
     if op=='metrics-set': return admin.metrics_set(data)
     if op=='telegram-broadcast': return admin.telegram_broadcast(data)
+    if op=='routes-refresh': return admin.routing_refresh(me,force=True)
     if op=='backup-policy-set': return admin.save_backup_policy(data)
     if op=='backup-delete': return admin.delete_backup(data)
     if op=='backup-list': return admin.list_backups()
@@ -303,9 +305,11 @@ def main():
                 count=sum(len(r.get('disabled' if change['to'] else 'enabled') or []) for r in synced.values())
                 admin.audit({'event':'owner_blocked' if change['to'] else 'owner_unblocked',
                              'target':f'{change["name"]} ({change["id"]}): {change["to"] or change["from"]}, {count} devices'[:120]})
+        try: routes=admin.routing_refresh(me)
+        except (OSError,ValueError,RuntimeError,sqlite3.Error) as exc: routes={'ok':False,'error':str(exc)[:150]}
         try: host=admin.sample_host_metrics()
         except (OSError,ValueError,sqlite3.Error) as exc: host={'ok':False,'error':str(exc)[:150]}
-        return {'ok':True,'servers':results,'owners':owners['changed'],'host':host}
+        return {'ok':True,'servers':results,'owners':owners['changed'],'host':host,'routes':routes}
 
     iface=data.get('interface','awg0')
     if not isinstance(iface,str) or not VALID.fullmatch(iface):
@@ -357,6 +361,9 @@ def main():
             raise ValueError('Incomplete profile or unexpected fields')
         return child(iface,'settings',settings)
     if op in OPS:
+        if op=='client-routing':
+            # Country lists and the sites' addresses need the network: the manager gets them, the controller computes.
+            payload=admin.routing_prepare(payload)
         if op in OWNER_OPS:
             admin.owner_resolve(me,op,iface,payload)
         if op in BLOCK_AWARE:

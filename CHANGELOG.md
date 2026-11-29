@@ -3,6 +3,10 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.30.0] — 2026-11-29
+
+- **A client's own routing:** “everything except” or “only” countries, networks and sites, per client on a full-tunnel server. Country lists from RIPEstat (ipdeny as a fallback), refreshed weekly; sites resolved daily; the route list fits a chosen limit (100 for a QR code, 400, 1500) with as few addresses as possible on the wrong side; the bot sends owners the new configuration when it changes; `sudo awg31 routes-refresh`.
+
 ## [0.29.0] — 2026-11-28
 
 - **Changelog in releases:** this file and its Russian version; the GitHub release text is built from the section of its version.

@@ -48,6 +48,13 @@ The AmneziaWG module is built by DKMS for each kernel. The console checks a new 
 5. A client marked “Need a new configuration” needs one: the server settings changed. The bot sends it to owners itself where allowed.
 6. If the tunnel is up but sites do not open, lower the MTU (e.g. to 1200) or turn on MSS clamping in the server settings.
 
+## A client's own routing does not work as expected
+
+- The client is marked “Need a new configuration”: it has the old route list. Give it the configuration again.
+- A site still takes the wrong path: sites on a CDN have many addresses that change. Add the networks to the Networks field, or run `sudo awg31 routes-refresh` so the server resolves the names again.
+- A country is covered below 90%: choose a larger limit (400 or 1500), so fewer small networks are merged.
+- “No data” for a country: the server could not download its list from RIPEstat or ipdeny. Check that `stat.ripe.net` and `www.ipdeny.com` open from the server, then save again.
+
 ## A port or the protocol got blocked
 
 - The blocking signal (every client gone at once) comes to the panel and the bot; optionally the server changes its port by itself.

@@ -509,6 +509,30 @@ echo '{"interface":"awg0","name":"ci-client","schedule":""}' | "$MGR" client-pol
 echo '{"interface":"awg0","name":"ci-client","schedule":{"days":[1],"from":"08:00","to":"09:00","tz":"Mars/Base"}}' | "$MGR" client-policy >/dev/null 2>&1 \
   && fail 'an unknown time zone was accepted'
 
+step '0.30: own routing of a client'
+# The real country list comes from RIPEstat (or ipdeny); the route count fits the limit; local networks,
+# the server's own address and the client's network stay out of the tunnel; clearing restores the full tunnel.
+reply="$(echo '{"interface":"awg0","name":"ci-client","routing":{"mode":"except","lan":true,"countries":"ru","networks":"203.0.113.0/24","domains":"example.com","limit":400}}' \
+  | "$MGR" client-routing)" || fail 'the routing was not accepted'
+python3 -c 'import json,sys; r=json.load(sys.stdin); i=r["info"]; print("RU:", i["count"], "routes,", i["accuracy"], "% exact, list of", i["geo"].get("ru")); assert r["config_changed"] and 30 < i["count"] <= 360 and i["geo"].get("ru") and not i["missing"], r' <<<"$reply" \
+  || fail "the routing result is wrong: $reply"
+[[ "$(stat -c '%a' /var/lib/awg31-panel/geo/ru.json)" == 644 ]] || fail 'the country list has unexpected permissions'
+endpoint="$("$MGR" status <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["endpoint"])')"
+"$MGR" download <<<'{"interface":"awg0","name":"ci-client"}' | ENDPOINT="$endpoint" python3 -c '
+import ipaddress,json,os,sys
+config=json.load(sys.stdin)["config"]
+line=[l for l in config.splitlines() if l.startswith("AllowedIPs = ")][0]
+nets=[ipaddress.ip_network(x.strip()) for x in line[13:].split(",") if ":" not in x]
+inside=lambda a: any(ipaddress.ip_address(a) in n for n in nets)
+assert not inside("192.168.1.1") and not inside("203.0.113.5") and inside("8.8.8.8"), line[:300]
+print("Yandex 77.88.8.8 direct:", not inside("77.88.8.8"), "/ VK 87.240.190.67 direct:", not inside("87.240.190.67"))
+try: assert not inside(os.environ["ENDPOINT"]), "the endpoint is in the tunnel"
+except ValueError: pass
+print("AllowedIPs entries:", len(nets))' || fail 'the AllowedIPs of the routed client are wrong'
+"$MGR" routes-refresh </dev/null | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["ok"] and not r.get("skipped"), r' || fail 'the routing refresh failed'
+echo '{"interface":"awg0","name":"ci-client","routing":{}}' | "$MGR" client-routing >/dev/null
+"$MGR" download <<<'{"interface":"awg0","name":"ci-client"}' | grep -q 'AllowedIPs = 0.0.0.0/0' || fail 'clearing the routing did not restore the full tunnel'
+
 step 'Backups are uploaded over SFTP'
 if systemctl is-active --quiet ssh || systemctl is-active --quiet sshd; then
     id awgbackup >/dev/null 2>&1 || useradd -m -s /bin/bash awgbackup

@@ -27,6 +27,8 @@ LOCK = Path(os.environ.get('AWG31_LOCK', '/run/lock/awg31-panel.lock'))
 IFACE = os.environ.get('AWG31_INTERFACE', 'awg0')
 # Connection history and address masking: written by the panel (awg31admin.logging_set), read here.
 LOGGING = Path(os.environ.get('AWG31_LOGGING', '/etc/awg31-panel/logging.json'))
+# Country network lists fetched by the manager (0.30); the controller only reads them.
+GEO_DIR = Path(os.environ.get('AWG31_GEO_DIR', str(Path(os.environ.get('AWG31_ROOT', '/var/lib/awg31-panel')) / 'geo')))
 MASK_KEY = Path(os.environ.get('AWG31_IP_MASK_KEY', '/etc/awg31-panel/ip-mask.key'))
 ONLINE_SECONDS = 180          # a handshake this recent means the client is connected (the panel uses the same)
 if not re.fullmatch(r'awg(?:0|[1-9][0-9]?)', IFACE):
@@ -222,7 +224,11 @@ def get_conn(create=False):
                        # The owner whose shared limits apply to this client; telegram_id mirrors the owner's.
                        'owner_id': "TEXT NOT NULL DEFAULT ''",
                        # When the client may connect (0.28): JSON {days, from, to, tz}; empty means always.
-                       'schedule': "TEXT NOT NULL DEFAULT ''"}
+                       'schedule': "TEXT NOT NULL DEFAULT ''",
+                       # Which networks this client sends into the tunnel (0.30): the settings as JSON
+                       # and the computed list (with resolved sites and the data dates) as JSON.
+                       'routing': "TEXT NOT NULL DEFAULT ''",
+                       'routing_nets': "TEXT NOT NULL DEFAULT ''"}
         for name, definition in new_columns.items():
             if name not in columns:
                 con.execute(f'ALTER TABLE clients ADD COLUMN {name} {definition}')
@@ -830,12 +836,338 @@ def server_config(cfg, peers):
     return '\n'.join(lines) + '\n'
 
 
+# ---- Per-client routing (0.30): everything except some networks, or only some networks.
+
+ROUTING_MODES = ('except', 'only')
+ROUTE_LIMITS = (100, 400, 1500)          # 100 still fits a QR code; 1500 only as a file
+ROUTE_LIMIT_DEFAULT = 400
+ROUTE_RESERVE = 40                       # room for the VPN subnet, LANs, DNS and the endpoint split
+# Local networks: RFC 1918, link-local, shared CGNAT space and multicast/broadcast.
+LOCAL_NETS = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10', '224.0.0.0/3')
+DOMAIN_RE = re.compile(r'(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(?:\.(?!-)[a-z0-9-]{1,63}(?<!-))+')
+COUNTRY_RE = re.compile(r'[a-z]{2}')
+
+
+def split_items(raw, limit, what):
+    items = raw if isinstance(raw, list) else re.split(r'[\s,;]+', str(raw or ''))
+    result = []
+    for item in items:
+        item = str(item).strip()
+        if item and item not in result: result.append(item)
+    if len(result) > limit: raise ValueError(f'{what}: не больше {limit}')
+    return result
+
+
+def valid_routing(raw):
+    """The routing settings of a client as stored (compact JSON), or '' for "as the server"."""
+    if raw in (None, '', {}): return ''
+    if isinstance(raw, str):
+        try: raw = json.loads(raw)
+        except ValueError: raise ValueError('Маршрутизация: неверный формат') from None
+    if not isinstance(raw, dict): raise ValueError('Маршрутизация: неверный формат')
+    mode = str(raw.get('mode') or '')
+    if not mode: return ''
+    if mode not in ROUTING_MODES: raise ValueError('Маршрутизация: режим except или only')
+    countries = list(dict.fromkeys(c.lower() for c in split_items(raw.get('countries'), 10, 'Страны')))
+    for code in countries:
+        if not COUNTRY_RE.fullmatch(code): raise ValueError(f'Страна {code}: нужен двухбуквенный код (ru, by, kz)')
+    networks = []
+    for item in split_items(raw.get('networks'), 300, 'Сети'):
+        try: net = ipaddress.ip_network(item, strict=False)
+        except ValueError: raise ValueError(f'Сеть {item}: нужен IPv4-адрес или CIDR') from None
+        if net.version != 4 or net.prefixlen == 0: raise ValueError(f'Сеть {item}: нужен IPv4-адрес или CIDR')
+        if str(net) not in networks: networks.append(str(net))
+    domains = []
+    for item in split_items(raw.get('domains'), 50, 'Сайты'):
+        item = item.lower().rstrip('.')
+        if item.startswith(('http://', 'https://')): item = item.split('//', 1)[1].split('/', 1)[0]
+        try: item = item.encode('idna').decode('ascii')
+        except UnicodeError: raise ValueError(f'Сайт {item}: неверное имя') from None
+        if not DOMAIN_RE.fullmatch(item): raise ValueError(f'Сайт {item}: неверное имя')
+        if item not in domains: domains.append(item)
+    lan = mode == 'except' and raw.get('lan') in (True, 1, '1', 'on', 'true')
+    if not (countries or networks or domains or lan):
+        raise ValueError('Маршрутизация: укажите страну, сеть или сайт')
+    try: limit = int(raw.get('limit') or ROUTE_LIMIT_DEFAULT)
+    except (TypeError, ValueError): limit = 0
+    if limit not in ROUTE_LIMITS: raise ValueError('Маршрутизация: лимит 100, 400 или 1500')
+    return json.dumps({'mode': mode, 'lan': lan, 'countries': countries, 'networks': networks,
+                       'domains': domains, 'limit': limit}, separators=(',', ':'))
+
+
+def geo_networks(code):
+    """The IPv4 networks of a country from the cache the manager keeps: (networks, date) or (None, '')."""
+    try: data = json.loads((GEO_DIR / f'{code}.json').read_text())
+    except (OSError, ValueError): return None, ''
+    nets = []
+    for item in data.get('v4') or ():
+        try: net = ipaddress.ip_network(str(item), strict=False)
+        except ValueError: continue
+        if net.version == 4 and net.prefixlen: nets.append(net)
+    return (nets or None), str(data.get('at') or '')[:10]
+
+
+def ip_complement(nets):
+    """Everything in 0.0.0.0/0 that is not in nets, as few CIDRs as possible."""
+    result, start = [], 0
+    for net in ipaddress.collapse_addresses(nets):
+        first, last = int(net.network_address), int(net.broadcast_address)
+        if first > start:
+            result.extend(ipaddress.summarize_address_range(ipaddress.IPv4Address(start), ipaddress.IPv4Address(first - 1)))
+        start = last + 1
+    if start <= 0xFFFFFFFF:
+        result.extend(ipaddress.summarize_address_range(ipaddress.IPv4Address(start), ipaddress.IPv4Address(0xFFFFFFFF)))
+    return result
+
+
+# Classes of address space for the route reduction.
+TUNNEL, DIRECT, TUNNEL_HARD, DIRECT_HARD = 0, 1, 2, 3
+HARD = 1e18                  # an address that must not change sides: local networks, the admin's own networks, sites
+MISS_TUNNEL, MISS_DIRECT = 2.0, 1.0   # an address that should be in the tunnel but goes direct counts double
+
+
+def address_partition(mode, exact, approx):
+    """The whole IPv4 space as CIDR blocks (start, prefixlen, class), in order."""
+    marks = []                                        # (start, end, class), later ones win
+    soft = DIRECT if mode == 'except' else TUNNEL
+    hard = DIRECT_HARD if mode == 'except' else TUNNEL_HARD
+    for net in approx: marks.append((int(net.network_address), int(net.broadcast_address) + 1, soft))
+    for net in exact: marks.append((int(net.network_address), int(net.broadcast_address) + 1, hard))
+    points = sorted({0, 1 << 32, *(m[0] for m in marks), *(m[1] for m in marks)})
+    # Resolve each elementary segment: hard over soft over the default side.
+    default = TUNNEL if mode == 'except' else DIRECT
+    events = {}
+    for first, last, kind in marks:
+        events.setdefault(first, []).append((1, kind)); events.setdefault(last, []).append((-1, kind))
+    active = {TUNNEL: 0, DIRECT: 0, TUNNEL_HARD: 0, DIRECT_HARD: 0}
+    blocks = []
+    for first, last in zip(points, points[1:]):
+        for delta, kind in events.get(first, ()):
+            active[kind] += delta
+        kind = hard if active[hard] else soft if active[soft] else default
+        if blocks and blocks[-1][2] == kind and blocks[-1][1] == first:
+            blocks[-1] = (blocks[-1][0], last, kind)
+        else:
+            blocks.append((first, last, kind))
+    result = []
+    for first, last, kind in blocks:
+        for net in ipaddress.summarize_address_range(ipaddress.IPv4Address(first), ipaddress.IPv4Address(last - 1)):
+            result.append((int(net.network_address), net.prefixlen, kind))
+    return result
+
+
+def reduce_routes(mode, exact, approx, budget):
+    """The tunnel side as at most `budget` CIDRs with the fewest misrouted addresses.
+
+    A prefix tree over the whole IPv4 space: every node either goes into the tunnel whole (one route),
+    stays direct whole (no route) or splits into its halves. The best choice for a route "price" lambda
+    is found bottom-up, and lambda is searched until the routes fit. Hard classes never change sides.
+    Returns (networks, wrong soft addresses)."""
+    blocks = address_partition(mode, exact, approx)
+    # Build the tree in post-order: children always get smaller indexes than their parent.
+    left, right, cost_t, cost_d, soft_t, soft_d, prefix = [], [], [], [], [], [], []
+    def leaf(start, plen, kind):
+        size = float(1 << (32 - plen))
+        ct = size * (MISS_DIRECT if kind == DIRECT else HARD if kind == DIRECT_HARD else 0.0)
+        cd = size * (MISS_TUNNEL if kind == TUNNEL else HARD if kind == TUNNEL_HARD else 0.0)
+        left.append(-1); right.append(-1); cost_t.append(ct); cost_d.append(cd); prefix.append((start, plen))
+        soft_t.append(size if kind == DIRECT else 0.0); soft_d.append(size if kind == TUNNEL else 0.0)
+        return len(left) - 1
+    def build(lo, hi, start, plen):
+        if hi - lo == 1 and blocks[lo][1] == plen: return leaf(*blocks[lo])
+        middle = start + (1 << (31 - plen))
+        cut = lo
+        while cut < hi and blocks[cut][0] < middle: cut += 1
+        a = build(lo, cut, start, plen + 1); b = build(cut, hi, middle, plen + 1)
+        left.append(a); right.append(b); prefix.append((start, plen))
+        cost_t.append(cost_t[a] + cost_t[b]); cost_d.append(cost_d[a] + cost_d[b])
+        soft_t.append(soft_t[a] + soft_t[b]); soft_d.append(soft_d[a] + soft_d[b])
+        return len(left) - 1
+    sys.setrecursionlimit(max(sys.getrecursionlimit(), 200))
+    root = build(0, len(blocks), 0, 0)
+    size = len(left)
+    def solve(price):
+        best, count, choice = [0.0] * size, [0] * size, [0] * size    # 0 direct, 1 tunnel, 2 split
+        for i in range(size):
+            d, tun = cost_d[i], cost_t[i] + price
+            if d <= tun: b, c, ch = d, 0, 0
+            else: b, c, ch = tun, 1, 1
+            a = left[i]
+            if a >= 0:
+                s = best[a] + best[right[i]]
+                if s < b: b, c, ch = s, count[a] + count[right[i]], 2
+            best[i], count[i], choice[i] = b, c, ch
+        return count[root], choice
+    low, high = 0.0, 1e14
+    found = solve(low)
+    if found[0] > budget:
+        top = solve(high)
+        if top[0] > budget: return None, 0
+        found = top
+        for _ in range(48):
+            middle = (low + high) / 2 if high - low < 1 else (low * high) ** 0.5 if low > 0 else high / 1e6
+            attempt = solve(middle)
+            if attempt[0] <= budget: high, found = middle, attempt
+            else: low = middle
+            if high - low <= max(1e-6, high * 1e-4): break
+    _, choice = found
+    nets, wrong, stack = [], 0.0, [root]
+    while stack:
+        i = stack.pop()
+        if choice[i] == 2:
+            stack.extend((right[i], left[i])); continue
+        if choice[i] == 1:
+            start, plen = prefix[i]
+            nets.append(ipaddress.IPv4Network((start, plen))); wrong += soft_t[i]
+        else:
+            wrong += soft_d[i]
+    return sorted(nets), wrong
+
+
+def compute_routes(settings, resolved=None, previous=None):
+    """The networks a client with its own routing sends into the tunnel, before the server's own
+    additions (VPN subnet, LANs of other clients, DNS) and before the endpoint is cut out."""
+    rule = json.loads(settings)
+    previous = previous or {}
+    resolved = resolved if isinstance(resolved, dict) else {}
+    exact, missing, dates = [ipaddress.ip_network(n) for n in rule['networks']], [], {}
+    if rule.get('lan'): exact += [ipaddress.ip_network(n) for n in LOCAL_NETS]
+    sites, unresolved = {}, []
+    for domain in rule['domains']:
+        addresses = []
+        for item in resolved.get(domain) or ():
+            try: address = ipaddress.ip_address(str(item))
+            except ValueError: continue
+            if address.version == 4 and not (address.is_loopback or address.is_unspecified or address.is_multicast):
+                addresses.append(str(address))
+        if not addresses:
+            # A name that does not resolve right now keeps the addresses it had.
+            addresses = [a for a in (previous.get('domains') or {}).get(domain) or () if isinstance(a, str)]
+            unresolved.append(domain)
+        sites[domain] = sorted(set(addresses), key=lambda a: int(ipaddress.ip_address(a)))[:32]
+        exact += [ipaddress.ip_network(a + '/32') for a in sites[domain]]
+    approx = []
+    for code in rule['countries']:
+        nets, date = geo_networks(code)
+        if nets is None:
+            missing.append(code)
+            continue
+        approx += nets; dates[code] = date
+    approx = list(ipaddress.collapse_addresses(approx))
+    exact = list(ipaddress.collapse_addresses(exact))
+    total = sum(n.num_addresses for n in approx)
+    budget = rule['limit'] - ROUTE_RESERVE
+    nets, wrong = reduce_routes(rule['mode'], exact, approx, budget)
+    if nets is None:
+        raise ValueError(f'Маршрутизация: больше {rule["limit"]} маршрутов без ваших сетей и сайтов не обойтись; '
+                         'уберите часть списка или выберите больший лимит')
+    accuracy = 100.0 if not total else max(0.0, min(100.0, round(100 * (1 - wrong / total), 1)))
+    return {'nets': [str(n) for n in nets], 'accuracy': accuracy, 'geo': dates,
+            'missing': missing, 'domains': sites, 'unresolved': unresolved,
+            'at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
+
+
+def routing_info(p):
+    """What the panel shows about a client's own routing."""
+    try: info = json.loads(p.get('routing_nets') or '{}')
+    except ValueError: info = {}
+    return {k: info.get(k) for k in ('accuracy', 'geo', 'missing', 'domains', 'unresolved', 'at')} | {
+        'count': len(info.get('nets') or ())}
+
+
+def routing_allowed(cfg, p, peers):
+    """AllowedIPs of a client with its own routing, or None to use the server's."""
+    if cfg['mode'] != 'full' or not p.get('routing'): return None
+    try:
+        rule = json.loads(p['routing']); info = json.loads(p.get('routing_nets') or '{}')
+        nets = [ipaddress.ip_network(n) for n in info.get('nets') or ()]
+    except (ValueError, TypeError):
+        return None
+    extras = [ipaddress.ip_network(cfg['subnet'], strict=False)]
+    for other in peers:
+        if other.get('enabled') and other.get('name') != p.get('name'):
+            extras += string_routes(other.get('routed_subnets', ''))
+    for item in str(cfg.get('dns') or '').split(','):
+        try:
+            address = ipaddress.ip_address(item.strip())
+            if address.version == 4: extras.append(ipaddress.ip_network(f'{address}/32'))
+        except ValueError:
+            pass
+    result = list(ipaddress.collapse_addresses(nets + extras))
+    try: endpoint = ipaddress.ip_network(f'{ipaddress.ip_address(str(cfg.get("endpoint") or ""))}/32')
+    except ValueError: endpoint = None
+    if endpoint is not None and endpoint.version == 4:
+        # The server's own address never goes into the tunnel: on Linux that would loop the tunnel into itself.
+        cut = []
+        for net in result:
+            cut.extend(net.address_exclude(endpoint) if endpoint.subnet_of(net) else (net,))
+        result = sorted(cut)
+    text = ', '.join(str(n) for n in result)
+    if rule.get('mode') == 'except' and switch(cfg, 'ipv6_block') == 'on':
+        text += ', ::/0'
+    return text
+
+
+def client_routing_update(con):
+    data = read_json()
+    name = str(data.get('name', ''))
+    if not NAME_RE.fullmatch(name): raise ValueError('Неверное имя клиента')
+    row = con.execute('SELECT * FROM clients WHERE name=?', (name,)).fetchone()
+    if not row: raise ValueError('Клиент не найден')
+    cfg = get_settings(con)
+    settings = valid_routing(data.get('routing'))
+    if settings and cfg['mode'] != 'full':
+        raise ValueError('Своя маршрутизация клиента работает только на сервере в режиме full')
+    peers = peer_rows(con)
+    before = config_fingerprint(client_config(cfg, dict(row), peers))
+    computed = ''
+    if settings:
+        try: previous = json.loads(row['routing_nets'] or '{}')
+        except ValueError: previous = {}
+        computed = json.dumps(compute_routes(settings, data.get('resolved'), previous), separators=(',', ':'))
+    con.execute('UPDATE clients SET routing=?, routing_nets=? WHERE name=?', (settings, computed, name))
+    con.commit()
+    fresh = dict(con.execute('SELECT * FROM clients WHERE name=?', (name,)).fetchone())
+    return {'ok': True, 'name': name, 'routing': settings, 'info': routing_info(fresh),
+            'config_changed': config_fingerprint(client_config(cfg, fresh, peer_rows(con))) != before}
+
+
+def routing_refresh(con):
+    """Rebuild every client's own routing from fresh country lists and site addresses (daily)."""
+    resolved = read_json().get('resolved')
+    cfg = get_settings(con)
+    peers = peer_rows(con)
+    changed, failed, done = [], [], {}
+    for p in peers:
+        if not p.get('routing'): continue
+        before = config_fingerprint(client_config(cfg, p, peers))
+        try: previous = json.loads(p.get('routing_nets') or '{}')
+        except ValueError: previous = {}
+        # Clients with the same rule ("everything except RU") share one computation.
+        key = (p['routing'], json.dumps(previous.get('domains') or {}, sort_keys=True))
+        try:
+            if key not in done:
+                done[key] = json.dumps(compute_routes(p['routing'], resolved, previous), separators=(',', ':'))
+            computed = done[key]
+        except ValueError as exc:
+            failed.append(f'{p["name"]}: {exc}'); continue
+        con.execute('UPDATE clients SET routing_nets=? WHERE name=?', (computed, p['name']))
+        p['routing_nets'] = computed
+        if config_fingerprint(client_config(cfg, p, peers)) != before: changed.append(p['name'])
+    con.commit()
+    return {'ok': True, 'changed': changed, 'failed': failed}
+
+
 def client_allowed_ips(cfg, p, peers=()):
     """What this client sends into the tunnel.
 
     Full tunnel: everything. Split tunnel: the VPN subnet plus the LANs that
     other enabled clients announce (site-to-site); never the client's own LANs.
+    A client with its own routing (0.30) gets its own list on a full-tunnel server.
     """
+    own = routing_allowed(cfg, p, peers)
+    if own is not None:
+        return own
     if cfg['mode'] == 'full':
         # ::/0 sends the client's IPv6 into the tunnel, where the IPv4-only
         # server drops it: no IPv6 traffic bypasses the VPN.
@@ -926,7 +1258,7 @@ def apply(cfg, con, initial=False, restart=False):
 
 def read_json():
     # An import carries up to 500 client records; everything else fits in 32 KiB.
-    raw = sys.stdin.read(1 << 20 if sys.argv[1:2] == ['import-batch'] else 32768)
+    raw = sys.stdin.read(1 << 20 if sys.argv[1:2] == ['import-batch'] else 1 << 18 if sys.argv[1:2] in (['client-routing'], ['routing-refresh']) else 32768)
     if not raw.strip(): raise ValueError('Пустой JSON запрос')
     data = json.loads(raw)
     if not isinstance(data, dict): raise ValueError('Нужен JSON объект')
@@ -1420,6 +1752,8 @@ def clients_action(con, which):
                                 'last_addr':row['sub_last_addr'],'fetches':row['sub_fetches']},
                 'speed_limit_mbit':row['speed_limit_mbit'], 'speed_up_mbit':row['speed_up_mbit'], 'quota_period':row['quota_period'],
                 'group_name':row['group_name'], 'owner_id':row['owner_id'], 'schedule':row['schedule'],
+                'routing':row['routing'], 'routing_info':routing_info(dict(row)) if row['routing'] else {},
+                'server_mode':cfg['mode'],
                 **{key:row[key] for key in I_KEYS}}
     if which == 'enable':
         if row['expires_at'] and datetime.fromisoformat(row['expires_at']) <= datetime.now(timezone.utc):
@@ -2027,7 +2361,7 @@ MOVE_KEEP = ('name', 'private_key', 'public_key', 'psk', 'enabled', 'created_at'
              *I_KEYS, 'extra_lines', 'comment', 'expires_at', 'traffic_limit_bytes', 'used_bytes', 'disabled_reason',
              'telegram_id', 'owner_export', 'speed_limit_mbit', 'speed_up_mbit', 'quota_period', 'quota_month',
              'invite_hash', 'invite_expires', 'invite_export', 'group_name', 'sub_hash', 'sub_created', 'sub_last_fetch', 'sub_last_addr', 'sub_fetches', 'once_hash', 'once_expires', 'once_uses', 'schedule',
-             'owner_id')
+             'owner_id', 'routing', 'routing_nets')
 
 
 def client_export_row(con):
@@ -2429,7 +2763,7 @@ def get_status(con, with_clients=False):
         stats = live_stats()
         peers = peer_rows(con)
         result['clients'] = [
-            {k:p[k] for k in ('name','ip','public_key','enabled','created_at','routed_subnets','i_enabled','comment','expires_at','traffic_limit_bytes','used_bytes','disabled_reason','last_handshake','telegram_id','owner_export','speed_limit_mbit','speed_up_mbit','quota_period','group_name','owner_id','schedule')}
+            {k:p[k] for k in ('name','ip','public_key','enabled','created_at','routed_subnets','i_enabled','comment','expires_at','traffic_limit_bytes','used_bytes','disabled_reason','last_handshake','telegram_id','owner_export','speed_limit_mbit','speed_up_mbit','quota_period','group_name','owner_id','schedule','routing')}
             | {'extra_lines': bool(p.get('extra_lines')), 'subscription': bool(p.get('sub_hash')),
                'sub_last_fetch': p.get('sub_last_fetch', ''),
                'stats': (stats.get(p['public_key']) or {'handshake':p['last_handshake'],'received':p['last_rx'],'sent':p['last_tx']}),
@@ -2445,7 +2779,8 @@ def main():
                                                     'client-rekey','client-batch','client-invite','invite-redeem',
                                                     'sub-token','sub-fetch','rotate','rotate-schedule','mask-apply','probe',
                                                     'client-export','client-import','watch-set','owner-sync','import-batch','client-history',
-                                                    'once-link','once-fetch','db-maintain','metrics'):
+                                                    'once-link','once-fetch','db-maintain','metrics',
+                                                    'client-routing','routing-refresh'):
         raise ValueError('Неподдерживаемая команда')
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     if sys.argv[1] == 'probe':
@@ -2497,6 +2832,8 @@ def main():
                 elif op == 'once-fetch': result = once_fetch(con)
                 elif op == 'db-maintain': result = db_maintain(con)
                 elif op == 'metrics': result = metrics_snapshot(con)
+                elif op == 'client-routing': result = client_routing_update(con)
+                elif op == 'routing-refresh': result = routing_refresh(con)
                 elif op == 'settings': result = settings_update(con)
                 elif op == 'delete-batch': result = clients_delete_batch(con)
                 else: result = clients_action(con, op)

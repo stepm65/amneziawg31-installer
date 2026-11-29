@@ -38,6 +38,11 @@ A valid panel session is not enough for changes that outlive it. The panel passw
 
 - Every release archive comes with its `.sha256` (checked by `install.sh` and `awg31 update` before unpacking) and, from 0.29, a GitHub build provenance attestation made by `actions/attest-build-provenance` in the release workflow (Sigstore-signed, tied to the repository, workflow and commit). The SHA256 file only protects against damage, since it comes from the same page; the attestation also shows who built the archive. Verify with `gh attestation verify awg31-console-vX.Y.Z.tar.gz --repo stepm65/amneziawg31-installer`, or install with `AWG31_ATTESTATION=require` so the installer refuses an archive whose attestation does not verify (the rolling `dev-latest` build has none and is refused in that mode).
 
+## A client's own routing (0.30)
+
+- Country lists are fetched by root (the manager) over HTTPS from `stat.ripe.net` and, if that fails, `www.ipdeny.com`, at most 8 MiB each, parsed as IPv4 prefixes only and stored in `/var/lib/awg31-panel/geo` (755/644: public data). Nothing from them is executed; a list that cannot be refreshed is kept, a missing one makes the save fail. Sites are resolved with the system resolver, at most 50 names, 32 addresses each and 15 seconds in all.
+- The lists only change the client's `AllowedIPs`; the server's own `AllowedIPs`, NAT and firewall are unchanged, so a client cannot reach more than before. The server's endpoint address is always cut out of the tunnel list (no routing loop on Linux), DNS servers always stay in it.
+
 ## Access requests, messages to owners, schedules (0.28)
 
 - Access requests are off by default; while off, strangers get no reply at all, as before. When on, a stranger can only ask: the bot stores the request (name, @username, ID) in its own state, at most 20 waiting, one answer per person per 30 seconds, a week's pause after a refusal. Only administrators (not viewers) get Grant/Refuse, and granting goes through the bot's existing `add` permission with the administrator's template. Requests and decisions are audited.

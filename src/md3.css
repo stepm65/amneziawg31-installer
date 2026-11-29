@@ -1556,3 +1556,8 @@ tr:hover .extra-dot {box-shadow:0 0 0 2px #1e2228}
 .schedule-day {display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border:1px solid var(--md-sys-color-outline-variant);border-radius:999px;cursor:pointer;font-size:13px}
 .schedule-day input {margin:0}
 .schedule-times {margin-top:4px}
+
+/* 0.30: a client's own routing */
+.route-summary{display:flex;gap:8px;align-items:center;margin:0 0 14px;color:var(--text);font-size:13px}
+.route-summary svg{flex:none;color:var(--amber)}
+.client-routing .route-grid{margin-bottom:4px}

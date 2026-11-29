@@ -719,7 +719,7 @@ def ctl(command, data=None):
 
 
 def _ctl_call(command, data=None):
-    timeout = 200 if command in ('telegram-connect', 'backup-verify') else 120 if command == 'db-vacuum' else \
+    timeout = 200 if command in ('telegram-connect', 'backup-verify', 'client-routing', 'routes-refresh') else 120 if command == 'db-vacuum' else \
         90 if command in ('server-create','backup-create','backup-export','backup-restore','backup-check') else 35
     who = ACTOR.get()
     if who and isinstance(data, dict) and command not in READ_ONLY_OPS:
@@ -2172,7 +2172,7 @@ def server_content(request: Request, section: str = 'overview'):
             ('sub', bool(c.get('subscription'))), ('owner', bool(c.get('owner_id') or c.get('telegram_id'))),
             ('owner_limit', str(c.get('disabled_reason') or '').startswith('owner_')),
             ('expired', c.get('disabled_reason') == 'expired'), ('quota', c.get('disabled_reason') == 'quota'),
-            ('schedule', bool(c.get('schedule'))),
+            ('schedule', bool(c.get('schedule'))), ('routing', bool(c.get('routing'))),
             ('expiring', bool(c.get('expires_at')) and active and c['expires_at'] <= soon)))
         flags = ' '.join(flag for flag, on in flag_on.items() if on)
         # Presence (is the tunnel up right now?) and access (is the client allowed?) are different questions.
@@ -2248,7 +2248,7 @@ def server_content(request: Request, section: str = 'overview'):
           <option value="*">{h(t('group_all'))}</option>{''.join(f'<option value="{h(g)}">{h(g)}</option>' for g in sorted(set(groups_all)) if g)}
           <option value="">{h(t('group_none'))}</option></select></label>
         <label class="table-filter"><span class="sr-only">{h(t('filter_state'))}</span><select id="client-state-filter" aria-label="{h(t('filter_state'))}">
-          {''.join(f'<option value="{key}">{h(t("filter_" + (key or "all")))}</option>' for key in ('', 'expiring', 'stale', 'sub', 'owner', 'schedule'))}
+          {''.join(f'<option value="{key}">{h(t("filter_" + (key or "all")))}</option>' for key in ('', 'expiring', 'stale', 'sub', 'owner', 'schedule', 'routing'))}
           </select></label>
         <span class="table-count mono" id="client-count" data-total="{len(clients_all)}" aria-live="polite">{len(clients_all)} {h('клиентов' if lang=='ru' else 'peers')}</span>
         <a class="btn btn-secondary btn-small" href="/servers/{h(state['interface'])}/export/clients.csv" download title="{h(t('export_csv_hint'))}">{icon('download',15)}{h(t('export_csv'))}</a></div></div>
@@ -2878,7 +2878,7 @@ def detail(request: Request, name: str, interface: str = ''):
         contents = (f'<section class="card detail-card"><div class="section-title"><h2>{icon("lock",20)}{h(t("share_config"))}: '
                     f'<span class="mono">{safe_name}</span></h2></div><p class="info-line">{h(t("viewer_no_config"))}</p></section>')
     return page(t('client') + ' ' + name,
-                '<div class="client-detail">' + rekeyed + contents + network_form + policy_form
+                '<div class="client-detail">' + rekeyed + contents + network_form + policy_form + routing_card(request, name, obj, t, lang)
                 + (access_card(request, name, obj, t) if is_admin(request) else '')
                 + client_traffic_section(request, name, t, lang) + sessions_section(request, name, t, lang) + '</div>', request)
 
@@ -6834,4 +6834,133 @@ TEXT['en'].update({
     'tg_broadcast_text': 'Text (up to 1000 characters)', 'tg_broadcast_button': 'Add a “My connections” button (with the configuration where allowed)',
     'tg_broadcast_send': 'Send', 'tg_broadcast_confirm': 'Send the message to {n} owners?',
     'tg_broadcast_queued': 'The message is queued: the bot sends it within a minute and tells the administrators how it went.',
+})
+
+
+# ------------------------------------------------------------------ 0.30: a client's own routing
+ROUTE_LIMIT_CHOICES = (100, 400, 1500)
+
+
+def routing_rule(raw):
+    try: rule = json.loads(raw) if isinstance(raw, str) and raw else raw or {}
+    except ValueError: rule = {}
+    return rule if isinstance(rule, dict) else {}
+
+
+def routing_summary(obj, t, lang='ru'):
+    """One line about what the client sends into the tunnel."""
+    rule, info = routing_rule(obj.get('routing')), obj.get('routing_info') or {}
+    if not rule.get('mode'): return ''
+    n = int(info.get('count') or 0)
+    form = ('one' if n == 1 else 'many') if lang != 'ru' else 'one' if n % 10 == 1 and n % 100 != 11 else 'few' if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else 'many'
+    parts = [t('route_count_' + form).format(n=n)]
+    if rule.get('countries'):
+        accuracy = info.get('accuracy')
+        if accuracy is not None and accuracy < 100: parts.append(t('route_accuracy').format(p=f'{accuracy:g}'))
+        dates = info.get('geo') or {}
+        parts.append(', '.join(f'{c.upper()} {dates[c]}' if dates.get(c) else c.upper() for c in rule['countries']))
+    if info.get('missing'): parts.append(t('route_missing').format(c=', '.join(x.upper() for x in info['missing'])))
+    if info.get('unresolved'): parts.append(t('route_unresolved').format(d=', '.join(info['unresolved'][:5])))
+    return ' · '.join(parts)
+
+
+def routing_card(request, name, obj, t, lang):
+    name_url = quote(name, safe='')
+    rule = routing_rule(obj.get('routing'))
+    mode = rule.get('mode') or ''
+    head = (f'<div class="section-title"><div><h2>{icon("route",20)}{h(t("route_title"))}</h2>'
+            f'<p class="section-subtitle">{h(t("route_subtitle"))}</p></div></div>')
+    if obj.get('server_mode') and obj.get('server_mode') != 'full':
+        return f'<section class="card detail-card client-routing" id="routing">{head}<p class="info-line">{icon("info",14)}<span>{h(t("route_split_server"))}</span></p></section>'
+    notice = ''
+    if request.query_params.get('routed') == '1':
+        notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("route_saved"))}</span></p>'
+    summary = routing_summary(obj, t, lang)
+    current = (f'<p class="route-summary">{icon("info",14)}<span>{h(summary)}</span></p>' if summary else '')
+    modes = ''.join(f'<option value="{key}"{" selected" if key == mode else ""}>{h(t("route_mode_" + (key or "server")))}</option>'
+                    for key in ('', 'except', 'only'))
+    limit = int(rule.get('limit') or 400)
+    limits = ''.join(f'<option value="{n}"{" selected" if n == limit else ""}>{h(t("route_limit_" + str(n)))}</option>'
+                     for n in ROUTE_LIMIT_CHOICES)
+    lan_checked = ' checked' if rule.get('lan') or not mode else ''
+    return f'''<section class="card detail-card client-routing" id="routing">{head}{notice}{current}
+      <form method="post" action="/client/{name_url}/routing">{csrf(request)}
+      <div class="fields-grid route-grid">
+        <label class="field"><span>{h(t("route_mode"))}</span><select name="routing_mode">{modes}</select></label>
+        <label class="field"><span>{h(t("route_limit"))}</span><select name="routing_limit">{limits}</select>
+          <small>{h(t("route_limit_hint"))}</small></label>
+        <label class="field"><span>{h(t("route_countries"))}</span>
+          <input name="routing_countries" type="text" autocomplete="off" spellcheck="false" maxlength="60" placeholder="ru, by"
+           value="{h(', '.join(rule.get('countries') or []))}"><small>{h(t("route_countries_hint"))}</small></label>
+        <label class="field"><span>{h(t("route_networks"))}</span>
+          <textarea name="routing_networks" rows="3" spellcheck="false" placeholder="203.0.113.0/24">{h(chr(10).join(rule.get('networks') or []))}</textarea>
+          <small>{h(t("route_networks_hint"))}</small></label>
+        <label class="field"><span>{h(t("route_domains"))}</span>
+          <textarea name="routing_domains" rows="3" spellcheck="false" placeholder="example.com">{h(chr(10).join(rule.get('domains') or []))}</textarea>
+          <small>{h(t("route_domains_hint"))}</small></label>
+      </div>
+      <label class="check-field"><input type="checkbox" name="routing_lan" value="1"{lan_checked}><span>{h(t("route_lan"))}</span></label>
+      <p class="info-line">{icon("info",14)}<span>{h(t("route_note"))}</span></p>
+      <button class="btn btn-primary" type="submit">{icon("check",16)}{h(t("route_save"))}</button>
+      </form></section>'''
+
+
+@app.post('/client/{name}/routing')
+@app.post('/servers/{interface}/clients/{name}/routing')
+async def client_routing(request: Request, name: str, interface: str = ''):
+    form = await request.form()
+    require_csrf(request, form.get('csrf', ''))
+    mode = str(form.get('routing_mode', ''))
+    routing = {} if mode not in ('except', 'only') else {
+        'mode': mode, 'lan': form.get('routing_lan') == '1',
+        'countries': str(form.get('routing_countries', ''))[:200],
+        'networks': str(form.get('routing_networks', ''))[:12000],
+        'domains': str(form.get('routing_domains', ''))[:4000],
+        'limit': str(form.get('routing_limit', '400'))[:5]}
+    try: result = control(request, 'client-routing', {'name': name, 'routing': routing})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    if result.get('config_changed'):
+        # The bot sends the new configuration to an owner allowed to get it.
+        audit_event('client_routes_updated', f'{selected_server(request)}/{name}')
+    return RedirectResponse(scoped_client(request, name) + '?routed=1#routing', status_code=303)
+
+
+_before_catch_all('/client/{name}/routing', '/servers/{interface}/clients/{name}/routing')
+
+
+TEXT['ru'].update({
+    'route_title': 'Маршрутизация клиента',
+    'route_subtitle': 'Что этот клиент отправляет через VPN, а что напрямую.',
+    'route_mode': 'Через VPN', 'route_mode_server': 'Весь трафик (как у сервера)',
+    'route_mode_except': 'Всё, кроме перечисленного', 'route_mode_only': 'Только перечисленное',
+    'route_countries': 'Страны', 'route_countries_hint': 'Двухбуквенные коды через запятую. Списки сетей берутся из RIPEstat (запасной источник — ipdeny) и обновляются раз в неделю.',
+    'route_networks': 'Сети', 'route_networks_hint': 'IPv4-адреса или CIDR, по одному на строку.',
+    'route_domains': 'Сайты', 'route_domains_hint': 'Имена сайтов, по одному на строку. Адреса узнаются на сервере и проверяются раз в день.',
+    'route_lan': 'Локальные сети мимо VPN (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, мультикаст) — для режима «Всё, кроме»',
+    'route_limit': 'Сколько маршрутов', 'route_limit_hint': 'Длинный список стран объединяется в крупные сети, чтобы уложиться в лимит. Локальные сети, ваши сети и сайты не объединяются.',
+    'route_limit_100': 'До 100 — помещается в QR', 'route_limit_400': 'До 400 — обычно', 'route_limit_1500': 'До 1500 — точнее, только файлом',
+    'route_note': 'Работает на сервере в режиме full. DNS, подсеть VPN и сети других клиентов всегда идут через VPN, адрес самого сервера — всегда напрямую. Сайты на CDN часто меняют адреса: при изменении клиент получает новую конфигурацию (бот присылает её владельцу, роутер с подпиской забирает сам). После сохранения конфигурацию нужно выдать заново.',
+    'route_save': 'Сохранить маршрутизацию', 'route_saved': 'Маршрутизация сохранена. Выдайте клиенту новую конфигурацию.',
+    'route_count_one': '{n} маршрут', 'route_count_few': '{n} маршрута', 'route_count_many': '{n} маршрутов', 'route_accuracy': 'страны учтены на {p}%', 'route_missing': 'нет данных: {c}',
+    'route_unresolved': 'не нашлись адреса: {d}',
+    'route_split_server': 'Своя маршрутизация клиента доступна на сервере в режиме full. В режиме split клиенты и так отправляют в VPN только подсеть VPN и сети других клиентов.',
+    'filter_routing': 'Своя маршрутизация',
+})
+TEXT['en'].update({
+    'route_title': 'Client routing',
+    'route_subtitle': 'What this client sends through the VPN and what goes direct.',
+    'route_mode': 'Through the VPN', 'route_mode_server': 'All traffic (as the server)',
+    'route_mode_except': 'Everything except the listed', 'route_mode_only': 'Only the listed',
+    'route_countries': 'Countries', 'route_countries_hint': 'Two-letter codes separated by commas. Network lists come from RIPEstat (ipdeny as a fallback) and are refreshed weekly.',
+    'route_networks': 'Networks', 'route_networks_hint': 'IPv4 addresses or CIDRs, one per line.',
+    'route_domains': 'Sites', 'route_domains_hint': 'Site names, one per line. The server resolves them and checks them again daily.',
+    'route_lan': 'Local networks bypass the VPN (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, multicast) — for “Everything except”',
+    'route_limit': 'How many routes', 'route_limit_hint': 'A long country list is merged into larger networks to fit the limit. Local networks, your networks and sites are never merged.',
+    'route_limit_100': 'Up to 100 — fits a QR code', 'route_limit_400': 'Up to 400 — usual', 'route_limit_1500': 'Up to 1500 — more exact, file only',
+    'route_note': 'Works on a full-tunnel server. DNS, the VPN subnet and the networks of other clients always go through the VPN, the server’s own address always goes direct. Sites on a CDN often change addresses: when they do, the client gets a new configuration (the bot sends it to the owner, a router with a subscription fetches it). After saving, hand the client its configuration again.',
+    'route_save': 'Save routing', 'route_saved': 'Routing saved. Give the client its new configuration.',
+    'route_count_one': '{n} route', 'route_count_few': '{n} routes', 'route_count_many': '{n} routes', 'route_accuracy': 'countries covered at {p}%', 'route_missing': 'no data: {c}',
+    'route_unresolved': 'no addresses found: {d}',
+    'route_split_server': 'A client’s own routing works on a full-tunnel server. In split mode clients already send only the VPN subnet and the other clients’ networks through the VPN.',
+    'filter_routing': 'Own routing',
 })
