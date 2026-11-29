@@ -5,12 +5,13 @@ from urllib.parse import urlsplit
 import pytest
 from fastapi.testclient import TestClient
 from test_workflows import ui
+from browsers import ENGINES, launch
 
 playwright = pytest.importorskip('playwright.sync_api')
 
 
-@pytest.fixture
-def page(ui):
+@pytest.fixture(params=ENGINES)
+def page(ui, request):
     app, client, _ = ui
     original = app.ctl
     def fake(op, data=None):
@@ -23,7 +24,7 @@ def page(ui):
         return result
     app.ctl = fake
     paths = ['/servers/awg0/clients', '/servers/awg0/clients/alpha',
-             '/assets/panel.js', '/assets/panel.css', '/assets/md3.css']
+             '/assets/panel.js', '/assets/panel.css', '/assets/md3.css', '/assets/theme-light.css']
     responses = {path: client.get(path) for path in paths}
     anonymous = TestClient(app.app)
     responses['/login'] = anonymous.get('/login')
@@ -36,8 +37,7 @@ def page(ui):
         response = responses[path]
         route.fulfill(body=response.content, content_type=response.headers['content-type'])
     with playwright.sync_playwright() as runtime:
-        browser = runtime.chromium.launch(
-            executable_path=os.environ.get('AWG31_TEST_BROWSER_EXECUTABLE'))
+        browser = launch(runtime, request.param)
         context = browser.new_context(locale='en-US', viewport={'width':1440, 'height':1000})
         context.route('http://panel.test/**', serve)
         page = context.new_page()

@@ -4,7 +4,7 @@
 
 Установщик и веб-консоль для **AmneziaWG 3.1** на собственном сервере: модуль ядра через DKMS, интерактивный мастер установки и двуязычная (RU/EN) панель для серверов, клиентов, трафика и резервных копий. Без Docker, без облачного управления, без загрузок с CDN.
 
-Версия **0.31.0** · лицензия MIT · проект не связан с разработчиками AmneziaVPN.
+Версия **0.32.0** · лицензия MIT · проект не связан с разработчиками AmneziaVPN.
 
 ![Обзор инфраструктуры](docs/screenshots/ru-dashboard.png)
 
@@ -148,6 +148,12 @@ curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/in
 | ![Журналы](docs/screenshots/ru-logs.png) | ![История подключений](docs/screenshots/ru-sessions.png) |
 
 На скриншотах демонстрационные данные.
+
+### Светлая и тёмная тема
+
+Кнопка в верхней панели переключает тему по кругу: **как в системе** (по умолчанию: светлая на устройстве со светлым оформлением, тёмная — с тёмным), **светлая**, **тёмная**. Выбор запоминается в браузере. Все тексты в обеих темах проходят проверку контрастности WCAG AA; панель проверяется в Chromium, Firefox и WebKit (движок Safari).
+
+![Светлая тема](docs/screenshots/ru-light.png)
 
 ### Журналы
 
@@ -486,6 +492,8 @@ sudo bash amneziawg31-installer/scripts/resume-panel.sh
 python -m pip install -r src/requirements.txt pytest httpx cryptography
 python -m pytest -q
 ```
+
+Светлая тема выводится из тёмной скриптом: после правок `src/panel.css` или `src/md3.css` выполните `python3 scripts/light-theme.py` (тест проверяет, что сгенерированная часть `md3.css` актуальна). Браузерные тесты идут в Chromium; `AWG31_TEST_BROWSERS=chromium,firefox,webkit` добавляет Firefox и WebKit (нужен `python -m playwright install firefox webkit`).
 
 Релизы собирает GitHub Actions: укажите номер в `VERSION`, затем отправьте тег `vX.Y.Z` или опубликуйте релиз с этим тегом на github.com, и workflow прогонит тесты, соберёт `awg31-console-vX.Y.Z.tar.gz` с файлом `.sha256` и опубликует релиз.
 

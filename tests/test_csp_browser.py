@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 import pytest
 from fastapi.testclient import TestClient
 
+from browsers import CONTRAST_AUDIT, ENGINES, launch
 from test_workflows import ui  # noqa: F401  (pytest fixture)
 
 playwright = pytest.importorskip('playwright.sync_api')
@@ -32,11 +33,11 @@ def serve_from(client):
     return handler
 
 
-def crawl(client, paths, viewport):
+def crawl(client, paths, viewport, engine='chromium', audit=False, scheme='light'):
     problems = []
     with playwright.sync_playwright() as runtime:
-        browser = runtime.chromium.launch(executable_path=os.environ.get('AWG31_TEST_BROWSER_EXECUTABLE'))
-        context = browser.new_context(locale='ru-RU', viewport=viewport)
+        browser = launch(runtime, engine)
+        context = browser.new_context(locale='ru-RU', viewport=viewport, color_scheme=scheme)
         context.route('http://panel.test/**', serve_from(client))
         # Anything leaving the panel (a CDN, an analytics script) is a finding as well.
         context.route(lambda url: not url.startswith('http://panel.test/'), lambda route: (problems.append(f'external request {route.request.url}'), route.abort()))
@@ -52,19 +53,40 @@ def crawl(client, paths, viewport):
             assert reply.status == 200, f'{path}: HTTP {reply.status}'
             page.wait_for_timeout(150)
             problems.extend(f'{path}: CSP {item}' for item in page.evaluate('window.__csp'))
+            if audit:
+                problems.extend(f'{path}: contrast {item}' for item in page.evaluate(CONTRAST_AUDIT))
+            # Nothing wider than the window: a page that scrolls sideways is broken on a phone.
+            wide = page.evaluate('document.documentElement.scrollWidth')
+            if wide > viewport['width'] + 1:
+                problems.append(f'{path}: {wide}px wide in a {viewport["width"]}px window')
         browser.close()
     return problems
 
 
-def test_every_page_runs_clean_under_the_csp(ui):
+@pytest.mark.parametrize('engine', ENGINES)
+def test_every_page_runs_clean_under_the_csp(ui, engine):
     app, client, _ = ui
-    problems = crawl(client, PAGES, {'width': 1440, 'height': 1000})
+    problems = crawl(client, PAGES, {'width': 1440, 'height': 1000}, engine)
     anonymous = TestClient(app.app)
-    problems += crawl(anonymous, ['/login'], {'width': 1440, 'height': 1000})
+    problems += crawl(anonymous, ['/login'], {'width': 1440, 'height': 1000}, engine)
     assert problems == []
 
 
-def test_phone_width_pages_run_clean(ui):
+@pytest.mark.parametrize('engine', ENGINES)
+def test_phone_width_pages_run_clean(ui, engine):
     app, client, _ = ui
-    assert crawl(client, ['/', '/servers/awg0/clients', '/servers/awg0/clients/alpha', '/maintenance?tab=update'],
-                 {'width': 390, 'height': 844}) == []
+    assert crawl(client, ['/', '/servers/awg0/clients', '/servers/awg0/clients/alpha', '/servers/awg0/settings',
+                          '/maintenance?tab=update', '/maintenance?tab=telegram', '/maintenance?tab=logs'],
+                 {'width': 390, 'height': 844}, engine) == []
+
+
+@pytest.mark.parametrize('theme, scheme', [('light', 'dark'), ('dark', 'light'), ('system', 'light'), ('system', 'dark')])
+def test_both_themes_are_readable(ui, theme, scheme):
+    """0.32: every text has enough contrast in the light and the dark theme (WCAG AA), as chosen or as the system says."""
+    app, client, _ = ui
+    client.cookies.set('awg31_theme', theme)
+    problems = crawl(client, PAGES, {'width': 1440, 'height': 1000}, ENGINES[0], audit=True, scheme=scheme)
+    anonymous = TestClient(app.app)
+    anonymous.cookies.set('awg31_theme', theme)
+    problems += crawl(anonymous, ['/login'], {'width': 1440, 'height': 1000}, ENGINES[0], audit=True, scheme=scheme)
+    assert problems == []

@@ -564,7 +564,8 @@ http.server.HTTPServer(("127.0.0.1", {port}), H).serve_forever()
 def test_wait_panel_times_out_with_the_service_log(tmp_path):
     result, elapsed = run_wait(tmp_path, free_port(), 3)
     assert result.returncode == 1 and 'stub journal: boom' in result.stderr
-    assert 2.5 < elapsed < 10
+    # $SECONDS counts whole seconds: a 3-second deadline ends after 2 to 3 seconds of real time.
+    assert 1.5 < elapsed < 10
 
 
 def test_wait_panel_stops_early_when_the_unit_failed(tmp_path):

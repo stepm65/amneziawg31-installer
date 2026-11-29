@@ -4,7 +4,7 @@
 
 An installer and a web console for running **AmneziaWG 3.1** on your own server: a kernel module built with DKMS, an interactive setup wizard and a bilingual (EN/RU) panel for servers, clients, traffic and backups. No Docker, no control plane in the cloud, nothing loaded from a CDN.
 
-Version **0.31.0** · MIT licence · not affiliated with the AmneziaVPN developers.
+Version **0.32.0** · MIT licence · not affiliated with the AmneziaVPN developers.
 
 ![Infrastructure overview](docs/screenshots/en-dashboard.png)
 
@@ -148,6 +148,12 @@ curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/in
 | ![Logs](docs/screenshots/en-logs.png) | ![Connection history](docs/screenshots/en-sessions.png) |
 
 Screenshots show demo data.
+
+### Light and dark theme
+
+The button in the top bar switches the theme round: **as the system** (the default: light on a device with a light appearance, dark with a dark one), **light**, **dark**. The choice is remembered in the browser. All text passes the WCAG AA contrast check in both themes; the panel is tested in Chromium, Firefox and WebKit (Safari's engine).
+
+![Light theme](docs/screenshots/en-light.png)
 
 ### Logs
 
@@ -486,6 +492,8 @@ Not yet confirmed on a live server: restoring a backup, running several servers 
 python -m pip install -r src/requirements.txt pytest httpx cryptography
 python -m pytest -q
 ```
+
+The light theme is derived from the dark one by a script: after editing `src/panel.css` or `src/md3.css` run `python3 scripts/light-theme.py` (a test checks that the generated part of `md3.css` is current). Browser tests run in Chromium; `AWG31_TEST_BROWSERS=chromium,firefox,webkit` adds Firefox and WebKit (needs `python -m playwright install firefox webkit`).
 
 Releases are built by GitHub Actions: set the number in `VERSION`, then push a tag `vX.Y.Z` or publish a release with that tag on github.com, and the workflow runs the tests, builds `awg31-console-vX.Y.Z.tar.gz` with its `.sha256` and publishes the release.
 

@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.32.0] — 2026-11-29
+
+- **Light theme:** a theme button in the top bar — as the system (default), light, dark. The light colours are derived from the dark stylesheet by `scripts/light-theme.py`; every text passes WCAG AA contrast in both themes (checked by a browser test).
+- **Firefox and Safari:** the browser tests (every page under the CSP, phone width, client controls) run in Chromium, Firefox and WebKit in CI; pages wider than a phone screen fail the test.
+
 ## [0.31.0] — 2026-11-29
 
 - **Own routing, better for long country lists:** route limits 100, 500, 2000 (default), 5000 or exact (no merging, e.g. about 22,000 routes for everything except Russia); **companies by AS number** (their announced prefixes from RIPEstat), never merged; the route reduction now takes well under a second.

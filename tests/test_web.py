@@ -79,7 +79,7 @@ def test_language_switch_persists_and_translates(tmp_path, monkeypatch):
     module = create_app(tmp_path, monkeypatch)
     client = TestClient(module.app)
     ru_login = client.get('/login')
-    assert '<html lang="ru">' in ru_login.text
+    assert '<html lang="ru" ' in ru_login.text
     assert 'Вход администратора' in ru_login.text
     assert client.get('/assets/panel.css').status_code == 200
     assert 'stats-grid' in client.get('/assets/panel.css').text
@@ -90,7 +90,7 @@ def test_language_switch_persists_and_translates(tmp_path, monkeypatch):
     assert 'awg31_lang=en' in switched.headers['set-cookie']
     assert 'max-age=31536000' in switched.headers['set-cookie'].lower()
     en_login = client.get('/login')
-    assert '<html lang="en">' in en_login.text
+    assert '<html lang="en" ' in en_login.text
     assert 'Administrator sign in' in en_login.text
     assert 'Sign in' in en_login.text
     assert client.post('/login', data={'password': 'incorrect'}).text.find('Incorrect password') >= 0
