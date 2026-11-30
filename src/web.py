@@ -76,10 +76,15 @@ def _version_tuple(text):
 def _fetch_latest_release(force=False):
     import urllib.request
     try:
-        request = urllib.request.Request(f'https://api.github.com/repos/{REPOSITORY}/releases/latest',
+        # The highest version among the releases, not GitHub's "Latest" mark: an older version
+        # published later takes that mark (0.32.1).
+        request = urllib.request.Request(f'https://api.github.com/repos/{REPOSITORY}/releases?per_page=30',
                                          headers={'Accept': 'application/vnd.github+json', 'User-Agent': 'awg31-console'})
         with urllib.request.urlopen(request, timeout=8) as reply:
-            data = json.loads(reply.read(262144))
+            releases = json.loads(reply.read(4 << 20))
+        releases = [r for r in releases if isinstance(r, dict) and not r.get('draft') and not r.get('prerelease')
+                    and _version_tuple(r.get('tag_name'))] if isinstance(releases, list) else []
+        data = max(releases, key=lambda r: _version_tuple(r['tag_name']), default={})
         tag = str(data.get('tag_name', ''))
         if _version_tuple(tag):
             url = str(data.get('html_url', ''))

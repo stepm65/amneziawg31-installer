@@ -111,11 +111,19 @@ fetch(){  # url output max-seconds
 
 latest_release(){
     # Prints the newest release tag, or nothing when none is published.
+    # The highest vX.Y.Z among the published releases decides, not GitHub's "Latest" mark:
+    # an older version published later takes that mark (0.32.1).
     local body tag=''
     body="$(curl --fail --silent --location --connect-timeout 8 --max-time 20 \
               -H 'Accept: application/vnd.github+json' \
-              "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null || :)"
-    tag="$(printf '%s\n' "$body" | sed -nE 's/^[[:space:]]*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1)"
+              "https://api.github.com/repos/$REPO/releases?per_page=50" 2>/dev/null || :)"
+    tag="$(printf '%s\n' "$body" | sed -nE 's/^[[:space:]]*"tag_name"[[:space:]]*:[[:space:]]*"(v[0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' | sort -V | tail -n1)"
+    if [[ -z "$tag" ]]; then
+        body="$(curl --fail --silent --location --connect-timeout 8 --max-time 20 \
+                  -H 'Accept: application/vnd.github+json' \
+                  "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null || :)"
+        tag="$(printf '%s\n' "$body" | sed -nE 's/^[[:space:]]*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1)"
+    fi
     if [[ -z "$tag" ]]; then
         # API rate limit or outage: the web redirect names the tag as well.
         tag="$(curl --silent --head --connect-timeout 8 --max-time 20 -o /dev/null -w '%{redirect_url}' \

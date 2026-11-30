@@ -3,6 +3,10 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.32.1] — 2026-11-30
+
+- **The newest version is chosen by its number:** the installer, `awg31 update` and the panel's update hint take the highest vX.Y.Z among the published releases instead of GitHub's “Latest” mark, which goes to whatever release was published last (also an older version, or a tag without the `.0`). Publishing a release now hands the “Latest” mark back to the highest version.
+
 ## [0.32.0] — 2026-11-29
 
 - **Light theme:** a theme button in the top bar — as the system (default), light, dark. The light colours are derived from the dark stylesheet by `scripts/light-theme.py`; every text passes WCAG AA contrast in both themes (checked by a browser test).

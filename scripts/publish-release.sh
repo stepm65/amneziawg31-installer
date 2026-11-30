@@ -67,3 +67,13 @@ while IFS=$'\t' read -r other other_title; do
         gh release edit "$other" --title "$other" >/dev/null || :
     fi
 done || :
+
+# GitHub marks the release published last as "Latest", also an older version published
+# after a newer one. Give the mark back to the highest version (0.32.1); the installer and
+# the panel choose by version number as well. Best effort, like the titles above.
+newest="$(gh release list --limit 200 --json tagName,isDraft,isPrerelease \
+            --jq '.[]|select((.isDraft or .isPrerelease)|not)|.tagName' 2>/dev/null |
+          grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1 || :)"
+if [[ -n "$newest" ]]; then
+    gh release edit "$newest" --latest >/dev/null 2>&1 || echo "Could not mark $newest as the latest release" >&2
+fi

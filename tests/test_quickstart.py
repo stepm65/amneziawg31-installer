@@ -148,6 +148,7 @@ if ((head)); then
 fi
 case "$url" in
   https://api.github.com/*/releases/latest) file="$FAKE_GITHUB/latest.json" ;;
+  'https://api.github.com/'*'/releases?per_page='*) file="$FAKE_GITHUB/releases.json" ;;
   https://github.com/*/releases/download/*) file="$FAKE_GITHUB/assets/${url##*/}" ;;
   https://github.com/*/archive/refs/heads/main.tar.gz) file="$FAKE_GITHUB/main.tar.gz" ;;
   *) exit 22 ;;
@@ -176,6 +177,10 @@ def github(tmp_path):
         pytest.skip('release archive needs the VERSION file to be committed: ' + built.stderr.strip()[:120])
     shutil.copy(fake / 'assets' / f'awg31-console-{tag}.tar.gz', fake / 'main.tar.gz')
     (fake / 'latest.json').write_text('{\n  "url": "x",\n  "tag_name": "%s",\n  "name": "r"\n}\n' % tag)
+    # GitHub's list, pretty-printed as the API sends it; the newest version is not first.
+    (fake / 'releases.json').write_text('[\n  {\n    "tag_name": "v0.31",\n    "draft": false\n  },\n'
+                                        '  {\n    "tag_name": "v0.9.9",\n    "draft": false\n  },\n'
+                                        '  {\n    "tag_name": "%s",\n    "draft": false\n  }\n]\n' % tag)
     bin_dir = tmp_path / 'bin'
     bin_dir.mkdir()
     (bin_dir / 'curl').write_text(FAKE_CURL)
@@ -218,15 +223,31 @@ def test_default_installs_the_latest_release_after_verifying_it(github):
     assert f'Downloading release {tag}' in result.stdout and 'SHA256 verified' in result.stdout
     assert '== OS / kernel ==' in result.stdout                  # doctor.sh from the unpacked release ran
     seen = requests(fake)
-    assert any(u.endswith('/releases/latest') for u in seen)
+    assert any('/releases?per_page=' in u for u in seen) and not any(u.endswith('/releases/latest') for u in seen)
     assert any(u.endswith(f'/releases/download/{tag}/awg31-console-{tag}.tar.gz.sha256') for u in seen)
+
+
+def test_the_highest_version_wins_over_the_latest_mark(github):
+    # 0.32.1: an older version published later takes GitHub's "Latest" mark; the list decides.
+    fake, tag, run = github
+    (fake / 'latest.json').write_text('{\n  "tag_name": "v0.31"\n}\n')
+    result = run()
+    assert result.returncode == 0, result.stderr
+    assert f'Downloading release {tag}' in result.stdout and 'dev-latest' not in result.stdout
+    # Without the list (an outage of that call), the "Latest" release is still asked.
+    (fake / 'releases.json').unlink()
+    (fake / 'latest.json').write_text('{\n  "tag_name": "%s"\n}\n' % tag)
+    (fake / 'requests.log').unlink()
+    result = run()
+    assert result.returncode == 0 and f'Downloading release {tag}' in result.stdout
+    assert any(u.endswith('/releases/latest') for u in requests(fake))
 
 
 def test_specific_version_skips_the_latest_lookup(github):
     fake, tag, run = github
     result = run(tag)
     assert result.returncode == 0, result.stderr
-    assert not any('releases/latest' in u for u in requests(fake))
+    assert not any('releases/latest' in u or '/releases?' in u for u in requests(fake))
 
 
 def test_tampered_archive_is_rejected_and_not_unpacked(github):
@@ -270,6 +291,7 @@ def test_dev_latest_uses_main_and_says_it_is_not_a_release(github):
 def test_without_any_release_falls_back_to_the_rolling_build(github):
     fake, _, run = github
     (fake / 'latest.json').unlink()                              # API: 404, redirect: none
+    (fake / 'releases.json').write_text('[]\n')                  # no releases at all
     result = run()
     assert result.returncode == 0, result.stderr
     assert 'No published release found' in result.stdout
@@ -278,6 +300,7 @@ def test_without_any_release_falls_back_to_the_rolling_build(github):
 def test_latest_lookup_survives_an_api_outage_through_the_redirect(github):
     fake, tag, run = github
     (fake / 'latest.json').unlink()
+    (fake / 'releases.json').unlink()
     (fake / 'latest-redirect').write_text(f'https://github.com/stepm65/amneziawg31-installer/releases/tag/{tag}')
     result = run()
     assert result.returncode == 0, result.stderr
@@ -308,7 +331,11 @@ case "$2" in
     done ;;
   create) touch "$GH_STATE/exists" ;;
   upload) ;;
-  list) [[ -f "$GH_STATE/others" ]] && cat "$GH_STATE/others" ;;
+  list)
+    case "$*" in
+      *isDraft*) [[ -f "$GH_STATE/tags" ]] && cat "$GH_STATE/tags" ;;
+      *) [[ -f "$GH_STATE/others" ]] && cat "$GH_STATE/others" ;;
+    esac ;;
 esac
 '''
 
@@ -382,3 +409,13 @@ def test_publish_refuses_bad_tags_and_missing_files(tmp_path):
     for args in (['v1.2', str(tmp_path)], ['v1.2.3', str(tmp_path)]):
         result = subprocess.run(['bash', str(ROOT / 'scripts/publish-release.sh'), *args], capture_output=True, text=True)
         assert result.returncode == 1
+
+
+def test_publishing_an_older_version_gives_latest_back_to_the_newest(tmp_path):
+    """0.32.1: GitHub marks the release published last as Latest; the script hands the mark to the highest version."""
+    state = tmp_path / 'gh'
+    state.mkdir()
+    (state / 'tags').write_text('v0.31\nv1.2.3\nv1.10.0\nv1.9.9\n')
+    result, calls, _, _ = publish(tmp_path, exists=True, name='v1.2.3', body='notes', keep_state=True)
+    assert result.returncode == 0, result.stderr
+    assert 'release edit v1.10.0 --latest' in calls.splitlines()
