@@ -112,7 +112,7 @@ def test_refuse_port_and_subnet_collision(tmp_path,monkeypatch):
             self.returncode=1 if args[:3]==['ip','link','show'] else 0
             self.stdout='[]' if args[:3]==['ip','-j','-4'] else ''
     monkeypatch.setattr(mgr.subprocess,'run',lambda args,**kwargs: Proc(args))
-    p={'subnet':'10.77.20.0/24','port':51821,'mtu':1280,'endpoint':'vpn.example.net',
+    p={'subnet':'10.77.20.0/24','port':51821,'mtu':1280,'endpoint':'203.0.113.10',
        'dns':'1.1.1.1','mode':'full','uplink':'ens3'}
     assert mgr.check_new('awg1',p)['port']==51821
     with pytest.raises(ValueError,match='overlaps'):

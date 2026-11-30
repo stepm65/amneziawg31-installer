@@ -69,16 +69,18 @@ def parse_network(raw):
     return net
 
 
-def valid_endpoint(raw):
+def valid_endpoint(raw, current=None):
+    """The server's public IPv4 address. A name for it goes into the domain field (0.32.3); a name
+    stored by an older version is kept while it stays unchanged."""
     value = str(raw).strip()
     try:
         ip = ipaddress.ip_address(value)
-        if ip.version != 4: raise ValueError('IPv6 endpoint не поддерживается')
-        return value
     except ValueError:
-        if ':' in value or '/' in value or '\\' in value or not HOST_RE.fullmatch(value):
-            raise ValueError('Нужен IPv4 или DNS-имя (без порта)')
-        return value
+        if value and value == current and HOST_RE.fullmatch(value) and not any(c in value for c in ':/\\'):
+            return value
+        raise ValueError('Нужен публичный IPv4-адрес сервера, без порта; DNS-имя укажите в поле «Домен сервера»') from None
+    if ip.version != 4: raise ValueError('IPv6 endpoint не поддерживается')
+    return value
 
 
 def valid_domain(raw):
@@ -101,8 +103,53 @@ def client_host(cfg):
     return domain if domain and switch(cfg, 'use_domain') == 'on' else cfg['endpoint']
 
 
+PUBLIC_RESOLVERS = ('1.1.1.1', '8.8.8.8')
+
+
+def dns_query_a(name, server, timeout=1.5):
+    """A records of a name straight from a public resolver, as clients see them: not through
+    /etc/hosts or the server's own hostname, which may name it with a local address (0.32.3).
+    Returns the addresses, [] when the name has none; raises OSError/ValueError when no answer."""
+    import secrets
+    import socket
+    import struct
+    ident = secrets.randbits(16)
+    labels = b''.join(bytes([len(part)]) + part for part in (p.encode('idna') for p in name.rstrip('.').split('.')))
+    query = struct.pack('>HHHHHH', ident, 0x0100, 1, 0, 0, 0) + labels + b'\0' + struct.pack('>HH', 1, 1)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+        sock.settimeout(timeout)
+        sock.sendto(query, (server, 53))
+        while True:
+            reply, origin = sock.recvfrom(4096)
+            if origin[0] == server and len(reply) >= 12 and struct.unpack('>H', reply[:2])[0] == ident: break
+    flags, questions, answers = struct.unpack('>HHH', reply[2:8])
+    if flags & 0x000F == 3: return []                     # NXDOMAIN
+    if flags & 0x000F: raise ValueError('DNS error')
+    def skip_name(at):
+        while True:
+            size = reply[at]
+            if size & 0xC0 == 0xC0: return at + 2
+            if size == 0: return at + 1
+            at += size + 1
+    at = 12
+    for _ in range(questions):
+        at = skip_name(at) + 4
+    found = []
+    for _ in range(answers):
+        at = skip_name(at)
+        kind, _klass, _ttl, size = struct.unpack('>HHIH', reply[at:at + 10])
+        at += 10
+        if kind == 1 and size == 4: found.append(socket.inet_ntoa(reply[at:at + 4]))
+        at += size
+    return sorted(set(found))
+
+
 def domain_addresses(domain, timeout=3.0):
-    """IPv4 addresses of a name, or None when it does not resolve in time. Never blocks for long."""
+    """IPv4 addresses of a name, or None when it does not resolve in time. Never blocks for long.
+    Public resolvers first; the system resolver only when they cannot be reached."""
+    for server in PUBLIC_RESOLVERS:
+        try: return dns_query_a(domain, server) or None
+        except (OSError, ValueError, IndexError, UnicodeError): continue
     import socket
     import threading
     found = {}
@@ -115,11 +162,13 @@ def domain_addresses(domain, timeout=3.0):
     return found.get('a') or None
 
 
-def domain_check(cfg):
-    """'' when the domain is fine or not in use; 'unresolved' or 'mismatch' as a warning for the admin."""
+def domain_check(cfg, seen=None):
+    """'' when the domain is fine or not in use; 'unresolved' or 'mismatch' as a warning for the admin.
+    `seen` (a list) gets the addresses the domain points to."""
     if client_host(cfg) == cfg['endpoint'] or not cfg.get('endpoint_domain'): return ''
     addresses = domain_addresses(cfg['endpoint_domain'])
     if not addresses: return 'unresolved'
+    if seen is not None: seen.extend(addresses[:4])
     try: ipaddress.ip_address(cfg['endpoint'])
     except ValueError: return ''                      # the endpoint is a name itself: nothing to compare
     return '' if cfg['endpoint'] in addresses else 'mismatch'
@@ -165,7 +214,7 @@ def validate_settings(payload, initial=False, old=None):
         'subnet': str(net), 'server_ip': str(next(net.hosts())),
         'port': valid_port(payload.get('port', old.get('port', 51820))),
         'mtu': valid_mtu(payload.get('mtu', old.get('mtu', 1280))),
-        'endpoint': valid_endpoint(payload.get('endpoint', old.get('endpoint'))),
+        'endpoint': valid_endpoint(payload.get('endpoint', old.get('endpoint')), old.get('endpoint')),
         'endpoint_domain': valid_domain(payload.get('endpoint_domain', old.get('endpoint_domain', ''))),
         'dns': valid_dns(payload.get('dns', old.get('dns', '1.1.1.1'))),
         'mode': mode, 'uplink': uplink,
@@ -2621,8 +2670,9 @@ def settings_update(con):
     con.commit()
     after = get_settings(con)
     changed = [p['name'] for p in peers if config_fingerprint(client_config(after, p, peers)) != before[p['name']]]
+    seen = []
     return {'ok':True,'reimport_clients':bool(changed),'configs_changed':len(changed),'backup':str(backup),
-            'domain_warning':domain_check(after)}
+            'domain_warning':domain_check(after, seen), 'domain_seen':seen}
 
 
 def logging_settings():

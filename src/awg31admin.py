@@ -2683,7 +2683,8 @@ def clients_import(manager, iface, data):
 GEO_SOURCES=('https://stat.ripe.net/data/country-resource-list/data.json?resource={cc}&v4_format=prefix&sourceapp=awg31-console',
              'https://www.ipdeny.com/ipblocks/data/aggregated/{cc}-aggregated.zone')
 # A company's networks by its AS number: the prefixes it announces (RIPEstat sees every RIR).
-ASN_SOURCES=('https://stat.ripe.net/data/announced-prefixes/data.json?resource={cc}&sourceapp=awg31-console',)
+# RIPEstat answers this one slowly at times: a longer wait, and one more try.
+ASN_SOURCES=('https://stat.ripe.net/data/announced-prefixes/data.json?resource={cc}&sourceapp=awg31-console',)*2
 GEO_CODE=re.compile(r'[a-z]{2}|as[1-9][0-9]{0,9}')
 GEO_MAX_AGE=7*86400          # a country list older than a week is fetched again
 GEO_LIMIT=8<<20
@@ -2730,7 +2731,7 @@ def geo_fetch(code,opener=None):
         url=template.format(cc=code)
         try:
             request=urllib.request.Request(url,headers={'User-Agent':'awg31-console'})
-            with opener(request,timeout=25) as reply:
+            with opener(request,timeout=45 if code.startswith('as') else 25) as reply:
                 body=reply.read(GEO_LIMIT+1)
             if len(body)>GEO_LIMIT: raise ValueError('ответ слишком большой')
             nets=_geo_parse(body)

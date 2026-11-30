@@ -89,7 +89,7 @@ SUBNET_DEFAULT='10.77.10.0/24'
 ask SUBNET 'VPN-подсеть (CIDR, /24…/29)' "$SUBNET_DEFAULT"
 ask PORT 'UDP-порт AmneziaWG' '51820'
 ask MTU 'MTU туннеля (576…1420)' '1280'
-ask ENDPOINT 'Публичный IPv4 сервера (или DNS-имя), без порта' "$DEFAULT_IP"
+ask ENDPOINT 'Публичный IPv4 сервера, без порта (имя сервера — в следующем вопросе)' "$DEFAULT_IP"
 ask ENDPOINT_DOMAIN 'Домен для конфигураций клиентов вместо IP, например vpn.example.com (необязательно; Enter — IP)' ''
 ask DNS 'DNS клиентов (IPv4; без локального DNS по умолчанию)' '1.1.1.1'
 ask MODE 'Трафик клиента: full (весь IPv4 через VPN; рекомендуется) или split (только VPN-подсеть)' 'full'

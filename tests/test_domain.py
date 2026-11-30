@@ -99,7 +99,7 @@ def domain_ui(ui, warning=''):
     def fake(op, data=None):
         if op == 'settings':
             calls.append((op, dict(data or {})))
-            return {'ok': True, 'configs_changed': 2, 'domain_warning': warning}
+            return {'ok': True, 'configs_changed': 2, 'domain_warning': warning, 'domain_seen': ['198.51.100.7'] if warning == 'mismatch' else []}
         result = original(op, data)
         if op in ('status', 'list') and isinstance(result, dict):
             result.update({'endpoint_domain': 'vpn.example.org', 'use_domain': 'on', 'client_host': 'vpn.example.org'})
@@ -117,11 +117,16 @@ def test_settings_page_has_the_domain_field_and_switch(ui):
     done = client.post('/servers/awg0/settings', data={'csrf': token(page), 'endpoint': '203.0.113.10', 'port': '45678',
                                                        'mtu': '1380', 'dns': '1.1.1.1', 'endpoint_domain': 'vpn.example.org',
                                                        'use_domain': 'on'}, follow_redirects=False)
-    assert done.headers['location'] == '/servers/awg0/settings?saved=1&domain=mismatch'
+    assert done.headers['location'] == '/servers/awg0/settings?saved=1&domain=mismatch&seen=198.51.100.7'
     sent = [d for op, d in calls if op == 'settings'][-1]
     assert sent['endpoint_domain'] == 'vpn.example.org' and sent['use_domain'] == 'on'
     warned = client.get(done.headers['location'])
-    assert 'Домен vpn.example.org указывает не на' in warned.text
+    assert 'Домен vpn.example.org указывает на 198.51.100.7, а не на' in warned.text
+    assert 'Домен vpn.example.org указывает не на' in client.get('/servers/awg0/settings?saved=1&domain=mismatch').text
+    # 0.32.3: where it points (as the public DNS sees it) is shown; anything but addresses is dropped.
+    shown = client.get('/servers/awg0/settings?saved=1&domain=mismatch&seen=198.51.100.7,<b>,198.51.100.8')
+    assert 'Домен vpn.example.org указывает на 198.51.100.7, 198.51.100.8, а не на' in shown.text and '&lt;b&gt;' not in shown.text
+    assert 'Публичный IPv4-адрес сервера' in shown.text and 'DNS-имя' not in shown.text.split('Публичный IPv4-адрес сервера')[0][-200:]
     overview = client.get('/servers/awg0/overview')
     assert '<dt>В конфигурациях</dt><dd>vpn.example.org</dd>' in overview.text
 

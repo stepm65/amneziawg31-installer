@@ -3,6 +3,13 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.32.3] — 2026-11-30
+
+- **The domain check asks the public DNS:** the A record is checked with 1.1.1.1 and 8.8.8.8, as clients see it, not with the server's own resolver, where `/etc/hosts` or the server's hostname can name the domain with a local address and raise a false warning. The warning shows where the domain points.
+- **The server address is an IPv4 address:** the field is now “Public IPv4 address of the server”; a name goes into the server domain field. A name saved by an older version is kept until it is changed; an unattended install with a name in `AWG31_ENDPOINT` is refused with a hint to use `AWG31_ENDPOINT_DOMAIN`.
+- **Company networks by AS number:** RIPEstat gets 45 seconds and a second try (it answers this request slowly at times).
+- **Release workflow:** a release created together with its tag starts the workflow twice; the second run no longer replaces the files already published (an update downloading at that moment got a 404).
+
 ## [0.32.2] — 2026-11-30
 
 - **Deleting a rollback snapshot no longer hangs:** the snapshot leaves the list at once and its files are removed in the background; sending the form again (a reload) is not an error.

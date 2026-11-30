@@ -4,7 +4,7 @@
 
 Установщик и веб-консоль для **AmneziaWG 3.1** на собственном сервере: модуль ядра через DKMS, интерактивный мастер установки и двуязычная (RU/EN) панель для серверов, клиентов, трафика и резервных копий. Без Docker, без облачного управления, без загрузок с CDN.
 
-Версия **0.32.2** · лицензия MIT · проект не связан с разработчиками AmneziaVPN.
+Версия **0.32.3** · лицензия MIT · проект не связан с разработчиками AmneziaVPN.
 
 ![Обзор инфраструктуры](docs/screenshots/ru-dashboard.png)
 
@@ -41,7 +41,7 @@
 | ОС | Ubuntu 24.04 / 26.04 LTS, Rocky Linux 9 / 10 |
 | Процессор | x86_64 или aarch64 |
 | Доступ | root, интерактивный терминал, исходящий доступ к GitHub и PyPI |
-| Сеть | публичный IPv4-адрес (или DNS-имя) и свободный UDP-порт |
+| Сеть | публичный IPv4-адрес и свободный UDP-порт (домен для клиентов — по желанию) |
 
 Установщику нужны заголовки ядра, совпадающие с работающим ядром. Secure Boot можно не отключать: мастер попросит зарегистрировать ключ DKMS (MOK) из консоли сервера после перезагрузки.
 
@@ -103,7 +103,7 @@ ssh -L 8080:127.0.0.1:8080 root@ваш-сервер
 
 ```bash
 curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/install.sh | \
-  sudo env AWG31_UNATTENDED=1 AWG31_ENDPOINT=vpn.example.com AWG31_PORT=51820 bash
+  sudo env AWG31_UNATTENDED=1 AWG31_ENDPOINT=203.0.113.10 AWG31_ENDPOINT_DOMAIN=vpn.example.com AWG31_PORT=51820 bash
 ```
 
 | Переменная | По умолчанию |
@@ -112,7 +112,7 @@ curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/in
 | `AWG31_RANDOM_SUBNET` | `0`; `1` — случайная `10.x.y.0/24` (если `AWG31_SUBNET` не задана) |
 | `AWG31_PORT` | `51820` |
 | `AWG31_MTU` | `1280` |
-| `AWG31_ENDPOINT` | определённый публичный IPv4 |
+| `AWG31_ENDPOINT` | определённый публичный IPv4 (только адрес; имя — в `AWG31_ENDPOINT_DOMAIN`) |
 | `AWG31_ENDPOINT_DOMAIN` | пусто; домен сервера, который попадёт в конфигурации клиентов вместо IP |
 | `AWG31_ADMIN_NAME` | `admin`; имя для входа в веб-панель (a–z, 0–9, точка, _ и -, с буквы) |
 | `AWG31_DNS` | `1.1.1.1` |

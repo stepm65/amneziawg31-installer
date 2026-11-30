@@ -152,7 +152,7 @@ TEXT = {
         'add_client': 'Добавить клиента', 'add_client_submit':'Добавить клиента', 'create': 'Создать',
         'client_name': 'Имя латиницей (до 32 символов)', 'client_placeholder': 'Например, laptop',
         'settings_hint': 'Изменение параметров может прервать подключения. Затем скачайте новые конфигурации клиентов.',
-        'public_endpoint': 'Публичный IPv4 или DNS-имя', 'server_port': 'UDP-порт сервера',
+        'public_endpoint': 'Публичный IPv4-адрес сервера', 'server_port': 'UDP-порт сервера',
         'mtu_label': 'MTU (576–1420)', 'client_dns': 'DNS клиентов (IPv4)',
         'save_restart': 'Сохранить и перезапустить VPN',
         'settings_note': 'Подсеть и режим маршрутизации не редактируются из веб-панели.',
@@ -217,7 +217,7 @@ TEXT = {
         'add_client': 'Add client', 'add_client_submit':'Add client', 'create': 'Create',
         'client_name': 'Client name (Latin letters, max. 32)', 'client_placeholder': 'For example, laptop',
         'settings_hint': 'Changes may interrupt connections. Download updated client configurations afterwards.',
-        'public_endpoint': 'Public IPv4 address or DNS name', 'server_port': 'Server UDP port',
+        'public_endpoint': 'Public IPv4 address of the server', 'server_port': 'Server UDP port',
         'mtu_label': 'MTU (576–1420)', 'client_dns': 'Client DNS (IPv4)',
         'save_restart': 'Save and restart VPN',
         'settings_note': 'Subnet and routing mode cannot be changed in the web panel.',
@@ -2533,8 +2533,10 @@ def server_content(request: Request, section: str = 'overview'):
                     if request.query_params.get('saved') == '1' else '')
     domain_warning = request.query_params.get('domain', '')
     if domain_warning in ('unresolved', 'mismatch') and state.get('endpoint_domain'):
+        seen = [a for a in request.query_params.get('seen', '').split(',') if re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{1,3}){3}', a)][:4]
+        key = 'dom_warn_mismatch_seen' if domain_warning == 'mismatch' and seen else 'dom_warn_' + domain_warning
         saved_notice += (f'<p class="bulk-notice is-warn" role="alert">{icon("alert",16)}<span>'
-                         f'{h(t("dom_warn_" + domain_warning).format(d=state["endpoint_domain"], ip=state["endpoint"]))}</span></p>')
+                         f'{h(t(key).format(d=state["endpoint_domain"], ip=state["endpoint"], seen=", ".join(seen)))}</span></p>')
     settings = f'''{saved_notice}<section class="card settings-card" id="settings">
         <form method="post" action="/settings" data-confirm="{h(t('confirm_restart'))}">{csrf(request)}
         <div class="config-group-header"><div><h2>{h('Подключение' if lang=='ru' else 'Connection')}</h2>
@@ -2778,6 +2780,8 @@ async def settings(request: Request, interface: str = ''):
         return error_page(request,tr(lang,'settings_error'),exc)
     warning = str((result or {}).get('domain_warning') or '')
     suffix = f'&domain={warning}' if warning in ('unresolved', 'mismatch') else ''
+    seen = [a for a in (result or {}).get('domain_seen') or [] if re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{1,3}){3}', str(a))][:4]
+    if warning == 'mismatch' and seen: suffix += '&seen=' + ','.join(seen)
     return RedirectResponse(f'/servers/{selected_server(request)}/settings?saved=1{suffix}',status_code=303)
 
 @app.post('/client')
@@ -5285,6 +5289,7 @@ TEXT['ru'].update({
                 'Переключение меняет конфигурации всех клиентов.',
     'dom_warn_unresolved': 'Домен {d} сейчас не находится в DNS. Клиенты не подключатся, пока у домена нет A-записи.',
     'dom_warn_mismatch': 'Домен {d} указывает не на {ip}. Клиенты будут подключаться туда, куда указывает домен: проверьте A-запись.',
+    'dom_warn_mismatch_seen': 'Домен {d} указывает на {seen}, а не на {ip} (по данным публичных DNS 1.1.1.1 и 8.8.8.8). Клиенты будут подключаться туда, куда указывает домен: проверьте A-запись.',
     'dom_in_configs': 'В конфигурациях',
 })
 TEXT['en'].update({
@@ -5295,6 +5300,7 @@ TEXT['en'].update({
                 'Switching changes every client’s configuration.',
     'dom_warn_unresolved': 'The domain {d} does not resolve right now. Clients cannot connect until it has an A record.',
     'dom_warn_mismatch': 'The domain {d} does not point to {ip}. Clients connect wherever the domain points: check the A record.',
+    'dom_warn_mismatch_seen': 'The domain {d} points to {seen}, not to {ip} (as the public DNS 1.1.1.1 and 8.8.8.8 see it). Clients connect wherever the domain points: check the A record.',
     'dom_in_configs': 'In configurations',
 })
 

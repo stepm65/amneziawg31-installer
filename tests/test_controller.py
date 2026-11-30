@@ -128,7 +128,7 @@ def test_apply_rollback_after_sync_error(tmp_path,monkeypatch):
 
 def test_default_mode_is_full_and_split_opt_in():
     setting = ctl.validate_settings({'subnet':'10.77.10.0/24', 'port':51820,
-        'mtu':1280, 'endpoint':'vpn.example.net', 'dns':'1.1.1.1', 'uplink':'ens3'}, initial=True)
+        'mtu':1280, 'endpoint':'203.0.113.10', 'dns':'1.1.1.1', 'uplink':'ens3'}, initial=True)
     assert setting['mode'] == 'full'
     cfg = base_config(mode='split')
     assert 'AllowedIPs = 10.77.10.0/24' in ctl.client_config(cfg, {'private_key':'x', 'ip':'10.77.10.2', 'psk':'y'})

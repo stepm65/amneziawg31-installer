@@ -4,7 +4,7 @@
 
 An installer and a web console for running **AmneziaWG 3.1** on your own server: a kernel module built with DKMS, an interactive setup wizard and a bilingual (EN/RU) panel for servers, clients, traffic and backups. No Docker, no control plane in the cloud, nothing loaded from a CDN.
 
-Version **0.32.2** · MIT licence · not affiliated with the AmneziaVPN developers.
+Version **0.32.3** · MIT licence · not affiliated with the AmneziaVPN developers.
 
 ![Infrastructure overview](docs/screenshots/en-dashboard.png)
 
@@ -41,7 +41,7 @@ Version **0.32.2** · MIT licence · not affiliated with the AmneziaVPN develope
 | OS | Ubuntu 24.04 / 26.04 LTS, Rocky Linux 9 / 10 |
 | CPU | x86_64 or aarch64 |
 | Access | root, an interactive terminal, outbound access to GitHub and PyPI |
-| Network | a public IPv4 address (or DNS name) and one free UDP port |
+| Network | a public IPv4 address and one free UDP port (a domain for clients is optional) |
 
 The installer needs kernel headers that match the running kernel. Secure Boot may stay enabled: the wizard asks you to enrol the DKMS key (MOK) from the server console after a reboot.
 
@@ -103,7 +103,7 @@ For automation, set `AWG31_UNATTENDED=1`: no questions are asked and defaults ar
 
 ```bash
 curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/install.sh | \
-  sudo env AWG31_UNATTENDED=1 AWG31_ENDPOINT=vpn.example.com AWG31_PORT=51820 bash
+  sudo env AWG31_UNATTENDED=1 AWG31_ENDPOINT=203.0.113.10 AWG31_ENDPOINT_DOMAIN=vpn.example.com AWG31_PORT=51820 bash
 ```
 
 | Variable | Default |
@@ -112,7 +112,7 @@ curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/in
 | `AWG31_RANDOM_SUBNET` | `0`; `1` gives a random `10.x.y.0/24` (when `AWG31_SUBNET` is not set) |
 | `AWG31_PORT` | `51820` |
 | `AWG31_MTU` | `1280` |
-| `AWG31_ENDPOINT` | detected public IPv4 |
+| `AWG31_ENDPOINT` | detected public IPv4 (an address only; a name goes into `AWG31_ENDPOINT_DOMAIN`) |
 | `AWG31_ENDPOINT_DOMAIN` | empty; the server domain that client configurations get instead of the IP |
 | `AWG31_ADMIN_NAME` | `admin`; the web panel sign-in name (a–z, 0–9, dot, _ and -, starting with a letter) |
 | `AWG31_DNS` | `1.1.1.1` |
