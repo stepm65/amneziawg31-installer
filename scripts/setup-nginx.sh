@@ -114,6 +114,40 @@ PY
 }
 # An Nginx site made by an older version gets the subscription location added
 # (once, with a backup, and only if nginx -t accepts the result).
+# Sites written before 0.32.2 cut the panel off after 30 seconds (a 504 on long actions).
+proxy_raise_timeout() {
+    local conf="${AWG31_NGINX_SITE:-/etc/nginx/conf.d/awg31-panel.conf}" backup
+    [[ -f "$conf" ]] || return 0
+    grep -q '^# AWG31 managed virtual host' "$conf" || return 0
+    backup="$conf.awg31-before-timeout"
+    cp -p -- "$conf" "$backup"
+    if python3 - "$conf" <<'PY'
+import re, sys
+path = sys.argv[1]
+text = open(path).read()
+start = text.find('    location / {')
+if start < 0:
+    sys.exit(2)
+end = text.find('\n    }', start)
+block = text[start:end]
+new = re.sub(r'proxy_read_timeout 30s;', 'proxy_read_timeout 240s;', block, count=1)
+if new == block:
+    sys.exit(2)                       # already raised, or set by hand
+open(path, 'w').write(text[:start] + new + text[end:])
+PY
+    then
+        if [[ -n "${AWG31_NGINX_SITE:-}" ]] || nginx -t >/dev/null 2>&1; then
+            [[ -n "${AWG31_NGINX_SITE:-}" ]] || systemctl reload nginx 2>/dev/null || :
+            rm -f -- "$backup"
+            proxy_log 'Nginx: the panel may now answer for up to 240 seconds'
+        else
+            cp -p -- "$backup" "$conf"; rm -f -- "$backup"
+            proxy_log 'Nginx: could not raise the panel timeout; the site is unchanged'
+        fi
+    else
+        rm -f -- "$backup"
+    fi
+}
 proxy_add_subscription() {
     local conf="${AWG31_NGINX_SITE:-/etc/nginx/conf.d/awg31-panel.conf}" port backup
     [[ -f "$conf" ]] || return 0
@@ -194,7 +228,8 @@ $(proxy_subscription_location "$panel_port")
         proxy_set_header X-Real-IP \$remote_addr;
         proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto https;
-        proxy_read_timeout 30s;
+        # Some panel actions take minutes (a backup check, connecting the bot, country lists).
+        proxy_read_timeout 240s;
         proxy_buffering off;
     }
 }
@@ -262,7 +297,7 @@ proxy_interactive() {
 proxy_main() {
     local mode host https_port panel_port cert key cert_dir conf occupied site_created=0 generated=0 changed_ipv6_vendor=0
     local selinux_changed=0
-    if [[ "${1:-}" == --add-subscription ]]; then proxy_add_subscription; proxy_add_import; return 0; fi
+    if [[ "${1:-}" == --add-subscription ]]; then proxy_add_subscription; proxy_add_import; proxy_raise_timeout; return 0; fi
     if [[ "${1:-}" == --interactive ]]; then proxy_interactive; elif [[ $# -ne 0 ]]; then proxy_die 'Usage: sudo bash scripts/setup-nginx.sh [--interactive]'; fi
     mode="${AWG31_PROXY_MODE:-none}"
     case "$mode" in none|self-signed|existing) ;; *) proxy_die 'Invalid Nginx mode';; esac

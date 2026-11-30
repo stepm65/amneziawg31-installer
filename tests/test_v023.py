@@ -27,9 +27,9 @@ def test_the_snapshot_tool_deletes_one_snapshot(fake_root):
 def test_admin_refuses_while_an_update_runs(updater):
     module, tmp, calls, active = updater
     assert module.snapshot_delete({'name': 'awg31-upgrade.20261120T100000Z-abcd'}) == {'ok': True, 'name': 'awg31-upgrade.20261120T100000Z-abcd'}
-    assert calls[-1][2:] == ['delete', 'awg31-upgrade.20261120T100000Z-abcd']
-    with pytest.raises(ValueError, match='No such'):
-        module.snapshot_delete({'name': 'awg31-upgrade.Missing01'})
+    assert calls[-1][2:] == ['delete', 'awg31-upgrade.20261120T100000Z-abcd', '--background']
+    # 0.32.2: a snapshot that is already gone (the form sent again) is not an error.
+    assert module.snapshot_delete({'name': 'awg31-upgrade.Missing01'}) == {'ok': True, 'name': 'awg31-upgrade.Missing01', 'gone': True}
     with pytest.raises(ValueError):
         module.snapshot_delete({'name': '../x'})
     active['on'] = True

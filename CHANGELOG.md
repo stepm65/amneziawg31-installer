@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.32.2] — 2026-11-30
+
+- **Deleting a rollback snapshot no longer hangs:** the snapshot leaves the list at once and its files are removed in the background; sending the form again (a reload) is not an error.
+- **No more 504 from Nginx on long panel actions:** the panel location waits up to 240 seconds instead of 30 (a backup check, connecting the bot, country lists); an update raises it in existing sites.
+
 ## [0.32.1] — 2026-11-30
 
 - **The newest version is chosen by its number:** the installer, `awg31 update` and the panel's update hint take the highest vX.Y.Z among the published releases instead of GitHub's “Latest” mark, which goes to whatever release was published last (also an older version, or a tag without the `.0`). Publishing a release now hands the “Latest” mark back to the highest version.

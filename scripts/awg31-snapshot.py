@@ -108,15 +108,41 @@ def prune(keep=KEEP, protect=()):
         shutil.rmtree(BACKUPS / item['name'], ignore_errors=True)
 
 
-def delete(name):
-    """Remove one snapshot (the administrator decides which ones are no longer needed)."""
+TRASH = '.awg31-deleting.'
+
+
+def remove_later(path):
+    """Delete a directory in a detached, low-priority process: an old snapshot can hold tens of
+    thousands of files, and the panel must not wait for them (0.32.2)."""
+    subprocess.Popen([sys.executable, '-c', 'import os,shutil,sys; os.nice(19); shutil.rmtree(sys.argv[1], ignore_errors=True)',
+                      str(path)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True, close_fds=True)
+
+
+def sweep():
+    """Snapshots whose removal was interrupted (a reboot) are removed now."""
+    if BACKUPS.is_dir():
+        for path in BACKUPS.iterdir():
+            if path.name.startswith(TRASH) and path.is_dir() and not path.is_symlink():
+                remove_later(path)
+
+
+def delete(name, background=False):
+    """Remove one snapshot (the administrator decides which ones are no longer needed).
+    The directory is renamed at once, so it is gone from the list, and removed after that;
+    with background=True the removal runs on after this returns."""
     if not NAME_RE.match(name):
         raise SystemExit('Invalid snapshot name')
     path = BACKUPS / name
     if not path.is_dir() or path.is_symlink() or not any(item['name'] == name for item in snapshots()):
         raise SystemExit('No such snapshot')
-    shutil.rmtree(path)
+    trash = BACKUPS / f'{TRASH}{name[len(PREFIX):]}.{os.getpid()}'
+    path.rename(trash)
     audit('snapshot_deleted', name)
+    if background:
+        remove_later(trash)
+    else:
+        shutil.rmtree(trash, ignore_errors=True)
     return name
 
 
@@ -309,6 +335,7 @@ def main(argv=None):
     r.add_argument('--no-snapshot', action='store_true')
     d = sub.add_parser('delete')
     d.add_argument('name')
+    d.add_argument('--background', action='store_true')
     args = parser.parse_args(argv)
     if ROOT == Path('/') and os.geteuid() != 0:
         raise SystemExit('Run as root')
@@ -326,7 +353,8 @@ def main(argv=None):
                 why = f'before the update to {item["to"]}' if item['reason'] == 'upgrade' and item['to'] else item['reason']
                 print(f'{item["name"]:52} {item["created"]:26} {label:12} {why}')
     elif args.command == 'delete':
-        print(f'Deleted {delete(args.name)}')
+        sweep()
+        print(f'Deleted {delete(args.name, background=args.background)}')
     else:
         restore(args.name, take_snapshot=not args.no_snapshot)
 

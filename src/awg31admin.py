@@ -2169,8 +2169,9 @@ def snapshot_delete(data):
     name=str(data.get('name',''))
     if not re.fullmatch(r'awg31-upgrade\.[A-Za-z0-9_.-]{4,64}',name): raise ValueError('Invalid snapshot')
     if _update_running(): raise ValueError('An update or rollback is running; try again when it has finished')
-    if not any(x.get('name')==name for x in _snapshot_list()): raise ValueError('No such snapshot')
-    cp=subprocess.run(['python3',str(SNAPSHOT_TOOL),'delete',name],capture_output=True,text=True,timeout=120,check=False)
+    # Already gone: a form sent twice (a reload after a timeout) is not an error (0.32.2).
+    if not any(x.get('name')==name for x in _snapshot_list()): return {'ok':True,'name':name,'gone':True}
+    cp=subprocess.run(['python3',str(SNAPSHOT_TOOL),'delete',name,'--background'],capture_output=True,text=True,timeout=120,check=False)
     if cp.returncode: raise RuntimeError((cp.stderr or cp.stdout or 'delete failed').strip()[:200])
     return {'ok':True,'name':name}
 
