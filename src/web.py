@@ -1711,7 +1711,7 @@ def login_form(request, error='', next_path='/'):
                      f'<p class="error-message" role="alert" data-passkey-status hidden></p></div>') if has_keys and rp_of(request) else ''
     user_field = (f'<label class="field" for="username"><span>{h(tr(lang,"account_name"))}</span>'
                   '<input id="username" name="username" required autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" autofocus></label>'
-                  ) if names and name_required(auth) else ''
+                  ) if names else ''      # always asked (0.32.4); one account named "admin" also signs in by password alone
     totp_field = (f'<label class="field" for="code"><span>{h(tr(lang,"totp_code"))}</span>'
                   '<input id="code" name="code" pattern="[0-9 ]{6,7}|[A-Za-z0-9]{5}-?[A-Za-z0-9]{5}" maxlength="11" required autocomplete="one-time-code" spellcheck="false">'
                   f'<small>{h(tr(lang,"login_code_hint"))}</small></label>') if second else ''

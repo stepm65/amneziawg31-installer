@@ -136,7 +136,9 @@ def sign_in(app, username, password, code=''):
 
 def test_login_asks_for_the_account_once_there_are_several(ui):
     app, client, calls = ui
-    assert 'name="username"' not in TestClient(app.app).get('/login').text
+    # 0.32.4: the name is always asked; the single "admin" of an older install still signs in by password alone.
+    assert 'name="username"' in TestClient(app.app).get('/login').text
+    _, ok = sign_in(app, '', 'correct-test-password'); assert ok
     with_users(app, olga=record('olga-password-1'))
     assert 'name="username"' in TestClient(app.app).get('/login').text
     _, ok = sign_in(app, 'olga', 'olga-password-1'); assert ok

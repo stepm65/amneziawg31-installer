@@ -3,6 +3,10 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.32.4] — 2026-11-30
+
+- **The sign-in page always asks for the account name:** before, it showed the name field only with several accounts or a main account not called `admin`, so a server updated from a version without accounts asked for the password alone. That single `admin` account still signs in when the name is left empty.
+
 ## [0.32.3] — 2026-11-30
 
 - **The domain check asks the public DNS:** the A record is checked with 1.1.1.1 and 8.8.8.8, as clients see it, not with the server's own resolver, where `/etc/hosts` or the server's hostname can name the domain with a local address and raise a false warning. The warning shows where the domain points.
