@@ -319,6 +319,7 @@ case "$2" in
     case "$*" in
       *"--json name"*) cat "$GH_STATE/name" ;;
       *"--json body"*) cat "$GH_STATE/body" ;;
+      *"--json assets"*) [[ -f "$GH_STATE/assets" ]] && cat "$GH_STATE/assets" ;;
     esac ;;
   edit)
     shift 3
@@ -419,3 +420,22 @@ def test_publishing_an_older_version_gives_latest_back_to_the_newest(tmp_path):
     result, calls, _, _ = publish(tmp_path, exists=True, name='v1.2.3', body='notes', keep_state=True)
     assert result.returncode == 0, result.stderr
     assert 'release edit v1.10.0 --latest' in calls.splitlines()
+
+
+def test_published_files_are_not_replaced_by_a_second_run(tmp_path):
+    """The tag and the release each start the workflow; the second run keeps the files in place."""
+    state = tmp_path / 'gh'
+    state.mkdir()
+    (state / 'assets').write_text('awg31-console-v1.2.3.tar.gz\nawg31-console-v1.2.3.tar.gz.sha256\n')
+    result, calls, _, _ = publish(tmp_path, exists=True, name='v1.2.3', body='notes', keep_state=True)
+    assert result.returncode == 0 and 'already has' in result.stdout
+    assert not any(line.startswith('release upload') for line in calls.splitlines())
+    # Only the archive there (a run cut short): both are uploaded again, together.
+    (state / 'assets').write_text('awg31-console-v1.2.3.tar.gz\n')
+    (state / 'calls.log').unlink()
+    for leftover in ('ghbin', 'dist'):
+        import shutil
+        shutil.rmtree(tmp_path / leftover)
+    result, calls, _, _ = publish(tmp_path, exists=True, name='v1.2.3', body='notes', keep_state=True)
+    upload = [line for line in calls.splitlines() if line.startswith('release upload')]
+    assert len(upload) == 1 and upload[0].endswith('.tar.gz.sha256 --clobber')

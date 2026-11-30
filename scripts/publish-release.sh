@@ -43,7 +43,16 @@ NOTES
 } >"$notes"
 
 if gh release view "$tag" >/dev/null 2>&1; then
-    gh release upload "$tag" "$dist/$asset" "$dist/$asset.sha256" --clobber
+    # A tag made together with its release starts this workflow twice (the push and the release).
+    # Files already published stay: replacing them deletes them first, and an update that
+    # downloads at that moment gets a 404. A half-published pair is replaced whole,
+    # so the checksum always belongs to the archive next to it.
+    have="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null || :)"
+    if grep -qxF -- "$asset" <<<"$have" && grep -qxF -- "$asset.sha256" <<<"$have"; then
+        echo "The release $tag already has $asset and its checksum; they stay as they are"
+    else
+        gh release upload "$tag" "$dist/$asset" "$dist/$asset.sha256" --clobber
+    fi
     current_title="$(gh release view "$tag" --json name --jq .name)"
     current_notes="$(gh release view "$tag" --json body --jq .body)"
     # GitHub shows the last commit subject when the title is empty.
