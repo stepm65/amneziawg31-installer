@@ -1275,6 +1275,16 @@ def routing_text(routing, computed, extras, endpoint, ipv6_block):
 def client_routing_update(con):
     data = read_json()
     name = str(data.get('name', ''))
+    if data.get('preview') and not name:
+        # A template has no client: the routes and the coverage only.
+        cfg = get_settings(con)
+        settings = valid_routing(data.get('routing'))
+        if not settings: return {'ok': True, 'preview': True, 'info': {}, 'allowed': 1, 'qr': True}
+        computed = compute_routes(settings, data.get('resolved'), {})
+        info = routing_info({'routing_nets': json.dumps(computed)})
+        trial = {'routing': settings, 'routing_nets': json.dumps(computed, separators=(',', ':')), 'name': ''}
+        allowed = routing_allowed(cfg, trial, peer_rows(con)) or ''
+        return {'ok': True, 'preview': True, 'info': info, 'allowed': len([x for x in allowed.split(',') if x.strip()]), 'qr': None}
     if not NAME_RE.fullmatch(name): raise ValueError('Неверное имя клиента')
     row = con.execute('SELECT * FROM clients WHERE name=?', (name,)).fetchone()
     if not row: raise ValueError('Клиент не найден')
@@ -1352,11 +1362,23 @@ def routing_templates_op(con):
             raise ValueError('Так называется встроенный шаблон: выберите другое название')
         settings = valid_routing(data.get('routing'))
         if not settings: raise ValueError('Шаблон «как у сервера» не нужен: выберите «Всё, кроме…» или «Только…»')
-        same = next((x for x in items if x['name'].lower() == name.lower()), None)
+        tid = str(data.get('id', '') or '')
+        if tid:
+            # An edit of one template: its name may change, but not to another template's name.
+            target = next((x for x in items if x['id'] == tid), None)
+            if not target: raise ValueError('Шаблон не найден' if not any(b['id'] == tid for b in BUILTIN_TEMPLATES)
+                                            else 'Встроенный шаблон изменить нельзя: сохраните его под другим названием')
+            if any(x['id'] != tid and x['name'].lower() == name.lower() for x in items):
+                raise ValueError('Шаблон с таким названием уже есть')
+            target['name'], target['routing'] = name, settings
+            same = target
+        else:
+            same = next((x for x in items if x['name'].lower() == name.lower()), None)
         if same: same['routing'] = settings
         else:
             if len(items) >= TEMPLATES_MAX: raise ValueError(f'Шаблонов не больше {TEMPLATES_MAX}')
-            items.append({'id': 't' + secrets.token_hex(4), 'name': name, 'routing': settings})
+            same = {'id': 't' + secrets.token_hex(4), 'name': name, 'routing': settings}
+            items.append(same)
     elif action == 'delete':
         tid = str(data.get('id', ''))
         if any(b['id'] == tid for b in BUILTIN_TEMPLATES): raise ValueError('Встроенный шаблон удалить нельзя')
@@ -1372,7 +1394,8 @@ def routing_templates_op(con):
     if action != 'list':
         put_settings(con, {'routing_templates': json.dumps(items, ensure_ascii=False, separators=(',', ':')), 'routing_default': default})
         con.commit()
-    return {'ok': True, 'templates': template_list(cfg if action == 'list' else get_settings(con)), 'default': default}
+    saved = (same['id'] if action == 'save' else '')
+    return {'ok': True, 'templates': template_list(cfg if action == 'list' else get_settings(con)), 'default': default, 'id': saved}
 
 
 def template_list(cfg):

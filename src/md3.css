@@ -1697,6 +1697,17 @@ select::-ms-expand {display:none}
 .route-copy .field {margin:0}
 .route-copy > button {margin-top:29px;align-self:start!important}
 .tpl-table td {vertical-align:middle}
+.tpl-actions {display:flex;justify-content:flex-end;align-items:center;gap:8px}
+.tpl-actions form {margin:0}
+.tpl-name {color:var(--text);text-decoration:none}
+.tpl-name:hover strong {color:var(--amber)}
+#routing-templates .config-group-header {display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.route-modes.route-modes-2 {grid-template-columns:repeat(2,minmax(0,1fr))}
+.template-editor .template-name {max-width:520px;margin-bottom:20px}
+.template-editor .form-actions {display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
+.template-editor .section-title {display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.template-editor .section-title > div {flex:1 1 420px;min-width:0}
+.template-editor > .info-line {margin:0 0 18px}
 .tpl-builtin {display:inline-block;margin-left:8px;padding:2px 8px;border-radius:999px;border:1px solid var(--md-sys-color-outline-variant,#3a414a);color:var(--muted);font-size:11.5px}
 .tpl-default {display:inline-block;margin-left:10px;padding:2px 8px;border-radius:999px;background:rgba(243,165,30,.14);color:var(--amber);font-size:11.5px;font-weight:600}
 .tpl-default-form {display:grid;grid-template-columns:minmax(0,420px) auto;justify-content:space-between;align-items:start;gap:0 16px;margin-top:18px}
@@ -2486,6 +2497,8 @@ select:not([multiple]):not([size]):disabled{background-image:url("data:image/svg
 .route-save-template > summary{color:var(--amber-ink,var(--amber))}
 .route-save-template small{color:var(--muted)}
 .route-copy{border-top:1px solid var(--line)}
+.tpl-name{color:var(--text)}
+.tpl-name:hover strong{color:var(--amber-ink,var(--amber))}
 .tpl-builtin{border:1px solid var(--md-sys-color-outline-variant,#c6cfda);color:var(--muted)}
 .tpl-default{background:rgba(243,165,30,.14);color:var(--amber-ink,var(--amber))}
 .server-row{border:1px solid var(--md-sys-color-outline-variant);background:var(--md-sys-color-surface-container)}

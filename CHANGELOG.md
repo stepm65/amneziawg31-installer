@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.36.1] — 2026-12-07
+
+- **Built-in template names follow the panel language** (they were Russian in the English interface).
+- **Template editor:** “New template”, “Edit” and “Open” in the server settings open a page with the same fields as the client's routing card, with “Calculate”; templates can be renamed and changed; a built-in one is saved as a copy under another name.
+
 ## [0.36.0] — 2026-12-07
 
 - **Ready lists in a client's routing** from runetfreedom/russia-blocked-geoip: blocked in Russia (antifilter community, re:filter, full antifilter) and the mobile-internet whitelist, downloaded daily. In “Only…” a blocked list keeps every listed address in the tunnel when it is fitted to the route limit.

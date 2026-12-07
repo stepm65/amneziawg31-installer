@@ -1599,7 +1599,9 @@ const awgChart = {
         const info = data.info || {};
         if (!info.count && form.dataset.mode === '') { out.append(piece(out.dataset.same)); return; }
         const routes = piece(''); routes.append(out.dataset.routes.replace('{n}', ''), Object.assign(document.createElement('strong'), {textContent: String(data.allowed)}));
-        out.append(routes, piece(data.qr ? out.dataset.qrYes : out.dataset.qrNo, data.qr ? 'is-good' : 'is-warn'));
+        out.append(routes);
+        // A template has no client and no QR code of its own.
+        if (data.qr !== null && data.qr !== undefined) out.append(piece(data.qr ? out.dataset.qrYes : out.dataset.qrNo, data.qr ? 'is-good' : 'is-warn'));
         const countries = form.querySelector('[name="routing_countries"]')?.value.trim();
         if (info.accuracy !== null && info.accuracy !== undefined && info.accuracy < 100) {
           out.append(piece((countries ? out.dataset.accuracy : out.dataset.accuracyLists).replace('{p}', info.accuracy), 'is-warn'));
