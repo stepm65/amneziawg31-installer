@@ -37,7 +37,8 @@ VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_adde
                'snapshot_deleted', 'account_created', 'account_changed', 'account_deleted', 'session_ended',
                'passkey_added', 'passkey_deleted', 'backup_verified', 'backup_verify_failed', 'databases_compacted',
                'metrics_changed', 'access_request_granted', 'access_request_refused', 'owners_broadcast',
-               'client_routes_updated', 'country_lists_failed'}
+               'client_routes_updated', 'country_lists_failed',
+               'config_shared', 'share_guard_changed', 'share_mark_changed', 'subscription_other_device', 'subscription_unbound'}
 ACCOUNT_RE=re.compile(r'^[a-z][a-z0-9_.-]{1,31}$')
 ROLES=('admin','viewer')
 MAX_ACCOUNTS=20
@@ -761,7 +762,7 @@ TELEGRAM_EVENTS={
     'server_state':'server','module':'server','kernel':'server','panel':'server',
     'client_auto':'clients','client_expiring':'clients','client_quota':'clients',
     'login':'security','login_failed':'security','password':'security','owner_export':'security',
-    'totp_recovery':'security','invite':'clients','owner_limit':'clients','update':'server','rotation':'server','blocking':'server',
+    'totp_recovery':'security','invite':'clients','owner_limit':'clients','shared':'clients','update':'server','rotation':'server','blocking':'server',
     'backup_created':'backups','backup_failed':'backups','upload_failed':'backups','verify_failed':'backups',
     'cpu':'system','memory':'system','disk':'system',
 }

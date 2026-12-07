@@ -34,3 +34,49 @@ CONTRAST_AUDIT = """() => {
     const big = parseFloat(s.fontSize) >= 18.6 || (parseFloat(s.fontSize) >= 14 && +s.fontWeight >= 700);
     if (ratio < (big ? 3 : 4.5)) bad.push(`${ratio.toFixed(2)} <${el.tagName.toLowerCase()} class="${el.className}"> "${el.textContent.trim().slice(0, 30)}"`); }
   return bad; }"""
+
+
+# 0.33: actions. A button keeps at least 12px from the text or fields above it, and cards side by side
+# keep their closing buttons on one line. Returns a list of problems, empty when the page is fine.
+LAYOUT_AUDIT = """() => {
+  const vis = e => { const r = e.getBoundingClientRect(), s = getComputedStyle(e);
+    return r.width > 0 && r.height > 0 && s.visibility !== 'hidden' && !e.closest('[hidden],dialog:not([open]),details:not([open])>*:not(summary)'); };
+  const where = e => { const c = e.closest('section,.card,[class*=block],[class*=card]'); const h = c && c.querySelector('h2,h3,h4');
+    return (h ? h.textContent.trim().slice(0, 40) : '') + ' "' + e.textContent.trim().slice(0, 30) + '"'; };
+  const problems = [];
+  for (const b of document.querySelectorAll('main button, main .btn')) {
+    if (!vis(b) || b.closest('table,.row-menu,nav,summary,.segmented,.tabs,.chips,.topbar')) continue;
+    let prev = b.previousElementSibling, host = b;
+    while (!prev && host.parentElement && host.parentElement.tagName !== 'MAIN') {
+      host = host.parentElement;
+      if (host.matches('section,.card,[class*=block]')) break;
+      prev = host.previousElementSibling;
+    }
+    while (prev && (!vis(prev) || (prev.tagName === 'INPUT' && prev.type === 'hidden'))) prev = prev.previousElementSibling;
+    if (!prev || prev.matches('button,.btn,input,select,textarea,form') || prev.querySelector('button,.btn')) continue;
+    // Grid and flex gaps of 12px come out a fraction smaller in Firefox: the check is for "glued", not for 12.
+    const gap = b.getBoundingClientRect().top - prev.getBoundingClientRect().bottom;
+    if (gap < 11 && gap > -2) problems.push(`button ${Math.round(gap)}px under the text above: ${where(b)}`);
+  }
+  for (const parent of document.querySelectorAll('main *')) {
+    const style = getComputedStyle(parent);
+    if (!style.display.includes('grid') && !style.display.includes('flex')) continue;
+    const kids = [...parent.children].filter(vis);
+    if (kids.length < 2) continue;
+    const rows = {};
+    for (const k of kids) { const top = Math.round(k.getBoundingClientRect().top); (rows[top] = rows[top] || []).push(k); }
+    for (const group of Object.values(rows)) {
+      if (group.length < 2) continue;
+      // A card's closing action: its last button with nothing readable after it.
+      const closing = k => { const bs = [...k.querySelectorAll('button,.btn')].filter(vis).filter(b => !b.closest('table,.row-menu'));
+        const b = bs[bs.length - 1]; if (!b) return null;
+        const after = [...k.querySelectorAll('p,small,dl,table,ul,.field,.info-line,h3,h4')].filter(vis)
+          .some(e => e.getBoundingClientRect().top >= b.getBoundingClientRect().bottom - 1);
+        return after ? null : b; };
+      const ends = group.map(closing).filter(Boolean);
+      if (ends.length < 2 || ends.length < group.length) continue;
+      const ys = ends.map(b => Math.round(b.getBoundingClientRect().bottom));
+      if (Math.max(...ys) - Math.min(...ys) > 3) problems.push(`buttons of cards side by side at ${ys.join('/')}: ${ends.map(where).join(' | ')}`);
+    }
+  }
+  return problems; }"""

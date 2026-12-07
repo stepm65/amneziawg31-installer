@@ -7,7 +7,7 @@ from urllib.parse import urlsplit
 import pytest
 from fastapi.testclient import TestClient
 
-from browsers import CONTRAST_AUDIT, ENGINES, launch
+from browsers import CONTRAST_AUDIT, ENGINES, LAYOUT_AUDIT, launch
 from test_workflows import ui  # noqa: F401  (pytest fixture)
 
 playwright = pytest.importorskip('playwright.sync_api')
@@ -55,6 +55,9 @@ def crawl(client, paths, viewport, engine='chromium', audit=False, scheme='light
             problems.extend(f'{path}: CSP {item}' for item in page.evaluate('window.__csp'))
             if audit:
                 problems.extend(f'{path}: contrast {item}' for item in page.evaluate(CONTRAST_AUDIT))
+            else:
+                # 0.33: buttons never stick to the text above, buttons of cards side by side line up.
+                problems.extend(f'{path}: {item}' for item in page.evaluate(LAYOUT_AUDIT))
             # Nothing wider than the window: a page that scrolls sideways is broken on a phone.
             wide = page.evaluate('document.documentElement.scrollWidth')
             if wide > viewport['width'] + 1:

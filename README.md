@@ -4,7 +4,7 @@
 
 An installer and a web console for running **AmneziaWG 3.1** on your own server: a kernel module built with DKMS, an interactive setup wizard and a bilingual (EN/RU) panel for servers, clients, traffic and backups. No Docker, no control plane in the cloud, nothing loaded from a CDN.
 
-Version **0.32.4** · MIT licence · not affiliated with the AmneziaVPN developers.
+Version **0.33.0** · MIT licence · not affiliated with the AmneziaVPN developers.
 
 ![Infrastructure overview](docs/screenshots/en-dashboard.png)
 
@@ -251,6 +251,8 @@ The link returns the client's current `.conf` with its extra `[Interface]` lines
 
 Subscriptions work only through the panel's HTTPS address (`sudo awg31 nginx`): the link carries the client's private key. The `/sub/` path is open to every address even when the panel admits only chosen ones, but it is rate limited (by Nginx and by the panel; after 10 wrong links an address waits 15 minutes). A switched-off client gets 403. The time and address of the last request are on the client page.
 
+The link works on one router (0.33). The script sends an ID of the device (a SHA-256 of its machine ID or MAC address together with the link); the first router to fetch the configuration becomes the only one, and the same link from another device gets `409` and no configuration. The client page shows that the link is tied and when another device last asked; the bot tells the administrators (at most once an hour). If the router was replaced, press **Unbind**: the next device to fetch becomes the only one. A new link starts untied. A router running a script from before 0.33 sends no ID and its subscription stays untied until it gets the new script.
+
 ### One-time link for somebody without Telegram
 
 On the client page, under “One-time link”, choose how long it is valid (1 hour, 24 hours, 3 or 7 days) and how many times it opens (1 or 3), then press **Create link**. The panel shows a link like `https://your-address/sub/once/awg0/…` once: send it any way you like. The person opens it in a browser, presses “Show the configuration” and gets the QR code, the `.conf` file, the configuration text and the `vpn://` link with short instructions. The first screen uses nothing up, so a messenger's link preview does not burn it; only the button counts. After the last opening or when it expires the link stops working; you can issue a new one at any time (the old one stops at once) or revoke it. Like a subscription, the link works only through the panel's HTTPS address, only its fingerprint is stored and requests are rate limited. Creating, opening (with the address) and revoking go to the audit log.
@@ -312,6 +314,10 @@ On the client page, under “Move to another server”, choose the server and pr
 ### Blocking signal
 
 In the same settings section there is a **Blocking signal**. When two or more clients were connected and all of them vanish at once, with no handshake for longer than the chosen time (15, 30, 60 or 120 minutes, 30 by default), the server page shows a warning and the bot tells the administrators (event “All clients gone at once”). When clients connect again, the bot says so too. One client leaving or a stopped server is not a signal. If you like, the server changes its port and obfuscation by itself at that moment: routers with a subscription follow, and the bot sends new files to owners allowed to get them.
+
+### One configuration, one device
+
+In the same settings section there is **One configuration, one device**. WireGuard follows a client's last packet, so when two devices use one configuration at once, the client's address jumps back and forth between their networks. The server compares the networks each client connected from in the last 15 minutes: when the address goes back to a network it had already left, twice (A → B → A → B), the client is marked. A phone moving from Wi-Fi to mobile data and back once is not. What then: **Only tell me** (the default: a mark on the client page and in the list, the “Several devices” filter, and a bot message), **Disable the client**, or **Issue a new key** (the copy stops working; an owner allowed to get configurations receives the new one from the bot). On the client page you can clear the mark or say “One device, do not check”. The server keeps the addresses of the last 15 minutes only, as a keyed hash; the page shows them masked as in the logs.
 
 ### Incoming packet check
 

@@ -264,7 +264,7 @@ def test_subscription_route_serves_the_config_with_etag(ui, tmp_path):
     assert reply.status_code == 200 and reply.text == state['config']
     assert reply.headers['etag'].startswith('"') and reply.headers['cache-control'] == 'no-store'
     assert reply.headers['content-type'].startswith('text/plain')
-    assert calls[-1] == ('sub-fetch', {'interface': 'awg0', 'token': 'T' * 43, 'addr': 'testclient'})
+    assert calls[-1] == ('sub-fetch', {'interface': 'awg0', 'token': 'T' * 43, 'addr': 'testclient', 'device': ''})
     same = router.get('/sub/awg0/' + 'T' * 43, headers={'If-None-Match': reply.headers['etag']})
     assert same.status_code == 304 and same.content == b''
     state['config'] += 'Jc = 7\n'
@@ -367,7 +367,8 @@ def test_router_script_updates_the_conf_and_uses_the_etag(ui, tmp_path):
     (tmp_path / 'actions').write_text('')
     run()
     assert conf.read_text().endswith('NEW\n') and (tmp_path / 'actions').read_text() == ''
-    assert 'If-None-Match: "abc123"' in (tmp_path / 'curl-headers').read_text().splitlines()[-1]
+    sent = (tmp_path / 'curl-headers').read_text().splitlines()
+    assert 'If-None-Match: "abc123"' in sent[-2] and re.fullmatch(r'X-AWG31-Device: [0-9a-f]{64}', sent[-1])
     # A page that is not a configuration never replaces it.
     (tmp_path / 'code').write_text('200')
     (tmp_path / 'body').write_text('<html>captive portal</html>')

@@ -54,7 +54,7 @@ EVENTS = {
     'server_state': 'server', 'module': 'server', 'kernel': 'server', 'panel': 'server',
     'client_auto': 'clients', 'client_expiring': 'clients', 'client_quota': 'clients',
     'login': 'security', 'login_failed': 'security', 'password': 'security', 'owner_export': 'security',
-    'totp_recovery': 'security', 'invite': 'clients', 'owner_limit': 'clients', 'update': 'server', 'rotation': 'server', 'blocking': 'server',
+    'totp_recovery': 'security', 'invite': 'clients', 'owner_limit': 'clients', 'shared': 'clients', 'update': 'server', 'rotation': 'server', 'blocking': 'server',
     'backup_created': 'backups', 'backup_failed': 'backups', 'upload_failed': 'backups', 'verify_failed': 'backups',
     'cpu': 'system', 'memory': 'system', 'disk': 'system',
 }
@@ -183,7 +183,7 @@ TEXT = {
         'n_next_kernel_ok': '🟢 Модуль AmneziaWG для нового ядра собран: перезагружать сервер можно.',
         'n_upload_failed': '⚠️ Резервная копия не отправлена во внешнее хранилище: {target}',
         'n_verify_failed': '⚠️ Проверка резервной копии не пройдена: {target}. Из такой копии восстановиться может не получиться.',
-        'reason_schedule': ' (вне расписания)', 'my_schedule': '\n   Доступ по расписанию: {when}',
+        'reason_schedule': ' (вне расписания)', 'reason_shared': ' (одним конфигом пользовались несколько устройств)', 'my_schedule': '\n   Доступ по расписанию: {when}',
         'request_offer': 'Это частный VPN-бот. Можно попросить доступ: администратор получит вашу заявку и решит.',
         'b_request': '🙋 Запросить доступ', 'request_sent': 'Заявка отправлена администратору. Ответ придёт сюда.',
         'request_pending': 'Заявка уже у администратора — ответ придёт сюда.',
@@ -261,6 +261,14 @@ TEXT = {
         'n_silent': ('🚫 Клиенты пропали все сразу: {target}. Возможно, порт или протокол заблокирован. '
                      'Проверьте входящие пакеты (📡 в меню сервера) или смените порт (🔀).'),
         'n_back': '✅ Клиенты снова подключаются: {target}.',
+        'n_shared': ('👥 Похоже, одним конфигом <b>{name}</b> пользуются несколько устройств: за 15 минут адрес '
+                     'несколько раз перескакивал между {networks} сетями. {action}'),
+        'shared_notify': 'Клиент работает, отметка видна в панели.',
+        'shared_disable': 'Клиент отключён.',
+        'shared_rekey': 'Клиенту выпущен новый ключ, прежний конфиг больше не работает.',
+        'n_sub_other': ('🔒 Ссылку подписки <b>{name}</b> запросило другое устройство ({addr}). Конфиг не выдан: '
+                        'подписка привязана к первому роутеру. Если роутер заменили, нажмите «Отвязать» в панели.'),
+        'why_shared': 'одним конфигом пользовались несколько устройств',
         'n_rotated': '🔀 Параметры сервера сменены: {target}.', 'n_rotate_failed': '⚠️ Смена параметров сервера не удалась: {target}.',
         'confirm_rekey': ('Выпустить для <b>{name}</b> новый ключ? Текущая конфигурация перестанет работать сразу, '
                           'клиенту нужно будет импортировать новую. Адрес, лимиты, срок и владелец сохранятся.'),
@@ -344,7 +352,7 @@ TEXT = {
         'n_next_kernel_ok': '🟢 The AmneziaWG module for the new kernel is built: the server can be rebooted.',
         'n_upload_failed': '⚠️ The backup was not sent to the remote storage: {target}',
         'n_verify_failed': '⚠️ A backup failed its check: {target}. A restore from it may not work.',
-        'reason_schedule': ' (outside its schedule)', 'my_schedule': '\n   Access on schedule: {when}',
+        'reason_schedule': ' (outside its schedule)', 'reason_shared': ' (used on several devices)', 'my_schedule': '\n   Access on schedule: {when}',
         'request_offer': 'This is a private VPN bot. You can ask for access: the administrator gets your request and decides.',
         'b_request': '🙋 Ask for access', 'request_sent': 'The request went to the administrator. The answer comes here.',
         'request_pending': 'Your request is with the administrator; the answer comes here.',
@@ -422,6 +430,14 @@ TEXT = {
         'n_silent': ('🚫 All clients vanished at once: {target}. The port or protocol may be blocked. '
                      'Check incoming packets (📡 in the server menu) or change the port (🔀).'),
         'n_back': '✅ Clients connect again: {target}.',
+        'n_shared': ('👥 The configuration <b>{name}</b> seems to be used on several devices: within 15 minutes its address '
+                     'jumped back and forth between {networks} networks. {action}'),
+        'shared_notify': 'The client still works; the panel shows the mark.',
+        'shared_disable': 'The client was disabled.',
+        'shared_rekey': 'The client got a new key; the old configuration no longer works.',
+        'n_sub_other': ('🔒 Another device ({addr}) asked for the subscription link of <b>{name}</b>. Nothing was sent: '
+                        'the subscription is tied to the first router. If the router was replaced, press "Unbind" in the panel.'),
+        'why_shared': 'one configuration was used on several devices',
         'n_rotated': '🔀 Server parameters changed: {target}.', 'n_rotate_failed': '⚠️ The server parameter change failed: {target}.',
         'confirm_rekey': ('Issue a new key for <b>{name}</b>? The current configuration stops working at once and '
                           'the client must import the new one. Address, limits, expiry and owner stay.'),
@@ -716,7 +732,7 @@ class Bot:
         enabled = bool(c.get('enabled'))
         state = self.plain('enabled' if enabled else 'disabled')
         reason = c.get('disabled_reason')
-        if not enabled and reason in ('expired', 'quota'):
+        if not enabled and reason in ('expired', 'quota', 'shared'):
             state += self.plain('reason_' + reason)
         handshake = int(stats.get('handshake') or 0)
         seen = datetime.fromtimestamp(handshake, timezone.utc).strftime('%Y-%m-%d %H:%M UTC') if handshake else self.plain('never')
@@ -1092,7 +1108,7 @@ class Bot:
             for iface, c in mine:
                 enabled = bool(c.get('enabled'))
                 state = self.plain('enabled' if enabled else 'disabled')
-                if not enabled and c.get('disabled_reason') in ('expired', 'quota', 'owner_quota', 'owner_expired', 'schedule'):
+                if not enabled and c.get('disabled_reason') in ('expired', 'quota', 'owner_quota', 'owner_expired', 'schedule', 'shared'):
                     state += self.plain('reason_' + c['disabled_reason'])
                 if c.get('schedule'):
                     state += self.plain('my_schedule', when=schedule_label(c['schedule'], self.config['lang']))
@@ -1666,6 +1682,12 @@ class Bot:
                 self.notify(self.t(key, target=target or '?'))
             elif event in ('server_silent', 'server_back') and self.on('blocking'):
                 self.notify(self.t('n_silent' if event == 'server_silent' else 'n_back', target=html.escape(target)))
+            elif event == 'config_shared':
+                self.config_shared(target)
+            elif event == 'subscription_other_device' and self.on('shared'):
+                match = re.match(r'awg[0-9]{1,2}/([A-Za-z0-9_-]{1,32}): (.{0,60})', target)
+                if match:
+                    self.notify(self.t('n_sub_other', name=html.escape(match.group(1)), addr=html.escape(match.group(2))))
             elif event in ('server_rotated', 'server_rotate_failed') and self.on('rotation'):
                 self.notify(self.t('n_rotated' if event == 'server_rotated' else 'n_rotate_failed', target=html.escape(target or '?')))
             elif event in ('owner_blocked', 'owner_unblocked'):
@@ -1702,6 +1724,22 @@ class Bot:
                 self.notify(self.t('n_upload_failed', target=target))
             elif event == 'backup_verify_failed' and self.on('verify_failed'):
                 self.notify(self.t('n_verify_failed', target=target))
+
+    def config_shared(self, target):
+        match = re.match(r'(awg[0-9]{1,2})/([A-Za-z0-9_-]{1,32}): ([0-9]+) networks, (notify|disable|rekey)$', target)
+        if not match:
+            return
+        iface, name, networks, action = match.groups()
+        if self.on('shared'):
+            self.notify(self.t('n_shared', name=html.escape(name), networks=networks, action=self.plain('shared_' + action)))
+        if action == 'rekey':
+            self.deliver_new_configs(iface, {name})       # the owner gets the new configuration, the copy stops
+        elif action == 'disable':
+            try:
+                client = self.client(iface, name)
+            except BotError:
+                return
+            self.tell_owner(client, self.t('n_user_disabled', name=html.escape(name), reason=self.plain('why_shared')))
 
     def owner_limit_changed(self, event, target):
         match = re.match(r'(.{1,40}) \((o[0-9a-f]{10})\): (quota|expired), ([0-9]+) devices', target)

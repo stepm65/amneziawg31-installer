@@ -7,6 +7,12 @@
 - Do not commit files from `/etc/amnezia`, `/var/lib/awg31-panel`, auth JSON, certificates, production logs or backups.
 - The project has not been independently security-audited. Report vulnerabilities privately to the repository owner through GitHub (Security → Report a vulnerability) instead of a public issue.
 
+## One configuration, one device (0.33)
+
+- The detector reads the peer endpoints the sampler already reads every minute. A client's last networks are kept in the server database (`endpoint_log`) for 15 minutes only: the address as an HMAC-SHA-256 label made with the IP masking key, and the form shown to the administrator masked as the logging settings say. A mark keeps up to four masked addresses with the time.
+- “Disable” and “new key” act only on the client marked; a new key saves a copy of the server state first, like a manual key replacement. An administrator can exempt a client (“one device”). The check can be switched off per server.
+- A subscription is tied to a router by `sha256("awg31-device:" + id)`, where the id is what the router script sends in `X-AWG31-Device`: a SHA-256 of the router's machine ID (or first MAC address, or a random value kept beside the `.conf`) and the link. The ID is not a secret: it stops a copied link from working on another device, not somebody who also copies the router's identity. A request without an ID or with another one gets `409` before the `ETag` check, so it learns neither the configuration nor whether it changed. Such attempts are recorded (time, masked address) and audited at most once an hour per client. Unbinding and issuing a new link clear the tie.
+
 ## Control helper
 
 - The panel and the bot do not start `sudo` for every call. They talk to `awg31-helper.service`, a root service on `/run/awg31/control.sock` (owner `root:awg31ctl`, mode 0660; only `awgpanel` and `awgbot` are in the group).

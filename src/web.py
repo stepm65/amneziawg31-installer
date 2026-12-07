@@ -723,7 +723,7 @@ NOTIFY_GROUPS = ('server', 'clients', 'security', 'backups')
 # The Telegram notification cards: (group, icon, events). Same keys as awg31bot.EVENTS.
 TG_EVENT_GROUPS = (
     ('server', 'server', ('server_state', 'module', 'kernel', 'panel', 'update', 'rotation', 'blocking')),
-    ('clients', 'users', ('client_auto', 'client_expiring', 'client_quota', 'invite', 'owner_limit')),
+    ('clients', 'users', ('client_auto', 'client_expiring', 'client_quota', 'invite', 'owner_limit', 'shared')),
     ('security', 'shield', ('login', 'login_failed', 'password', 'owner_export', 'totp_recovery')),
     ('backups', 'archive', ('backup_created', 'backup_failed', 'upload_failed', 'verify_failed')),
     ('system', 'cpu', ('cpu', 'memory', 'disk')),
@@ -2237,7 +2237,7 @@ def server_content(request: Request, section: str = 'overview'):
             ('sub', bool(c.get('subscription'))), ('owner', bool(c.get('owner_id') or c.get('telegram_id'))),
             ('owner_limit', str(c.get('disabled_reason') or '').startswith('owner_')),
             ('expired', c.get('disabled_reason') == 'expired'), ('quota', c.get('disabled_reason') == 'quota'),
-            ('schedule', bool(c.get('schedule'))), ('routing', bool(c.get('routing'))),
+            ('schedule', bool(c.get('schedule'))), ('routing', bool(c.get('routing'))), ('shared', bool(c.get('shared_at'))),
             ('expiring', bool(c.get('expires_at')) and active and c['expires_at'] <= soon)))
         flags = ' '.join(flag for flag, on in flag_on.items() if on)
         # Presence (is the tunnel up right now?) and access (is the client allowed?) are different questions.
@@ -2251,10 +2251,11 @@ def server_content(request: Request, section: str = 'overview'):
                          f'{h(t("online_now" if is_online else "offline_now"))}</span>{last}</td>')
         reason = ('filter_expired' if flag_on['expired'] else 'filter_quota' if flag_on['quota']
                   else 'schedule_off_note' if c.get('disabled_reason') == 'schedule'
+                  else 'shared_off_note' if c.get('disabled_reason') == 'shared' else 'filter_shared' if flag_on['shared']
                   else 'owner_limit_note' if flag_on['owner_limit'] else 'filter_expiring' if flag_on['expiring'] else '')
         owner_name = owner_names.get(c.get('owner_id') or '', '')
         access_cell = (f'<td><span class="access-pill {"is-on" if active else "is-off"}">{h(t("access_on" if active else "access_off"))}</span>'
-                       + (f'<small class="access-note">{h(t(reason))}</small>' if reason else '')
+                       + (f'<small class="access-note{" is-warn" if reason in ("filter_shared", "shared_off_note") else ""}">{h(t(reason))}</small>' if reason else '')
                        + (f'<small class="config-stale" title="{h(t("config_stale_hint"))}">{icon("info",12)}{h(t("config_stale"))}</small>'
                           if c.get('config_stale') else '') + '</td>')
         # One main action (the .conf file) and the rest behind a menu: the row stays calm.
@@ -2313,7 +2314,7 @@ def server_content(request: Request, section: str = 'overview'):
           <option value="*">{h(t('group_all'))}</option>{''.join(f'<option value="{h(g)}">{h(g)}</option>' for g in sorted(set(groups_all)) if g)}
           <option value="">{h(t('group_none'))}</option></select></label>
         <label class="table-filter"><span class="sr-only">{h(t('filter_state'))}</span><select id="client-state-filter" aria-label="{h(t('filter_state'))}">
-          {''.join(f'<option value="{key}">{h(t("filter_" + (key or "all")))}</option>' for key in ('', 'expiring', 'stale', 'sub', 'owner', 'schedule', 'routing'))}
+          {''.join(f'<option value="{key}">{h(t("filter_" + (key or "all")))}</option>' for key in ('', 'expiring', 'stale', 'sub', 'owner', 'schedule', 'routing', 'shared'))}
           </select></label>
         <span class="table-count mono" id="client-count" data-total="{len(clients_all)}" aria-live="polite">{len(clients_all)} {h('клиентов' if lang=='ru' else 'peers')}</span>
         <a class="btn btn-secondary btn-small" href="/servers/{h(state['interface'])}/export/clients.csv" download title="{h(t('export_csv_hint'))}">{icon('download',15)}{h(t('export_csv'))}</a></div></div>
@@ -2943,6 +2944,9 @@ def detail(request: Request, name: str, interface: str = ''):
                if request.query_params.get('rekeyed') == '1' else '')
     if request.query_params.get('moved') == '1':
         rekeyed += f'<p class="bulk-notice" role="status">{icon("route",16)}<span>{h(t("moved_notice"))}</span></p>'
+    if (obj.get('shared') or {}).get('at') and not (obj.get('shared') or {}).get('trusted') and obj.get('share_guard') != 'off':
+        rekeyed += (f'<p class="bulk-notice is-warn" role="status">{icon("users",16)}<span>{h(t("share_notice"))} '
+                    f'<a href="#device-guard">{h(t("share_notice_link"))}</a></span></p>')
     if not is_admin(request):
         contents = (f'<section class="card detail-card"><div class="section-title"><h2>{icon("lock",20)}{h(t("share_config"))}: '
                     f'<span class="mono">{safe_name}</span></h2></div><p class="info-line">{h(t("viewer_no_config"))}</p></section>')
@@ -3132,13 +3136,14 @@ def access_card(request, name, obj, t):
     return f'''<section class="card detail-card client-access">
       <div class="section-title"><h2>{icon('key',20)}{h(t('access_title'))}</h2></div>
       <div class="access-grid">
-        <div class="access-block"><h3>{icon('send',17)}{h(t('invite_title'))}</h3>
-          <p class="access-hint">{h(t('invite_hint'))}</p>{invite}</div>
-        <div class="access-block"><h3>{icon('key',17)}{h(t('rekey_title'))}</h3>
-          <p class="access-hint">{h(t('rekey_hint'))}</p>
+        <div class="access-block"><div class="access-about"><h3>{icon('send',17)}{h(t('invite_title'))}</h3>
+          <p class="access-hint">{h(t('invite_hint'))}</p></div><div class="access-body">{invite}</div></div>
+        <div class="access-block"><div class="access-about"><h3>{icon('key',17)}{h(t('rekey_title'))}</h3>
+          <p class="access-hint">{h(t('rekey_hint'))}</p></div><div class="access-body">
           <form method="post" action="/client/{name_url}/rekey" data-confirm="{h(t('rekey_confirm'))}">{csrf(request)}
-          <button class="btn btn-danger" type="submit">{icon('restart',16)}{h(t('rekey_button'))}</button></form></div>
+          <button class="btn btn-danger" type="submit">{icon('restart',16)}{h(t('rekey_button'))}</button></form></div></div>
         {subscription_block(request, name, obj, t)}
+        {share_block(request, name, obj, t)}
         {once_block(request, name, obj, t)}
         {move_block(request, name, t)}
       </div></section>'''
@@ -3488,13 +3493,27 @@ STALE="${{AWG_STALE:-180}}"                                    # seconds without
 
 log() {{ echo "awg-sub: $*"; command -v logger >/dev/null 2>&1 && logger -t awg-sub "$*"; return 0; }}
 
+device() {{  # this router's ID for the link: the first router to fetch it becomes the only one
+    raw=''
+    [ -s /etc/machine-id ] && raw="$(cat /etc/machine-id)"
+    [ -n "$raw" ] || raw="$(cat /sys/class/net/*/address 2>/dev/null | grep -v '^00:00:00:00:00:00$' | sort | head -n 1)"
+    if [ -z "$raw" ]; then
+        [ -s "$CONF.device" ] || {{ head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$CONF.device"; chmod 600 "$CONF.device"; }}
+        raw="$(cat "$CONF.device")"
+    fi
+    if command -v sha256sum >/dev/null 2>&1; then printf '%s %s' "$raw" "$URL" | sha256sum | cut -c1-64
+    elif command -v openssl >/dev/null 2>&1; then printf '%s %s' "$raw" "$URL" | openssl dgst -sha256 | sed 's/.*= *//' | cut -c1-64
+    fi
+}}
+DEVICE="$(device)"
+
 fetch() {{  # $1 = file; prints the HTTP status
     etag=''; [ -f "$CONF.etag" ] && etag="$(cat "$CONF.etag")"
     if command -v curl >/dev/null 2>&1; then
         if [ -n "$PIN" ]; then
-            curl -sS --max-time 25 -k --pinnedpubkey "$PIN" -H "If-None-Match: $etag" -D "$1.h" -o "$1" -w '%{{http_code}}' "$URL" 2>/dev/null || echo 000
+            curl -sS --max-time 25 -k --pinnedpubkey "$PIN" -H "If-None-Match: $etag" -H "X-AWG31-Device: $DEVICE" -D "$1.h" -o "$1" -w '%{{http_code}}' "$URL" 2>/dev/null || echo 000
         else
-            curl -sS --max-time 25 -H "If-None-Match: $etag" -D "$1.h" -o "$1" -w '%{{http_code}}' "$URL" 2>/dev/null || echo 000
+            curl -sS --max-time 25 -H "If-None-Match: $etag" -H "X-AWG31-Device: $DEVICE" -D "$1.h" -o "$1" -w '%{{http_code}}' "$URL" 2>/dev/null || echo 000
         fi
     elif [ -z "$PIN" ] && wget -q -T 25 -O "$1" "$URL"; then
         echo 200
@@ -3533,6 +3552,7 @@ check() {{
         304) ip link show "$IFACE" >/dev/null 2>&1 || awg-quick up "$IFACE" >/dev/null 2>&1 ;;
         403) log 'the client is switched off in the panel' ;;
         404) log 'the subscription link is no longer valid: ask for a new one' ;;
+        409) log 'the link is tied to another router: ask the administrator to unbind it' ;;
         *) log "the subscription is not reachable (HTTP $code)" ;;
     esac
     rm -f "$tmp" "$tmp.h"
@@ -3584,8 +3604,10 @@ def subscription_get(request: Request, interface: str, token: str):
         _sub_failures.setdefault(address, []).append(time.monotonic())
         return Response('Not found\n', status_code=404, media_type='text/plain', headers=plain)
     result = {}
+    device = request.headers.get('x-awg31-device', '').strip().lower()
+    device = device if re.fullmatch(r'[0-9a-f]{64}', device) else ''
     try:
-        result = ctl('sub-fetch', {'interface': interface, 'token': token, 'addr': address})
+        result = ctl('sub-fetch', {'interface': interface, 'token': token, 'addr': address, 'device': device})
     except RuntimeError:
         pass
     if not result.get('found'):
@@ -3593,12 +3615,15 @@ def subscription_get(request: Request, interface: str, token: str):
         try: others = [s['interface'] for s in server_list() if s['interface'] != interface]
         except RuntimeError: others = []
         for other in others:
-            try: result = ctl('sub-fetch', {'interface': other, 'token': token, 'addr': address})
+            try: result = ctl('sub-fetch', {'interface': other, 'token': token, 'addr': address, 'device': device})
             except RuntimeError: continue
             if result.get('found'): break
     if not result.get('found'):
         _sub_failures.setdefault(address, []).append(time.monotonic())
         return Response('Not found\n', status_code=404, media_type='text/plain', headers=plain)
+    if result.get('other_device'):
+        # Checked before the ETag: a copy of the link on another device gets neither the file nor a "not modified".
+        return Response('This link is tied to another device\n', status_code=409, media_type='text/plain', headers=plain)
     if not result.get('enabled'):
         return Response('The client is switched off\n', status_code=403, media_type='text/plain', headers=plain)
     etag = f'"{result["etag"]}"'
@@ -3620,17 +3645,29 @@ def subscription_block(request, name, obj, t):
         if sub.get('active'):
             last = (t('sub_last').format(when=str(sub.get('last_fetch', ''))[:16].replace('T', ' '), addr=sub.get('last_addr') or '—',
                                           n=sub.get('fetches', 0)) if sub.get('last_fetch') else t('sub_never'))
+            if sub.get('bound'):
+                bound = f'<p class="info-line">{icon("lock",14)}<span>{h(t("sub_bound"))}</span></p>'
+            elif sub.get('last_fetch'):
+                bound = f'<p class="info-line">{icon("info",14)}<span>{h(t("sub_unbound_old"))}</span></p>'
+            else:
+                bound = f'<p class="info-line">{icon("lock",14)}<span>{h(t("sub_bind_first"))}</span></p>'
+            other = ''
+            if sub.get('other_at'):
+                other = (f'<p class="access-state is-warn">{icon("alert",15)}<span>'
+                         f'{h(t("sub_other").format(when=str(sub["other_at"])[:16].replace("T", " "), addr=sub.get("other_addr") or "—"))}</span></p>')
+            unbind = (f'<form method="post" action="/client/{name_url}/subscription/unbind" class="inline" data-confirm="{h(t("sub_unbind_confirm"))}">{csrf(request)}'
+                      f'<button class="btn btn-secondary btn-small" type="submit">{h(t("sub_unbind"))}</button></form>' if sub.get('bound') else '')
             body = (f'{warn}<p class="access-state is-on">{icon("check",15)}{h(t("sub_active").format(when=str(sub.get("created",""))[:10]))}</p>'
-                    f'<p class="access-hint">{h(last)}</p><div class="access-row">'
+                    f'<p class="access-hint">{h(last)}</p>{bound}{other}<div class="access-row">'
                     f'<form method="post" action="/client/{name_url}/subscription" class="inline" data-confirm="{h(t("sub_renew_confirm"))}">{csrf(request)}'
-                    f'<button class="btn btn-secondary btn-small" type="submit">{h(t("sub_renew"))}</button></form>'
+                    f'<button class="btn btn-secondary btn-small" type="submit">{h(t("sub_renew"))}</button></form>{unbind}'
                     f'<form method="post" action="/client/{name_url}/subscription/revoke" class="inline" data-confirm="{h(t("sub_revoke_confirm"))}">{csrf(request)}'
                     f'<button class="btn btn-secondary btn-small" type="submit">{h(t("sub_revoke"))}</button></form></div>')
         else:
             body = (f'{warn}<form method="post" action="/client/{name_url}/subscription">{csrf(request)}'
                     f'<button class="btn btn-primary" type="submit">{icon("link",16)}{h(t("sub_create"))}</button></form>')
-    return (f'<div class="access-block"><h3>{icon("link",17)}{h(t("sub_title"))}</h3>'
-            f'<p class="access-hint">{h(t("sub_hint"))}</p>{body}</div>')
+    return (f'<div class="access-block"><div class="access-about"><h3>{icon("link",17)}{h(t("sub_title"))}</h3>'
+            f'<p class="access-hint">{h(t("sub_hint"))}</p></div><div class="access-body">{body}</div></div>')
 
 
 @app.post('/client/{name}/subscription')
@@ -3679,6 +3716,17 @@ async def subscription_revoke(request: Request, name: str, interface: str = ''):
     return RedirectResponse(scoped_client(request, name), status_code=303)
 
 
+@app.post('/client/{name}/subscription/unbind')
+@app.post('/servers/{interface}/clients/{name}/subscription/unbind')
+async def subscription_unbind(request: Request, name: str, interface: str = ''):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
+    try: control(request, 'sub-token', {'name': name, 'action': 'unbind'})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    audit_event('subscription_unbound', f'{selected_server(request)}/{name}')
+    return RedirectResponse(scoped_client(request, name), status_code=303)
+
+
 ROTATE_PARTS = ('port', 'obfuscation', 'key', 'client_keys')
 
 def move_block(request, name, t):
@@ -3687,11 +3735,11 @@ def move_block(request, name, t):
     if not others:
         return ''
     options = ''.join(f'<option value="{h(x)}">{h(x)}</option>' for x in others)
-    return (f'<div class="access-block"><h3>{icon("route",17)}{h(t("move_title"))}</h3>'
-            f'<p class="access-hint">{h(t("move_hint"))}</p>'
+    return (f'<div class="access-block"><div class="access-about"><h3>{icon("route",17)}{h(t("move_title"))}</h3>'
+            f'<p class="access-hint">{h(t("move_hint"))}</p></div><div class="access-body">'
             f'<form method="post" action="/client/{quote(name, safe="")}/move" class="access-form" data-confirm="{h(t("move_confirm"))}">{csrf(request)}'
             f'<label class="field"><span>{h(t("move_target"))}</span><select name="target">{options}</select></label>'
-            f'<button class="btn btn-secondary" type="submit">{icon("route",16)}{h(t("move_button"))}</button></form></div>')
+            f'<button class="btn btn-secondary" type="submit">{icon("route",16)}{h(t("move_button"))}</button></form></div></div>')
 
 
 @app.post('/client/{name}/move')
@@ -3790,7 +3838,7 @@ async def server_rotate_schedule(request: Request, interface: str):
     parts = [p for p in ROTATE_PARTS if form.get(p) == '1'] or ['port', 'obfuscation']
     try: ctl('rotate-schedule', {'interface': interface, 'days': days, 'parts': parts})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
-    audit_event('settings_changed', f'{interface}: rotation every {days} d ({", ".join(parts)})')
+    audit_event('server_settings_changed', f'{interface}: rotation every {days} d ({", ".join(parts)})')
     return RedirectResponse(f'/servers/{interface}/settings?scheduled=1#rotation', status_code=303)
 
 
@@ -3824,7 +3872,7 @@ def rotation_card(request, state, t):
       <p class="info-line">{icon('info',14)}<span>{h(t('rot_routers').format(n=routers, total=len(clients)))}</span></p>
       <div class="rotation-grid">
         <form method="post" action="/servers/{h(iface)}/mask" class="rotation-block" data-confirm="{h(t('mask_confirm'))}">{csrf(request)}
-          <h3>{icon('shield',17)}{h(t('mask_title'))}</h3><p class="access-hint">{h(t('mask_hint'))}</p>
+          <div class="access-about"><h3>{icon('shield',17)}{h(t('mask_title'))}</h3><p class="access-hint">{h(t('mask_hint'))}</p></div><div class="access-body">
           <label class="field"><span>{h(t('mask_profile'))}</span><select name="profile" data-mask-profile>{options}</select></label>
           <div class="mask-custom" data-mask-custom{'' if current == 'custom' else ' hidden'}>
           <label class="field"><span>{h(t('mask_custom_port'))}</span><input name="custom_port" inputmode="numeric" value="{h(state.get('port', ''))}"></label>
@@ -3832,18 +3880,19 @@ def rotation_card(request, state, t):
           placeholder="&lt;b 0x…&gt;&lt;r 32&gt;">{h(state.get('mask_i1', ''))}</textarea></label></div>
           <label class="check-field"><input type="checkbox" name="clients" value="1" checked><span>{h(t('mask_clients'))}</span></label>
           <label class="check-field"><input type="checkbox" name="use_port" value="1"><span>{h(t('mask_port'))}</span></label>
-          <button class="btn btn-secondary" type="submit">{h(t('mask_apply'))}</button></form>
+          <button class="btn btn-secondary" type="submit">{h(t('mask_apply'))}</button></div></form>
         <form method="post" action="/servers/{h(iface)}/rotate" class="rotation-block" data-confirm="{h(t('rot_confirm'))}">{csrf(request)}
-          <h3>{icon('restart',17)}{h(t('rot_now_title'))}</h3><p class="access-hint">{h(t('rot_now_hint'))}</p>
+          <div class="access-about"><h3>{icon('restart',17)}{h(t('rot_now_title'))}</h3><p class="access-hint">{h(t('rot_now_hint'))}</p></div><div class="access-body">
           {checks({'port', 'obfuscation'})}
           <p class="access-hint">{h(t('rot_last').format(when=last) if last else t('rot_never'))}</p>
-          <button class="btn btn-danger" type="submit">{icon('restart',16)}{h(t('rot_now'))}</button></form>
+          <button class="btn btn-danger" type="submit">{icon('restart',16)}{h(t('rot_now'))}</button></div></form>
         <form method="post" action="/servers/{h(iface)}/rotate-schedule" class="rotation-block">{csrf(request)}
-          <h3>{icon('calendar',17)}{h(t('rot_schedule'))}</h3><p class="access-hint">{h(t('rot_schedule_hint'))}</p>
+          <div class="access-about"><h3>{icon('calendar',17)}{h(t('rot_schedule'))}</h3><p class="access-hint">{h(t('rot_schedule_hint'))}</p></div><div class="access-body">
           <label class="field"><span>{h(t('rot_period'))}</span><select name="days">{days}</select></label>
           {checks(parts)}
-          <button class="btn btn-secondary" type="submit">{h(t('rot_save'))}</button></form>
+          <button class="btn btn-secondary" type="submit">{h(t('rot_save'))}</button></div></form>
         {watch_block(request, state, t)}
+        {share_guard_block(request, state, t)}
       </div></section>'''
 
 
@@ -3855,11 +3904,80 @@ def watch_block(request, state, t):
     status = (f'<p class="access-state is-warn">{icon("alert",15)}{h(t("watch_silent_now"))}</p>' if watch.get('state') == 'silent'
               else f'<p class="access-hint">{h(t("watch_seen").format(n=watch.get("count", 0)))}</p>' if watch.get('seen') else '')
     return (f'<form method="post" action="/servers/{h(state["interface"])}/watch" class="rotation-block">{csrf(request)}'
-            f'<h3>{icon("bell",17)}{h(t("watch_title"))}</h3><p class="access-hint">{h(t("watch_hint"))}</p>'
+            f'<div class="access-about"><h3>{icon("bell",17)}{h(t("watch_title"))}</h3><p class="access-hint">{h(t("watch_hint"))}</p></div><div class="access-body">'
             f'<label class="field"><span>{h(t("watch_minutes"))}</span><select name="minutes">{options}</select></label>'
             f'<label class="check-field"><input type="checkbox" name="rotate" value="1"{" checked" if watch.get("rotate") == "on" else ""}>'
             f'<span>{h(t("watch_rotate"))}</span></label>{status}'
-            f'<button class="btn btn-secondary" type="submit">{h(t("watch_save"))}</button></form>')
+            f'<button class="btn btn-secondary" type="submit">{h(t("watch_save"))}</button></div></form>')
+
+
+SHARE_MODES = ('notify', 'disable', 'rekey', 'off')
+
+
+def share_guard_block(request, state, t):
+    mode = state.get('share_guard') or 'notify'
+    options = ''.join(f'<option value="{m}"{" selected" if m == mode else ""}>{h(t("share_mode_" + m))}</option>' for m in SHARE_MODES)
+    found = sum(1 for c in state.get('clients', []) if c.get('shared_at'))
+    status = (f'<p class="access-state is-warn">{icon("users",15)}{h(t("share_found").format(n=found))}</p>' if found
+              else f'<p class="access-hint">{h(t("share_none"))}</p>')
+    return (f'<form method="post" action="/servers/{h(state["interface"])}/share-guard" class="rotation-block">{csrf(request)}'
+            f'<div class="access-about"><h3>{icon("users",17)}{h(t("share_title"))}</h3><p class="access-hint">{h(t("share_hint"))}</p></div><div class="access-body">'
+            f'<label class="field"><span>{h(t("share_mode"))}</span><select name="mode">{options}</select></label>{status}'
+            f'<button class="btn btn-secondary" type="submit">{h(t("watch_save"))}</button></div></form>')
+
+
+@app.post('/servers/{interface}/share-guard')
+async def server_share_guard(request: Request, interface: str):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    mode = str(form.get('mode', ''))
+    if mode not in SHARE_MODES: raise HTTPException(422)
+    try: ctl('share-set', {'interface': interface, 'mode': mode})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    audit_event('share_guard_changed', f'{interface}: {mode}')
+    return RedirectResponse(f'/servers/{interface}/settings?scheduled=1#rotation', status_code=303)
+
+
+def share_block(request, name, obj, t):
+    """One configuration, one device: what the server noticed about this client and the administrator's answer."""
+    name_url = quote(name, safe='')
+    shared = obj.get('shared') or {}
+    mode = obj.get('share_guard') or 'notify'
+
+    def button(action, label, style='btn-secondary'):
+        return (f'<form method="post" action="/client/{name_url}/share" class="inline">{csrf(request)}'
+                f'<input type="hidden" name="action" value="{action}">'
+                f'<button class="btn {style} btn-small" type="submit">{h(t(label))}</button></form>')
+    if mode == 'off':
+        body = f'<p class="info-line">{icon("info",14)}<span>{h(t("share_off_server"))}</span></p>'
+    elif shared.get('trusted'):
+        body = (f'<p class="access-state">{icon("check",15)}{h(t("share_trusted"))}</p>'
+                f'<div class="access-row">{button("check", "share_check")}</div>')
+    elif shared.get('at'):
+        note = shared.get('note') or {}
+        when = time.strftime('%Y-%m-%d %H:%M', time.gmtime(int(shared['at'])))
+        seen = ', '.join(str(x) for x in note.get('shown') or []) or '—'
+        body = (f'<p class="access-state is-warn">{icon("users",15)}{h(t("share_seen").format(when=when, n=note.get("networks", 2)))}</p>'
+                f'<p class="access-hint">{h(t("share_seen_where").format(addr=seen))} {h(t("share_done_" + str(note.get("action") or "notify")))}</p>'
+                f'<div class="access-row">{button("clear", "share_clear")}{button("trust", "share_trust")}</div>')
+    else:
+        body = (f'<p class="access-state is-on">{icon("check",15)}{h(t("share_ok"))}</p>'
+                f'<div class="access-row">{button("trust", "share_trust")}</div>')
+    return (f'<div class="access-block" id="device-guard"><div class="access-about"><h3>{icon("users",17)}{h(t("share_title"))}</h3>'
+            f'<p class="access-hint">{h(t("share_client_hint"))}</p></div><div class="access-body">{body}</div></div>')
+
+
+@app.post('/client/{name}/share')
+@app.post('/servers/{interface}/clients/{name}/share')
+async def client_share(request: Request, name: str, interface: str = ''):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
+    action = str(form.get('action', ''))
+    if action not in ('clear', 'trust', 'check'): raise HTTPException(422)
+    try: control(request, 'share-set', {'name': name, 'action': action})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    audit_event('share_mark_changed', f'{selected_server(request)}/{name}: {action}')
+    return RedirectResponse(scoped_client(request, name) + '#device-guard', status_code=303)
 
 
 @app.post('/servers/{interface}/watch')
@@ -3871,7 +3989,7 @@ async def server_watch(request: Request, interface: str):
     rotate_on = form.get('rotate') == '1'
     try: ctl('watch-set', {'interface': interface, 'minutes': minutes, 'rotate': rotate_on})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
-    audit_event('settings_changed', f'{interface}: no-handshake signal {minutes} min' + (', rotate' if rotate_on else ''))
+    audit_event('server_settings_changed', f'{interface}: no-handshake signal {minutes} min' + (', rotate' if rotate_on else ''))
     return RedirectResponse(f'/servers/{interface}/settings?scheduled=1#rotation', status_code=303)
 
 
@@ -3913,6 +4031,11 @@ TEXT['ru'].update({
     'sub_last': 'Последний запрос {when} UTC с {addr}, всего запросов: {n}', 'sub_never': 'Роутер ещё ни разу не обращался.',
     'sub_renew': 'Новая ссылка', 'sub_renew_confirm': 'Выпустить новую ссылку? Прежняя перестанет работать сразу, роутер нужно будет перенастроить.',
     'sub_revoke': 'Отключить', 'sub_revoke_confirm': 'Отключить подписку? Роутер больше не сможет забирать конфигурацию.',
+    'sub_bound': 'Привязана к роутеру, который первым забрал конфигурацию. Запрос по этой ссылке с другого устройства сервер отклонит.',
+    'sub_bind_first': 'Первый роутер, который заберёт конфигурацию, станет единственным: с других устройств ссылка работать не будет.',
+    'sub_unbound_old': 'Не привязана: скрипт на роутере старый и не присылает ID устройства. Скачайте новый скрипт (кнопка «Новая ссылка»).',
+    'sub_other': 'Другое устройство запрашивало эту ссылку: {when} UTC с {addr}. Конфигурация ему не выдана.',
+    'sub_unbind': 'Отвязать', 'sub_unbind_confirm': 'Отвязать подписку от роутера? Следующее устройство, которое запросит ссылку, станет единственным.',
     'sub_ready': 'Подписка для роутера', 'sub_link': 'Ссылка-подписка',
     'sub_ready_hint': 'Ссылка отдаёт текущий .conf клиента вместе с дополнительными строками. Если конфигурация не менялась, сервер отвечает «304 Not Modified», и роутер ничего не скачивает.',
     'sub_pinned': 'Сертификат панели самоподписанный: в скрипт встроен отпечаток его ключа, и роутер доверяет только ему.',
@@ -3962,6 +4085,11 @@ TEXT['en'].update({
     'sub_last': 'Last request {when} UTC from {addr}, {n} requests in all', 'sub_never': 'The router has not asked yet.',
     'sub_renew': 'New link', 'sub_renew_confirm': 'Issue a new link? The previous one stops at once and the router must be set up again.',
     'sub_revoke': 'Switch off', 'sub_revoke_confirm': 'Switch the subscription off? The router can no longer fetch its configuration.',
+    'sub_bound': 'Tied to the router that fetched the configuration first. The server refuses this link from any other device.',
+    'sub_bind_first': 'The first router to fetch the configuration becomes the only one: the link will not work from other devices.',
+    'sub_unbound_old': 'Not tied: the router runs an old script that sends no device ID. Get the new script (the "New link" button).',
+    'sub_other': 'Another device asked for this link: {when} UTC from {addr}. It got nothing.',
+    'sub_unbind': 'Unbind', 'sub_unbind_confirm': 'Unbind the subscription from its router? The next device to ask for the link becomes the only one.',
     'sub_ready': 'Subscription for a router', 'sub_link': 'Subscription link',
     'sub_ready_hint': 'The link returns the client’s current .conf with its extra lines. When nothing changed, the server answers 304 Not Modified and the router downloads nothing.',
     'sub_pinned': 'The panel’s certificate is self-signed: the script carries the fingerprint of its key and the router trusts that one only.',
@@ -5217,6 +5345,24 @@ TEXT['ru'].update({
     'watch_minutes': 'Предупредить, если рукопожатий нет', 'watch_off': 'Не следить', 'watch_after': '{n} мин',
     'watch_rotate': 'Сразу сменить порт и обфускацию (роутеры с подпиской подхватят сами)',
     'watch_save': 'Сохранить', 'watch_seen': 'Последняя активность: подключено клиентов — {n}.',
+    'share_title': 'Один конфиг — одно устройство',
+    'share_hint': ('Сервер замечает, когда одним конфигом пользуются несколько устройств сразу: адрес клиента '
+                   'за 15 минут несколько раз перескакивает между одними и теми же сетями. Телефон, который переходит '
+                   'с Wi-Fi на мобильную сеть, так себя не ведёт.'),
+    'share_mode': 'Если замечено', 'share_mode_notify': 'Только сообщить', 'share_mode_disable': 'Отключить клиента',
+    'share_mode_rekey': 'Выпустить новый ключ', 'share_mode_off': 'Не проверять',
+    'share_found': 'Сейчас отмечено клиентов: {n}. Фильтр «Несколько устройств» в списке клиентов покажет их.',
+    'share_none': 'Пока ни одного клиента с несколькими устройствами не замечено.',
+    'share_client_hint': 'Сервер сравнивает сети, из которых подключается клиент. Новый ключ владелец получает в Telegram, если бот подключён.',
+    'share_off_server': 'Проверка выключена в настройках сервера (раздел «Маскировка и смена параметров»).',
+    'share_trusted': 'Для этого клиента не проверяется: вы отметили, что это одно устройство.',
+    'share_check': 'Проверять снова', 'share_clear': 'Снять отметку', 'share_trust': 'Это одно устройство, не проверять',
+    'share_ok': 'Проверяется, всё в порядке.',
+    'share_seen': 'Замечено {when} UTC: адрес перескакивал между {n} сетями.',
+    'share_seen_where': 'Адреса: {addr}.',
+    'share_done_notify': 'Клиент продолжает работать.', 'share_done_disable': 'Клиент отключён.',
+    'share_done_rekey': 'Клиенту выпущен новый ключ.',
+    'share_notice': 'Похоже, этим конфигом пользуются несколько устройств.', 'share_notice_link': 'Подробнее',
     'watch_silent_now': 'Сейчас рукопожатий нет: клиенты пропали все сразу.',
     'watch_silent_overview': 'Клиенты пропали все сразу и не подключаются: возможно, порт или протокол заблокирован.',
     'watch_what_now': 'Что можно сделать',
@@ -5235,6 +5381,23 @@ TEXT['en'].update({
     'watch_minutes': 'Warn when there are no handshakes for', 'watch_off': 'Do not watch', 'watch_after': '{n} min',
     'watch_rotate': 'Change the port and obfuscation at once (routers with a subscription follow)',
     'watch_save': 'Save', 'watch_seen': 'Last activity: {n} clients connected.',
+    'share_title': 'One configuration, one device',
+    'share_hint': ('The server notices when several devices use one configuration at once: within 15 minutes the client’s '
+                   'address jumps back and forth between the same networks. A phone moving from Wi-Fi to mobile data does not.'),
+    'share_mode': 'When noticed', 'share_mode_notify': 'Only tell me', 'share_mode_disable': 'Disable the client',
+    'share_mode_rekey': 'Issue a new key', 'share_mode_off': 'Do not check',
+    'share_found': 'Clients marked now: {n}. The "Several devices" filter in the client list shows them.',
+    'share_none': 'No client used on several devices so far.',
+    'share_client_hint': 'The server compares the networks this client connects from. With the bot connected, the owner gets a new key in Telegram.',
+    'share_off_server': 'The check is off in the server settings (the "Masking and parameter change" section).',
+    'share_trusted': 'Not checked for this client: you marked it as one device.',
+    'share_check': 'Check again', 'share_clear': 'Clear the mark', 'share_trust': 'One device, do not check',
+    'share_ok': 'Checked, nothing found.',
+    'share_seen': 'Noticed {when} UTC: the address jumped between {n} networks.',
+    'share_seen_where': 'Addresses: {addr}.',
+    'share_done_notify': 'The client still works.', 'share_done_disable': 'The client was disabled.',
+    'share_done_rekey': 'The client got a new key.',
+    'share_notice': 'This configuration seems to be used on several devices.', 'share_notice_link': 'Details',
     'watch_silent_now': 'No handshakes now: all clients vanished at once.',
     'watch_silent_overview': 'All clients vanished at once and do not reconnect: the port or protocol may be blocked.',
     'watch_what_now': 'What you can do',
@@ -5566,7 +5729,7 @@ TEXT['ru'].update({
     'owner_delete': 'Удалить владельца', 'owner_delete_confirm': 'Удалить владельца? Устройства останутся, но без владельца и без связи с Telegram.',
     'owner_limit_note': 'Общий лимит владельца', 'filter_owner_limit': 'Общий лимит владельца',
     'kind_phone': 'Телефон', 'kind_laptop': 'Компьютер', 'kind_tablet': 'Планшет', 'kind_router': 'Роутер', 'kind_tv': 'Телевизор',
-    'tg_e_owner_limit': 'Общий лимит владельца', 'owner_server': 'Сервер',
+    'tg_e_owner_limit': 'Общий лимит владельца', 'tg_e_shared': 'Один конфиг на нескольких устройствах', 'owner_server': 'Сервер',
     'owner_traffic_month': 'Общий трафик за месяц', 'owner_traffic_all': 'Общий трафик',
     'bulk_owner_title': 'Владелец для отмеченных', 'bulk_done_owner': 'Владелец задан клиентам: {n}',
     'bulk_owner_hint': '«Без владельца» отвязывает клиентов. Максимум устройств владельца проверяется.',
@@ -5599,7 +5762,7 @@ TEXT['en'].update({
     'owner_delete': 'Delete owner', 'owner_delete_confirm': 'Delete the owner? The devices stay, without an owner and without the Telegram link.',
     'owner_limit_note': 'Owner’s shared limit', 'filter_owner_limit': 'Owner’s shared limit',
     'kind_phone': 'Phone', 'kind_laptop': 'Computer', 'kind_tablet': 'Tablet', 'kind_router': 'Router', 'kind_tv': 'TV',
-    'tg_e_owner_limit': 'Owner’s shared limit', 'owner_server': 'Server',
+    'tg_e_owner_limit': 'Owner’s shared limit', 'tg_e_shared': 'One configuration on several devices', 'owner_server': 'Server',
     'owner_traffic_month': 'Shared traffic this month', 'owner_traffic_all': 'Shared traffic',
     'bulk_owner_title': 'Owner for the selected clients', 'bulk_done_owner': 'Owner set for clients: {n}',
     'bulk_owner_hint': '“No owner” unlinks the clients. The owner’s device maximum is checked.',
@@ -5897,8 +6060,8 @@ def once_block(request, name, obj, t):
                 f'<label class="field"><span>{h(t("once_uses"))}</span><select name="uses"><option value="1" selected>1</option>'
                 f'<option value="3">3</option></select></label>'
                 f'<button class="btn btn-primary" type="submit">{icon("link",16)}{h(t("once_create"))}</button></form>')
-    return (f'<div class="access-block"><h3>{icon("link",17)}{h(t("once_title"))}</h3>'
-            f'<p class="access-hint">{h(t("once_hint"))}</p>{body}</div>')
+    return (f'<div class="access-block"><div class="access-about"><h3>{icon("link",17)}{h(t("once_title"))}</h3>'
+            f'<p class="access-hint">{h(t("once_hint"))}</p></div><div class="access-body">{body}</div></div>')
 
 
 @app.post('/client/{name}/once')
@@ -7022,7 +7185,7 @@ TEXT['ru'].update({
     'route_count_one': '{n} маршрут', 'route_count_few': '{n} маршрута', 'route_count_many': '{n} маршрутов', 'route_accuracy': 'страны учтены на {p}%', 'route_missing': 'нет данных: {c}',
     'route_unresolved': 'не нашлись адреса: {d}',
     'route_split_server': 'Своя маршрутизация клиента доступна на сервере в режиме full. В режиме split клиенты и так отправляют в VPN только подсеть VPN и сети других клиентов.',
-    'filter_routing': 'Своя маршрутизация',
+    'filter_routing': 'Своя маршрутизация', 'filter_shared': 'Несколько устройств', 'shared_off_note': 'Несколько устройств на одном конфиге',
 })
 TEXT['en'].update({
     'route_title': 'Client routing',
@@ -7042,7 +7205,7 @@ TEXT['en'].update({
     'route_count_one': '{n} route', 'route_count_few': '{n} routes', 'route_count_many': '{n} routes', 'route_accuracy': 'countries covered at {p}%', 'route_missing': 'no data: {c}',
     'route_unresolved': 'no addresses found: {d}',
     'route_split_server': 'A client’s own routing works on a full-tunnel server. In split mode clients already send only the VPN subnet and the other clients’ networks through the VPN.',
-    'filter_routing': 'Own routing',
+    'filter_routing': 'Own routing', 'filter_shared': 'Several devices', 'shared_off_note': 'Several devices on one configuration',
 })
 
 

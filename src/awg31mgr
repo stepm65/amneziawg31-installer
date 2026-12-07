@@ -25,7 +25,7 @@ OPTIONAL_PROFILE = ('client_to_client', 'private_access', 'ipv6_block', 'host_ac
 OPS = {'status', 'list', 'add', 'add-batch', 'download', 'enable', 'disable', 'delete', 'delete-batch', 'settings', 'client-network', 'client-extra', 'client-policy', 'history', 'sessions',
        'client-rekey', 'client-batch', 'client-invite', 'invite-redeem',
        'sub-token', 'sub-fetch', 'rotate', 'rotate-schedule', 'mask-apply', 'probe', 'watch-set', 'client-history', 'once-link', 'once-fetch',
-       'client-routing'}
+       'share-set', 'client-routing'}
 ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop', 'server-restart', 'server-delete',
          'sample-all','host-history','backup-create','backup-list','backup-export','backup-check','backup-restore','profile-export',
          'profile-import','audit','audit-list','password-change','diagnostics',
@@ -298,6 +298,8 @@ def main():
                     admin.audit({'event':'server_rotate_failed','target':f'{name}: {done.get("error","")}'})
             elif watch.get('event')=='back':
                 admin.audit({'event':'server_back','target':f'{name}: {watch["active"]} clients connected again'})
+            for item in results[name].get('shared') or []:
+                admin.audit({'event':'config_shared','target':f'{name}/{item["name"]}: {item["networks"]} networks, {item["action"]}'})
         owners=admin.owners_sample(me,usage)
         if owners['changed']:
             synced=admin._sync_servers(me,{'blocked':owners['blocked']})
@@ -375,6 +377,12 @@ def main():
                 owner=admin.owner_by_telegram(payload.get('telegram_id'),create_name=str(payload.get('owner_name') or '')[:40]
                                               or f'Telegram {payload.get("telegram_id")}')
                 if owner: child(iface,'owner-sync',{'link':{owner['telegram_id']:owner['id']}})
+            return result
+        if op=='sub-fetch':
+            result=child(iface,op,payload)
+            if result.get('other_device') and result.get('alert'):
+                admin.audit({'event':'subscription_other_device',
+                             'target':f'{iface}/{result["name"]}: {result.get("addr") or "?"}{" (no device ID)" if result.get("unknown") else ""}'})
             return result
         if op=='settings' and 'port' in payload:
             proposed = int(payload['port'])

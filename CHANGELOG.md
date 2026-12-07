@@ -3,6 +3,14 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.33.0] — 2026-12-07
+
+- **One configuration, one device:** the server notices when several devices use one configuration at once (its address jumps back and forth between the same networks within 15 minutes) and, as chosen per server, only tells you (default), disables the client or issues it a new key; the bot sends the new key to the owner. The client page shows the mark with “Clear the mark” and “One device, do not check”; the client list has a “Several devices” filter; a new Telegram switch.
+- **A router subscription works on one router:** the `awg-sub.sh` script sends a device ID; the first router to fetch the configuration becomes the only one, another device gets `409` and the bot is told. “Unbind” on the client page frees the link for a new router. Routers with the old script stay untied until they get the new one.
+- **Access and rotation settings as rows:** on the client page (“Access”) and in the server settings (“Masking and parameter change”) each block is a row — what it does on the left, its state, fields and button on the right — instead of cards of different heights side by side with empty space. Every action starts at the same edge and keeps at least 16 px from the text or fields above it (on every page; a browser test checks it). On a phone the two columns stack.
+- **Drop-down lists:** one thin arrow, grey and amber on hover, in both themes and every browser; the traffic history period list is styled like the others.
+- **Audit:** the rotation schedule and the blocking signal settings were not written to the audit log; they are now.
+
 ## [0.32.4] — 2026-11-30
 
 - **The sign-in page always asks for the account name:** before, it showed the name field only with several accounts or a main account not called `admin`, so a server updated from a version without accounts asked for the password alone. That single `admin` account still signs in when the name is left empty.

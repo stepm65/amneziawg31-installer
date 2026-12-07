@@ -1300,8 +1300,6 @@ tr:hover .extra-dot {box-shadow:0 0 0 2px #1e2228}
 .bulk-notice {display:flex;gap:10px;align-items:flex-start;margin:0 0 14px;padding:11px 14px;border:1px solid rgba(110,200,150,.35);border-radius:10px;background:rgba(110,200,150,.07);color:#cfe9da;font-size:13px}
 .bulk-notice svg {flex:none;margin-top:2px;color:#7fd6a4}
 .bulk-notice ul {margin:6px 0 0;padding-left:18px;color:#aeb6bf}
-.client-access .access-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:18px}
-.access-block {padding:16px 18px;border:1px solid #2c3139;border-radius:12px;background:#171a1f}
 .access-block h3 {display:flex;align-items:center;gap:8px;margin:0 0 8px;font-size:15px}
 .access-block h3 svg {color:var(--amber)}
 .access-hint {margin:0 0 12px;color:#9aa3ad;font-size:12.5px;line-height:1.5}
@@ -1357,8 +1355,6 @@ tr:hover .extra-dot {box-shadow:0 0 0 2px #1e2228}
 /* 0.17: router subscription, masking and rotation, packet check. */
 .sub-script-title {margin:22px 0 6px;font-size:15px}
 .sub-script {width:100%;font-family:var(--mono,ui-monospace,monospace);font-size:12px;line-height:1.45;white-space:pre;overflow:auto}
-.rotation-grid {display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:18px;margin-top:14px}
-.rotation-block {display:grid;gap:8px;align-content:start;padding:16px 18px;border:1px solid #2c3139;border-radius:12px;background:#171a1f}
 .rotation-block h3 {display:flex;align-items:center;gap:8px;margin:0;font-size:15px}
 .rotation-block h3 svg {color:var(--amber)}
 .rotation-block .access-hint {margin:0}
@@ -1411,7 +1407,6 @@ tr:hover .extra-dot {box-shadow:0 0 0 2px #1e2228}
 }
 .table-filter select {height:36px;padding:0 30px 0 10px;font-size:13px;border-radius:10px}
 .access-state.is-warn {color:#f3c06b}
-.rotation-grid {grid-template-columns:repeat(auto-fit,minmax(min(380px,100%),1fr))}
 
 /* 0.19.2: on 1280-1500 px screens the client table no longer pushes the row menu
    out of view: traffic goes on two lines and the .conf button keeps only its icon. */
@@ -1563,6 +1558,48 @@ tr:hover .extra-dot {box-shadow:0 0 0 2px #1e2228}
 .client-routing .route-grid{margin-bottom:4px}
 /* 0.32: on a phone the theme button needs the room; pulling the page down refreshes it there. */
 @media(max-width:520px){#refresh-page{display:none}}
+
+/* 0.33: settings as rows. Each block is one row: what it is on the left, its state, fields and
+   action on the right. No cards of different heights side by side, so no stretched empty cards,
+   and every action starts at the same edge, at least 16px under the text or fields above it.
+   The browser test checks the distance on every page. */
+.client-access .access-grid, .rotation-grid {display:flex;flex-direction:column;gap:0;margin-top:4px}
+.access-block, .rotation-block {display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:12px 40px;align-items:start;
+  padding:22px 0;border:0;border-top:1px solid var(--line);border-radius:0;background:none}
+:is(.access-grid, .rotation-grid) > :first-child {border-top:0;padding-top:6px}
+:is(.access-grid, .rotation-grid) > :last-child {padding-bottom:4px}
+.access-about h3, .rotation-block .access-about h3 {margin:0 0 6px}
+.access-about .access-hint {margin:0;max-width:52ch}
+.access-body {display:flex;flex-direction:column;align-items:flex-start;gap:10px;min-width:0}
+.access-body > :is(p, .info-line, .access-state) {margin:0}
+.access-body form:not(.inline), .access-body .access-form {display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin:0;width:100%}
+.access-body .field {width:100%;max-width:360px;margin:0}
+.access-body .check-field {margin:0}
+.access-body .mask-custom {width:100%;max-width:520px}
+.access-body .access-row {display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.access-body > .access-row:empty {display:none}
+.access-body > :is(.btn, button, .access-row), .access-body form > :is(.btn, button):last-child {margin-top:6px}
+.access-body > form:first-child > input[type=hidden] + :is(.btn, button):last-child {margin-top:0}
+@media(max-width:760px) {
+  .access-block, .rotation-block {grid-template-columns:minmax(0,1fr);gap:12px}
+}
+form + details.cps-details {margin-top:14px}
+.access-block .info-line + .access-state {margin-top:8px}
+.access-note.is-warn {color:#f3c06b}
+:is(.fields-grid, .info-line, .route-summary, .check-field) + :is(.btn, button, .tg-actions, .form-actions) {margin-top:16px}
+
+/* 0.33: one arrow for every drop-down list, the same in every browser and system: a thin chevron,
+   amber on hover and focus. The text never runs under it; a long choice is cut short. */
+select:not([multiple]):not([size]) {-webkit-appearance:none;-moz-appearance:none;appearance:none;
+  padding-right:44px!important;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;
+  background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%2712%27%20height%3D%278%27%20viewBox%3D%270%200%2012%208%27%3E%3Cpath%20d%3D%27M1%201.5l5%205%205-5%27%20fill%3D%27none%27%20stroke%3D%27%238a929c%27%20stroke-width%3D%271.8%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3C%2Fsvg%3E")!important;background-repeat:no-repeat!important;background-position:right 16px center!important;background-size:12px 8px!important}
+select:not([multiple]):not([size]):is(:hover, :focus) {background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%2712%27%20height%3D%278%27%20viewBox%3D%270%200%2012%208%27%3E%3Cpath%20d%3D%27M1%201.5l5%205%205-5%27%20fill%3D%27none%27%20stroke%3D%27%23f3a51e%27%20stroke-width%3D%271.8%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3C%2Fsvg%3E")!important}
+select:not([multiple]):not([size]):disabled {background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%2712%27%20height%3D%278%27%20viewBox%3D%270%200%2012%208%27%3E%3Cpath%20d%3D%27M1%201.5l5%205%205-5%27%20fill%3D%27none%27%20stroke%3D%27%235b636d%27%20stroke-width%3D%271.8%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3C%2Fsvg%3E")!important}
+:is(.table-filter, .table-tools, .logs-filter, .tg-row-control, .row-limit) select:not([multiple]) {padding-right:34px!important;background-position:right 12px center!important}
+select::-ms-expand {display:none}
+/* A list in a section title (the period of the traffic history) gets the look of the table filters. */
+.section-title select {height:36px;padding:0 34px 0 12px;border:1px solid var(--line);border-radius:10px;
+  background-color:var(--raised);color:var(--text);font:inherit;font-size:13px;cursor:pointer}
 
 /* ==== light theme: generated by scripts/light-theme.py, do not edit below ==== */
 :root{--bg:#edf0f5;--sidebar:#edf1f8;--top:#eef1f6;--surface:#feffff;--raised:#f7faff;--floating:#eef4fd;--line:#dae0ea;--line-soft:#e3e8f0;--text:#101214;--muted:#565d67;--muted2:#6c7680;--amber:#f3a51e;--amber-ink:#7a510d;--amber-bright:#ffb737;--amber-bright-ink:#78530a;--amber-subtle:rgba(243,165,30,.11);--teal:#47c491;--teal-ink:#006c49;--red:#ee7a7a;--red-ink:#9e2b33;--blue:#93aac2;--blue-ink:#475d74;--shadow:0 10px 32px rgba(20,24,30,0.059)}
@@ -2158,7 +2195,6 @@ tr:hover .extra-dot{box-shadow:0 0 0 2px rgba(20,24,30,0.18)}
 .bulk-notice{border:1px solid rgba(110,200,150,.35);background:rgba(110,200,150,.07);color:#0a1f15}
 .bulk-notice svg{color:#106c43}
 .bulk-notice ul{color:#373d45}
-.access-block{border:1px solid #d7dde8;background:#feffff}
 .access-block h3 svg{color:var(--amber-ink,var(--amber))}
 .access-hint{color:#464e56}
 .access-state{color:#373d45}
@@ -2186,7 +2222,6 @@ tr:hover .extra-dot{box-shadow:0 0 0 2px rgba(20,24,30,0.18)}
 .update-snapshot small{color:#545c65}
 .bulk-notice.is-warn{border-color:rgba(243,165,30,.4);background:rgba(243,165,30,.07);color:#6f5726}
 .bulk-notice.is-warn svg{color:#765410}
-.rotation-block{border:1px solid #d7dde8;background:#feffff}
 .rotation-block h3 svg{color:var(--amber-ink,var(--amber))}
 .probe-form{border-top:1px solid #d7dde8}
 .probe-form small{color:#545c65}
@@ -2258,5 +2293,12 @@ tr:hover .extra-dot{box-shadow:0 0 0 2px rgba(20,24,30,0.18)}
 .schedule-day{border:1px solid var(--md-sys-color-outline-variant)}
 .route-summary{color:var(--text)}
 .route-summary svg{color:var(--amber-ink,var(--amber))}
+.access-block, .rotation-block{border:0;border-top:1px solid var(--line);background:none}
+:is(.access-grid, .rotation-grid) > :first-child{border-top:0}
+.access-note.is-warn{color:#765410}
+select:not([multiple]):not([size]){background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%2712%27%20height%3D%278%27%20viewBox%3D%270%200%2012%208%27%3E%3Cpath%20d%3D%27M1%201.5l5%205%205-5%27%20fill%3D%27none%27%20stroke%3D%27%238a929c%27%20stroke-width%3D%271.8%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3C%2Fsvg%3E")!important}
+select:not([multiple]):not([size]):is(:hover, :focus){background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%2712%27%20height%3D%278%27%20viewBox%3D%270%200%2012%208%27%3E%3Cpath%20d%3D%27M1%201.5l5%205%205-5%27%20fill%3D%27none%27%20stroke%3D%27%23f3a51e%27%20stroke-width%3D%271.8%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3C%2Fsvg%3E")!important}
+select:not([multiple]):not([size]):disabled{background-image:url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%27%20width%3D%2712%27%20height%3D%278%27%20viewBox%3D%270%200%2012%208%27%3E%3Cpath%20d%3D%27M1%201.5l5%205%205-5%27%20fill%3D%27none%27%20stroke%3D%27%235b636d%27%20stroke-width%3D%271.8%27%20stroke-linecap%3D%27round%27%20stroke-linejoin%3D%27round%27%2F%3E%3C%2Fsvg%3E")!important}
+.section-title select{border:1px solid var(--line);background-color:var(--raised);color:var(--text)}
 :root{--bg:#eef0f3;--surface:#ffffff;--raised:#f6f7f9;--floating:#ffffff;--sidebar:#f6f7f9;--top:#ffffff;--panel:#ffffff;--panel-2:#f6f7f9;--chrome:#ffffff;--chrome-line:#dfe2e7;--line:#d6dae0;--line-soft:#e4e7eb;--stroke:#d6dae0;--text:#1b1f24;--muted:#535b66;--muted2:#5f6772;--md-sys-color-surface:#eef0f3;--md-sys-color-surface-container-low:#ffffff;--md-sys-color-surface-container:#f6f7f9;--md-sys-color-surface-container-high:#eceef2;--md-sys-color-surface-container-highest:#e3e6eb;--md-sys-color-on-surface:#1b1f24;--md-sys-color-on-surface-variant:#4c545f;--md-sys-color-outline:#7a828d;--md-sys-color-outline-variant:#d6dae0;--md-sys-color-primary-container:#ffe2b8;--md-sys-color-on-primary-container:#4a2e00;--shadow:0 1px 3px rgba(20,24,30,.08);--md-sys-elevation-1:0 1px 3px rgba(20,24,30,.10), 0 1px 2px rgba(20,24,30,.06);--md-sys-elevation-2:0 3px 8px rgba(20,24,30,.12), 0 2px 4px rgba(20,24,30,.06);color-scheme:light}
 /* ==== end of the generated light theme ==== */

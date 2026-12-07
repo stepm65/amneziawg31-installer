@@ -278,7 +278,17 @@ def get_conn(create=False):
                        # Which networks this client sends into the tunnel (0.30): the settings as JSON
                        # and the computed list (with resolved sites and the data dates) as JSON.
                        'routing': "TEXT NOT NULL DEFAULT ''",
-                       'routing_nets': "TEXT NOT NULL DEFAULT ''"}
+                       'routing_nets': "TEXT NOT NULL DEFAULT ''",
+                       # One configuration, one device (0.33): when the client was last seen on several networks
+                       # at once, what was seen, and the administrator's "this is one device, do not check".
+                       'shared_at': 'INTEGER NOT NULL DEFAULT 0',
+                       'shared_note': "TEXT NOT NULL DEFAULT ''",
+                       'share_ok': 'INTEGER NOT NULL DEFAULT 0',
+                       # The router a subscription is tied to: a digest of the ID its script sends, and the
+                       # last time another device asked with the same link.
+                       'sub_device': "TEXT NOT NULL DEFAULT ''",
+                       'sub_other_at': "TEXT NOT NULL DEFAULT ''",
+                       'sub_other_addr': "TEXT NOT NULL DEFAULT ''"}
         for name, definition in new_columns.items():
             if name not in columns:
                 con.execute(f'ALTER TABLE clients ADD COLUMN {name} {definition}')
@@ -299,6 +309,11 @@ def get_conn(create=False):
            PRIMARY KEY (client, hour))''')
         # Housekeeping marks (0.27): when the file was last compacted.
         con.execute('CREATE TABLE IF NOT EXISTS maintenance (key TEXT PRIMARY KEY, value TEXT NOT NULL)')
+        # Where each client connected from in the last minutes (0.33), to notice one configuration used on
+        # several devices. address is a keyed hash of the IP; shown follows the logging settings.
+        con.execute('''CREATE TABLE IF NOT EXISTS endpoint_log (
+           client TEXT NOT NULL, at INTEGER NOT NULL, address TEXT NOT NULL, shown TEXT NOT NULL DEFAULT '')''')
+        con.execute('CREATE INDEX IF NOT EXISTS idx_endpoint_client ON endpoint_log(client, at)')
         con.commit()
     return con
 
@@ -1572,6 +1587,88 @@ def watch_set(con):
     return {'ok': True, 'minutes': minutes, 'rotate': rotate_on}
 
 
+SHARE_MODES = ('off', 'notify', 'disable', 'rekey')
+SHARE_WINDOW = 15 * 60        # how far back the networks of a client are compared
+SHARE_RETURNS = 2             # A → B → A → B: back to a network seen before, twice
+SHARE_QUIET = 6 * 3600        # one alert per client in this time
+
+
+def share_mode(cfg):
+    mode = str(cfg.get('share_guard', 'notify') or 'notify')
+    return mode if mode in SHARE_MODES else 'notify'
+
+
+def share_guard(con, stats, rows, instant):
+    """One configuration on several devices: WireGuard follows the last packet, so two devices with one key make
+    the client's address jump between their networks. One device that changes networks (Wi-Fi, then mobile) seldom
+    returns to the same addresses again and again within minutes. Returns the clients found and what was done."""
+    con.execute('DELETE FROM endpoint_log WHERE at<?', (instant - SHARE_WINDOW,))
+    mode = share_mode(get_settings(con))
+    if mode == 'off': return []
+    masking = logging_settings()['masking']
+    found = []
+    for row in rows:
+        if not row['enabled'] or row.get('share_ok'): continue
+        live = stats.get(row['public_key']) or {}
+        handshake = int(live.get('handshake') or 0)
+        if not live.get('endpoint') or not handshake or instant - handshake > ONLINE_SECONDS: continue
+        address = mask_endpoint(live['endpoint'], 'full')
+        if not address: continue
+        last = con.execute('SELECT address FROM endpoint_log WHERE client=? ORDER BY at DESC, rowid DESC LIMIT 1',
+                           (row['name'],)).fetchone()
+        if last and last['address'] == address: continue
+        con.execute('INSERT INTO endpoint_log(client, at, address, shown) VALUES(?,?,?,?)',
+                    (row['name'], instant, address, mask_endpoint(live['endpoint'], masking) if masking != 'none'
+                     else live['endpoint'].rsplit(':', 1)[0].strip('[]')))
+        seen = [dict(r) for r in con.execute('SELECT address, shown FROM endpoint_log WHERE client=? ORDER BY at, rowid',
+                                             (row['name'],))]
+        addresses = [r['address'] for r in seen]
+        returns = sum(1 for i, a in enumerate(addresses) if a in addresses[:i])
+        if returns < SHARE_RETURNS or len(set(addresses)) < 2: continue
+        if int(row.get('shared_at') or 0) and instant - int(row['shared_at']) < SHARE_QUIET: continue
+        shown = list(dict.fromkeys(r['shown'] for r in seen if r['shown']))
+        networks = len(set(addresses))
+        note = json.dumps({'networks': networks, 'shown': shown[:4], 'changes': len(addresses) - 1, 'action': mode},
+                          ensure_ascii=False)
+        con.execute('UPDATE clients SET shared_at=?, shared_note=? WHERE name=?', (instant, note, row['name']))
+        if mode == 'disable':
+            con.execute("UPDATE clients SET enabled=0, disabled_reason='shared' WHERE name=?", (row['name'],))
+        elif mode == 'rekey':
+            con.commit()                          # the copy made before the new keys sees the sample so far
+            new_keys(con, row['name'])
+        con.execute('DELETE FROM endpoint_log WHERE client=?', (row['name'],))
+        found.append({'name': row['name'], 'networks': networks, 'action': mode})
+    return found
+
+
+def shared_note(text):
+    try: note = json.loads(text) if text else {}
+    except ValueError: note = {}
+    return note if isinstance(note, dict) else {}
+
+
+def share_set(con):
+    """The server's choice ({mode}) or one client's mark ({name, action: clear | trust | check})."""
+    data = read_json()
+    if 'mode' in data:
+        mode = str(data.get('mode'))
+        if mode not in SHARE_MODES: raise ValueError('Режим: off, notify, disable или rekey')
+        put_settings(con, {'share_guard': mode})
+        con.commit()
+        return {'ok': True, 'mode': mode}
+    name = str(data.get('name', ''))
+    if not NAME_RE.fullmatch(name): raise ValueError('Неверное имя клиента')
+    row = con.execute('SELECT * FROM clients WHERE name=?', (name,)).fetchone()
+    if not row: raise ValueError('Клиент не найден')
+    action = str(data.get('action', ''))
+    if action not in ('clear', 'trust', 'check'): raise ValueError('action: clear, trust или check')
+    con.execute("UPDATE clients SET shared_at=0, shared_note='', share_ok=? WHERE name=?",
+                (1 if action == 'trust' else 0 if action == 'check' else int(row['share_ok']), name))
+    con.execute('DELETE FROM endpoint_log WHERE client=?', (name,))
+    con.commit()
+    return {'ok': True, 'name': name, 'action': action}
+
+
 def owner_enforce(con, blocked, now=None):
     '''Owner-wide limits: the devices of a blocked owner go off, and come back once the owner is free again.
     blocked maps owner_id to "quota" or "expired"; None means the manager did not say, and nothing changes.'''
@@ -1693,6 +1790,8 @@ def sample_usage(con, now=None, owners_blocked=None):
             rotated = {'ok': False, 'error': str(exc)[:200]}
             put_settings(con, {'rotate_since': now.isoformat(timespec='seconds')})   # try again in a full period
     watch = silence_watch(con, stats, rows, now)
+    shared = share_guard(con, stats, peer_rows(con), instant)    # as the limits above left them
+    if any(item['action'] in ('disable', 'rekey') for item in shared): apply(get_settings(con), con)
     con.execute('INSERT INTO traffic_samples(measured_at,rx_delta,tx_delta) VALUES(?,?,?)',
                 (instant,rx_delta,tx_delta))
     keep = logging_settings()
@@ -1710,7 +1809,7 @@ def sample_usage(con, now=None, owners_blocked=None):
     vacuum_due(con, instant)
     return {'ok':True,'rx_delta':rx_delta,'tx_delta':tx_delta,'disabled':changed,'enabled':revived,'rotated':rotated,'watch':watch,
             'owner_usage':owner_usage,'owner_disabled':owner_off,'owner_enabled':owner_on,
-            'schedule_disabled':sched_off,'schedule_enabled':sched_on}
+            'schedule_disabled':sched_off,'schedule_enabled':sched_on,'shared':shared}
 
 
 def schedule_enforce(con, now, owners_blocked=None):
@@ -1869,11 +1968,13 @@ def clients_action(con, which):
                 'once':({'expires':row['once_expires'],'uses':row['once_uses']} if row['once_hash'] and row['once_expires']
                         and datetime.fromisoformat(row['once_expires']) > datetime.now(timezone.utc) else {}),
                 'subscription':{'active':bool(row['sub_hash']),'created':row['sub_created'],'last_fetch':row['sub_last_fetch'],
-                                'last_addr':row['sub_last_addr'],'fetches':row['sub_fetches']},
+                                'last_addr':row['sub_last_addr'],'fetches':row['sub_fetches'],'bound':bool(row['sub_device']),
+                                'other_at':row['sub_other_at'],'other_addr':row['sub_other_addr']},
+                'shared':{'at':row['shared_at'],'note':shared_note(row['shared_note']),'trusted':bool(row['share_ok'])},
                 'speed_limit_mbit':row['speed_limit_mbit'], 'speed_up_mbit':row['speed_up_mbit'], 'quota_period':row['quota_period'],
                 'group_name':row['group_name'], 'owner_id':row['owner_id'], 'schedule':row['schedule'],
                 'routing':row['routing'], 'routing_info':routing_info(dict(row)) if row['routing'] else {},
-                'server_mode':cfg['mode'],
+                'server_mode':cfg['mode'], 'share_guard':share_mode(cfg),
                 **{key:row[key] for key in I_KEYS}}
     if which == 'enable':
         if row['expires_at'] and datetime.fromisoformat(row['expires_at']) <= datetime.now(timezone.utc):
@@ -1892,6 +1993,10 @@ def clients_action(con, which):
         con.execute('DELETE FROM client_traffic WHERE client=?',(name,))
     else: con.execute('UPDATE clients SET enabled=?, disabled_reason=? WHERE name=?',
                       (1 if which=='enable' else 0, '' if which=='enable' else 'manual', name))
+    if which != 'disable':
+        # Turned back on (or deleted) by hand: the check of its networks starts again.
+        con.execute("UPDATE clients SET shared_at=0, shared_note='' WHERE name=? AND ?", (name, row['disabled_reason'] == 'shared'))
+        con.execute('DELETE FROM endpoint_log WHERE client=?', (name,))
     apply(cfg, con); con.commit()
     return {'ok':True,'name':name}
 
@@ -1992,6 +2097,15 @@ def read_names(data):
     return names
 
 
+def new_keys(con, name):
+    """A new key pair and PSK in the database (apply() puts them in the running interface)."""
+    peer_backup(con, 'rekey-' + name)
+    private = keygen(); public = pubkey(private); psk = pskgen()
+    # The old key stops working at once: the peer is replaced in the running interface.
+    con.execute('UPDATE clients SET private_key=?, public_key=?, psk=?, last_rx=0, last_tx=0 WHERE name=?',
+                (private, public, psk, name))
+
+
 def client_rekey(con):
     """A new key pair and PSK for one client; address, limits, owner and history stay."""
     data = read_json()
@@ -2000,11 +2114,7 @@ def client_rekey(con):
     row = con.execute('SELECT * FROM clients WHERE name=?', (name,)).fetchone()
     if not row: raise ValueError('Клиент не найден')
     cfg = get_settings(con)
-    peer_backup(con, 'rekey-' + name)
-    private = keygen(); public = pubkey(private); psk = pskgen()
-    # The old key stops working at once: the peer is replaced in the running interface.
-    con.execute('UPDATE clients SET private_key=?, public_key=?, psk=?, last_rx=0, last_tx=0 WHERE name=?',
-                (private, public, psk, name))
+    new_keys(con, name)
     apply(cfg, con)
     con.commit()
     row = dict(con.execute('SELECT * FROM clients WHERE name=?', (name,)).fetchone())
@@ -2059,6 +2169,9 @@ def client_batch(con):
         try: parse_routes(row['routed_subnets'], cfg, con, owner=row['name'])
         except ValueError: return 'routes'
         con.execute("UPDATE clients SET enabled=1, disabled_reason='' WHERE name=?", (row['name'],))
+        if row['disabled_reason'] == 'shared':
+            con.execute("UPDATE clients SET shared_at=0, shared_note='' WHERE name=?", (row['name'],))
+            con.execute('DELETE FROM endpoint_log WHERE client=?', (row['name'],))
         row['enabled'] = 1
         return ''
 
@@ -2168,6 +2281,14 @@ ROTATE_PARTS = ('port', 'obfuscation', 'key', 'client_keys')
 MASK_PROFILES = {'none': 0, 'quic': 443, 'stun': 3478, 'dtls': 8801, 'dns': 53, 'steam': 27015, 'custom': 0}
 
 
+DEVICE_RE = re.compile(r'^[0-9a-f]{64}$')    # what the router script sends: SHA-256 of its machine ID and the link
+SUB_ALERT_SECONDS = 3600                      # one alert an hour about a copy of the link on another device
+
+
+def device_digest(device):
+    return hashlib.sha256(('awg31-device:' + device).encode()).hexdigest()
+
+
 def sub_digest(token):
     return hashlib.sha256(('awg31-sub:' + token).encode()).hexdigest()
 
@@ -2179,11 +2300,17 @@ def subscription_token(con):
     if not NAME_RE.fullmatch(name): raise ValueError('Неверное имя клиента')
     if not con.execute('SELECT 1 FROM clients WHERE name=?', (name,)).fetchone(): raise ValueError('Клиент не найден')
     if data.get('action') == 'revoke':
-        con.execute("UPDATE clients SET sub_hash='', sub_created='' WHERE name=?", (name,))
+        con.execute("UPDATE clients SET sub_hash='', sub_created='', sub_device='', sub_other_at='', sub_other_addr='' WHERE name=?", (name,))
         con.commit()
         return {'ok': True, 'name': name}
+    if data.get('action') == 'unbind':
+        # The next router to fetch the link becomes the only one.
+        con.execute("UPDATE clients SET sub_device='', sub_other_at='', sub_other_addr='' WHERE name=?", (name,))
+        con.commit()
+        return {'ok': True, 'name': name, 'unbound': True}
     token = secrets.token_urlsafe(32)                    # 43 characters, 256 bits
-    con.execute("UPDATE clients SET sub_hash=?, sub_created=?, sub_last_fetch='', sub_last_addr='', sub_fetches=0 WHERE name=?",
+    con.execute("UPDATE clients SET sub_hash=?, sub_created=?, sub_last_fetch='', sub_last_addr='', sub_fetches=0, "
+                "sub_device='', sub_other_at='', sub_other_addr='' WHERE name=?",
                 (sub_digest(token), datetime.now(timezone.utc).isoformat(timespec='seconds'), name))
     con.commit()
     return {'ok': True, 'name': name, 'token': token}
@@ -2255,17 +2382,34 @@ def subscription_fetch(con):
     if not row:
         return {'found': False}
     row = dict(row)
+    address = mask_endpoint(str(data.get('addr', '')), logging_settings()['masking']) if data.get('addr') else ''
+    device = str(data.get('device', '') or '').lower()
+    device = device_digest(device) if DEVICE_RE.fullmatch(device) else ''
+    now = datetime.now(timezone.utc)
+    if row['sub_device'] and device != row['sub_device']:
+        # The link is tied to the first router that fetched it; a copy on another device gets nothing.
+        try: last = datetime.fromisoformat(row['sub_other_at']) if row['sub_other_at'] else None
+        except ValueError: last = None
+        alert = last is None or (now - last).total_seconds() >= SUB_ALERT_SECONDS
+        con.execute('UPDATE clients SET sub_other_at=?, sub_other_addr=? WHERE name=?',
+                    (now.isoformat(timespec='seconds'), address, row['name']))
+        con.commit()
+        return {'found': True, 'other_device': True, 'name': row['name'], 'alert': alert, 'addr': address,
+                'unknown': not device}
+    if device and not row['sub_device']:
+        con.execute('UPDATE clients SET sub_device=? WHERE name=?', (device, row['name']))
+        con.commit()
     if not row['enabled']:
         return {'found': True, 'enabled': False, 'name': row['name']}
     cfg = get_settings(con)
     conf = client_config(cfg, row, peer_rows(con))
     fingerprint = config_fingerprint(conf)
-    address = mask_endpoint(str(data.get('addr', '')), logging_settings()['masking']) if data.get('addr') else ''
     # A router that fetched the configuration has the current one: it is no longer stale.
     con.execute('UPDATE clients SET sub_last_fetch=?, sub_last_addr=?, sub_fetches=sub_fetches+1, exported_hash=? WHERE name=?',
                 (datetime.now(timezone.utc).isoformat(timespec='seconds'), address, fingerprint, row['name']))
     con.commit()
-    return {'found': True, 'enabled': True, 'name': row['name'], 'config': conf, 'etag': fingerprint[:32]}
+    return {'found': True, 'enabled': True, 'name': row['name'], 'config': conf, 'etag': fingerprint[:32],
+            'bound': bool(device or row['sub_device'])}
 
 
 def used_udp_ports():
@@ -2481,7 +2625,7 @@ MOVE_KEEP = ('name', 'private_key', 'public_key', 'psk', 'enabled', 'created_at'
              *I_KEYS, 'extra_lines', 'comment', 'expires_at', 'traffic_limit_bytes', 'used_bytes', 'disabled_reason',
              'telegram_id', 'owner_export', 'speed_limit_mbit', 'speed_up_mbit', 'quota_period', 'quota_month',
              'invite_hash', 'invite_expires', 'invite_export', 'group_name', 'sub_hash', 'sub_created', 'sub_last_fetch', 'sub_last_addr', 'sub_fetches', 'once_hash', 'once_expires', 'once_uses', 'schedule',
-             'owner_id', 'routing', 'routing_nets')
+             'owner_id', 'routing', 'routing_nets', 'shared_at', 'shared_note', 'share_ok', 'sub_device', 'sub_other_at', 'sub_other_addr')
 
 
 def client_export_row(con):
@@ -2877,6 +3021,7 @@ def get_status(con, with_clients=False):
     result['mask_i1'] = cfg.get('mask_i1', '') if result['mask_profile'] == 'custom' else ''
     try: watch_minutes = int(cfg.get('watch_minutes', 30) or 0)
     except ValueError: watch_minutes = 0
+    result['share_guard'] = share_mode(cfg)
     result['watch'] = {'minutes': watch_minutes, 'rotate': cfg.get('watch_rotate', 'off'), 'state': cfg.get('watch_state', 'ok'),
                        'seen': int(cfg.get('watch_seen') or 0), 'count': int(cfg.get('watch_count') or 0)}
     result['rotation'] = {'days': int(cfg.get('rotate_days') or 0), 'parts': str(cfg.get('rotate_parts') or 'port,obfuscation').split(','),
@@ -2885,7 +3030,7 @@ def get_status(con, with_clients=False):
         stats = live_stats()
         peers = peer_rows(con)
         result['clients'] = [
-            {k:p[k] for k in ('name','ip','public_key','enabled','created_at','routed_subnets','i_enabled','comment','expires_at','traffic_limit_bytes','used_bytes','disabled_reason','last_handshake','telegram_id','owner_export','speed_limit_mbit','speed_up_mbit','quota_period','group_name','owner_id','schedule','routing')}
+            {k:p[k] for k in ('name','ip','public_key','enabled','created_at','routed_subnets','i_enabled','comment','expires_at','traffic_limit_bytes','used_bytes','disabled_reason','last_handshake','telegram_id','owner_export','speed_limit_mbit','speed_up_mbit','quota_period','group_name','owner_id','schedule','routing','shared_at','share_ok')}
             | {'extra_lines': bool(p.get('extra_lines')), 'subscription': bool(p.get('sub_hash')),
                'sub_last_fetch': p.get('sub_last_fetch', ''),
                'stats': (stats.get(p['public_key']) or {'handshake':p['last_handshake'],'received':p['last_rx'],'sent':p['last_tx']}),
@@ -2902,7 +3047,7 @@ def main():
                                                     'sub-token','sub-fetch','rotate','rotate-schedule','mask-apply','probe',
                                                     'client-export','client-import','watch-set','owner-sync','import-batch','client-history',
                                                     'once-link','once-fetch','db-maintain','metrics',
-                                                    'client-routing','routing-refresh'):
+                                                    'client-routing','routing-refresh','share-set'):
         raise ValueError('Неподдерживаемая команда')
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     if sys.argv[1] == 'probe':
@@ -2940,6 +3085,7 @@ def main():
                 elif op == 'client-export': result = client_export_row(con)
                 elif op == 'client-import': result = client_import_row(con)
                 elif op == 'watch-set': result = watch_set(con)
+                elif op == 'share-set': result = share_set(con)
                 elif op == 'client-policy': result = client_policy_update(con)
                 elif op == 'sample':
                     request = read_json()
