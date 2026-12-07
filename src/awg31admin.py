@@ -39,7 +39,7 @@ VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_adde
                'passkey_added', 'passkey_deleted', 'backup_verified', 'backup_verify_failed', 'databases_compacted',
                'metrics_changed', 'access_request_granted', 'access_request_refused', 'owners_broadcast',
                'client_routes_updated', 'country_lists_failed',
-               'config_shared', 'share_guard_changed', 'share_mark_changed', 'subscription_other_device', 'subscription_unbound'}
+               'config_shared', 'routing_template_changed', 'share_guard_changed', 'share_mark_changed', 'subscription_other_device', 'subscription_unbound'}
 ACCOUNT_RE=re.compile(r'^[a-z][a-z0-9_.-]{1,31}$')
 ROLES=('admin','viewer')
 MAX_ACCOUNTS=20

@@ -1275,6 +1275,86 @@ def client_routing_update(con):
             'config_changed': config_fingerprint(client_config(cfg, fresh, peer_rows(con))) != before}
 
 
+TEMPLATES_MAX = 20
+TEMPLATE_ID_RE = re.compile(r'^t[0-9a-f]{8}$')
+
+
+def routing_templates(cfg):
+    """The server's routing templates: [{id, name, routing}] with routing as stored (compact JSON)."""
+    try: items = json.loads(cfg.get('routing_templates') or '[]')
+    except ValueError: items = []
+    return [x for x in items if isinstance(x, dict) and TEMPLATE_ID_RE.fullmatch(str(x.get('id', ''))) and x.get('routing')]
+
+
+def default_routing(cfg, data):
+    """A new client on a full-tunnel server gets the default template, when there is one: (routing, computed)."""
+    if cfg['mode'] != 'full' or data.get('routing_skip'): return '', ''
+    chosen = next((x for x in routing_templates(cfg) if x['id'] == cfg.get('routing_default')), None)
+    if not chosen: return '', ''
+    try:
+        settings = valid_routing(chosen['routing'])
+        return settings, json.dumps(compute_routes(settings, data.get('resolved'), {}), separators=(',', ':'))
+    except ValueError:
+        return '', ''                                # a template that no longer fits never blocks a new client
+
+
+def routing_templates_op(con):
+    data = read_json()
+    cfg = get_settings(con)
+    items = routing_templates(cfg)
+    default = cfg.get('routing_default', '') if any(x['id'] == cfg.get('routing_default') for x in items) else ''
+    action = str(data.get('action', 'list'))
+    if action == 'save':
+        name = re.sub(r'\s+', ' ', str(data.get('name', ''))).strip()
+        if not 1 <= len(name) <= 40 or any(ord(c) < 32 for c in name): raise ValueError('Название шаблона: от 1 до 40 символов')
+        settings = valid_routing(data.get('routing'))
+        if not settings: raise ValueError('Шаблон «как у сервера» не нужен: выберите «Всё, кроме…» или «Только…»')
+        same = next((x for x in items if x['name'].lower() == name.lower()), None)
+        if same: same['routing'] = settings
+        else:
+            if len(items) >= TEMPLATES_MAX: raise ValueError(f'Шаблонов не больше {TEMPLATES_MAX}')
+            items.append({'id': 't' + secrets.token_hex(4), 'name': name, 'routing': settings})
+    elif action == 'delete':
+        tid = str(data.get('id', ''))
+        if not any(x['id'] == tid for x in items): raise ValueError('Шаблон не найден')
+        items = [x for x in items if x['id'] != tid]
+        if default == tid: default = ''
+    elif action == 'default':
+        tid = str(data.get('id', '') or '')
+        if tid and not any(x['id'] == tid for x in items): raise ValueError('Шаблон не найден')
+        default = tid
+    elif action != 'list':
+        raise ValueError('action: list, save, delete или default')
+    if action != 'list':
+        put_settings(con, {'routing_templates': json.dumps(items, ensure_ascii=False, separators=(',', ':')), 'routing_default': default})
+        con.commit()
+    return {'ok': True, 'templates': [{'id': x['id'], 'name': x['name'], 'routing': json.loads(x['routing'])} for x in items],
+            'default': default}
+
+
+def routing_batch(con):
+    """One routing for several clients (copied from a client or a template; {} for "as the server"):
+    computed once, saved for each. Returns the clients whose configuration changed."""
+    data = read_json()
+    names = read_names(data)
+    rows = {r['name']: dict(r) for r in con.execute(
+        'SELECT * FROM clients WHERE name IN (' + ','.join('?' for _ in names) + ')', names)}
+    if set(rows) != set(names): raise ValueError('Клиент не найден')
+    cfg = get_settings(con)
+    settings = valid_routing(data.get('routing'))
+    if settings and cfg['mode'] != 'full':
+        raise ValueError('Своя маршрутизация клиента работает только на сервере в режиме full')
+    computed = json.dumps(compute_routes(settings, data.get('resolved'), {}), separators=(',', ':')) if settings else ''
+    peers = peer_rows(con)
+    before = {p['name']: config_fingerprint(client_config(cfg, p, peers)) for p in peers if p['name'] in rows}
+    for name in names:
+        con.execute('UPDATE clients SET routing=?, routing_nets=? WHERE name=?', (settings, computed, name))
+    con.commit()
+    peers = peer_rows(con)
+    changed = [p['name'] for p in peers if p['name'] in rows and config_fingerprint(client_config(cfg, p, peers)) != before[p['name']]]
+    return {'ok': True, 'names': names, 'changed': changed, 'routing': settings}
+
+
 QR_BYTES = 2900          # what a QR code of the largest size (40-L, binary) holds, with a little room
 
 
@@ -1938,7 +2018,7 @@ def client_policy_update(con):
     return {'ok':True,'name':name,**policy}
 
 
-def insert_client(con, cfg, name, data, routes=''):
+def insert_client(con, cfg, name, data, routes='', routing=('', '')):
     used = {x['ip'] for x in peer_rows(con)}
     net = parse_network(cfg['subnet'])
     address = next((str(h) for h in list(net.hosts())[1:] if str(h) not in used), None)
@@ -1956,7 +2036,10 @@ def insert_client(con, cfg, name, data, routes=''):
          policy['comment'],policy['expires_at'],policy['traffic_limit_bytes'],policy['telegram_id'],policy['owner_export'],
          policy['speed_limit_mbit'],policy['speed_up_mbit'],policy['quota_period'],
          datetime.now(timezone.utc).strftime('%Y-%m') if policy['quota_period'] else '', policy['group_name'], policy['owner_id']))
-    return {'name':name,'private_key':private,'ip':address,'psk':psk,**cps}
+    if routing[0]:
+        con.execute('UPDATE clients SET routing=?, routing_nets=? WHERE name=?', (routing[0], routing[1], name))
+    return {'name':name,'private_key':private,'public_key':public,'ip':address,'psk':psk,**cps,
+            'routing':routing[0],'routing_nets':routing[1]}
 
 
 def clients_add(con):
@@ -1965,7 +2048,7 @@ def clients_add(con):
     if not NAME_RE.fullmatch(name): raise ValueError('Имя: латиница, цифры, -, _; до 32 символов')
     cfg = get_settings(con)
     routes = parse_routes(data.get('routed_subnets', ''), cfg, con)
-    peer = insert_client(con, cfg, name, data, routes)
+    peer = insert_client(con, cfg, name, data, routes, default_routing(cfg, data))
     apply(cfg, con)
     con.commit()
     return {'name':name,'ip':peer['ip'],'config':client_config(cfg, peer, peer_rows(con))}
@@ -1989,7 +2072,8 @@ def clients_add_batch(con):
     cfg = get_settings(con)
     shared = {k: v for k, v in data.items() if k in ('comment','expires_at','traffic_limit_bytes','speed_limit_mbit','speed_up_mbit',
                                                      'quota_period','i_enabled','i1','i2','i3','i4','i5')}
-    peers = [insert_client(con, cfg, name, shared) for name in names]
+    routing = default_routing(cfg, data)               # the server's template, computed once for all of them
+    peers = [insert_client(con, cfg, name, shared, routing=routing) for name in names]
     apply(cfg, con)
     rows = peer_rows(con)
     created = []
@@ -2044,6 +2128,7 @@ def clients_action(con, which):
                 'group_name':row['group_name'], 'owner_id':row['owner_id'], 'schedule':row['schedule'],
                 'routing':row['routing'], 'routing_info':routing_info(dict(row)) if row['routing'] else {},
                 'server_mode':cfg['mode'], 'share_guard':share_mode(cfg),
+                'routing_templates':[{'id':x['id'],'name':x['name'],'routing':json.loads(x['routing'])} for x in routing_templates(cfg)],
                 **{key:row[key] for key in I_KEYS}}
     if which == 'enable':
         if row['expires_at'] and datetime.fromisoformat(row['expires_at']) <= datetime.now(timezone.utc):
@@ -3091,6 +3176,8 @@ def get_status(con, with_clients=False):
     try: watch_minutes = int(cfg.get('watch_minutes', 30) or 0)
     except ValueError: watch_minutes = 0
     result['share_guard'] = share_mode(cfg)
+    result['routing_templates'] = [{'id': x['id'], 'name': x['name'], 'routing': json.loads(x['routing'])} for x in routing_templates(cfg)]
+    result['routing_default'] = cfg.get('routing_default', '') if any(x['id'] == cfg.get('routing_default') for x in routing_templates(cfg)) else ''
     result['watch'] = {'minutes': watch_minutes, 'rotate': cfg.get('watch_rotate', 'off'), 'state': cfg.get('watch_state', 'ok'),
                        'seen': int(cfg.get('watch_seen') or 0), 'count': int(cfg.get('watch_count') or 0)}
     result['rotation'] = {'days': int(cfg.get('rotate_days') or 0), 'parts': str(cfg.get('rotate_parts') or 'port,obfuscation').split(','),
@@ -3116,7 +3203,8 @@ def main():
                                                     'sub-token','sub-fetch','rotate','rotate-schedule','mask-apply','probe',
                                                     'client-export','client-import','watch-set','owner-sync','import-batch','client-history',
                                                     'once-link','once-fetch','db-maintain','metrics',
-                                                    'client-routing','routing-refresh','share-set','routing-check'):
+                                                    'client-routing','routing-refresh','share-set','routing-check',
+                                                    'routing-templates','routing-batch'):
         raise ValueError('Неподдерживаемая команда')
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     if sys.argv[1] == 'probe':
@@ -3171,6 +3259,8 @@ def main():
                 elif op == 'metrics': result = metrics_snapshot(con)
                 elif op == 'client-routing': result = client_routing_update(con)
                 elif op == 'routing-check': result = routing_check(con)
+                elif op == 'routing-templates': result = routing_templates_op(con)
+                elif op == 'routing-batch': result = routing_batch(con)
                 elif op == 'routing-refresh': result = routing_refresh(con)
                 elif op == 'settings': result = settings_update(con)
                 elif op == 'delete-batch': result = clients_delete_batch(con)

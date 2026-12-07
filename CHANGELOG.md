@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.35.0] — 2026-12-07
+
+- **Routing templates:** save a client's routing as a named server template, fill a client's routing from one, and pick one in the server settings for new clients (panel, batch and bot).
+- **Copy routing** from a client to another client or a whole group; the **Routing** action in the client list sets all traffic, a template or another client's routing for the selected clients. Owners get the new configuration from the bot where allowed.
+
 ## [0.34.0] — 2026-12-07
 
 - **Client routing, easier:** the mode is three cards (all traffic / everything except… / only…), and the fields show only for a mode that uses them. **Countries are found by name** (Russian or English) and shown as chips. **Service sets** — YouTube, Instagram · Facebook · WhatsApp, Telegram, X, ChatGPT, Claude, Discord, Netflix — fill in their sites and company networks with one tick.

@@ -2360,6 +2360,7 @@ def server_content(request: Request, section: str = 'overview'):
         <button type="button" class="btn btn-secondary btn-small" data-modal-open="bulk-group-modal" data-needs-selection disabled>{icon('tag',15)}{h(t('bulk_group'))}</button>
         <button type="button" class="btn btn-secondary btn-small" data-modal-open="bulk-owner-modal" data-needs-selection disabled>{icon('users',15)}{h(t('owner'))}</button>
         <button id="bulk-extra-button" type="button" class="btn btn-secondary btn-small" data-modal-open="bulk-extra-modal" data-needs-selection disabled>{icon('file',16)}{h(t('extra_bulk'))}</button>
+        {'<button type="button" class="btn btn-secondary btn-small" data-modal-open="bulk-routing-modal" data-needs-selection disabled>' + icon('route',15) + h(t('bulk_routing')) + '</button>' if state.get('mode') == 'full' else ''}
         <button id="bulk-delete-button" type="submit" class="btn btn-danger btn-small" disabled>{icon('trash',16)}{h(t('bulk_delete'))}</button>
         <button type="button" class="bulk-clear" id="bulk-clear" aria-label="{h(t('selected_clear'))}" title="{h(t('selected_clear'))}">{icon('x',18)}</button></div></form>
         <div class="table-scroll"><table><thead><tr>
@@ -2449,6 +2450,8 @@ def server_content(request: Request, section: str = 'overview'):
           <div class="modal-footer"><button class="btn btn-primary" type="submit">{icon('check',16)}{h(t('bulk_apply'))}</button></div>
           </form></div>
         </dialog>
+
+        {bulk_routing_modal(request, state, t)}
 
         <!-- Extra [Interface] lines for the selected clients -->
         <dialog id="bulk-extra-modal" class="awg-modal">
@@ -2575,7 +2578,7 @@ def server_content(request: Request, section: str = 'overview'):
         <div class="fields-grid config-fields">{fields}</div>{advanced}
         <div class="config-savebar"><span>{icon('info',16)}{h(t('settings_hint'))}</span>
         <button class="btn btn-primary" type="submit">{icon('check',18)}{h(t('save_restart'))}</button></div>
-        </form></section>''' + rotation_card(request, state, t)
+        </form></section>''' + rotation_card(request, state, t) + routing_templates_card(request, state, t, lang)
     section_titles={'overview':t('server_home'), 'clients':t('server_clients'),
                     'monitoring':t('server_monitor'), 'settings':t('server_settings'),
                     'servers':t('all_servers')}
@@ -3244,7 +3247,7 @@ async def client_invite_create(request: Request, name: str, interface: str = '')
     return page(t('invite_ready'), body, request)
 
 
-BULK_ACTIONS = ('enable', 'disable', 'extend', 'limit', 'group', 'owner')
+BULK_ACTIONS = ('enable', 'disable', 'extend', 'limit', 'group', 'owner', 'routing')
 
 
 @app.post('/servers/{interface}/clients/bulk-action')
@@ -3275,6 +3278,26 @@ async def clients_bulk_action(request: Request, interface: str = ''):
     skipped = ','.join(f'{n}:{r}' for n, r in sorted((result.get('skipped') or {}).items()))[:1500]
     query = f'?bulk={action}&changed={len(result.get("changed", []))}' + (f'&skipped={quote(skipped)}' if skipped else '')
     return RedirectResponse(clients_url(request) + query, status_code=303)
+
+
+def bulk_routing_modal(request, state, t):
+    if state.get('mode') != 'full': return ''
+    templates = ''.join(f'<option value="template:{h(x["id"])}">{h(x["name"])}</option>' for x in state.get('routing_templates') or [])
+    clients = ''.join(f'<option value="client:{h(c["name"])}">{h(c["name"])}</option>' for c in state.get('clients', []) if c.get('routing'))
+    choice = (f'<option value="server:">{h(t("bulk_routing_server"))}</option>'
+              + (f'<optgroup label="{h(t("route_tpl_title"))}">{templates}</optgroup>' if templates else '')
+              + (f'<optgroup label="{h(t("bulk_routing_like"))}">{clients}</optgroup>' if clients else ''))
+    return f'''<dialog id="bulk-routing-modal" class="awg-modal">
+          <div class="modal-header"><h2>{icon('route',20)}{h(t('bulk_routing_title'))}</h2>
+          <button type="button" class="icon-btn modal-close" aria-label="{h(t('close_window'))}">{icon('x',20)}</button></div>
+          <div class="modal-body">
+          <form class="add-client-form" method="post" action="/servers/{h(state['interface'])}/clients/bulk-routing" data-bulk-names>{csrf(request)}
+          <p class="bulk-extra-count mono" data-bulk-names-count></p>
+          <label class="field"><span>{h(t('bulk_routing_source'))}</span><select name="source" required>{choice}</select></label>
+          <p class="info-line">{h(t('bulk_routing_hint'))}</p>
+          <div class="modal-footer"><button class="btn btn-primary" type="submit">{icon('check',16)}{h(t('bulk_apply'))}</button></div>
+          </form></div>
+        </dialog>'''
 
 
 def bulk_notice(request, t):
@@ -7195,6 +7218,11 @@ def routing_card(request, name, obj, t, lang):
     notice = ''
     if request.query_params.get('routed') == '1':
         notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("route_saved"))}</span></p>'
+    elif request.query_params.get('template') == '1':
+        notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("route_tpl_saved"))}</span></p>'
+    elif request.query_params.get('copied', '').isdigit():
+        notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>'
+                  f'{h(t("route_copied").format(n=int(request.query_params["copied"])))}</span></p>')
     summary = routing_summary(obj, t, lang)
     current = (f'<p class="route-summary">{icon("info",14)}<span>{h(summary)}</span></p>' if summary else '')
     modes = ''.join(
@@ -7205,6 +7233,29 @@ def routing_card(request, name, obj, t, lang):
     limits = ''.join(f'<option value="{n}"{" selected" if n == limit else ""}>{h(t("route_limit_" + str(n)))}</option>'
                      for n in ROUTE_LIMIT_CHOICES)
     lan_checked = ' checked' if rule.get('lan') or not mode else ''
+    templates = obj.get('routing_templates') or []
+    template_row = ''
+    if templates:
+        options = ''.join(f'<option value="{h(x["id"])}">{h(x["name"])}</option>' for x in templates)
+        data = json.dumps({x['id']: x['routing'] for x in templates}, ensure_ascii=False, separators=(',', ':'))
+        template_row = (f'<div class="route-template" data-route-template hidden><label class="field"><span>{h(t("route_tpl_use"))}</span>'
+                        f'<select data-route-template-select data-templates="{h(data)}"><option value="">—</option>{options}</select>'
+                        f'<small>{h(t("route_tpl_use_hint"))}</small></label></div>')
+    copy_form = ''
+    if mode:
+        try: others = [c for c in control(request, 'list').get('clients', []) if c.get('name') != name]
+        except RuntimeError: others = []
+        groups = sorted({c.get('group_name') for c in others if c.get('group_name')})
+        if others:
+            count = lambda g: sum(1 for c in others if c.get('group_name') == g)
+            choice = (f'<optgroup label="{h(t("route_copy_groups"))}">'
+                      + ''.join(f'<option value="group:{h(g)}">{h(g)} · {count(g)}</option>' for g in groups) + '</optgroup>' if groups else '')
+            choice += (f'<optgroup label="{h(t("route_copy_clients"))}">'
+                       + ''.join(f'<option value="client:{h(c["name"])}">{h(c["name"])}</option>' for c in others) + '</optgroup>')
+            copy_form = (f'<form method="post" action="/client/{name_url}/routing/copy" class="route-copy" data-confirm="{h(t("route_copy_confirm"))}">'
+                         f'{csrf(request)}<label class="field"><span>{h(t("route_copy"))}</span><select name="target" required>'
+                         f'<option value="">—</option>{choice}</select><small>{h(t("route_copy_hint"))}</small></label>'
+                         f'<button class="btn btn-secondary" type="submit">{icon("route",15)}{h(t("route_copy_run"))}</button></form>')
     domains_now = {d.lower() for d in rule.get('domains') or ()}
     asns_now = {a.upper() for a in rule.get('asns') or ()}
     services = ''.join(
@@ -7215,7 +7266,7 @@ def routing_card(request, name, obj, t, lang):
     return f'''<section class="card detail-card client-routing" id="routing">{head}{notice}{current}
       <form method="post" action="/client/{name_url}/routing" class="route-form" data-route-form data-mode="{mode}"
             data-preview-url="/client/{name_url}/routing/preview" data-lang="{h(lang)}">{csrf(request)}
-      <fieldset class="route-modes"><legend class="sr-only">{h(t("route_mode"))}</legend>{modes}</fieldset>
+      {template_row}<fieldset class="route-modes"><legend class="sr-only">{h(t("route_mode"))}</legend>{modes}</fieldset>
       <div class="route-fields">
         <div class="route-services"><span class="route-label">{h(t("route_services"))}</span>
           <div class="route-service-list">{services}</div><small>{h(t("route_services_hint"))}</small></div>
@@ -7238,6 +7289,11 @@ def routing_card(request, name, obj, t, lang):
             <small>{h(t("route_limit_hint"))}</small></label>
         </div>
         <label class="check-field route-lan"><input type="checkbox" name="routing_lan" value="1"{lan_checked}><span>{h(t("route_lan"))}</span></label>
+        <details class="route-save-template"><summary>{icon("plus",14)}{h(t("route_tpl_save_open"))}</summary>
+          <div class="route-save-template-row"><label class="field"><span>{h(t("route_tpl_name"))}</span>
+            <input name="template_name" type="text" maxlength="40" autocomplete="off" placeholder="{h(t('route_tpl_name_ph'))}"></label>
+            <button class="btn btn-secondary" type="submit" formaction="/client/{name_url}/routing/template">{h(t("route_tpl_save"))}</button></div>
+          <small>{h(t("route_tpl_save_hint"))}</small></details>
         <div class="route-preview" data-route-preview hidden>
           <button class="btn btn-secondary btn-small" type="button" data-route-preview-run data-busy="{h(t('route_preview_busy'))}">{icon("activity",15)}{h(t("route_preview"))}</button>
           <div class="route-preview-result" data-route-preview-result aria-live="polite"
@@ -7257,7 +7313,7 @@ def routing_card(request, name, obj, t, lang):
           <small>{h(t("route_check_hint"))}</small></label>
         <button class="btn btn-secondary" type="submit">{icon("search",15)}{h(t("route_check_run"))}</button>
         <div class="route-check-result" data-route-check-result aria-live="polite"></div>
-      </form></section>'''
+      </form>{copy_form}</section>'''
 
 
 ROUTE_WHY = ('all', 'split', 'default', 'server', 'vpn_subnet', 'dns', 'site', 'network', 'lan', 'company', 'country', 'country_merged')
@@ -7281,6 +7337,127 @@ def client_routing_check(request: Request, name: str, q: str = '', interface: st
     try: result = control(request, 'routing-check', {'name': name, 'query': q[:253]})
     except RuntimeError as exc: return JSONResponse({'error': str(exc)}, status_code=400)
     return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+
+
+@app.post('/client/{name}/routing/template')
+@app.post('/servers/{interface}/clients/{name}/routing/template')
+async def client_routing_template(request: Request, name: str, interface: str = ''):
+    form = await request.form()
+    require_csrf(request, form.get('csrf', ''))
+    if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
+    title = str(form.get('template_name', '')).strip()[:40]
+    try: control(request, 'routing-templates', {'action': 'save', 'name': title, 'routing': routing_from_form(form)})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    audit_event('routing_template_changed', f'{selected_server(request)}: {title} saved')
+    return RedirectResponse(scoped_client(request, name) + '?template=1#routing', status_code=303)
+
+
+def routing_apply(request, names, routing):
+    """One routing for several clients; owners of the changed ones get the new configuration from the bot."""
+    result = control(request, 'routing-batch', {'names': names, 'routing': routing})
+    for changed in result.get('changed', []):
+        audit_event('client_routes_updated', f'{selected_server(request)}/{changed}')
+    return result
+
+
+@app.post('/client/{name}/routing/copy')
+@app.post('/servers/{interface}/clients/{name}/routing/copy')
+async def client_routing_copy(request: Request, name: str, interface: str = ''):
+    form = await request.form()
+    require_csrf(request, form.get('csrf', ''))
+    if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
+    kind, _, value = str(form.get('target', '')).partition(':')
+    try:
+        source = control(request, 'download', {'name': name})
+        clients = control(request, 'list').get('clients', [])
+        if kind == 'group': names = [c['name'] for c in clients if c.get('group_name') == value and c['name'] != name]
+        elif kind == 'client' and any(c['name'] == value for c in clients) and value != name: names = [value]
+        else: raise HTTPException(422)
+        if not names: raise HTTPException(422)
+        routing_apply(request, names, routing_rule(source.get('routing')))
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    return RedirectResponse(scoped_client(request, name) + f'?copied={len(names)}#routing', status_code=303)
+
+
+@app.post('/servers/{interface}/clients/bulk-routing')
+async def clients_bulk_routing(request: Request, interface: str):
+    form = await request.form()
+    require_csrf(request, form.get('csrf', ''))
+    names = form.getlist('names')
+    if (not 1 <= len(names) <= 256 or len(set(names)) != len(names)
+            or any(not CLIENT_NAME_RE.fullmatch(n) for n in names)):
+        raise HTTPException(422, detail='Invalid client selection')
+    kind, _, value = str(form.get('source', '')).partition(':')
+    try:
+        if kind == 'server': routing = {}
+        elif kind == 'template':
+            listed = control(request, 'routing-templates', {'action': 'list'})
+            chosen = next((x for x in listed.get('templates', []) if x['id'] == value), None)
+            if not chosen: raise HTTPException(422)
+            routing = chosen['routing']
+        elif kind == 'client' and CLIENT_NAME_RE.fullmatch(value):
+            routing = routing_rule(control(request, 'download', {'name': value}).get('routing'))
+            if not routing: raise HTTPException(422)
+        else: raise HTTPException(422)
+        result = routing_apply(request, names, routing)
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    return RedirectResponse(f'/servers/{interface}/clients?bulk=routing&changed={len(result.get("names", []))}', status_code=303)
+
+
+@app.post('/servers/{interface}/routing-templates')
+async def server_routing_templates(request: Request, interface: str):
+    form = await request.form()
+    require_csrf(request, form.get('csrf', ''))
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    action = str(form.get('action', ''))
+    if action not in ('delete', 'default'): raise HTTPException(422)
+    tid = str(form.get('id', ''))
+    try: ctl('routing-templates', {'interface': interface, 'action': action, 'id': tid})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    audit_event('routing_template_changed', f'{interface}: {action} {tid or "none"}')
+    return RedirectResponse(f'/servers/{interface}/settings?templates=1#routing-templates', status_code=303)
+
+
+def routing_templates_card(request, state, t, lang):
+    """The server's routing templates: what each sends where, which one new clients get."""
+    iface = state['interface']
+    items = state.get('routing_templates') or []
+    if state.get('mode') != 'full':
+        return ''
+    default = state.get('routing_default') or ''
+    notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("route_tpl_updated"))}</span></p>'
+              if request.query_params.get('templates') == '1' else '')
+    if items:
+        rows = ''
+        for x in items:
+            mark = f'<span class="tpl-default">{h(t("route_tpl_default_mark"))}</span>' if x['id'] == default else ''
+            rows += (f'<tr><td><strong>{h(x["name"])}</strong>{mark}</td>'
+                     f'<td>{h(template_summary(x["routing"], t))}</td><td class="actions-cell"><form method="post" action="/servers/{h(iface)}/routing-templates" class="inline" '
+                     f'data-confirm="{h(t("route_tpl_delete_confirm"))}">{csrf(request)}<input type="hidden" name="action" value="delete">'
+                     f'<input type="hidden" name="id" value="{h(x["id"])}"><button class="btn btn-secondary btn-small" type="submit">'
+                     f'{icon("trash",14)}{h(t("delete"))}</button></form></td></tr>')
+        options = ''.join(f'<option value="{h(x["id"])}"{" selected" if x["id"] == default else ""}>{h(x["name"])}</option>' for x in items)
+        body = (f'<div class="table-scroll"><table class="tpl-table"><thead><tr><th>{h(t("route_tpl_name"))}</th><th>{h(t("route_tpl_what"))}</th>'
+                f'<th></th></tr></thead><tbody>{rows}</tbody></table></div>'
+                f'<form method="post" action="/servers/{h(iface)}/routing-templates" class="tpl-default-form">{csrf(request)}'
+                f'<input type="hidden" name="action" value="default"><label class="field"><span>{h(t("route_tpl_default"))}</span>'
+                f'<select name="id"><option value="">{h(t("route_tpl_default_none"))}</option>{options}</select>'
+                f'<small>{h(t("route_tpl_default_hint"))}</small></label>'
+                f'<button class="btn btn-secondary" type="submit">{h(t("watch_save"))}</button></form>')
+    else:
+        body = f'<p class="info-line">{icon("info",14)}<span>{h(t("route_tpl_empty"))}</span></p>'
+    return (f'{notice}<section class="card settings-card" id="routing-templates"><div class="config-group-header"><div>'
+            f'<h2>{h(t("route_tpl_title"))}</h2><p>{h(t("route_tpl_intro"))}</p></div></div>{body}</section>')
+
+
+def template_summary(rule, t):
+    mode = t('route_mode_' + rule.get('mode', 'except'))
+    parts = []
+    if rule.get('countries'): parts.append(', '.join(c.upper() for c in rule['countries']))
+    if rule.get('asns'): parts.append(t('route_tpl_n_asns').format(n=len(rule['asns'])))
+    if rule.get('domains'): parts.append(t('route_tpl_n_sites').format(n=len(rule['domains'])))
+    if rule.get('networks'): parts.append(t('route_tpl_n_nets').format(n=len(rule['networks'])))
+    return f'{mode} ' + ' · '.join(parts)
 
 
 def routing_from_form(form):
@@ -7308,6 +7485,8 @@ async def client_routing(request: Request, name: str, interface: str = ''):
 
 
 _before_catch_all('/client/{name}/routing', '/servers/{interface}/clients/{name}/routing',
+                  '/client/{name}/routing/template', '/servers/{interface}/clients/{name}/routing/template',
+                  '/client/{name}/routing/copy', '/servers/{interface}/clients/{name}/routing/copy',
                   '/client/{name}/routing/preview', '/servers/{interface}/clients/{name}/routing/preview',
                   '/client/{name}/routing/check', '/servers/{interface}/clients/{name}/routing/check')
 
@@ -7338,6 +7517,25 @@ TEXT['ru'].update({
     'route_preview_failed': 'Не получилось: {e}', 'route_preview_server': 'Как у сервера: весь трафик через VPN, один маршрут.',
     'route_check': 'Проверить адрес', 'route_check_hint': 'Сайт или IPv4-адрес: куда он пойдёт у этого клиента по сохранённым настройкам.',
     'route_check_run': 'Проверить', 'route_check_tunnel': 'через VPN', 'route_check_direct': 'напрямую',
+    'route_tpl_use': 'Из шаблона', 'route_tpl_use_hint': 'Заполняет поля ниже настройками шаблона; сохраните, если всё верно.',
+    'route_tpl_save_open': 'Сохранить как шаблон сервера', 'route_tpl_name': 'Название', 'route_tpl_name_ph': 'Например, «Всё, кроме России»',
+    'route_tpl_save': 'Сохранить шаблон', 'route_tpl_save_hint': 'Шаблон сохраняет то, что сейчас в полях (не обязательно сохранённое у клиента). Шаблон с тем же названием заменяется.',
+    'route_tpl_saved': 'Шаблон сохранён. Он виден в настройках сервера и в действии «Маршрутизация» для отмеченных клиентов.',
+    'route_copy': 'Скопировать эту маршрутизацию', 'route_copy_groups': 'Группе целиком', 'route_copy_clients': 'Клиенту',
+    'route_copy_hint': 'Копируется сохранённая маршрутизация. Клиенты получат новую конфигурацию: бот пришлёт её владельцам, роутеры с подпиской заберут сами.',
+    'route_copy_run': 'Скопировать', 'route_copy_confirm': 'Заменить маршрутизацию выбранных клиентов этой?',
+    'route_copied': 'Маршрутизация скопирована, клиентов: {n}.',
+    'route_tpl_title': 'Шаблоны маршрутизации', 'route_tpl_intro': 'Готовые настройки «что через VPN» для клиентов этого сервера.',
+    'route_tpl_what': 'Что задаёт', 'route_tpl_default': 'Для новых клиентов', 'route_tpl_default_none': 'Весь трафик (без шаблона)',
+    'route_tpl_default_hint': 'Новые клиенты этого сервера сразу получают маршрутизацию по выбранному шаблону — из панели, пакетом и через бота.',
+    'route_tpl_default_mark': 'для новых', 'route_tpl_delete_confirm': 'Удалить шаблон? У клиентов маршрутизация останется как есть.',
+    'route_tpl_empty': 'Шаблонов пока нет. Настройте маршрутизацию у клиента и нажмите «Сохранить как шаблон сервера».',
+    'route_tpl_updated': 'Шаблоны сохранены.',
+    'route_tpl_n_asns': 'компаний: {n}', 'route_tpl_n_sites': 'сайтов: {n}', 'route_tpl_n_nets': 'сетей: {n}',
+    'bulk_routing': 'Маршрутизация', 'bulk_routing_title': 'Маршрутизация для выбранных', 'bulk_routing_source': 'Какую задать',
+    'bulk_routing_server': 'Весь трафик (как у сервера)', 'bulk_routing_like': 'Как у клиента',
+    'bulk_routing_hint': 'Клиенты с изменившейся конфигурацией получат новую: бот пришлёт её владельцам, роутеры с подпиской заберут сами.',
+    'bulk_done_routing': 'Маршрутизация задана, клиентов: {n}.',
     'route_why_all': 'у клиента весь трафик идёт через VPN', 'route_why_split': 'сервер в режиме split: через VPN только подсеть VPN и сети других клиентов',
     'route_why_default': 'так задано режимом для всего, что не перечислено', 'route_why_server': 'это адрес самого сервера, он всегда напрямую',
     'route_why_vpn_subnet': 'это подсеть VPN', 'route_why_dns': 'это DNS из конфигурации, он всегда через VPN',
@@ -7375,6 +7573,25 @@ TEXT['en'].update({
     'route_preview_failed': 'Did not work: {e}', 'route_preview_server': 'As the server: all traffic through the VPN, one route.',
     'route_check': 'Check an address', 'route_check_hint': 'A site or an IPv4 address: where it goes for this client with the saved settings.',
     'route_check_run': 'Check', 'route_check_tunnel': 'through the VPN', 'route_check_direct': 'direct',
+    'route_tpl_use': 'From a template', 'route_tpl_use_hint': 'Fills the fields below with the template; save if it is right.',
+    'route_tpl_save_open': 'Save as a server template', 'route_tpl_name': 'Name', 'route_tpl_name_ph': 'E.g. “Everything except Russia”',
+    'route_tpl_save': 'Save the template', 'route_tpl_save_hint': 'The template keeps what is in the fields now (not necessarily what the client has saved). A template with the same name is replaced.',
+    'route_tpl_saved': 'Template saved. It is in the server settings and in the “Routing” action for the selected clients.',
+    'route_copy': 'Copy this routing', 'route_copy_groups': 'To a whole group', 'route_copy_clients': 'To a client',
+    'route_copy_hint': 'The saved routing is copied. The clients get a new configuration: the bot sends it to the owners, routers with a subscription fetch it.',
+    'route_copy_run': 'Copy', 'route_copy_confirm': 'Replace the routing of the chosen clients with this one?',
+    'route_copied': 'Routing copied to {n} clients.',
+    'route_tpl_title': 'Routing templates', 'route_tpl_intro': 'Ready “what goes through the VPN” settings for this server’s clients.',
+    'route_tpl_what': 'What it sets', 'route_tpl_default': 'For new clients', 'route_tpl_default_none': 'All traffic (no template)',
+    'route_tpl_default_hint': 'New clients of this server get the chosen template’s routing at once: from the panel, in a batch and through the bot.',
+    'route_tpl_default_mark': 'for new', 'route_tpl_delete_confirm': 'Delete the template? Clients keep their routing as it is.',
+    'route_tpl_empty': 'No templates yet. Set up a client’s routing and press “Save as a server template”.',
+    'route_tpl_updated': 'Templates saved.',
+    'route_tpl_n_asns': '{n} companies', 'route_tpl_n_sites': '{n} sites', 'route_tpl_n_nets': '{n} networks',
+    'bulk_routing': 'Routing', 'bulk_routing_title': 'Routing for the selected clients', 'bulk_routing_source': 'Which routing',
+    'bulk_routing_server': 'All traffic (as the server)', 'bulk_routing_like': 'As client',
+    'bulk_routing_hint': 'Clients whose configuration changes get the new one: the bot sends it to the owners, routers with a subscription fetch it.',
+    'bulk_done_routing': 'Routing set for {n} clients.',
     'route_why_all': 'all of this client’s traffic goes through the VPN', 'route_why_split': 'a split server: only the VPN subnet and other clients’ networks go through the VPN',
     'route_why_default': 'the mode says so for everything not listed', 'route_why_server': 'it is the server’s own address, always direct',
     'route_why_vpn_subnet': 'it is the VPN subnet', 'route_why_dns': 'it is the DNS of the configuration, always through the VPN',

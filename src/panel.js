@@ -1536,7 +1536,35 @@ const awgChart = {
       else if (event.key === 'Backspace' && !search.value && chosen.length) { chosen.pop(); save(); draw(); }
     });
     picker.addEventListener('click', (event) => { if (event.target === picker) search.focus(); });
+    // A template filled the hidden field: show its countries.
+    source.addEventListener('country-set', () => { chosen = lines(source.value.toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c)); draw(); });
     draw();
+  }
+
+  // A server template fills the form; the person saves it.
+  const templateRow = form.querySelector('[data-route-template]');
+  if (templateRow) {
+    templateRow.hidden = false;
+    const select = templateRow.querySelector('select');
+    let templates = {};
+    try { templates = JSON.parse(select.dataset.templates || '{}'); } catch (_) { /* none */ }
+    select.addEventListener('change', () => {
+      const rule = templates[select.value];
+      if (!rule) return;
+      const radio = form.querySelector(`input[name="routing_mode"][value="${rule.mode}"]`);
+      if (radio) { radio.checked = true; form.dataset.mode = rule.mode; }
+      const country = form.querySelector('[name="routing_countries"]');
+      if (country) { country.value = (rule.countries || []).join(', '); country.dispatchEvent(new Event('country-set')); }
+      if (asns) asns.value = (rule.asns || []).map((a) => a.toUpperCase()).join(', ');
+      const networks = form.querySelector('[name="routing_networks"]');
+      if (networks) networks.value = (rule.networks || []).join('\n');
+      if (domains) domains.value = (rule.domains || []).join('\n');
+      const limit = form.querySelector('[name="routing_limit"]');
+      if (limit) limit.value = String(rule.limit ?? 2000);
+      const lan = form.querySelector('[name="routing_lan"]');
+      if (lan) lan.checked = Boolean(rule.lan);
+      syncServices();
+    });
   }
 
   // A calculation before saving: the routes, the QR code, the share of the countries, what was not found.
