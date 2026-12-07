@@ -4,7 +4,7 @@
 
 An installer and a web console for running **AmneziaWG 3.1** on your own server: a kernel module built with DKMS, an interactive setup wizard and a bilingual (EN/RU) panel for servers, clients, traffic and backups. No Docker, no control plane in the cloud, nothing loaded from a CDN.
 
-Version **0.35.0** · MIT licence · not affiliated with the AmneziaVPN developers.
+Version **0.36.0** · MIT licence · not affiliated with the AmneziaVPN developers.
 
 ![Infrastructure overview](docs/screenshots/en-dashboard.png)
 
@@ -218,6 +218,8 @@ The **Client routing** card on the client page decides what this client sends th
 The mode is chosen with three cards; the fields appear only for the two modes that use them (the local-networks box only for “everything except”). **Countries** are found by name in Russian or English (or by code) and shown as chips. **Services** — YouTube, Instagram · Facebook · WhatsApp, Telegram, X, ChatGPT, Claude, Discord, Netflix — are ready sets: a ticked box adds the service's sites and company networks to the fields, unticking removes them, and you can edit the result. **Calculate** shows, before saving, how many routes the configuration gets, whether it fits a QR code, how much of the countries is covered and what was not found. **Check an address** answers for one site or IPv4 address where it goes for this client with the saved settings, and why: “ya.ru → direct, company AS13238”.
 
 **Templates** keep a routing for reuse: “Save as a server template” on the client page stores what is in the fields under a name; “From a template” fills the fields with one. In the server settings, **Routing templates** lists them, deletes them and picks one **for new clients**: clients created in the panel, in a batch or through the bot then get that routing at once. **Copy this routing** sends the client's saved routing to another client or a whole group; in the client list, the **Routing** action sets one routing for the selected clients — all traffic, a template or “as client …”. Clients whose configuration changes get the new one from the bot (where allowed); routers with a subscription fetch it.
+
+**Ready lists** come from [runetfreedom/russia-blocked-geoip](https://github.com/runetfreedom/russia-blocked-geoip): what is blocked in Russia (the antifilter community list, about 1,000 networks; re:filter, about 25,000; the full antifilter list, about 90,000) and the mobile-internet whitelist. In “Only…”, a blocked list keeps every listed address in the tunnel: to fit the route limit it rather sends some unlisted addresses through the VPN than leaves a listed one outside (the community list fits 2000 routes exactly; the full list at 2000 routes sends about 7% of the IPv4 space through the VPN, at 5000 under 2%). The service sets take their networks from the same source (Telegram, Google for YouTube, Meta, X, Netflix). The server downloads the lists daily from raw.githubusercontent.com (jsDelivr as a fallback); they are not part of this project. Two built-in templates are always there: “Only blocked in Russia” (the community list) and “Everything except Russia”.
 
 Countries are two-letter codes inside; the server takes their networks from RIPEstat (ipdeny as a fallback), keeps them in `/var/lib/awg31-panel/geo` and refreshes them weekly. **Companies** are autonomous system numbers (e.g. AS13238 for Yandex): the server takes the networks that AS announces from RIPEstat. Sites are resolved by the server and checked again daily. Networks are IPv4 addresses or CIDRs.
 

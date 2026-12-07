@@ -62,7 +62,7 @@ def test_fleet_home_and_server_pages_are_separate(ui):
     assert 'class="host-kpi-grid"' in root.text and 'class="instance-dash-grid"' in root.text
     assert 'action="/client"' not in root.text
     listing=c.get('/servers');assert 'Создать сервер' in listing.text
-    assert 'new-instance' in listing.text
+    assert 'create-server-modal' in listing.text and 'class="server-row' in listing.text
     awg0=c.get('/servers/awg0/clients');awg1=c.get('/servers/awg1/clients')
     assert 'alpha' in awg0.text and 'beta' not in awg0.text
     assert 'beta' in awg1.text and 'alpha' not in awg1.text

@@ -292,7 +292,7 @@ def test_the_client_page_edits_routing(ui):
     assert answer.status_code == 303 and answer.headers['location'].endswith('/servers/awg0/clients/alpha?routed=1#routing')
     sent = [d for op, d in calls if op == 'client-routing'][-1]
     assert sent['routing'] == {'mode': 'only', 'lan': False, 'countries': 'by', 'asns': 'AS64500', 'networks': '8.8.8.0/24',
-                               'domains': 'b.example', 'limit': '100'}
+                               'domains': 'b.example', 'lists': '', 'limit': '100'}
     assert any(op == 'audit' and d.get('event') == 'client_routes_updated' and d.get('target') == 'awg0/alpha' for op, d in calls)
     client.post('/servers/awg0/clients/alpha/routing', data={'csrf': token(page), 'routing_mode': ''})
     assert [d for op, d in calls if op == 'client-routing'][-1]['routing'] == {}

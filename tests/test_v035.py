@@ -15,25 +15,32 @@ EXCEPT_ZZ = {'mode': 'except', 'lan': True, 'countries': 'zz', 'limit': 2000}
 
 def test_templates_are_saved_replaced_deleted_and_one_is_the_default(db, geo):
     con, call, _ = db
+    own = lambda result: [t for t in result['templates'] if not t['builtin']]
     saved = call(ctl.routing_templates_op, {'action': 'save', 'name': 'Кроме ZZ', 'routing': EXCEPT_ZZ})
-    assert [t['name'] for t in saved['templates']] == ['Кроме ZZ'] and saved['default'] == ''
-    tid = saved['templates'][0]['id']
+    assert [t['name'] for t in own(saved)] == ['Кроме ZZ'] and saved['default'] == ''
+    assert [t['name'] for t in saved['templates'] if t['builtin']] == ['Только заблокированное в РФ', 'Всё, кроме России']
+    tid = own(saved)[0]['id']
     again = call(ctl.routing_templates_op, {'action': 'save', 'name': 'кроме zz', 'routing': {**EXCEPT_ZZ, 'limit': 100}})
-    assert len(again['templates']) == 1 and again['templates'][0]['routing']['limit'] == 100      # same name: replaced
+    assert len(own(again)) == 1 and own(again)[0]['routing']['limit'] == 100      # same name: replaced
     assert call(ctl.routing_templates_op, {'action': 'default', 'id': tid})['default'] == tid
     status = ctl.get_status(con)
-    assert status['routing_default'] == tid and status['routing_templates'][0]['routing']['countries'] == ['zz']
+    assert status['routing_default'] == tid and status['routing_templates'][2]['routing']['countries'] == ['zz']
+    for bad in ({'action': 'delete', 'id': 't0000b001'}, {'action': 'save', 'name': 'Всё, кроме России', 'routing': EXCEPT_ZZ}):
+        with pytest.raises(ValueError):
+            call(ctl.routing_templates_op, bad)
+    assert call(ctl.routing_templates_op, {'action': 'default', 'id': 't0000b001'})['default'] == 't0000b001'
     for bad in ({'action': 'save', 'name': '', 'routing': EXCEPT_ZZ}, {'action': 'save', 'name': 'x', 'routing': {}},
                 {'action': 'default', 'id': 'tdeadbeef'}, {'action': 'drop'}):
         with pytest.raises(ValueError):
             call(ctl.routing_templates_op, bad)
+    call(ctl.routing_templates_op, {'action': 'default', 'id': tid})
     gone = call(ctl.routing_templates_op, {'action': 'delete', 'id': tid})
-    assert gone['templates'] == [] and gone['default'] == ''
+    assert own(gone) == [] and gone['default'] == ''
 
 
 def test_new_clients_get_the_default_template(db, geo):
     con, call, _ = db
-    tid = call(ctl.routing_templates_op, {'action': 'save', 'name': 'ZZ', 'routing': EXCEPT_ZZ})['templates'][0]['id']
+    tid = [t for t in call(ctl.routing_templates_op, {'action': 'save', 'name': 'ZZ', 'routing': EXCEPT_ZZ})['templates'] if not t['builtin']][0]['id']
     call(ctl.routing_templates_op, {'action': 'default', 'id': tid})
     made = call(ctl.clients_add, {'name': 'fresh'})
     fresh = row(con, 'fresh')

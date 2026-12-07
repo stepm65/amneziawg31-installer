@@ -968,6 +968,7 @@ const awgChart = {
       const id = btn.dataset.modalOpen;
       const dialog = modals[id];
       if (dialog) {
+        btn.closest('details')?.removeAttribute('open');      // a menu item: the menu closes behind the dialog
         dialog.showModal();
         const firstInput = dialog.querySelector('input:not([type=hidden]), textarea');
         if (firstInput) firstInput.focus();
@@ -1405,37 +1406,47 @@ const awgChart = {
     if (event.target.name === 'routing_mode') form.dataset.mode = event.target.value;
   });
 
-  // Service sets: a ticked box adds its sites and company networks, unticking removes them.
+  // Service sets: a ticked box adds its sites and its network list, unticking removes them.
   const domains = form.querySelector('[data-route-domains]'), asns = form.querySelector('[data-route-asns]');
+  const holder = form.querySelector('[data-service-lists]');
   const lines = (text) => text.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
   const services = [...form.querySelectorAll('[data-route-service]')];
+  const serviceLists = () => new Set([...form.querySelectorAll('input[data-service-list]')].map((x) => x.value));
+  const setServiceLists = (names) => {
+    form.querySelectorAll('input[data-service-list]').forEach((x) => x.remove());
+    for (const name of names) {
+      const input = document.createElement('input');
+      input.type = 'hidden'; input.name = 'routing_lists'; input.value = name; input.dataset.serviceList = '1';
+      holder?.prepend(input);
+    }
+  };
   const syncServices = () => {
-    const haveD = new Set(lines(domains.value.toLowerCase())), haveA = new Set(lines(asns.value.toUpperCase()));
+    const haveD = new Set(lines(domains.value.toLowerCase())), haveL = serviceLists();
     for (const box of services) {
-      box.checked = lines(box.dataset.domains).every((d) => haveD.has(d)) && lines(box.dataset.asns).every((a) => haveA.has(a));
+      box.checked = lines(box.dataset.domains).every((d) => haveD.has(d)) && lines(box.dataset.lists || '').every((l) => haveL.has(l));
     }
   };
   for (const box of services) {
     box.addEventListener('change', () => {
-      const d = lines(box.dataset.domains), a = lines(box.dataset.asns);
-      let curD = lines(domains.value), curA = lines(asns.value.toUpperCase());
+      const d = lines(box.dataset.domains), l = lines(box.dataset.lists || '');
+      let curD = lines(domains.value), curL = [...serviceLists()];
       if (box.checked) {
         curD = [...curD, ...d.filter((x) => !curD.map((y) => y.toLowerCase()).includes(x))];
-        curA = [...curA, ...a.filter((x) => !curA.includes(x))];
+        curL = [...curL, ...l.filter((x) => !curL.includes(x))];
       } else {
         // Leave what another ticked set still needs.
-        const keepD = new Set(), keepA = new Set();
+        const keepD = new Set(), keepL = new Set();
         for (const other of services) if (other !== box && other.checked) {
-          lines(other.dataset.domains).forEach((x) => keepD.add(x)); lines(other.dataset.asns).forEach((x) => keepA.add(x));
+          lines(other.dataset.domains).forEach((x) => keepD.add(x)); lines(other.dataset.lists || '').forEach((x) => keepL.add(x));
         }
         curD = curD.filter((x) => !d.includes(x.toLowerCase()) || keepD.has(x.toLowerCase()));
-        curA = curA.filter((x) => !a.includes(x) || keepA.has(x));
+        curL = curL.filter((x) => !l.includes(x) || keepL.has(x));
       }
-      domains.value = curD.join('\n'); asns.value = curA.join(', ');
+      domains.value = curD.join('\n'); setServiceLists(curL);
       syncServices();
     });
   }
-  domains?.addEventListener('input', syncServices); asns?.addEventListener('input', syncServices);
+  domains?.addEventListener('input', syncServices);
 
   // Countries: chips found by name; the hidden field keeps the codes, so the form works as before.
   const source = form.querySelector('[data-country-input]');
@@ -1563,6 +1574,10 @@ const awgChart = {
       if (limit) limit.value = String(rule.limit ?? 2000);
       const lan = form.querySelector('[name="routing_lan"]');
       if (lan) lan.checked = Boolean(rule.lan);
+      const lists = rule.lists || [];
+      form.querySelectorAll('input[type="checkbox"][name="routing_lists"]').forEach((box) => { box.checked = lists.includes(box.value); });
+      const blockNames = new Set([...form.querySelectorAll('input[type="checkbox"][name="routing_lists"]')].map((x) => x.value));
+      setServiceLists(lists.filter((x) => !blockNames.has(x)));
       syncServices();
     });
   }
@@ -1585,7 +1600,10 @@ const awgChart = {
         if (!info.count && form.dataset.mode === '') { out.append(piece(out.dataset.same)); return; }
         const routes = piece(''); routes.append(out.dataset.routes.replace('{n}', ''), Object.assign(document.createElement('strong'), {textContent: String(data.allowed)}));
         out.append(routes, piece(data.qr ? out.dataset.qrYes : out.dataset.qrNo, data.qr ? 'is-good' : 'is-warn'));
-        if (info.accuracy !== null && info.accuracy !== undefined && info.accuracy < 100) out.append(piece(out.dataset.accuracy.replace('{p}', info.accuracy), 'is-warn'));
+        const countries = form.querySelector('[name="routing_countries"]')?.value.trim();
+        if (info.accuracy !== null && info.accuracy !== undefined && info.accuracy < 100) {
+          out.append(piece((countries ? out.dataset.accuracy : out.dataset.accuracyLists).replace('{p}', info.accuracy), 'is-warn'));
+        }
         if (info.missing?.length) out.append(piece(out.dataset.missing.replace('{c}', info.missing.map((x) => x.toUpperCase()).join(', ')), 'is-warn'));
         if (info.unresolved?.length) out.append(piece(out.dataset.unresolved.replace('{d}', info.unresolved.slice(0, 5).join(', ')), 'is-warn'));
       } catch (error) {

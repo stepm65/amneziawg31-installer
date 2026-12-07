@@ -3,6 +3,14 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.36.0] — 2026-12-07
+
+- **Ready lists in a client's routing** from runetfreedom/russia-blocked-geoip: blocked in Russia (antifilter community, re:filter, full antifilter) and the mobile-internet whitelist, downloaded daily. In “Only…” a blocked list keeps every listed address in the tunnel when it is fitted to the route limit.
+- **Service sets use maintained network lists** (Telegram, Google for YouTube, Meta, X, Netflix) instead of hand-written AS numbers.
+- **Built-in templates** “Only blocked in Russia” and “Everything except Russia” on every server; they can be chosen for new clients.
+- “Check an address” names the list an address belongs to.
+- **The server list, tidied:** one row per server — name and details on the left, state and actions on one line on the right; “Delete server” moved into the ⋯ menu and asks for the name in a dialog; “Create server” is a button at the top that opens a dialog. On the overview the online bar stays on its line, so server cards side by side stay level.
+
 ## [0.35.0] — 2026-12-07
 
 - **Routing templates:** save a client's routing as a named server template, fill a client's routing from one, and pick one in the server settings for new clients (panel, batch and bot).

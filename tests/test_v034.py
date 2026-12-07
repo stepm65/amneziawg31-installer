@@ -89,7 +89,7 @@ def routing_page(ui, rule):
 
 
 def test_the_card_shows_modes_services_and_tools(ui):
-    rule = {'mode': 'only', 'lan': False, 'countries': [], 'asns': ['as62041', 'as59930', 'as62014', 'as211157', 'as44907'],
+    rule = {'mode': 'only', 'lan': False, 'countries': [], 'asns': [], 'lists': ['telegram', 're-filter'],
             'networks': [], 'domains': ['telegram.org', 'web.telegram.org', 't.me'], 'limit': 2000}
     app, client, calls = routing_page(ui, rule)
     page = client.get('/servers/awg0/clients/alpha')
@@ -101,6 +101,8 @@ def test_the_card_shows_modes_services_and_tools(ui):
     youtube = re.search(r'<input type="checkbox" data-route-service data-domains="youtube.com[^>]*>', html).group(0)
     assert ' checked' not in youtube
     assert 'data-country-input' in html and 'data-route-preview' in html and 'data-route-check' in html
+    assert 'name="routing_lists" value="re-filter" checked' in html and 'name="routing_lists" value="ru-blocked-community">' in html
+    assert '<input type="hidden" name="routing_lists" value="telegram" data-service-list>' in html
     assert 'data-why-country-merged=' in html and 'style=' not in html.split('id="routing"')[1].split('</section>')[0]
     preview = client.post('/servers/awg0/clients/alpha/routing/preview', data={
         'csrf': token(page), 'routing_mode': 'except', 'routing_countries': 'ru', 'routing_limit': '100'})
@@ -117,8 +119,9 @@ def test_the_card_shows_modes_services_and_tools(ui):
 
 def test_service_sets_are_well_formed(ui):
     app, client, calls = ui
-    for key, label, domains, asns in app.ROUTE_SERVICES:
+    for key, label, domains, lists in app.ROUTE_SERVICES:
         assert domains and all(ctl.DOMAIN_RE.fullmatch(d) for d in domains), key
-        assert all(re.fullmatch(r'AS[1-9][0-9]{0,9}', a) for a in asns), key
-        rule = ctl.valid_routing({'mode': 'only', 'domains': '\n'.join(domains), 'asns': ', '.join(asns)})
+        assert all(ctl.ROUTE_LISTS.get(x) == 'service' for x in lists), key
+        rule = ctl.valid_routing({'mode': 'only', 'domains': '\n'.join(domains), 'lists': list(lists)})
         assert json.loads(rule)['domains'] == list(domains)
+    assert set(app.ROUTE_BLOCK_LISTS) | set(app.ROUTE_SERVICE_LISTS) == set(ctl.ROUTE_LISTS)

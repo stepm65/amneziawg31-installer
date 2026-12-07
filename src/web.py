@@ -123,7 +123,7 @@ TEXT = {
         'new_server_hint':'Каждый сервер использует отдельные ключи, подсеть, UDP-порт и список клиентов.',
         'server_name':'Интерфейс (например awg1)', 'server_subnet':'Подсеть IPv4',
         'server_uplink':'Внешний интерфейс', 'server_mode':'Маршрутизация',
-        'server_switch':'Перейти', 'server_stop':'Остановить', 'server_start':'Запустить', 'server_remove':'Удалить сервер', 'server_remove_confirm':'Удалить сервер и всех клиентов? Конфигурация и база клиентов будут сохранены в резервной копии.',
+        'server_peers':'клиентов: {n}', 'server_switch':'Перейти', 'server_stop':'Остановить', 'server_start':'Запустить', 'server_remove':'Удалить сервер', 'server_remove_confirm':'Удалить сервер и всех клиентов? Конфигурация и база клиентов будут сохранены в резервной копии.',
         'advanced':'Параметры обфускации AWG 3.1', 'generate':'Сгенерировать параметры',
         'advanced_hint':'Изменение S/H и HeaderProtectionKey потребует переимпорта конфигураций всех клиентов этого сервера.',
         'new_server_note':'Создание второго сервера не изменяет awg0. Подсети и UDP-порты не должны пересекаться.',
@@ -188,7 +188,7 @@ TEXT = {
         'new_server_hint':'Each server has independent keys, subnet, UDP port and clients.',
         'server_name':'Interface (e.g. awg1)', 'server_subnet':'IPv4 subnet',
         'server_uplink':'Uplink interface', 'server_mode':'Routing',
-        'server_switch':'Open', 'server_stop':'Stop', 'server_start':'Start', 'server_remove':'Delete server', 'server_remove_confirm':'Delete server and all clients? Configuration and client database will be backed up.',
+        'server_peers':'{n} clients', 'server_switch':'Open', 'server_stop':'Stop', 'server_start':'Start', 'server_remove':'Delete server', 'server_remove_confirm':'Delete server and all clients? Configuration and client database will be backed up.',
         'advanced':'AWG 3.1 obfuscation parameters', 'generate':'Generate parameters',
         'advanced_hint':'Changing S/H and HeaderProtectionKey requires clients on this server to re-import their configurations.',
         'new_server_note':'Creating another server does not change awg0. Subnets and UDP ports must be unique.',
@@ -2492,30 +2492,46 @@ def server_content(request: Request, section: str = 'overview'):
           </div>
         </dialog>'''
     current=selected_server(request)
-    options=''.join(f'<div class="instance-item {"instance-active" if x["interface"]==current else ""}">'
-        f'<div><strong>{h(x["interface"])}</strong><small class="mono">{h(x["subnet"])} · UDP {h(x["port"])}'
-        f' · {h(x.get("clients",0))} peers</small></div>'
-        f'<span class="pill pill-{ "running" if x["running"] else "stopped"}">{h(t("vpn_running" if x["running"] else "vpn_stopped"))}</span>'
-        f'<a class="btn btn-secondary btn-small" href="/server/{h(x["interface"])}">{h(t("server_switch"))}</a>'
-        + (f'<form method="post" action="/server/{h(x["interface"])}/{"stop" if x["running"] else "start"}">'
-           f'{csrf(request)}<button class="btn btn-secondary btn-small" type="submit">'
-           f'{h(t("server_stop" if x["running"] else "server_start"))}</button></form>'
-           if 'clients' in x and len(instances)>0 else '')
-        + (f'<form method="post" action="/server/{h(x["interface"])}/delete" '
-           f'data-confirm="{h(t("server_remove_confirm"))}">{csrf(request)}'
-           f'<input class="confirm-name" type="text" name="confirm" required autocomplete="off" spellcheck="false" '
-           f'pattern="{h(x["interface"])}" placeholder="{h(x["interface"])}" '
-           f'aria-label="{h(t("server_remove_type"))}" title="{h(t("server_remove_type"))}">'
-           f'<button class="btn btn-danger btn-small" type="submit">{h(t("server_remove"))}</button></form>'
-           if True else '')
-        + '</div>' for x in instances)
+    def server_row(x):
+        """One server: what it is on the left, its state and actions on the right, on one line;
+        deleting goes through the ⋯ menu and a dialog where the name is typed."""
+        iface, up = x['interface'], bool(x['running'])
+        toggle = (f'<form method="post" action="/server/{h(iface)}/{"stop" if up else "start"}" class="inline">{csrf(request)}'
+                  f'<button class="btn btn-secondary btn-small" type="submit">{icon("pause" if up else "play",15)}'
+                  f'{h(t("server_stop" if up else "server_start"))}</button></form>' if 'clients' in x else '')
+        menu = (f'<details class="instance-action-menu opens-down"><summary aria-label="{h(t("more_actions"))}: {h(iface)}">{icon("more",18)}</summary>'
+                f'<div class="instance-action-dropdown"><button type="button" class="danger-action" data-modal-open="delete-server-{h(iface)}">'
+                f'{icon("trash",16)}{h(t("server_remove"))}…</button></div></details>')
+        dialog = (f'<dialog id="delete-server-{h(iface)}" class="awg-modal awg-modal-small">'
+                  f'<div class="modal-header"><h2>{icon("trash",20)}{h(t("server_remove"))} <span class="mono">{h(iface)}</span></h2>'
+                  f'<button type="button" class="icon-btn modal-close" aria-label="{h(t("close_window"))}">{icon("x",20)}</button></div>'
+                  f'<div class="modal-body"><form method="post" action="/server/{h(iface)}/delete" class="add-client-form">{csrf(request)}'
+                  f'<p class="info-line">{icon("alert",14)}<span>{h(t("server_remove_confirm"))}</span></p>'
+                  f'<label class="field"><span>{h(t("server_remove_type"))}: <b class="mono">{h(iface)}</b></span>'
+                  f'<input class="mono" type="text" name="confirm" required autocomplete="off" spellcheck="false" '
+                  f'pattern="{h(iface)}" placeholder="{h(iface)}"></label>'
+                  f'<div class="modal-footer"><button class="btn btn-danger" type="submit">{icon("trash",16)}{h(t("server_remove"))}</button></div>'
+                  f'</form></div></dialog>')
+        return (f'<div class="server-row{" is-current" if iface == current else ""}">'
+                f'<div class="server-row-main"><span class="instance-nav-status {"is-up" if up else "is-down"}" aria-hidden="true"></span>'
+                f'<div><strong>{h(iface)}</strong><small class="mono">{h(x["subnet"])} · UDP {h(x["port"])} · '
+                f'{h(t("server_peers").format(n=x.get("clients", 0)))}</small></div></div>'
+                f'<span class="pill pill-{"running" if up else "stopped"}">{h(t("vpn_running" if up else "vpn_stopped"))}</span>'
+                f'<div class="server-row-actions"><a class="btn btn-secondary btn-small" href="/server/{h(iface)}">{h(t("server_switch"))}</a>'
+                f'{toggle}{menu}</div></div>{dialog}')
+    options = ''.join(server_row(x) for x in instances)
     servers_html=f'''<section class="card instances-card" id="servers"><div class="section-title"><div>
         <span class="section-overline">SERVERS / INSTANCES</span><h2>{icon('server',20)}{h(t('server_instances'))}</h2>
-        <p class="section-subtitle">{h(t('new_server_hint'))}</p></div></div>
-        <div class="instance-list">{options}</div>
-        <details class="new-instance"><summary class="btn btn-primary">{icon('plus',16)}{h(t('new_server'))}</summary>
-        <p class="info-line">{h(t('new_server_note'))}</p>
-        <form method="post" action="/server/create">{csrf(request)}<div class="fields-grid">
+        <p class="section-subtitle">{h(t('new_server_hint'))}</p></div>
+        <button type="button" class="btn btn-primary" data-modal-open="create-server-modal">{icon('plus',16)}{h(t('new_server'))}</button></div>
+        <div class="server-list">{options}</div></section>
+        <dialog id="create-server-modal" class="awg-modal">
+          <div class="modal-header"><h2>{icon('plus',20)}{h(t('new_server'))}</h2>
+          <button type="button" class="icon-btn modal-close" aria-label="{h(t('close_window'))}">{icon('x',20)}</button></div>
+          <div class="modal-body">
+          <form method="post" action="/server/create" class="add-client-form new-instance-form">{csrf(request)}
+          <p class="info-line">{h(t('new_server_note'))}</p>
+          <div class="fields-grid">
           {form_field('interface','awg1',t('server_name'),field_id='create-interface')}
           {form_field('subnet','10.77.20.0/24',t('server_subnet'),field_id='create-subnet')}
           <label class="check-field random-subnet"><input type="checkbox" name="random_subnet" value="1" data-random-subnet="create-subnet">
@@ -2528,7 +2544,8 @@ def server_content(request: Request, section: str = 'overview'):
           <label class="field"><span>{h(t('server_mode'))}</span><select name="mode">
           <option value="full">{h(t('full'))}</option><option value="split">{h(t('split'))}</option>
           </select></label></div>
-          <button class="btn btn-primary" type="submit">{icon('plus',16)}{h(t('new_server'))}</button></form></details></section>'''
+          <div class="modal-footer"><button class="btn btn-primary" type="submit">{icon('plus',16)}{h(t('new_server'))}</button></div>
+          </form></div></dialog>'''
 
     fields = ''.join([
         form_field('endpoint', state['endpoint'], t('public_endpoint')),
@@ -7179,12 +7196,17 @@ def routing_summary(obj, t, lang='ru'):
     n = int(info.get('count') or 0)
     form = ('one' if n == 1 else 'many') if lang != 'ru' else 'one' if n % 10 == 1 and n % 100 != 11 else 'few' if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else 'many'
     parts = [t('route_count_' + form).format(n=n)]
-    if rule.get('countries') or rule.get('asns'):
+    if rule.get('countries') or rule.get('asns') or rule.get('lists'):
         accuracy = info.get('accuracy')
-        if rule.get('countries') and accuracy is not None and accuracy < 100: parts.append(t('route_accuracy').format(p=f'{accuracy:g}'))
+        if (rule.get('countries') or rule.get('lists')) and accuracy is not None and accuracy < 100:
+            parts.append(t('route_accuracy' if rule.get('countries') else 'route_accuracy_lists').format(p=f'{accuracy:g}'))
         dates = info.get('geo') or {}
-        parts.append(', '.join(f'{c.upper()} {dates[c]}' if dates.get(c) else c.upper() for c in (rule.get('countries') or []) + (rule.get('asns') or [])))
-    if info.get('missing'): parts.append(t('route_missing').format(c=', '.join(x.upper() for x in info['missing'])))
+        codes = (rule.get('countries') or []) + (rule.get('asns') or [])
+        if codes: parts.append(', '.join(f'{c.upper()} {dates[c]}' if dates.get(c) else c.upper() for c in codes))
+    if rule.get('lists'):
+        dates = info.get('geo') or {}
+        parts.append(', '.join(f'{list_label(x, t)} {dates[x]}' if dates.get(x) else list_label(x, t) for x in rule['lists']))
+    if info.get('missing'): parts.append(t('route_missing').format(c=', '.join(list_label(x, t) if '-' in x or x in ROUTE_SERVICE_LISTS else x.upper() for x in info['missing'])))
     if info.get('unresolved'): parts.append(t('route_unresolved').format(d=', '.join(info['unresolved'][:5])))
     return ' · '.join(parts)
 
@@ -7192,19 +7214,27 @@ def routing_summary(obj, t, lang='ru'):
 # 0.34: ready sets of sites and company networks for popular services (ticked boxes fill the fields below).
 ROUTE_SERVICES = (
     ('youtube', 'YouTube', ('youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'youtubei.googleapis.com',
-                            'i.ytimg.com', 'yt3.ggpht.com'), ('AS36040', 'AS15169')),
+                            'i.ytimg.com', 'yt3.ggpht.com'), ('google',)),
     ('meta', 'Instagram · Facebook · WhatsApp', ('instagram.com', 'www.instagram.com', 'facebook.com', 'www.facebook.com',
-                                                  'whatsapp.com', 'web.whatsapp.com'), ('AS32934',)),
-    ('telegram', 'Telegram', ('telegram.org', 'web.telegram.org', 't.me'), ('AS62041', 'AS59930', 'AS62014', 'AS211157', 'AS44907')),
-    ('x', 'X (Twitter)', ('x.com', 'twitter.com', 'abs.twimg.com', 'pbs.twimg.com', 't.co'), ('AS13414',)),
+                                                  'whatsapp.com', 'web.whatsapp.com'), ('facebook',)),
+    ('telegram', 'Telegram', ('telegram.org', 'web.telegram.org', 't.me'), ('telegram',)),
+    ('x', 'X (Twitter)', ('x.com', 'twitter.com', 'abs.twimg.com', 'pbs.twimg.com', 't.co'), ('twitter',)),
     ('chatgpt', 'ChatGPT', ('chatgpt.com', 'chat.openai.com', 'openai.com', 'api.openai.com', 'auth.openai.com',
                             'cdn.oaistatic.com', 'ab.chatgpt.com'), ()),
     ('claude', 'Claude', ('claude.ai', 'anthropic.com', 'api.anthropic.com', 'console.anthropic.com'), ()),
     ('discord', 'Discord', ('discord.com', 'discord.gg', 'discordapp.com', 'cdn.discordapp.com', 'gateway.discord.gg',
                             'media.discordapp.net'), ()),
-    ('netflix', 'Netflix', ('netflix.com', 'www.netflix.com'), ('AS2906',)),
+    ('netflix', 'Netflix', ('netflix.com', 'www.netflix.com'), ('netflix',)),
 )
+# 0.36: ready lists of networks from runetfreedom/russia-blocked-geoip, shown as tick boxes (the service lists come with the sets above).
+ROUTE_BLOCK_LISTS = ('ru-blocked-community', 're-filter', 'ru-blocked', 'ru-whitelist')
+ROUTE_SERVICE_LISTS = ('telegram', 'google', 'facebook', 'twitter', 'netflix', 'cloudflare')
 ROUTE_MODES = ('', 'except', 'only')
+
+
+def list_label(key, t):
+    text = t('route_list_' + key.replace('-', '_'))
+    return text if not text.startswith('route_list_') else key
 
 
 def routing_card(request, name, obj, t, lang):
@@ -7257,18 +7287,26 @@ def routing_card(request, name, obj, t, lang):
                          f'<option value="">—</option>{choice}</select><small>{h(t("route_copy_hint"))}</small></label>'
                          f'<button class="btn btn-secondary" type="submit">{icon("route",15)}{h(t("route_copy_run"))}</button></form>')
     domains_now = {d.lower() for d in rule.get('domains') or ()}
-    asns_now = {a.upper() for a in rule.get('asns') or ()}
+    lists_now = set(rule.get('lists') or ())
     services = ''.join(
         f'<label class="route-service"><input type="checkbox" data-route-service data-domains="{h(" ".join(domains))}" '
-        f'data-asns="{h(" ".join(asns))}"{" checked" if set(domains) <= domains_now and set(asns) <= asns_now else ""}>'
+        f'data-lists="{h(" ".join(lists))}"{" checked" if set(domains) <= domains_now and set(lists) <= lists_now else ""}>'
         f'<span>{h(label)}</span></label>'
-        for key, label, domains, asns in ROUTE_SERVICES)
+        for key, label, domains, lists in ROUTE_SERVICES)
+    block_lists = ''.join(
+        f'<label class="route-service route-list"><input type="checkbox" name="routing_lists" value="{key}"{" checked" if key in lists_now else ""}>'
+        f'<span>{h(t("route_list_" + key.replace("-", "_")))}</span></label>' for key in ROUTE_BLOCK_LISTS)
+    # The service lists come with the service sets: kept as hidden fields that the tick boxes add and remove.
+    service_lists = ''.join(f'<input type="hidden" name="routing_lists" value="{h(key)}" data-service-list>'
+                            for key in ROUTE_SERVICE_LISTS if key in lists_now)
     return f'''<section class="card detail-card client-routing" id="routing">{head}{notice}{current}
       <form method="post" action="/client/{name_url}/routing" class="route-form" data-route-form data-mode="{mode}"
             data-preview-url="/client/{name_url}/routing/preview" data-lang="{h(lang)}">{csrf(request)}
       {template_row}<fieldset class="route-modes"><legend class="sr-only">{h(t("route_mode"))}</legend>{modes}</fieldset>
       <div class="route-fields">
-        <div class="route-services"><span class="route-label">{h(t("route_services"))}</span>
+        <div class="route-services"><span class="route-label">{h(t("route_lists"))}</span>
+          <div class="route-service-list">{block_lists}</div><small>{h(t("route_lists_hint"))}</small></div>
+        <div class="route-services" data-service-lists>{service_lists}<span class="route-label">{h(t("route_services"))}</span>
           <div class="route-service-list">{services}</div><small>{h(t("route_services_hint"))}</small></div>
         <div class="fields-grid route-grid">
           <div class="field route-countries"><label for="route-countries">{h(t("route_countries"))}</label>
@@ -7298,7 +7336,7 @@ def routing_card(request, name, obj, t, lang):
           <button class="btn btn-secondary btn-small" type="button" data-route-preview-run data-busy="{h(t('route_preview_busy'))}">{icon("activity",15)}{h(t("route_preview"))}</button>
           <div class="route-preview-result" data-route-preview-result aria-live="polite"
                data-routes="{h(t('route_preview_routes'))}" data-qr-yes="{h(t('route_preview_qr_yes'))}" data-qr-no="{h(t('route_preview_qr_no'))}"
-               data-accuracy="{h(t('route_accuracy'))}" data-missing="{h(t('route_missing'))}" data-unresolved="{h(t('route_unresolved'))}"
+               data-accuracy="{h(t('route_accuracy'))}" data-accuracy-lists="{h(t('route_accuracy_lists'))}" data-missing="{h(t('route_missing'))}" data-unresolved="{h(t('route_unresolved'))}"
                data-failed="{h(t('route_preview_failed'))}" data-same="{h(t('route_preview_server'))}"></div>
         </div>
       </div>
@@ -7316,7 +7354,8 @@ def routing_card(request, name, obj, t, lang):
       </form>{copy_form}</section>'''
 
 
-ROUTE_WHY = ('all', 'split', 'default', 'server', 'vpn_subnet', 'dns', 'site', 'network', 'lan', 'company', 'country', 'country_merged')
+ROUTE_WHY = ('all', 'split', 'default', 'server', 'vpn_subnet', 'dns', 'site', 'network', 'lan', 'company', 'service', 'list',
+             'list_merged', 'country', 'country_merged')
 
 
 @app.post('/client/{name}/routing/preview')
@@ -7336,6 +7375,9 @@ def client_routing_check(request: Request, name: str, q: str = '', interface: st
     if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
     try: result = control(request, 'routing-check', {'name': name, 'query': q[:253]})
     except RuntimeError as exc: return JSONResponse({'error': str(exc)}, status_code=400)
+    t = lambda key: tr(lang_of(request), key)
+    for item in result.get('results') or []:
+        if item.get('reason') in ('service', 'list', 'list_merged'): item['match'] = list_label(str(item.get('match', '')), t)
     return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
 
@@ -7431,11 +7473,14 @@ def routing_templates_card(request, state, t, lang):
         rows = ''
         for x in items:
             mark = f'<span class="tpl-default">{h(t("route_tpl_default_mark"))}</span>' if x['id'] == default else ''
+            if x.get('builtin'): mark += f'<span class="tpl-builtin">{h(t("route_tpl_builtin"))}</span>'
             rows += (f'<tr><td><strong>{h(x["name"])}</strong>{mark}</td>'
-                     f'<td>{h(template_summary(x["routing"], t))}</td><td class="actions-cell"><form method="post" action="/servers/{h(iface)}/routing-templates" class="inline" '
-                     f'data-confirm="{h(t("route_tpl_delete_confirm"))}">{csrf(request)}<input type="hidden" name="action" value="delete">'
-                     f'<input type="hidden" name="id" value="{h(x["id"])}"><button class="btn btn-secondary btn-small" type="submit">'
-                     f'{icon("trash",14)}{h(t("delete"))}</button></form></td></tr>')
+                     f'<td>{h(template_summary(x["routing"], t))}</td><td class="actions-cell">'
+                     + ('' if x.get('builtin') else
+                        f'<form method="post" action="/servers/{h(iface)}/routing-templates" class="inline" '
+                        f'data-confirm="{h(t("route_tpl_delete_confirm"))}">{csrf(request)}<input type="hidden" name="action" value="delete">'
+                        f'<input type="hidden" name="id" value="{h(x["id"])}"><button class="btn btn-secondary btn-small" type="submit">'
+                        f'{icon("trash",14)}{h(t("delete"))}</button></form>') + '</td></tr>')
         options = ''.join(f'<option value="{h(x["id"])}"{" selected" if x["id"] == default else ""}>{h(x["name"])}</option>' for x in items)
         body = (f'<div class="table-scroll"><table class="tpl-table"><thead><tr><th>{h(t("route_tpl_name"))}</th><th>{h(t("route_tpl_what"))}</th>'
                 f'<th></th></tr></thead><tbody>{rows}</tbody></table></div>'
@@ -7454,6 +7499,7 @@ def template_summary(rule, t):
     mode = t('route_mode_' + rule.get('mode', 'except'))
     parts = []
     if rule.get('countries'): parts.append(', '.join(c.upper() for c in rule['countries']))
+    if rule.get('lists'): parts.append(', '.join(list_label(x, t) for x in rule['lists']))
     if rule.get('asns'): parts.append(t('route_tpl_n_asns').format(n=len(rule['asns'])))
     if rule.get('domains'): parts.append(t('route_tpl_n_sites').format(n=len(rule['domains'])))
     if rule.get('networks'): parts.append(t('route_tpl_n_nets').format(n=len(rule['networks'])))
@@ -7468,6 +7514,7 @@ def routing_from_form(form):
         'asns': str(form.get('routing_asns', ''))[:300],
         'networks': str(form.get('routing_networks', ''))[:12000],
         'domains': str(form.get('routing_domains', ''))[:4000],
+        'lists': ','.join(dict.fromkeys(str(x)[:40] for x in form.getlist('routing_lists')))[:600],
         'limit': str(form.get('routing_limit', '2000'))[:5]}
 
 
@@ -7509,7 +7556,7 @@ TEXT['ru'].update({
     'route_mode_server_hint': 'Как у сервера: весь трафик через VPN',
     'route_mode_except_hint': 'Через VPN всё, а перечисленное — напрямую',
     'route_mode_only_hint': 'Через VPN только перечисленное, остальное — напрямую',
-    'route_services': 'Сервисы', 'route_services_hint': 'Галочка добавляет сайты и сети компании этого сервиса в поля ниже, снятая — убирает.',
+    'route_services': 'Сервисы', 'route_services_hint': 'Галочка добавляет сайты сервиса в поле «Сайты» и его сети из готового списка, снятая — убирает.',
     'route_country_search': 'Начните вводить страну', 'route_country_remove': 'Убрать', 'route_country_none': 'Нет такой страны',
     'route_preview': 'Рассчитать', 'route_preview_busy': 'Считаю…',
     'route_preview_routes': 'Маршрутов в конфигурации: {n}', 'route_preview_qr_yes': 'конфигурация поместится в QR-код',
@@ -7517,6 +7564,16 @@ TEXT['ru'].update({
     'route_preview_failed': 'Не получилось: {e}', 'route_preview_server': 'Как у сервера: весь трафик через VPN, один маршрут.',
     'route_check': 'Проверить адрес', 'route_check_hint': 'Сайт или IPv4-адрес: куда он пойдёт у этого клиента по сохранённым настройкам.',
     'route_check_run': 'Проверить', 'route_check_tunnel': 'через VPN', 'route_check_direct': 'напрямую',
+    'route_lists': 'Готовые списки', 'route_accuracy_lists': 'списки учтены на {p}%',
+    'route_lists_hint': 'Списки сетей из runetfreedom/russia-blocked-geoip (antifilter, re:filter, белый список), сервер обновляет их раз в сутки. Большие списки, как и страны, сжимаются под лимит маршрутов.',
+    'route_list_ru_blocked_community': 'Заблокированное в РФ — сообщество, ~1 000 сетей',
+    'route_list_re_filter': 're:filter, ~25 000', 'route_list_ru_blocked': 'antifilter — полный, ~90 000',
+    'route_list_ru_whitelist': 'Белый список мобильного интернета, ~30 000',
+    'route_list_telegram': 'сети Telegram', 'route_list_google': 'сети Google', 'route_list_facebook': 'сети Meta',
+    'route_list_twitter': 'сети X', 'route_list_netflix': 'сети Netflix', 'route_list_cloudflare': 'сети Cloudflare',
+    'route_tpl_builtin': 'встроенный',
+    'route_why_service': '{m} (готовый список)', 'route_why_list': 'список «{m}»',
+    'route_why_list_merged': 'список «{m}», но этот адрес попал на другую сторону, когда сети списка объединялись под лимит маршрутов',
     'route_tpl_use': 'Из шаблона', 'route_tpl_use_hint': 'Заполняет поля ниже настройками шаблона; сохраните, если всё верно.',
     'route_tpl_save_open': 'Сохранить как шаблон сервера', 'route_tpl_name': 'Название', 'route_tpl_name_ph': 'Например, «Всё, кроме России»',
     'route_tpl_save': 'Сохранить шаблон', 'route_tpl_save_hint': 'Шаблон сохраняет то, что сейчас в полях (не обязательно сохранённое у клиента). Шаблон с тем же названием заменяется.',
@@ -7565,7 +7622,7 @@ TEXT['en'].update({
     'route_mode_server_hint': 'As the server: all traffic through the VPN',
     'route_mode_except_hint': 'Everything through the VPN, the listed goes direct',
     'route_mode_only_hint': 'Only the listed through the VPN, the rest goes direct',
-    'route_services': 'Services', 'route_services_hint': 'A ticked box adds the service’s sites and company networks to the fields below; unticking removes them.',
+    'route_services': 'Services', 'route_services_hint': 'A ticked box adds the service’s sites to “Sites” and its networks from a ready list; unticking removes them.',
     'route_country_search': 'Start typing a country', 'route_country_remove': 'Remove', 'route_country_none': 'No such country',
     'route_preview': 'Calculate', 'route_preview_busy': 'Calculating…',
     'route_preview_routes': 'Routes in the configuration: {n}', 'route_preview_qr_yes': 'the configuration fits a QR code',
@@ -7573,6 +7630,16 @@ TEXT['en'].update({
     'route_preview_failed': 'Did not work: {e}', 'route_preview_server': 'As the server: all traffic through the VPN, one route.',
     'route_check': 'Check an address', 'route_check_hint': 'A site or an IPv4 address: where it goes for this client with the saved settings.',
     'route_check_run': 'Check', 'route_check_tunnel': 'through the VPN', 'route_check_direct': 'direct',
+    'route_lists': 'Ready lists', 'route_accuracy_lists': 'lists covered at {p}%',
+    'route_lists_hint': 'Network lists from runetfreedom/russia-blocked-geoip (antifilter, re:filter, the whitelist); the server refreshes them daily. Large lists are fitted to the route limit like countries.',
+    'route_list_ru_blocked_community': 'Blocked in Russia — community, ~1,000 networks',
+    'route_list_re_filter': 're:filter, ~25,000', 'route_list_ru_blocked': 'antifilter — full, ~90,000',
+    'route_list_ru_whitelist': 'Mobile internet whitelist, ~30,000',
+    'route_list_telegram': 'Telegram networks', 'route_list_google': 'Google networks', 'route_list_facebook': 'Meta networks',
+    'route_list_twitter': 'X networks', 'route_list_netflix': 'Netflix networks', 'route_list_cloudflare': 'Cloudflare networks',
+    'route_tpl_builtin': 'built-in',
+    'route_why_service': '{m} (a ready list)', 'route_why_list': 'the “{m}” list',
+    'route_why_list_merged': 'the “{m}” list, but this address went the other way when the list was merged to fit the route limit',
     'route_tpl_use': 'From a template', 'route_tpl_use_hint': 'Fills the fields below with the template; save if it is right.',
     'route_tpl_save_open': 'Save as a server template', 'route_tpl_name': 'Name', 'route_tpl_name_ph': 'E.g. “Everything except Russia”',
     'route_tpl_save': 'Save the template', 'route_tpl_save_hint': 'The template keeps what is in the fields now (not necessarily what the client has saved). A template with the same name is replaced.',

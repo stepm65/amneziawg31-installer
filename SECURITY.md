@@ -47,6 +47,7 @@ A valid panel session is not enough for changes that outlive it. The panel passw
 ## A client's own routing (0.30)
 
 - Country lists (and, from 0.31, a company's announced prefixes by AS number) are fetched by root (the manager) over HTTPS from `stat.ripe.net` and, for countries, if that fails, `www.ipdeny.com`, at most 8 MiB each, parsed as IPv4 prefixes only and stored in `/var/lib/awg31-panel/geo` (755/644: public data). Nothing from them is executed; a list that cannot be refreshed is kept, a missing one makes the save fail. Sites are resolved with the system resolver, at most 50 names, 32 addresses each and 15 seconds in all.
+- Ready lists (0.36) are fetched the same way from `raw.githubusercontent.com/runetfreedom/russia-blocked-geoip` (release branch) or `cdn.jsdelivr.net` as a fallback: only names from a fixed list, at most 8 MiB each, IPv4 prefixes only, kept for a day. A third party maintains these lists: they decide which addresses a client using them sends through the VPN.
 - The lists only change the client's `AllowedIPs`; the server's own `AllowedIPs`, NAT and firewall are unchanged, so a client cannot reach more than before. The server's endpoint address is always cut out of the tunnel list (no routing loop on Linux), DNS servers always stay in it.
 
 ## Access requests, messages to owners, schedules (0.28)

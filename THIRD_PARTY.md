@@ -11,6 +11,13 @@ At runtime the installer downloads sources from the original AmneziaWG projects 
 
 The project is not affiliated with the AmneziaVPN developers.
 
+## Data downloaded at runtime
+
+These are fetched by the server when a client's routing uses them; none of them is part of this repository.
+
+- Country networks and a company's announced prefixes: RIPEstat (https://stat.ripe.net), ipdeny.com as a fallback for countries.
+- Ready lists for routing (0.36): https://github.com/runetfreedom/russia-blocked-geoip (text lists in the `release` branch; the repository is GPL-3.0, its data comes from antifilter.download, re:filter and other sources named there).
+
 ## Fonts bundled with the web panel
 
 The panel serves its typefaces from `src/fonts/` (installed to `/opt/awg31-panel/fonts/`); nothing is loaded from a CDN.

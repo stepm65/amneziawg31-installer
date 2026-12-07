@@ -2687,8 +2687,14 @@ GEO_SOURCES=('https://stat.ripe.net/data/country-resource-list/data.json?resourc
 # A company's networks by its AS number: the prefixes it announces (RIPEstat sees every RIR).
 # RIPEstat answers this one slowly at times: a longer wait, and one more try.
 ASN_SOURCES=('https://stat.ripe.net/data/announced-prefixes/data.json?resource={cc}&sourceapp=awg31-console',)*2
-GEO_CODE=re.compile(r'[a-z]{2}|as[1-9][0-9]{0,9}')
+# Ready lists of networks (0.36): what is blocked in Russia, the mobile whitelist, the networks of some services.
+# runetfreedom/russia-blocked-geoip rebuilds them every 6 hours; the same names as ROUTE_LISTS in awg31ctl.
+GEO_LISTS=('ru-blocked-community','re-filter','ru-blocked','ru-whitelist','telegram','google','facebook','twitter','netflix','cloudflare')
+LIST_SOURCES=('https://raw.githubusercontent.com/runetfreedom/russia-blocked-geoip/release/text/{name}.txt',
+              'https://cdn.jsdelivr.net/gh/runetfreedom/russia-blocked-geoip@release/text/{name}.txt')
+GEO_CODE=re.compile(r'[a-z]{2}|as[1-9][0-9]{0,9}|list-[a-z0-9-]{2,40}')
 GEO_MAX_AGE=7*86400          # a country list older than a week is fetched again
+LIST_MAX_AGE=86400           # a ready list changes several times a day: fetched again after a day
 GEO_LIMIT=8<<20
 ROUTES_EVERY=86400           # sites are resolved again and lists checked once a day
 
@@ -2726,11 +2732,13 @@ def _geo_parse(body):
 def geo_fetch(code,opener=None):
     """Download the IPv4 networks of one country; the first source that answers wins."""
     import urllib.request
-    if not GEO_CODE.fullmatch(code): raise ValueError('Неверный код страны или AS')
+    if not GEO_CODE.fullmatch(code) or (code.startswith('list-') and code[5:] not in GEO_LISTS):
+        raise ValueError('Неверный код страны, AS или списка')
     opener=opener or urllib.request.urlopen
     errors=[]
-    for template in (ASN_SOURCES if code.startswith('as') else GEO_SOURCES):
-        url=template.format(cc=code)
+    sources=(LIST_SOURCES if code.startswith('list-') else ASN_SOURCES if code.startswith('as') else GEO_SOURCES)
+    for template in sources:
+        url=template.format(cc=code,name=code[5:])
         try:
             request=urllib.request.Request(url,headers={'User-Agent':'awg31-console'})
             with opener(request,timeout=45 if code.startswith('as') else 25) as reply:
@@ -2745,7 +2753,8 @@ def geo_fetch(code,opener=None):
         tmp=folder/f'.{code}.json.tmp'
         tmp.write_text(json.dumps(record,separators=(',',':'))); os.chmod(tmp,0o644); os.replace(tmp,folder/f'{code}.json')
         return record
-    what=f'компании {code.upper()}' if code.startswith('as') else f'страны {code.upper()}'
+    what=(f'списка {code[5:]}' if code.startswith('list-') else f'компании {code.upper()}' if code.startswith('as')
+          else f'страны {code.upper()}')
     raise RuntimeError(f'Не удалось получить сети {what}: '+'; '.join(errors))
 
 
@@ -2758,7 +2767,7 @@ def geo_ensure(codes,force=False,opener=None,deadline=100.0):
         if time.monotonic()>until:
             raise ValueError('Списки стран загружаются слишком долго; повторите позже')
         path=geo_dir()/f'{code}.json'
-        try: fresh=not force and time.time()-path.stat().st_mtime<GEO_MAX_AGE
+        try: fresh=not force and time.time()-path.stat().st_mtime<(LIST_MAX_AGE if code.startswith('list-') else GEO_MAX_AGE)
         except OSError: fresh=False
         if fresh: continue
         try: geo_fetch(code,opener)
@@ -2810,6 +2819,7 @@ def routing_prepare(payload):
     if not rule.get('mode'): return payload
     codes=[c for c in _rule_items(rule,'countries') if re.fullmatch(r'[a-z]{2}',c)]
     codes+=['as'+re.sub(r'^as','',c) for c in _rule_items(rule,'asns')]
+    codes+=['list-'+c for c in _rule_items(rule,'lists') if c in GEO_LISTS]
     geo_ensure([c for c in codes if GEO_CODE.fullmatch(c)])
     domains=[]
     for item in _rule_items(rule,'domains'):
@@ -2855,7 +2865,8 @@ def routing_refresh(manager,now=None,force=False):
             summary['failed'].append(f'{iface}: {exc}'); continue
         rules=[_routing_rule(c.get('routing')) for c in clients if c.get('routing')]
         if not rules: continue
-        countries=sorted({c for r in rules for c in _rule_items(r,'countries')+_rule_items(r,'asns') if GEO_CODE.fullmatch(c)})
+        countries=sorted({c for r in rules for c in _rule_items(r,'countries')+_rule_items(r,'asns')+
+                          ['list-'+x for x in _rule_items(r,'lists') if x in GEO_LISTS] if GEO_CODE.fullmatch(c)})
         try: summary['failed']+=geo_ensure(countries)
         except ValueError as exc: summary['failed'].append(str(exc))
         domains=sorted({d for r in rules for d in _rule_items(r,'domains')})

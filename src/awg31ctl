@@ -952,6 +952,11 @@ ROUTE_RESERVE = 40                       # room for the VPN subnet, LANs, DNS an
 LOCAL_NETS = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '100.64.0.0/10', '224.0.0.0/3')
 DOMAIN_RE = re.compile(r'(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(?:\.(?!-)[a-z0-9-]{1,63}(?<!-))+')
 COUNTRY_RE = re.compile(r'[a-z]{2}')
+# Ready network lists (0.36), from runetfreedom/russia-blocked-geoip (the manager downloads them daily).
+# "block" lists are merged to fit the route limit like countries; "service" lists stay exact like companies.
+ROUTE_LISTS = {'ru-blocked-community': 'block', 're-filter': 'block', 'ru-blocked': 'block', 'ru-whitelist': 'block',
+               'telegram': 'service', 'google': 'service', 'facebook': 'service', 'twitter': 'service', 'netflix': 'service',
+               'cloudflare': 'service'}
 
 
 def split_items(raw, limit, what):
@@ -996,15 +1001,20 @@ def valid_routing(raw):
         match = ASN_RE.fullmatch(item.lower())
         if not match or int(match.group(1)) > 4294967295: raise ValueError(f'{item}: нужен номер AS, например AS13238')
         if 'as' + match.group(1) not in asns: asns.append('as' + match.group(1))
+    lists = []
+    for item in split_items(raw.get('lists'), len(ROUTE_LISTS), 'Списки'):
+        if item.lower() not in ROUTE_LISTS: raise ValueError(f'Список {item}: такого нет')
+        if item.lower() not in lists: lists.append(item.lower())
     lan = mode == 'except' and raw.get('lan') in (True, 1, '1', 'on', 'true')
-    if not (countries or networks or domains or asns or lan):
-        raise ValueError('Маршрутизация: укажите страну, компанию, сеть или сайт')
+    if not (countries or networks or domains or asns or lists or lan):
+        raise ValueError('Маршрутизация: укажите страну, список, компанию, сеть или сайт')
     limit = raw.get('limit', ROUTE_LIMIT_DEFAULT)
     try: limit = int(limit if limit not in (None, '') else ROUTE_LIMIT_DEFAULT)
     except (TypeError, ValueError): limit = -1
     if limit not in ROUTE_LIMITS: raise ValueError('Маршрутизация: лимит 100, 500, 2000, 5000 или 0 (точно)')
-    return json.dumps({'mode': mode, 'lan': lan, 'countries': countries, 'asns': asns, 'networks': networks,
-                       'domains': domains, 'limit': limit}, separators=(',', ':'))
+    rule = {'mode': mode, 'lan': lan, 'countries': countries, 'asns': asns, 'networks': networks, 'domains': domains, 'limit': limit}
+    if lists: rule['lists'] = lists                    # only when used: older rules keep their stored form
+    return json.dumps(rule, separators=(',', ':'))
 
 
 def geo_networks(code):
@@ -1033,17 +1043,21 @@ def ip_complement(nets):
 
 
 # Classes of address space for the route reduction.
-TUNNEL, DIRECT, TUNNEL_HARD, DIRECT_HARD = 0, 1, 2, 3
+TUNNEL, DIRECT, TUNNEL_HARD, DIRECT_HARD, TUNNEL_LIST = 0, 1, 2, 3, 4
 HARD = 1e18                  # an address that must not change sides: local networks, the admin's own networks, sites
+# A blocked-sites list in the "only" mode: mostly single addresses scattered over the space. A listed address left
+# outside the tunnel is what the person wanted to avoid; unlisted ones inside it cost only some traffic.
+LIST_WEIGHT = float(1 << 20)  # a /12 with one listed address goes into the tunnel rather than leave that address outside
 MISS_TUNNEL, MISS_DIRECT = 2.0, 1.0   # an address that should be in the tunnel but goes direct counts double
 
 
-def address_partition(mode, exact, approx):
+def address_partition(mode, exact, approx, heavy=()):
     """The whole IPv4 space as CIDR blocks (start, prefixlen, class), in order."""
     marks = []                                        # (start, end, class), later ones win
     soft = DIRECT if mode == 'except' else TUNNEL
     hard = DIRECT_HARD if mode == 'except' else TUNNEL_HARD
     for net in approx: marks.append((int(net.network_address), int(net.broadcast_address) + 1, soft))
+    for net in heavy: marks.append((int(net.network_address), int(net.broadcast_address) + 1, TUNNEL_LIST))
     for net in exact: marks.append((int(net.network_address), int(net.broadcast_address) + 1, hard))
     points = sorted({0, 1 << 32, *(m[0] for m in marks), *(m[1] for m in marks)})
     # Resolve each elementary segment: hard over soft over the default side.
@@ -1051,12 +1065,12 @@ def address_partition(mode, exact, approx):
     events = {}
     for first, last, kind in marks:
         events.setdefault(first, []).append((1, kind)); events.setdefault(last, []).append((-1, kind))
-    active = {TUNNEL: 0, DIRECT: 0, TUNNEL_HARD: 0, DIRECT_HARD: 0}
+    active = {TUNNEL: 0, DIRECT: 0, TUNNEL_HARD: 0, DIRECT_HARD: 0, TUNNEL_LIST: 0}
     blocks = []
     for first, last in zip(points, points[1:]):
         for delta, kind in events.get(first, ()):
             active[kind] += delta
-        kind = hard if active[hard] else soft if active[soft] else default
+        kind = hard if active[hard] else TUNNEL_LIST if active[TUNNEL_LIST] else soft if active[soft] else default
         if blocks and blocks[-1][2] == kind and blocks[-1][1] == first:
             blocks[-1] = (blocks[-1][0], last, kind)
         else:
@@ -1068,22 +1082,23 @@ def address_partition(mode, exact, approx):
     return result
 
 
-def reduce_routes(mode, exact, approx, budget):
+def reduce_routes(mode, exact, approx, budget, heavy=()):
     """The tunnel side as at most `budget` CIDRs with the fewest misrouted addresses.
 
     A prefix tree over the whole IPv4 space: every node either goes into the tunnel whole (one route),
     stays direct whole (no route) or splits into its halves. The best choice for a route "price" lambda
     is found bottom-up, and lambda is searched until the routes fit. Hard classes never change sides.
-    Returns (networks, wrong soft addresses)."""
-    blocks = address_partition(mode, exact, approx)
+    Returns (networks, wrong soft addresses, listed addresses left outside the tunnel)."""
+    blocks = address_partition(mode, exact, approx, heavy)
     # Build the tree in post-order: children always get smaller indexes than their parent.
-    left, right, cost_t, cost_d, soft_t, soft_d, prefix = [], [], [], [], [], [], []
+    left, right, cost_t, cost_d, soft_t, soft_d, list_d, prefix = [], [], [], [], [], [], [], []
     def leaf(start, plen, kind):
         size = float(1 << (32 - plen))
         ct = size * (MISS_DIRECT if kind == DIRECT else HARD if kind == DIRECT_HARD else 0.0)
-        cd = size * (MISS_TUNNEL if kind == TUNNEL else HARD if kind == TUNNEL_HARD else 0.0)
+        cd = size * (MISS_TUNNEL if kind == TUNNEL else HARD if kind == TUNNEL_HARD else LIST_WEIGHT if kind == TUNNEL_LIST else 0.0)
         left.append(-1); right.append(-1); cost_t.append(ct); cost_d.append(cd); prefix.append((start, plen))
         soft_t.append(size if kind == DIRECT else 0.0); soft_d.append(size if kind == TUNNEL else 0.0)
+        list_d.append(size if kind == TUNNEL_LIST else 0.0)
         return len(left) - 1
     def build(lo, hi, start, plen):
         if hi - lo == 1 and blocks[lo][1] == plen: return leaf(*blocks[lo])
@@ -1093,7 +1108,7 @@ def reduce_routes(mode, exact, approx, budget):
         a = build(lo, cut, start, plen + 1); b = build(cut, hi, middle, plen + 1)
         left.append(a); right.append(b); prefix.append((start, plen))
         cost_t.append(cost_t[a] + cost_t[b]); cost_d.append(cost_d[a] + cost_d[b])
-        soft_t.append(soft_t[a] + soft_t[b]); soft_d.append(soft_d[a] + soft_d[b])
+        soft_t.append(soft_t[a] + soft_t[b]); soft_d.append(soft_d[a] + soft_d[b]); list_d.append(list_d[a] + list_d[b])
         return len(left) - 1
     sys.setrecursionlimit(max(sys.getrecursionlimit(), 200))
     root = build(0, len(blocks), 0, 0)
@@ -1115,7 +1130,7 @@ def reduce_routes(mode, exact, approx, budget):
         # The route count falls as the price rises: search the price on a log scale, stop close under the budget.
         low, high = 0.0, 16.0                               # log10 of the price
         top = solve(10 ** high)
-        if top[0] > budget: return None, 0
+        if top[0] > budget: return None, 0, 0
         found = top
         for _ in range(40):
             middle = (low + high) / 2
@@ -1127,7 +1142,7 @@ def reduce_routes(mode, exact, approx, budget):
                 low = middle
             if high - low < 0.002: break
     _, choice = found
-    nets, wrong, stack = [], 0.0, [root]
+    nets, wrong, missed, stack = [], 0.0, 0.0, [root]
     while stack:
         i = stack.pop()
         if choice[i] == 2:
@@ -1136,8 +1151,8 @@ def reduce_routes(mode, exact, approx, budget):
             start, plen = prefix[i]
             nets.append(ipaddress.IPv4Network((start, plen))); wrong += soft_t[i]
         else:
-            wrong += soft_d[i]
-    return sorted(nets), wrong
+            wrong += soft_d[i]; missed += list_d[i]
+    return sorted(nets), wrong, missed
 
 
 def compute_routes(settings, resolved=None, previous=None):
@@ -1168,7 +1183,16 @@ def compute_routes(settings, resolved=None, previous=None):
             missing.append(code)
             continue
         exact += nets; dates[code] = date
-    approx = []
+    approx, heavy = [], []
+    for name in rule.get('lists') or ():
+        nets, date = geo_networks('list-' + name)
+        if nets is None:
+            missing.append(name)
+            continue
+        dates[name] = date
+        if ROUTE_LISTS.get(name) == 'service': exact += nets
+        elif rule['mode'] == 'only': heavy += nets     # blocked addresses: better too many in the tunnel than one outside
+        else: approx += nets
     for code in rule['countries']:
         nets, date = geo_networks(code)
         if nets is None:
@@ -1177,18 +1201,23 @@ def compute_routes(settings, resolved=None, previous=None):
         approx += nets; dates[code] = date
     approx = list(ipaddress.collapse_addresses(approx))
     exact = list(ipaddress.collapse_addresses(exact))
+    heavy = list(ipaddress.collapse_addresses(heavy))
     total = sum(n.num_addresses for n in approx)
+    listed = sum(n.num_addresses for n in heavy)
     # The exact list first: when it fits (or the limit is "exact"), nothing is merged.
-    whole = list(ipaddress.collapse_addresses(exact + approx))
+    whole = list(ipaddress.collapse_addresses(exact + approx + heavy))
     if rule['mode'] == 'except': whole = ip_complement(whole)
     if rule['limit'] == 0 or len(whole) <= rule['limit'] - ROUTE_RESERVE:
-        nets, wrong = whole, 0
+        nets, wrong, missed = whole, 0, 0
     else:
-        nets, wrong = reduce_routes(rule['mode'], exact, approx, rule['limit'] - ROUTE_RESERVE)
+        nets, wrong, missed = reduce_routes(rule['mode'], exact, approx, rule['limit'] - ROUTE_RESERVE, heavy)
     if nets is None:
         raise ValueError(f'Маршрутизация: больше {rule["limit"]} маршрутов без ваших сетей и сайтов не обойтись; '
                          'уберите часть списка или выберите больший лимит')
     accuracy = 100.0 if not total else max(0.0, min(100.0, round(100 * (1 - wrong / total), 1)))
+    if listed and not total:
+        # Only lists: the share of their addresses that goes through the tunnel.
+        accuracy = max(0.0, min(100.0, round(100 * (1 - missed / listed), 1)))
     return {'nets': [str(n) for n in nets], 'accuracy': accuracy, 'geo': dates,
             'missing': missing, 'domains': sites, 'unresolved': unresolved,
             'at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
@@ -1279,11 +1308,22 @@ TEMPLATES_MAX = 20
 TEMPLATE_ID_RE = re.compile(r'^t[0-9a-f]{8}$')
 
 
-def routing_templates(cfg):
-    """The server's routing templates: [{id, name, routing}] with routing as stored (compact JSON)."""
+# Templates every server has (0.36); they cannot be changed or deleted, a copy under another name can.
+BUILTIN_TEMPLATES = (
+    {'id': 't0000b001', 'name': 'Только заблокированное в РФ',
+     'routing': '{"mode":"only","lan":false,"countries":[],"asns":[],"networks":[],"domains":[],"limit":2000,"lists":["ru-blocked-community"]}'},
+    {'id': 't0000b002', 'name': 'Всё, кроме России',
+     'routing': '{"mode":"except","lan":true,"countries":["ru"],"asns":[],"networks":[],"domains":[],"limit":2000}'},
+)
+
+
+def routing_templates(cfg, builtin=True):
+    """The server's routing templates: [{id, name, routing}] with routing as stored (compact JSON); the built-in first."""
     try: items = json.loads(cfg.get('routing_templates') or '[]')
     except ValueError: items = []
-    return [x for x in items if isinstance(x, dict) and TEMPLATE_ID_RE.fullmatch(str(x.get('id', ''))) and x.get('routing')]
+    own = [x for x in items if isinstance(x, dict) and TEMPLATE_ID_RE.fullmatch(str(x.get('id', ''))) and x.get('routing')
+           and not any(x['id'] == b['id'] for b in BUILTIN_TEMPLATES)]
+    return ([dict(b, builtin=True) for b in BUILTIN_TEMPLATES] if builtin else []) + own
 
 
 def default_routing(cfg, data):
@@ -1301,12 +1341,15 @@ def default_routing(cfg, data):
 def routing_templates_op(con):
     data = read_json()
     cfg = get_settings(con)
-    items = routing_templates(cfg)
-    default = cfg.get('routing_default', '') if any(x['id'] == cfg.get('routing_default') for x in items) else ''
+    items = routing_templates(cfg, builtin=False)
+    every = routing_templates(cfg)
+    default = cfg.get('routing_default', '') if any(x['id'] == cfg.get('routing_default') for x in every) else ''
     action = str(data.get('action', 'list'))
     if action == 'save':
         name = re.sub(r'\s+', ' ', str(data.get('name', ''))).strip()
         if not 1 <= len(name) <= 40 or any(ord(c) < 32 for c in name): raise ValueError('Название шаблона: от 1 до 40 символов')
+        if any(b['name'].lower() == name.lower() for b in BUILTIN_TEMPLATES):
+            raise ValueError('Так называется встроенный шаблон: выберите другое название')
         settings = valid_routing(data.get('routing'))
         if not settings: raise ValueError('Шаблон «как у сервера» не нужен: выберите «Всё, кроме…» или «Только…»')
         same = next((x for x in items if x['name'].lower() == name.lower()), None)
@@ -1316,20 +1359,25 @@ def routing_templates_op(con):
             items.append({'id': 't' + secrets.token_hex(4), 'name': name, 'routing': settings})
     elif action == 'delete':
         tid = str(data.get('id', ''))
+        if any(b['id'] == tid for b in BUILTIN_TEMPLATES): raise ValueError('Встроенный шаблон удалить нельзя')
         if not any(x['id'] == tid for x in items): raise ValueError('Шаблон не найден')
         items = [x for x in items if x['id'] != tid]
         if default == tid: default = ''
     elif action == 'default':
         tid = str(data.get('id', '') or '')
-        if tid and not any(x['id'] == tid for x in items): raise ValueError('Шаблон не найден')
+        if tid and not any(x['id'] == tid for x in every): raise ValueError('Шаблон не найден')
         default = tid
     elif action != 'list':
         raise ValueError('action: list, save, delete или default')
     if action != 'list':
         put_settings(con, {'routing_templates': json.dumps(items, ensure_ascii=False, separators=(',', ':')), 'routing_default': default})
         con.commit()
-    return {'ok': True, 'templates': [{'id': x['id'], 'name': x['name'], 'routing': json.loads(x['routing'])} for x in items],
-            'default': default}
+    return {'ok': True, 'templates': template_list(cfg if action == 'list' else get_settings(con)), 'default': default}
+
+
+def template_list(cfg):
+    return [{'id': x['id'], 'name': x['name'], 'routing': json.loads(x['routing']), 'builtin': bool(x.get('builtin'))}
+            for x in routing_templates(cfg)]
 
 
 def routing_batch(con):
@@ -1401,15 +1449,18 @@ def routing_check(con):
                 else:
                     if rule.get('lan') and any(address in ipaddress.ip_network(n) for n in LOCAL_NETS):
                         reason = 'lan'
-                    for code in (rule.get('asns') or []) + (rule.get('countries') or []):
+                    lists = rule.get('lists') or []
+                    order = ([('company', c) for c in rule.get('asns') or []] + [('service', n) for n in lists if ROUTE_LISTS.get(n) == 'service']
+                             + [('list', n) for n in lists if ROUTE_LISTS.get(n) != 'service'] + [('country', c) for c in rule.get('countries') or []])
+                    for kind, code in order:
                         if reason != 'default': break
-                        found, _ = geo_networks(code)
+                        found, _ = geo_networks(code if kind in ('company', 'country') else 'list-' + code)
                         if found and any(address in net for net in found):
-                            reason, match = ('company' if code.startswith('as') else 'country'), code.upper()
-            # A country merged to fit the limit can send a few of its addresses the other way.
-            listed = reason in ('site', 'network', 'lan', 'company', 'country')
+                            reason, match = kind, (code.upper() if kind in ('company', 'country') else code)
+            listed = reason in ('site', 'network', 'lan', 'company', 'service', 'list', 'country')
             wanted_tunnel = (rule['mode'] == 'only') == listed
-            if tunnel != wanted_tunnel and reason == 'country': reason = 'country_merged'
+            # A country or a list merged to fit the limit can send a few of its addresses the other way.
+            if tunnel != wanted_tunnel and reason in ('country', 'list'): reason += '_merged'
         if not rule and reason == 'default':
             reason = 'all' if cfg['mode'] == 'full' else 'split'
         results.append({'address': text, 'tunnel': tunnel, 'reason': reason, 'match': match})
@@ -2128,7 +2179,7 @@ def clients_action(con, which):
                 'group_name':row['group_name'], 'owner_id':row['owner_id'], 'schedule':row['schedule'],
                 'routing':row['routing'], 'routing_info':routing_info(dict(row)) if row['routing'] else {},
                 'server_mode':cfg['mode'], 'share_guard':share_mode(cfg),
-                'routing_templates':[{'id':x['id'],'name':x['name'],'routing':json.loads(x['routing'])} for x in routing_templates(cfg)],
+                'routing_templates':template_list(cfg),
                 **{key:row[key] for key in I_KEYS}}
     if which == 'enable':
         if row['expires_at'] and datetime.fromisoformat(row['expires_at']) <= datetime.now(timezone.utc):
@@ -3176,7 +3227,7 @@ def get_status(con, with_clients=False):
     try: watch_minutes = int(cfg.get('watch_minutes', 30) or 0)
     except ValueError: watch_minutes = 0
     result['share_guard'] = share_mode(cfg)
-    result['routing_templates'] = [{'id': x['id'], 'name': x['name'], 'routing': json.loads(x['routing'])} for x in routing_templates(cfg)]
+    result['routing_templates'] = template_list(cfg)
     result['routing_default'] = cfg.get('routing_default', '') if any(x['id'] == cfg.get('routing_default') for x in routing_templates(cfg)) else ''
     result['watch'] = {'minutes': watch_minutes, 'rotate': cfg.get('watch_rotate', 'off'), 'state': cfg.get('watch_state', 'ok'),
                        'seen': int(cfg.get('watch_seen') or 0), 'count': int(cfg.get('watch_count') or 0)}
