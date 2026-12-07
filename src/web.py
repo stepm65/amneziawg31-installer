@@ -2583,8 +2583,8 @@ def server_content(request: Request, section: str = 'overview'):
             <a class="quiet-link" href="/servers/{h(state['interface'])}/settings">{h(t('server_settings'))}{icon('chevron-right',15)}</a></div>
             <dl class="server-details">{details_html}</dl>
             <form method="post" action="/servers/{h(state['interface'])}/probe" class="probe-form">{csrf(request)}
-            <button class="btn btn-secondary btn-small" type="submit" data-busy-text="{h(t('probe_running'))}">{icon('activity',15)}{h(t('probe_button'))}</button>
-            <small>{h(t('probe_hint'))}</small></form>
+            <small>{h(t('probe_hint'))}</small>
+            <button class="btn btn-secondary btn-small" type="submit" data-busy-text="{h(t('probe_running'))}">{icon('activity',15)}{h(t('probe_button'))}</button></form>
           </section></div>'''
     if section=='monitoring':
         section_html = '<div class="server-monitor-stack">' + head[head.index('<section class="card graph-card"'):head.rfind('</section></div>')+10] + history_html + '</div>'

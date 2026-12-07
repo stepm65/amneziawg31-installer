@@ -58,6 +58,14 @@ LAYOUT_AUDIT = """() => {
     const gap = b.getBoundingClientRect().top - prev.getBoundingClientRect().bottom;
     if (gap < 11 && gap > -2) problems.push(`button ${Math.round(gap)}px under the text above: ${where(b)}`);
   }
+  // The button that closes a form sits at the form's right edge (0.33: one place for actions).
+  for (const f of document.querySelectorAll('main form:not(.inline):not(.logs-filter):not(.tg-actions)')) {
+    const b = f.lastElementChild;
+    if (!b || !b.matches('button, .btn') || !vis(b) || b.closest('table') || b.matches('.action-icon')) continue;
+    const fr = f.getBoundingClientRect(), cs = getComputedStyle(f);
+    const edge = fr.right - (parseFloat(cs.paddingRight) || 0) - (parseFloat(cs.borderRightWidth) || 0);
+    if (Math.abs(b.getBoundingClientRect().right - edge) > 2) problems.push(`form action not at the right edge: ${where(b)}`);
+  }
   for (const parent of document.querySelectorAll('main *')) {
     const style = getComputedStyle(parent);
     if (!style.display.includes('grid') && !style.display.includes('flex')) continue;
@@ -72,6 +80,9 @@ LAYOUT_AUDIT = """() => {
         const b = bs[bs.length - 1]; if (!b) return null;
         const after = [...k.querySelectorAll('p,small,dl,table,ul,.field,.info-line,h3,h4')].filter(vis)
           .some(e => e.getBoundingClientRect().top >= b.getBoundingClientRect().bottom - 1);
+        // A header action (top of the card) is not the card's closing action.
+        const box = k.getBoundingClientRect(), r = b.getBoundingClientRect();
+        if (r.top < box.top + box.height * 0.5) return null;
         return after ? null : b; };
       const ends = group.map(closing).filter(Boolean);
       if (ends.length < 2 || ends.length < group.length) continue;

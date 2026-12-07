@@ -274,6 +274,8 @@ def test_actions_keep_their_distance_and_line_up():
     assert web.count('class="access-about"') == web.count('class="access-body"') >= 11
     assert ':is(.fields-grid, .info-line, .route-summary, .check-field) + :is(.btn, button, .tg-actions, .form-actions) {margin-top:16px}' in head
     assert 'select:not([multiple]):not([size])' in head and 'appearance:none' in head
+    assert 'main :is(.tg-actions, .cfgx-actions, .form-actions) {justify-content:flex-end}' in head
+    assert "form action not at the right edge" in (ROOT / 'tests/browsers.py').read_text()
     browsers = (ROOT / 'tests/browsers.py').read_text()
     assert 'LAYOUT_AUDIT' in browsers and 'LAYOUT_AUDIT' in (ROOT / 'tests/test_csp_browser.py').read_text()
 

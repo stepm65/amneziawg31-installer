@@ -1359,7 +1359,7 @@ tr:hover .extra-dot {box-shadow:0 0 0 2px #1e2228}
 .rotation-block h3 svg {color:var(--amber)}
 .rotation-block .access-hint {margin:0}
 .rotation-block .btn {justify-self:start;margin-top:6px}
-.probe-form {display:grid;gap:6px;margin-top:18px;padding-top:14px;border-top:1px solid #2c3139}
+.probe-form {display:grid;gap:16px;margin-top:18px;padding-top:14px;border-top:1px solid #2c3139}
 .probe-form .btn {justify-self:start}
 .probe-form small {color:#8a939d;font-size:12px;line-height:1.45}
 .probe-card {display:grid;gap:14px}
@@ -1561,7 +1561,7 @@ tr:hover .extra-dot {box-shadow:0 0 0 2px #1e2228}
 
 /* 0.33: settings as rows. Each block is one row: what it is on the left, its state, fields and
    action on the right. No cards of different heights side by side, so no stretched empty cards,
-   and every action starts at the same edge, at least 16px under the text or fields above it.
+   and every action ends at the right edge of its row, at least 16px under the text or fields above it.
    The browser test checks the distance on every page. */
 .client-access .access-grid, .rotation-grid {display:flex;flex-direction:column;gap:0;margin-top:4px}
 .access-block, .rotation-block {display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:12px 40px;align-items:start;
@@ -1573,16 +1573,27 @@ tr:hover .extra-dot {box-shadow:0 0 0 2px #1e2228}
 .access-body {display:flex;flex-direction:column;align-items:flex-start;gap:10px;min-width:0}
 .access-body > :is(p, .info-line, .access-state) {margin:0}
 .access-body form:not(.inline), .access-body .access-form {display:flex;flex-direction:column;align-items:flex-start;gap:10px;margin:0;width:100%}
-.access-body .field {width:100%;max-width:360px;margin:0}
+.access-body .field {width:100%;max-width:none;margin:0}
 .access-body .check-field {margin:0}
-.access-body .mask-custom {width:100%;max-width:520px}
-.access-body .access-row {display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.access-body .mask-custom {width:100%}
+.access-body .access-row {display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:10px;align-self:stretch}
 .access-body > .access-row:empty {display:none}
 .access-body > :is(.btn, button, .access-row), .access-body form > :is(.btn, button):last-child {margin-top:6px}
+/* The action closes the row at its right edge, like the main Save of the server settings. */
+.access-body > :is(.btn, button), .access-body form > :is(.btn, button):last-child {align-self:flex-end}
+.access-body > form:only-child, .access-body > form:last-child {align-self:stretch}
 .access-body > form:first-child > input[type=hidden] + :is(.btn, button):last-child {margin-top:0}
 @media(max-width:760px) {
   .access-block, .rotation-block {grid-template-columns:minmax(0,1fr);gap:12px}
 }
+/* 0.33: one place for actions across the panel. The button that closes a form, and a row of actions
+   under a form, sit at the right edge, like the main Save of the server settings. Buttons inside
+   tables, row menus, toolbars and field headers stay where they are. */
+main form:not(.inline):not(.logs-filter):not(.tg-actions) > :is(button, .btn):last-child:not(.action-icon):not(table *):not(.logs-filter *),
+main details.new-instance > summary.btn {
+  display:flex;width:fit-content;margin-left:auto;align-self:flex-end;justify-self:end}
+main :is(.tg-actions, .cfgx-actions, .form-actions) {justify-content:flex-end}
+#tg-requests {margin-top:22px}
 form + details.cps-details {margin-top:14px}
 .access-block .info-line + .access-state {margin-top:8px}
 .access-note.is-warn {color:#f3c06b}

@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.33.1] — 2026-12-07
+
+- **Actions on the right everywhere:** the button that closes a form, and a row of actions under a form, sit at the right edge of the form on every page (the client page, backups, security, Telegram, logs, owners, accounts, monitoring, update, server settings), like the main Save of the server settings. A browser test fails a form whose action is anywhere else.
+- The Telegram panel settings no longer touch the “Access requests” card below them.
+
 ## [0.33.0] — 2026-12-07
 
 - **One configuration, one device:** the server notices when several devices use one configuration at once (its address jumps back and forth between the same networks within 15 minutes) and, as chosen per server, only tells you (default), disables the client or issues it a new key; the bot sends the new key to the owner. The client page shows the mark with “Clear the mark” and “One device, do not check”; the client list has a “Several devices” filter; a new Telegram switch.
