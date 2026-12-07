@@ -916,7 +916,9 @@ def test_settings_show_the_right_switches_for_each_mode(ui):
 def test_profile_carries_the_switches_and_old_profiles_still_import():
     manager = (ROOT / 'src/awg31mgr').read_text()
     assert "OPTIONAL_PROFILE = ('client_to_client', 'private_access', 'ipv6_block', 'host_access', 'mss_clamp', 'endpoint_domain', 'use_domain')" in manager
-    assert 'allowed <= set(settings) <= allowed|set(OPTIONAL_PROFILE)' in manager
+    # 0.37: a profile may carry only some groups; old v1 profiles (without the switches) still import.
+    assert "PROFILE_FORMATS = ('awg31-profile-v1', 'awg31-profile-v2')" in manager
+    assert 'not set(settings) <= PROFILE_KEYS' in manager and 'set(OPTIONAL_PROFILE) <= PROFILE_KEYS' not in manager
     assert "'session-revoke'" in manager and "'obfuscation-generate'" in manager
 
 

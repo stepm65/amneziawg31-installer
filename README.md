@@ -219,7 +219,11 @@ The mode is chosen with three cards; the fields appear only for the two modes th
 
 **Templates** keep a routing for reuse: “Save as a server template” on the client page stores what is in the fields under a name; “From a template” fills the fields with one. In the server settings, **Routing templates** lists them; **New template**, **Edit** and **Open** lead to an editor with the same fields as the client card (a built-in template is saved as a copy under another name), **Delete** removes one, and one can be picked **for new clients**: clients created in the panel, in a batch or through the bot then get that routing at once. **Copy this routing** sends the client's saved routing to another client or a whole group; in the client list, the **Routing** action sets one routing for the selected clients — all traffic, a template or “as client …”. Clients whose configuration changes get the new one from the bot (where allowed); routers with a subscription fetch it.
 
+**Service sets** are set up in the **Service sets** block of the server settings (a “Manage sets” link sits next to the tick boxes): a set of your own has a name, up to 30 sites and service networks from the ready lists; the built-in ones can be changed and deleted, and **Restore built-in** puts them back as they were without touching yours.
+
 **Ready lists** come from [runetfreedom/russia-blocked-geoip](https://github.com/runetfreedom/russia-blocked-geoip): what is blocked in Russia (the antifilter community list, about 1,000 networks; re:filter, about 25,000; the full antifilter list, about 90,000) and the mobile-internet whitelist. In “Only…”, a blocked list keeps every listed address in the tunnel: to fit the route limit it rather sends some unlisted addresses through the VPN than leaves a listed one outside (the community list fits 2000 routes exactly; the full list at 2000 routes sends about 7% of the IPv4 space through the VPN, at 5000 under 2%). The service sets take their networks from the same source (Telegram, Google for YouTube, Meta, X, Netflix). The server downloads the lists daily from raw.githubusercontent.com (jsDelivr as a fallback); they are not part of this project. Two built-in templates are always there: “Only blocked in Russia” (the community list) and “Everything except Russia”.
+
+The **Network lists** block of the server settings shows every ready list, country and company the server keeps: how many networks, when it was downloaded, whether it is fresh, who uses it (clients, templates) and why the last download failed. **Refresh all** and the button in a row download again at once instead of waiting for the daily check; clients whose routes change get a new configuration. When a download fails, the previous copy keeps working.
 
 Countries are two-letter codes inside; the server takes their networks from RIPEstat (ipdeny as a fallback), keeps them in `/var/lib/awg31-panel/geo` and refreshes them weekly. **Companies** are autonomous system numbers (e.g. AS13238 for Yandex): the server takes the networks that AS announces from RIPEstat. Sites are resolved by the server and checked again daily. Networks are IPv4 addresses or CIDRs.
 
@@ -312,6 +316,12 @@ The name (transliterated to Latin: «Мама» → `Mama`), keys and PSK when t
 AmneziaVPN keeps the private keys on the devices only, so its clients get new keys. But even with their keys kept, every imported client needs a **new configuration**: the AWG 3.1 server has its own key and obfuscation. Hand it out as a file, QR code, subscription or through the bot.
 
 From the console, e.g. for a big file: `sudo awg31 import --server awg0 x-ui.db` (`--new-keys` issues new keys, `--yes` skips the question). Through Nginx, files up to 64 MiB are accepted (at the import address only); they are read in memory and not kept.
+
+### Server profiles
+
+**Maintenance → Server profiles** moves a server's settings to another one: obfuscation, access, timers, the network (address, domain, port, MTU, DNS), routing templates and service sets. Server keys and clients are not part of a profile. **Export** saves a JSON file; **Import…** takes a profile from a file (it can be dropped), from pasted text or straight from another server of this panel. A profile fits any server; older files (before 0.37) are accepted too.
+
+Before anything is applied the panel shows what changes, group by group: “now → becomes” for each parameter, which templates and sets are added or replaced. Only the ticked groups apply; the network of another server is unticked by default, and a port another server uses is refused. An undo point is saved before an import: **Undo** gives the server back the settings, templates and sets it had before the last import.
 
 ### Moving a client to another server
 
@@ -425,7 +435,7 @@ sudo awg31 update dev-latest # rolling build from main
 
 Running the Quick Start command again on a server that already has the console does the same thing. `awg31 update` uses the installer that came with the installed release, and refuses to install an older version unless `--allow-downgrade` is given. The update replaces the panel, the controller, fonts and the `sudo` allowlist, and refreshes the Python packages within the supported version ranges. Interfaces, keys, clients and firewall rules are left as they are.
 
-Before every update a **snapshot** of the program is saved in `/var/backups/awg31-upgrade.*`: the panel (without its Python packages), the controller, the helper, the menu, the scripts, the `sudo` rules and the systemd units; next to it, as material for a manual recovery, the databases and server configurations. If an update fails, the program returns from the snapshot at once. `sudo awg31 rollback` returns to the version before the last update later: the snapshot is restored, the panel, the helper and the bot restart, the VPN keeps running. Clients, servers and settings made after the update stay: only the program goes back, not the data. The state before a rollback is saved as well, so a second `sudo awg31 rollback` goes forward again. `sudo awg31 rollback list` shows the snapshots; the five newest are kept. Remove one you do not need with `sudo awg31 rollback delete NAME` or the bin button in **Maintenance → Update**. A rollback does not change the panel’s port.
+Before every update a **snapshot** of the program is saved in `/var/backups/awg31-upgrade.*`: the panel (without its Python packages), the controller, the helper, the menu, the scripts, the `sudo` rules and the systemd units; next to it, as material for a manual recovery, the databases and server configurations. If an update fails, the program returns from the snapshot at once. `sudo awg31 rollback` returns to the version before the last update later: the snapshot is restored, the panel, the helper and the bot restart, the VPN keeps running. Clients, servers and settings made after the update stay: only the program goes back, not the data. The state before a rollback is saved as well, so a second `sudo awg31 rollback` goes forward again. `sudo awg31 rollback list` shows the snapshots; the five newest are kept. Remove one you do not need with `sudo awg31 rollback delete NAME` or the bin button in **Maintenance → Update**; **Delete several…** there removes the ticked snapshots at once. A rollback does not change the panel’s port.
 
 ### Updating from the panel
 
@@ -451,7 +461,7 @@ sudo bash amneziawg31-installer/scripts/resume-panel.sh
 | Path | Contents |
 |---|---|
 | `/etc/amnezia/amneziawg/awgN.conf` | server configurations (private keys) |
-| `/var/lib/awg31-panel/` | client databases, owners (`owners.sqlite3`), host metrics |
+| `/var/lib/awg31-panel/` | client databases, owners (`owners.sqlite3`), host metrics, network lists (`geo/`), profile undo points (`profiles/`) |
 | `/etc/awg31-panel/auth.json` | password hash and session key |
 | `/var/backups/awg31-panel/` | backups and pre-change snapshots |
 | `/var/log/awg31-panel/audit.jsonl` | audit log |

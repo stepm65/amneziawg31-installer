@@ -39,7 +39,8 @@ VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_adde
                'passkey_added', 'passkey_deleted', 'backup_verified', 'backup_verify_failed', 'databases_compacted',
                'metrics_changed', 'access_request_granted', 'access_request_refused', 'owners_broadcast',
                'client_routes_updated', 'country_lists_failed',
-               'config_shared', 'routing_template_changed', 'share_guard_changed', 'share_mark_changed', 'subscription_other_device', 'subscription_unbound'}
+               'config_shared', 'routing_template_changed', 'share_guard_changed', 'share_mark_changed', 'subscription_other_device', 'subscription_unbound',
+               'routing_lists_refreshed', 'routing_services_changed', 'profile_undone'}
 ACCOUNT_RE=re.compile(r'^[a-z][a-z0-9_.-]{1,31}$')
 ROLES=('admin','viewer')
 MAX_ACCOUNTS=20
@@ -2167,15 +2168,23 @@ def _snapshot_list():
 
 
 def snapshot_delete(data):
-    """Delete one rollback snapshot. Not while an update or a rollback runs: it may be using it."""
-    name=str(data.get('name',''))
-    if not re.fullmatch(r'awg31-upgrade\.[A-Za-z0-9_.-]{4,64}',name): raise ValueError('Invalid snapshot')
+    """Delete rollback snapshots: one ("name") or several at once ("names", 0.37).
+    Not while an update or a rollback runs: it may be using them."""
+    names=data.get('names') if isinstance(data.get('names'),list) else [data.get('name','')]
+    names=[str(x) for x in names][:20]
+    if not names or any(not re.fullmatch(r'awg31-upgrade\.[A-Za-z0-9_.-]{4,64}',x) for x in names): raise ValueError('Invalid snapshot')
     if _update_running(): raise ValueError('An update or rollback is running; try again when it has finished')
-    # Already gone: a form sent twice (a reload after a timeout) is not an error (0.32.2).
-    if not any(x.get('name')==name for x in _snapshot_list()): return {'ok':True,'name':name,'gone':True}
-    cp=subprocess.run(['python3',str(SNAPSHOT_TOOL),'delete',name,'--background'],capture_output=True,text=True,timeout=120,check=False)
-    if cp.returncode: raise RuntimeError((cp.stderr or cp.stdout or 'delete failed').strip()[:200])
-    return {'ok':True,'name':name}
+    present={x.get('name') for x in _snapshot_list()}
+    deleted,gone=[],[]
+    for name in dict.fromkeys(names):
+        # Already gone: a form sent twice (a reload after a timeout) is not an error (0.32.2).
+        if name not in present: gone.append(name); continue
+        cp=subprocess.run(['python3',str(SNAPSHOT_TOOL),'delete',name,'--background'],capture_output=True,text=True,timeout=120,check=False)
+        if cp.returncode: raise RuntimeError((cp.stderr or cp.stdout or 'delete failed').strip()[:200])
+        deleted.append(name)
+    if not isinstance(data.get('names'),list):              # one snapshot: the answer of 0.32
+        return {'ok':True,'name':names[0],**({'gone':True} if gone else {})}
+    return {'ok':True,'deleted':deleted,'gone':gone}
 
 
 def update_status(data=None):
@@ -2747,15 +2756,120 @@ def geo_fetch(code,opener=None):
             nets=_geo_parse(body)
             if not nets: raise ValueError('пустой список')
         except (OSError,ValueError) as exc:
-            errors.append(f'{url.split("/")[2]}: {str(exc)[:80]}'); continue
+            reason=re.sub(r'^<urlopen error (.*)>$',r'\1',str(exc).strip())       # "timed out", not "<urlopen error timed out>"
+            errors.append(f'{url.split("/")[2]}: {reason[:80]}'); continue
         folder=geo_dir(); folder.mkdir(parents=True,exist_ok=True,mode=0o755)
+        _geo_note(code,'')
         record={'cc':code,'source':url.split('/')[2],'at':datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'v4':nets}
         tmp=folder/f'.{code}.json.tmp'
         tmp.write_text(json.dumps(record,separators=(',',':'))); os.chmod(tmp,0o644); os.replace(tmp,folder/f'{code}.json')
         return record
     what=(f'списка {code[5:]}' if code.startswith('list-') else f'компании {code.upper()}' if code.startswith('as')
           else f'страны {code.upper()}')
+    _geo_note(code,'; '.join(errors))
     raise RuntimeError(f'Не удалось получить сети {what}: '+'; '.join(errors))
+
+
+GEO_NOTES='.status.json'     # the last failed attempt per list: the panel shows it until a download succeeds
+
+
+def _geo_notes():
+    try: data=json.loads((geo_dir()/GEO_NOTES).read_text())
+    except (OSError,ValueError): return {}
+    return data if isinstance(data,dict) else {}
+
+
+def _geo_note(code,error):
+    """Remember why a list could not be downloaded; a successful download clears it."""
+    notes=_geo_notes()
+    if not error and code not in notes: return
+    if error: notes[code]={'at':datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),'error':error[:240]}
+    else: notes.pop(code,None)
+    try:
+        folder=geo_dir(); folder.mkdir(parents=True,exist_ok=True,mode=0o755)
+        tmp=folder/f'.{GEO_NOTES}.tmp'
+        tmp.write_text(json.dumps(notes,separators=(',',':'))); os.chmod(tmp,0o644); os.replace(tmp,folder/GEO_NOTES)
+    except OSError:
+        pass
+
+
+def _geo_used(manager):
+    """Which cached lists the clients and the routing templates of every server use: {code: [clients, templates]}."""
+    used={}
+    def mark(rule,slot):
+        rule=_routing_rule(rule)
+        if not rule.get('mode'): return
+        codes={c for c in _rule_items(rule,'countries') if re.fullmatch(r'[a-z]{2}',c)}
+        codes|={'as'+re.sub(r'^as','',c) for c in _rule_items(rule,'asns')}
+        codes|={'list-'+c for c in _rule_items(rule,'lists') if c in GEO_LISTS}
+        for code in codes: used.setdefault(code,[0,0])[slot]+=1
+    for iface in manager.interfaces():
+        try:
+            for c in manager.child(iface,'list',{}).get('clients') or []: mark(c.get('routing'),0)
+            for x in manager.child(iface,'routing-templates',{'action':'list'}).get('templates') or []: mark(x.get('routing'),1)
+        except (RuntimeError,ValueError,OSError):
+            continue
+    return used
+
+
+def geo_status(manager):
+    """The ready lists, countries and companies the server keeps: when each was downloaded, how big it is,
+    what failed last time, and who uses it (0.37)."""
+    folder=geo_dir(); notes=_geo_notes(); used=_geo_used(manager)
+    now=time.time()
+    cached=set()
+    try: cached={p.stem for p in folder.glob('*.json') if GEO_CODE.fullmatch(p.stem)}
+    except OSError: pass
+    codes=['list-'+x for x in GEO_LISTS]+sorted(c for c in cached|set(used) if not c.startswith('list-'))
+    items=[]
+    for code in codes:
+        if not GEO_CODE.fullmatch(code): continue
+        kind='list' if code.startswith('list-') else 'company' if code.startswith('as') else 'country'
+        item={'code':code,'kind':kind,'name':code[5:] if kind=='list' else code,
+              'clients':used.get(code,[0,0])[0],'templates':used.get(code,[0,0])[1]}
+        path=folder/f'{code}.json'
+        try:
+            stat=path.stat()
+            data=json.loads(path.read_text())
+            item.update({'at':str(data.get('at','')),'source':str(data.get('source','')),'count':len(data.get('v4') or ()),
+                         'size':stat.st_size,'age':int(now-stat.st_mtime)})
+            item['stale']=item['age']>=(LIST_MAX_AGE if kind=='list' else GEO_MAX_AGE)
+        except (OSError,ValueError):
+            item['missing']=True
+        if code in notes: item.update({'error':notes[code].get('error',''),'error_at':notes[code].get('at','')})
+        items.append(item)
+    try: checked=datetime.fromtimestamp((folder/'refreshed').stat().st_mtime,timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    except OSError: checked=''
+    return {'items':items,'checked':checked,'every':ROUTES_EVERY,'list_max_age':LIST_MAX_AGE,'geo_max_age':GEO_MAX_AGE}
+
+
+def geo_refresh(manager,data,opener=None,deadline=150.0):
+    """Download lists again now, whatever their age (0.37); then clients whose routes changed get new configurations.
+    Without codes: every ready list, country and company the server keeps or uses."""
+    asked=data.get('codes')
+    if asked:
+        if not isinstance(asked,list) or len(asked)>80: raise ValueError('Неверный список')
+        codes=[str(c) for c in asked]
+    else:
+        status=geo_status(manager)
+        codes=[x['code'] for x in status['items'] if not x.get('missing') or x['clients'] or x['templates']]
+    for code in codes:
+        if not GEO_CODE.fullmatch(code) or (code.startswith('list-') and code[5:] not in GEO_LISTS):
+            raise ValueError('Неверный код списка')
+    done,failed,left=[],[],[]
+    until=time.monotonic()+deadline
+    for code in dict.fromkeys(codes):
+        if time.monotonic()>until: left.append(code); continue
+        try: geo_fetch(code,opener); done.append(code)
+        except RuntimeError as exc: failed.append(str(exc)[:200])
+    routes={}
+    if done:
+        try: routes=routing_refresh(manager,force=True)
+        except (OSError,ValueError,RuntimeError) as exc: routes={'ok':False,'failed':[str(exc)[:150]]}
+    changed=sum(len(x) for x in (routes.get('changed') or {}).values())
+    try: audit({'event':'routing_lists_refreshed','target':f'{len(done)} ok, {len(failed)} failed, {changed} clients'[:120]})
+    except ValueError: pass
+    return {'ok':not failed,'done':done,'failed':failed,'left':left,'changed':changed}
 
 
 def geo_ensure(codes,force=False,opener=None,deadline=100.0):

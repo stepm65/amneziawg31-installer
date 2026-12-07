@@ -13,7 +13,7 @@ from test_workflows import ui  # noqa: F401  (pytest fixture)
 playwright = pytest.importorskip('playwright.sync_api')
 
 PAGES = ['/', '/servers', '/servers/awg0/overview', '/servers/awg0/clients', '/servers/awg0/clients/alpha',
-         '/servers/awg0/monitoring', '/servers/awg0/settings',
+         '/servers/awg0/monitoring', '/servers/awg0/settings', '/servers/awg1/profile/import', '/servers/awg0/routing-services/new',
          *(f'/maintenance?tab={tab}' for tab in ('diagnostics', 'backups', 'restore', 'profiles', 'security',
                                                   'telegram', 'logs', 'audit', 'system', 'update'))]
 KEEP_HEADERS = ('content-type', 'content-security-policy', 'cache-control')

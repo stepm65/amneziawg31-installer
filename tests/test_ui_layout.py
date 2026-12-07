@@ -113,8 +113,9 @@ def test_maintenance_independent_subpages_and_404(ui):
     assert 'backup_created' in a.text
     assert 'action="/maintenance/password"' not in a.text
     p=client.get('/maintenance?tab=profiles')
-    assert 'action="/servers/awg0/settings/profile"' in p.text
-    assert 'name="profile"' in p.text
+    assert 'href="/servers/awg0/settings/profile"' in p.text and 'href="/servers/awg0/profile/import"' in p.text
+    i=client.get('/servers/awg0/profile/import')
+    assert 'action="/servers/awg0/profile/preview"' in i.text and 'name="profile"' in i.text and 'name="profile_file"' in i.text
     sys=client.get('/maintenance?tab=system')
     assert 'sudo awg31 doctor' in sys.text
     assert 'sudo awg31 restart-panel' in sys.text

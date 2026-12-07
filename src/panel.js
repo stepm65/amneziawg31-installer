@@ -1641,3 +1641,72 @@ const awgChart = {
     });
   }
 })();
+
+// 0.37: profile import (source, a dropped file), several snapshots at once, refreshing network lists.
+(() => {
+  'use strict';
+  for (const form of document.querySelectorAll('form[data-profile-form]')) {
+    const panels = [...form.querySelectorAll('[data-source-panel]')];
+    const file = form.querySelector('[data-profile-file]');
+    const text = form.querySelector('textarea[name="profile"]');
+    const show = () => {
+      const value = form.querySelector('input[name="source"]:checked')?.value || 'file';
+      for (const panel of panels) panel.hidden = panel.dataset.sourcePanel !== value;
+      if (file) file.required = value === 'file';
+      if (text) text.required = value === 'text';
+    };
+    for (const radio of form.querySelectorAll('input[name="source"]')) radio.addEventListener('change', show);
+    show();
+    const drop = form.querySelector('[data-profile-drop]');
+    const label = form.querySelector('[data-drop-label]');
+    if (!drop || !file) continue;
+    const named = () => {
+      const chosen = file.files && file.files[0];
+      drop.classList.toggle('has-file', Boolean(chosen));
+      if (chosen) label.textContent = chosen.name;
+    };
+    file.addEventListener('change', named);
+    for (const type of ['dragenter', 'dragover']) drop.addEventListener(type, (event) => { event.preventDefault(); drop.classList.add('is-over'); });
+    for (const type of ['dragleave', 'drop']) drop.addEventListener(type, () => drop.classList.remove('is-over'));
+    drop.addEventListener('drop', (event) => {
+      event.preventDefault();
+      if (event.dataTransfer && event.dataTransfer.files.length) { file.files = event.dataTransfer.files; named(); }
+    });
+  }
+  for (const form of document.querySelectorAll('form.profile-apply')) {
+    const boxes = [...form.querySelectorAll('input[name="groups"]')];
+    const apply = form.querySelector('button[type="submit"]');
+    const update = () => { if (apply) apply.disabled = !boxes.some(x => x.checked); };
+    for (const box of boxes) {
+      box.addEventListener('change', () => { box.closest('.profile-group')?.classList.toggle('is-off', !box.checked); update(); });
+      box.closest('.profile-group')?.classList.toggle('is-off', !box.checked);
+    }
+    update();
+  }
+  for (const form of document.querySelectorAll('form[data-snap-many]')) {
+    const picks = [...form.querySelectorAll('[data-snap-pick]')];
+    const all = form.querySelector('[data-snap-all]');
+    const submit = form.querySelector('[data-snap-submit]');
+    const update = () => {
+      const n = picks.filter(x => x.checked).length;
+      submit.disabled = !n;
+      submit.querySelector('span').textContent = submit.dataset.label.replace('{n}', n);
+      all.checked = n > 0 && n === picks.length;
+      all.indeterminate = n > 0 && n < picks.length;
+    };
+    for (const pick of picks) pick.addEventListener('change', update);
+    all.addEventListener('change', () => { for (const pick of picks) pick.checked = all.checked; update(); });
+    update();
+  }
+  // Downloading a list takes a while: the pressed button spins and the others wait.
+  for (const form of document.querySelectorAll('form[data-busy-form]')) {
+    form.addEventListener('submit', (event) => {
+      if (event.defaultPrevented) return;                     // the confirmation dialog is still open
+      const button = event.submitter || form.querySelector('button[type="submit"]');
+      setTimeout(() => {
+        button?.classList.add('is-busy');
+        for (const other of document.querySelectorAll('form[data-busy-form] button[type="submit"]')) other.disabled = true;
+      }, 0);
+    });
+  }
+})();

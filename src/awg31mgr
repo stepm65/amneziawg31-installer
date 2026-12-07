@@ -25,10 +25,10 @@ OPTIONAL_PROFILE = ('client_to_client', 'private_access', 'ipv6_block', 'host_ac
 OPS = {'status', 'list', 'add', 'add-batch', 'download', 'enable', 'disable', 'delete', 'delete-batch', 'settings', 'client-network', 'client-extra', 'client-policy', 'history', 'sessions',
        'client-rekey', 'client-batch', 'client-invite', 'invite-redeem',
        'sub-token', 'sub-fetch', 'rotate', 'rotate-schedule', 'mask-apply', 'probe', 'watch-set', 'client-history', 'once-link', 'once-fetch',
-       'share-set', 'routing-check', 'routing-templates', 'routing-batch', 'client-routing'}
+       'share-set', 'routing-check', 'routing-templates', 'routing-batch', 'client-routing', 'routing-services'}
 ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop', 'server-restart', 'server-delete',
          'sample-all','host-history','backup-create','backup-list','backup-export','backup-check','backup-restore','profile-export',
-         'profile-import','audit','audit-list','password-change','diagnostics',
+         'profile-import','profile-preview','profile-apply','profile-undo','profile-undo-info','audit','audit-list','password-change','diagnostics',
          'backup-delete','backup-policy','backup-policy-set','backup-run','password-reset',
          'session-revoke','obfuscation-generate','totp-enable','totp-disable','totp-reset','totp-recovery-new','totp-recovery-use','update-status','update-start',
          'telegram-status','telegram-connect','telegram-disconnect','telegram-set','telegram-test',
@@ -36,7 +36,7 @@ ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop
          'backup-encryption-change','backup-remote','backup-remote-set','backup-remote-test',
          'audit-search','logging-status','logging-set','logs-read','handshake-debug','support-report',
          'owners','owner-set','owner-delete','owner-device-add','clients-import','snapshot-delete','account-set','account-delete','session-save','passkey-add','passkey-delete','passkey-used',
-         'backup-verify','db-status','db-vacuum','metrics','metrics-set','telegram-broadcast','routes-refresh'}
+         'backup-verify','db-status','db-vacuum','metrics','metrics-set','telegram-broadcast','routes-refresh','geo-status','geo-refresh'}
 # Ops that may give a client an owner, and ops that must know which owners are blocked.
 OWNER_OPS = {'add', 'client-policy', 'client-batch'}
 BLOCK_AWARE = {'enable', 'client-batch'}
@@ -164,6 +164,164 @@ def child_exec(env, command, payload):
     return proc.stdout
 
 
+# Server profiles (0.37): the settings of a server in groups, its routing templates and service sets.
+PROFILE_GROUPS = {
+    'network': ('endpoint', 'endpoint_domain', 'use_domain', 'port', 'mtu', 'dns'),
+    'obfuscation': ('Jc', 'Jmin', 'Jmax', 'S1', 'S2', 'S3', 'S4', 'H1', 'H2', 'H3', 'H4', 'HeaderProtectionKey',
+                    'ContentPaddingAddition', 'RandomTrailers', 'DisableCookies'),
+    'timers': ('RekeyAfterTime', 'RekeyTimeout', 'RejectAfterTime', 'KeepaliveTimeout', 'MaxHandshakeAttempts'),
+    'access': ('client_to_client', 'private_access', 'ipv6_block', 'host_access', 'mss_clamp'),
+}
+PROFILE_KEYS = {k for keys in PROFILE_GROUPS.values() for k in keys}
+PROFILE_FORMATS = ('awg31-profile-v1', 'awg31-profile-v2')
+
+
+def profile_build(iface, admin):
+    """The profile of a server as the panel exports it (v2; v1 profiles still import)."""
+    status = child(iface, 'status', {})
+    settings = {k: status[k] for k in ('endpoint', 'port', 'mtu', 'dns', *OPTIONAL_PROFILE)}
+    settings.update(status['obfuscation'])
+    listed = child(iface, 'routing-templates', {'action': 'list'})
+    own = [{'name': x['name'], 'routing': x['routing']} for x in listed.get('templates') or [] if not x.get('builtin')]
+    chosen = next((x for x in listed.get('templates') or [] if x['id'] == listed.get('default')), None)
+    default = {} if not chosen else {'builtin': chosen['id']} if chosen.get('builtin') else {'name': chosen['name']}
+    services = [{k: x[k] for k in ('id', 'name', 'domains', 'lists')}
+                for x in child(iface, 'routing-services', {'action': 'list'}).get('services') or []]
+    return {'format': 'awg31-profile-v2', 'interface': iface,
+            'exported': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'version': admin._installed_version(),
+            'settings': settings, 'routing': {'templates': own, 'default': default, 'services': services}}
+
+
+def profile_parse(profile):
+    """A profile from a file, a pasted text or another server: any server may take it since 0.37."""
+    if isinstance(profile, str):
+        try: profile = json.loads(profile)
+        except ValueError: raise ValueError('Профиль: это не JSON') from None
+    if not isinstance(profile, dict) or profile.get('format') not in PROFILE_FORMATS:
+        raise ValueError('Профиль: неизвестный формат (нужен файл, выгруженный панелью)')
+    settings = profile.get('settings')
+    if not isinstance(settings, dict) or not set(settings) <= PROFILE_KEYS or not settings:
+        raise ValueError('Профиль: неверные или лишние параметры')
+    for key, value in settings.items():
+        if not isinstance(value, (str, int)) or isinstance(value, bool) or len(str(value)) > 200:
+            raise ValueError(f'Профиль: неверное значение {key}')
+    routing = profile.get('routing') if profile.get('format') == 'awg31-profile-v2' else None
+    if routing is not None:
+        if (not isinstance(routing, dict) or not isinstance(routing.get('templates', []), list)
+                or not isinstance(routing.get('services', []), list) or not isinstance(routing.get('default', {}), dict)):
+            raise ValueError('Профиль: неверный раздел маршрутизации')
+    source = profile.get('interface')
+    return {'format': profile['format'], 'interface': source if isinstance(source, str) and VALID.fullmatch(source) else '',
+            'exported': str(profile.get('exported', ''))[:20], 'version': str(profile.get('version', ''))[:12],
+            'settings': settings, 'routing': routing}
+
+
+def _port_owner(iface, port):
+    """Another server that already listens on this port, or ''."""
+    for other in interfaces():
+        if other == iface: continue
+        try:
+            if str(child(other, 'status', {}).get('port')) == str(port): return other
+        except (RuntimeError, ValueError, OSError):
+            continue
+    return ''
+
+
+def profile_preview(iface, incoming, admin):
+    """What a profile would change on this server, group by group, before anything is applied."""
+    current = profile_build(iface, admin)
+    now = current['settings']
+    groups = {}
+    for group, keys in PROFILE_GROUPS.items():
+        present = [k for k in keys if k in incoming['settings']]
+        changes = [{'key': k, 'now': now.get(k, ''), 'new': incoming['settings'][k]} for k in present
+                   if str(now.get(k, '')) != str(incoming['settings'][k])]
+        groups[group] = {'present': len(present), 'changes': changes}
+    routing = None
+    if incoming['routing'] is not None:
+        mine = {x['name'].lower(): x for x in current['routing']['templates']}
+        builtin = {x['name'].lower() for x in child(iface, 'routing-templates', {'action': 'list'}).get('templates') or []
+                   if x.get('builtin')}
+        templates = [{'name': str(x.get('name', ''))[:40],
+                      'state': 'builtin' if str(x.get('name', '')).lower() in builtin
+                      else 'same' if mine.get(str(x.get('name', '')).lower(), {}).get('routing') == x.get('routing')
+                      else 'replace' if str(x.get('name', '')).lower() in mine else 'add'}
+                     for x in incoming['routing'].get('templates') or [] if isinstance(x, dict)]
+        have = {x['name'].lower(): x for x in current['routing']['services']}
+        services = [{'name': str(x.get('name', ''))[:40],
+                     'state': 'same' if (have.get(str(x.get('name', '')).lower(), {}).get('domains'), have.get(str(x.get('name', '')).lower(), {}).get('lists'))
+                     == (x.get('domains'), x.get('lists')) else 'replace' if str(x.get('name', '')).lower() in have else 'add'}
+                    for x in incoming['routing'].get('services') or [] if isinstance(x, dict)]
+        routing = {'templates': templates, 'services': services, 'default': incoming['routing'].get('default') or {},
+                   'default_now': current['routing']['default']}
+    port = incoming['settings'].get('port')
+    taken = _port_owner(iface, port) if port is not None and str(port) != str(now.get('port')) else ''
+    try: clients = len(child(iface, 'list', {}).get('clients') or [])
+    except (RuntimeError, ValueError, OSError): clients = 0
+    return {'ok': True, 'source': incoming['interface'], 'same_server': incoming['interface'] == iface,
+            'format': incoming['format'], 'exported': incoming['exported'], 'version': incoming['version'],
+            'groups': groups, 'routing': routing, 'port_taken': taken, 'clients': clients}
+
+
+def _undo_path(iface):
+    return BASE / 'profiles' / f'{iface}.undo.json'
+
+
+def profile_apply(iface, incoming, groups, admin, note='', undo=True, replace=False):
+    """Apply the ticked groups of a profile. The server's profile before the change is kept for one undo."""
+    if not isinstance(groups, list) or not groups or not set(groups) <= set(PROFILE_GROUPS) | {'routing'}:
+        raise ValueError('Выберите, что применить')
+    settings = {k: incoming['settings'][k] for g in groups if g in PROFILE_GROUPS for k in PROFILE_GROUPS[g] if k in incoming['settings']}
+    routing = incoming['routing'] if 'routing' in groups else None
+    if not settings and not routing: raise ValueError('В профиле нет выбранных параметров')
+    if 'port' in settings:
+        taken = _port_owner(iface, settings['port'])
+        if taken: raise ValueError(f'Порт {settings["port"]} уже занят сервером {taken}')
+    if undo:
+        before = profile_build(iface, admin)
+        record = {'at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'note': note, 'groups': groups,
+                  'source': incoming['interface'], 'profile': before}
+        folder = _undo_path(iface).parent
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700); os.chmod(folder, 0o700)
+        tmp = folder / f'.{iface}.undo.tmp'
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(fd, 'w') as out: json.dump(record, out, ensure_ascii=False)
+        previous = _undo_path(iface).read_bytes() if _undo_path(iface).exists() else None
+        os.replace(tmp, _undo_path(iface))
+    result = {'ok': True, 'configs_changed': 0, 'reimport_clients': False, 'applied': groups}
+    try:
+        if settings:
+            done = child(iface, 'settings', settings)
+            result.update(configs_changed=done.get('configs_changed', 0), reimport_clients=done.get('reimport_clients', False))
+    except Exception:
+        if undo:                                   # nothing changed: the old undo point stays
+            if previous is None: _undo_path(iface).unlink(missing_ok=True)
+            else: _undo_path(iface).write_bytes(previous)
+        raise
+    if routing is not None:
+        templates = {'action': 'import', 'replace': replace, 'templates': routing.get('templates') or []}
+        if 'default' in routing: templates['default'] = routing.get('default') or {}
+        child(iface, 'routing-templates', templates)
+        if routing.get('services') or replace:
+            child(iface, 'routing-services', {'action': 'import', 'replace': replace, 'services': routing.get('services') or []})
+    return result
+
+
+def profile_undo_info(iface):
+    try: record = json.loads(_undo_path(iface).read_text())
+    except (OSError, ValueError): return {'undo': None}
+    return {'undo': {k: record.get(k) for k in ('at', 'note', 'groups', 'source')}}
+
+
+def profile_undo(iface, admin):
+    """Put back the profile the server had before the last import; there is one step back, not a history."""
+    try: record = json.loads(_undo_path(iface).read_text())
+    except (OSError, ValueError): raise ValueError('Возвращать нечего') from None
+    result = profile_apply(iface, profile_parse(record.get('profile')), record.get('groups') or [], admin, undo=False, replace=True)
+    _undo_path(iface).unlink(missing_ok=True)
+    return result
+
+
 def main():
     if os.geteuid()!=0: raise PermissionError('Root required')
     if len(sys.argv)!=2 or sys.argv[1] not in OPS|ADMIN:
@@ -174,7 +332,7 @@ def main():
     no_payload = {'servers', 'sample-all', 'backup-create', 'backup-list', 'backup-policy', 'backup-run', 'audit-list',
                   'session-revoke', 'obfuscation-generate', 'totp-reset', 'telegram-status', 'telegram-test',
                   'backup-encryption', 'backup-remote', 'backup-remote-test', 'logging-status', 'support-report'}
-    raw = '' if op in no_payload or sys.stdin.isatty() else sys.stdin.read(1 << 20 if op == 'clients-import' else 1 << 17 if op == 'session-save' else 32768)
+    raw = '' if op in no_payload or sys.stdin.isatty() else sys.stdin.read(1 << 20 if op == 'clients-import' else 1 << 18 if op in ('profile-preview', 'profile-apply', 'profile-import') else 1 << 17 if op == 'session-save' else 32768)
     data=json.loads(raw) if raw.strip() else {}
     if not isinstance(data,dict): raise ValueError('Expected JSON object')
     # The panel names its signed-in account for the audit log; only the panel's word counts.
@@ -251,6 +409,8 @@ def main():
     if op=='metrics-set': return admin.metrics_set(data)
     if op=='telegram-broadcast': return admin.telegram_broadcast(data)
     if op=='routes-refresh': return admin.routing_refresh(me,force=True)
+    if op=='geo-status': return admin.geo_status(me)
+    if op=='geo-refresh': return admin.geo_refresh(me,data)
     if op=='backup-policy-set': return admin.save_backup_policy(data)
     if op=='backup-delete': return admin.delete_backup(data)
     if op=='backup-list': return admin.list_backups()
@@ -345,23 +505,17 @@ def main():
             raise
         return {'ok':True,'name':name,'from':iface,'to':target,'ip':moved['ip']}
     if op=='profile-export':
-        status=child(iface,'status',{})
-        editable={k:status[k] for k in ('endpoint','port','mtu','dns',*OPTIONAL_PROFILE)}
-        editable.update(status['obfuscation'])
-        return {'format':'awg31-profile-v1','interface':iface,'settings':editable}
-    if op=='profile-import':
-        profile=payload.get('profile')
-        if not isinstance(profile,dict) or profile.get('format')!='awg31-profile-v1' or profile.get('interface')!=iface:
-            raise ValueError('Profile format or interface mismatch')
-        settings=profile.get('settings')
-        allowed={'endpoint','port','mtu','dns','Jc','Jmin','Jmax','S1','S2','S3','S4',
-                 'H1','H2','H3','H4','HeaderProtectionKey','ContentPaddingAddition',
-                 'RandomTrailers','DisableCookies','RekeyAfterTime','RekeyTimeout',
-                 'RejectAfterTime','KeepaliveTimeout','MaxHandshakeAttempts'}
-        # Switches are optional so that profiles exported by older versions still import.
-        if not isinstance(settings,dict) or not allowed <= set(settings) <= allowed|set(OPTIONAL_PROFILE):
-            raise ValueError('Incomplete profile or unexpected fields')
-        return child(iface,'settings',settings)
+        return profile_build(iface,admin)
+    if op=='profile-preview':
+        return profile_preview(iface,profile_parse(payload.get('profile')),admin)
+    if op in ('profile-apply','profile-import'):
+        # profile-import (before 0.37): the whole profile; profile-apply: the groups ticked in the preview.
+        groups=payload.get('groups') if op=='profile-apply' else list(PROFILE_GROUPS)+['routing']
+        return profile_apply(iface,profile_parse(payload.get('profile')),groups,admin,note=str(payload.get('note',''))[:80])
+    if op=='profile-undo-info':
+        return profile_undo_info(iface)
+    if op=='profile-undo':
+        return profile_undo(iface,admin)
     if op in OPS:
         if op=='client-routing':
             # Country lists and the sites' addresses need the network: the manager gets them, the controller computes.

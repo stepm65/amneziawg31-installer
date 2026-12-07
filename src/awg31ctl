@@ -969,6 +969,19 @@ def split_items(raw, limit, what):
     return result
 
 
+def valid_domains(raw, limit):
+    """Site names, lower case and in ASCII (punycode); a pasted address keeps only its host."""
+    domains = []
+    for item in split_items(raw, limit, 'Сайты'):
+        item = item.lower().rstrip('.')
+        if item.startswith(('http://', 'https://')): item = item.split('//', 1)[1].split('/', 1)[0]
+        try: item = item.encode('idna').decode('ascii')
+        except UnicodeError: raise ValueError(f'Сайт {item}: неверное имя') from None
+        if not DOMAIN_RE.fullmatch(item): raise ValueError(f'Сайт {item}: неверное имя')
+        if item not in domains: domains.append(item)
+    return domains
+
+
 def valid_routing(raw):
     """The routing settings of a client as stored (compact JSON), or '' for "as the server"."""
     if raw in (None, '', {}): return ''
@@ -988,14 +1001,7 @@ def valid_routing(raw):
         except ValueError: raise ValueError(f'Сеть {item}: нужен IPv4-адрес или CIDR') from None
         if net.version != 4 or net.prefixlen == 0: raise ValueError(f'Сеть {item}: нужен IPv4-адрес или CIDR')
         if str(net) not in networks: networks.append(str(net))
-    domains = []
-    for item in split_items(raw.get('domains'), 50, 'Сайты'):
-        item = item.lower().rstrip('.')
-        if item.startswith(('http://', 'https://')): item = item.split('//', 1)[1].split('/', 1)[0]
-        try: item = item.encode('idna').decode('ascii')
-        except UnicodeError: raise ValueError(f'Сайт {item}: неверное имя') from None
-        if not DOMAIN_RE.fullmatch(item): raise ValueError(f'Сайт {item}: неверное имя')
-        if item not in domains: domains.append(item)
+    domains = valid_domains(raw.get('domains'), 50)
     asns = []
     for item in split_items(raw.get('asns'), 20, 'Компании (AS)'):
         match = ASN_RE.fullmatch(item.lower())
@@ -1389,13 +1395,152 @@ def routing_templates_op(con):
         tid = str(data.get('id', '') or '')
         if tid and not any(x['id'] == tid for x in every): raise ValueError('Шаблон не найден')
         default = tid
+    elif action == 'import':
+        # From a server profile (0.37): templates with the same name are replaced, the others are added;
+        # an undo puts back exactly the templates the server had.
+        if data.get('replace') is True: items = []
+        for raw in data.get('templates') or []:
+            if not isinstance(raw, dict): raise ValueError('Шаблон: неверный формат')
+            name = re.sub(r'\s+', ' ', str(raw.get('name', ''))).strip()
+            if not 1 <= len(name) <= 40 or any(ord(c) < 32 for c in name): raise ValueError('Название шаблона: от 1 до 40 символов')
+            if any(b['name'].lower() == name.lower() for b in BUILTIN_TEMPLATES): continue
+            settings = valid_routing(raw.get('routing'))
+            if not settings: continue
+            same = next((x for x in items if x['name'].lower() == name.lower()), None)
+            if same: same['routing'] = settings
+            elif len(items) < TEMPLATES_MAX: items.append({'id': 't' + secrets.token_hex(4), 'name': name, 'routing': settings})
+        if 'default' in data:
+            wanted = data.get('default') or {}
+            if not isinstance(wanted, dict): wanted = {}
+            if wanted.get('builtin') and any(b['id'] == wanted['builtin'] for b in BUILTIN_TEMPLATES): default = wanted['builtin']
+            elif wanted.get('name'):
+                found = next((x for x in items if x['name'].lower() == str(wanted['name']).lower()), None)
+                default = found['id'] if found else default
+            else: default = ''
     elif action != 'list':
-        raise ValueError('action: list, save, delete или default')
+        raise ValueError('action: list, save, delete, default или import')
     if action != 'list':
         put_settings(con, {'routing_templates': json.dumps(items, ensure_ascii=False, separators=(',', ':')), 'routing_default': default})
         con.commit()
     saved = (same['id'] if action == 'save' else '')
     return {'ok': True, 'templates': template_list(cfg if action == 'list' else get_settings(con)), 'default': default, 'id': saved}
+
+
+SERVICES_MAX = 40
+SERVICE_DOMAINS_MAX = 30
+SERVICE_ID_RE = re.compile(r'^[a-z][a-z0-9-]{0,19}$')
+# Sets of sites and service networks that a tick box in the routing fields adds (0.34; editable per server since 0.37).
+BUILTIN_SERVICES = (
+    {'id': 'youtube', 'name': 'YouTube', 'domains': ['youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be',
+                                                     'youtubei.googleapis.com', 'i.ytimg.com', 'yt3.ggpht.com'], 'lists': ['google']},
+    {'id': 'meta', 'name': 'Instagram · Facebook · WhatsApp', 'domains': ['instagram.com', 'www.instagram.com', 'facebook.com',
+                                                                         'www.facebook.com', 'whatsapp.com', 'web.whatsapp.com'], 'lists': ['facebook']},
+    {'id': 'telegram', 'name': 'Telegram', 'domains': ['telegram.org', 'web.telegram.org', 't.me'], 'lists': ['telegram']},
+    {'id': 'x', 'name': 'X (Twitter)', 'domains': ['x.com', 'twitter.com', 'abs.twimg.com', 'pbs.twimg.com', 't.co'], 'lists': ['twitter']},
+    {'id': 'chatgpt', 'name': 'ChatGPT', 'domains': ['chatgpt.com', 'chat.openai.com', 'openai.com', 'api.openai.com', 'auth.openai.com',
+                                                     'cdn.oaistatic.com', 'ab.chatgpt.com'], 'lists': []},
+    {'id': 'claude', 'name': 'Claude', 'domains': ['claude.ai', 'anthropic.com', 'api.anthropic.com', 'console.anthropic.com'], 'lists': []},
+    {'id': 'discord', 'name': 'Discord', 'domains': ['discord.com', 'discord.gg', 'discordapp.com', 'cdn.discordapp.com',
+                                                     'gateway.discord.gg', 'media.discordapp.net'], 'lists': []},
+    {'id': 'netflix', 'name': 'Netflix', 'domains': ['netflix.com', 'www.netflix.com'], 'lists': ['netflix']},
+)
+
+
+def valid_service(raw):
+    """One set of sites and service lists: {id, name, domains, lists}."""
+    if not isinstance(raw, dict): raise ValueError('Набор: неверный формат')
+    name = re.sub(r'\s+', ' ', str(raw.get('name', ''))).strip()
+    if not 1 <= len(name) <= 40 or any(ord(c) < 32 for c in name): raise ValueError('Название набора: от 1 до 40 символов')
+    domains = valid_domains(raw.get('domains'), SERVICE_DOMAINS_MAX)
+    lists = list(dict.fromkeys(str(x).strip().lower() for x in split_items(raw.get('lists'), 10, 'Списки')))
+    for item in lists:
+        if ROUTE_LISTS.get(item) != 'service': raise ValueError(f'Список {item}: в набор можно добавить только сети сервисов')
+    if not domains and not lists: raise ValueError('В наборе нужен хотя бы один сайт или список сетей')
+    sid = str(raw.get('id', '') or '')
+    if sid and not SERVICE_ID_RE.fullmatch(sid): raise ValueError('Набор: неверный id')
+    return {'id': sid, 'name': name, 'domains': domains, 'lists': lists}
+
+
+def routing_services(cfg):
+    """The server's service sets; the built-in ones until the first change."""
+    raw = cfg.get('routing_services')
+    if not raw: return [dict(x, domains=list(x['domains']), lists=list(x['lists'])) for x in BUILTIN_SERVICES]
+    try: items = json.loads(raw)
+    except ValueError: items = []
+    result = []
+    for item in items if isinstance(items, list) else ():
+        try: clean = valid_service(item)
+        except ValueError: continue
+        if clean['id'] and all(x['id'] != clean['id'] for x in result): result.append(clean)
+    return result
+
+
+def service_list(cfg):
+    """Service sets for the panel: a built-in one says whether it was changed."""
+    builtin = {x['id']: x for x in BUILTIN_SERVICES}
+    items = []
+    for x in routing_services(cfg):
+        item = dict(x, builtin=x['id'] in builtin)
+        if item['builtin']:
+            b = builtin[x['id']]
+            item['changed'] = (x['name'], x['domains'], x['lists']) != (b['name'], list(b['domains']), list(b['lists']))
+        items.append(item)
+    missing = [b['id'] for b in BUILTIN_SERVICES if all(x['id'] != b['id'] for x in items)]
+    return items, missing
+
+
+def routing_services_op(con):
+    """The service sets (0.37): list, save (a new one or a change, built-in included), delete, reset (the built-in ones back)."""
+    data = read_json()
+    cfg = get_settings(con)
+    items = routing_services(cfg)
+    action = str(data.get('action', 'list'))
+    saved = ''
+    if action == 'save':
+        clean = valid_service(data.get('service'))
+        if clean['id']:
+            target = next((x for x in items if x['id'] == clean['id']), None)
+            if not target: raise ValueError('Набор не найден')
+        else:
+            target = None
+            clean['id'] = 's' + secrets.token_hex(4)
+        if any(x['name'].lower() == clean['name'].lower() and x['id'] != clean['id'] for x in items):
+            raise ValueError('Набор с таким названием уже есть')
+        if target: target.update(clean)
+        else:
+            if len(items) >= SERVICES_MAX: raise ValueError(f'Наборов не больше {SERVICES_MAX}')
+            items.append(clean)
+        saved = clean['id']
+    elif action == 'delete':
+        sid = str(data.get('id', ''))
+        if not any(x['id'] == sid for x in items): raise ValueError('Набор не найден')
+        items = [x for x in items if x['id'] != sid]
+    elif action == 'reset':
+        builtin = [dict(x, domains=list(x['domains']), lists=list(x['lists'])) for x in BUILTIN_SERVICES]
+        own = [x for x in items if all(b['id'] != x['id'] for b in BUILTIN_SERVICES)
+               and all(b['name'].lower() != x['name'].lower() for b in BUILTIN_SERVICES)]
+        items = builtin + own
+    elif action == 'import':
+        # From a server profile: sets with the same name are replaced, the others are added; an undo replaces them all.
+        if data.get('replace') is True: items = []
+        for raw in data.get('services') or []:
+            if not isinstance(raw, dict): raise ValueError('Набор: неверный формат')
+            clean = valid_service(dict(raw, id=''))
+            same = next((x for x in items if x['name'].lower() == clean['name'].lower()), None)
+            if same: same.update(domains=clean['domains'], lists=clean['lists'])
+            elif len(items) < SERVICES_MAX:
+                known = {x['id'] for x in items}
+                sid = str(raw.get('id', ''))
+                clean['id'] = sid if SERVICE_ID_RE.fullmatch(sid) and sid not in known else 's' + secrets.token_hex(4)
+                items.append(clean)
+    elif action != 'list':
+        raise ValueError('action: list, save, delete, reset или import')
+    if action != 'list':
+        put_settings(con, {'routing_services': json.dumps(items, ensure_ascii=False, separators=(',', ':'))})
+        con.commit()
+        cfg = get_settings(con)
+    listed, missing = service_list(cfg)
+    return {'ok': True, 'services': listed, 'missing': missing, 'id': saved}
 
 
 def template_list(cfg):
@@ -2202,7 +2347,7 @@ def clients_action(con, which):
                 'group_name':row['group_name'], 'owner_id':row['owner_id'], 'schedule':row['schedule'],
                 'routing':row['routing'], 'routing_info':routing_info(dict(row)) if row['routing'] else {},
                 'server_mode':cfg['mode'], 'share_guard':share_mode(cfg),
-                'routing_templates':template_list(cfg),
+                'routing_templates':template_list(cfg), 'routing_services':routing_services(cfg),
                 **{key:row[key] for key in I_KEYS}}
     if which == 'enable':
         if row['expires_at'] and datetime.fromisoformat(row['expires_at']) <= datetime.now(timezone.utc):
@@ -3251,6 +3396,7 @@ def get_status(con, with_clients=False):
     except ValueError: watch_minutes = 0
     result['share_guard'] = share_mode(cfg)
     result['routing_templates'] = template_list(cfg)
+    result['routing_services'] = routing_services(cfg)
     result['routing_default'] = cfg.get('routing_default', '') if any(x['id'] == cfg.get('routing_default') for x in routing_templates(cfg)) else ''
     result['watch'] = {'minutes': watch_minutes, 'rotate': cfg.get('watch_rotate', 'off'), 'state': cfg.get('watch_state', 'ok'),
                        'seen': int(cfg.get('watch_seen') or 0), 'count': int(cfg.get('watch_count') or 0)}
@@ -3278,7 +3424,7 @@ def main():
                                                     'client-export','client-import','watch-set','owner-sync','import-batch','client-history',
                                                     'once-link','once-fetch','db-maintain','metrics',
                                                     'client-routing','routing-refresh','share-set','routing-check',
-                                                    'routing-templates','routing-batch'):
+                                                    'routing-templates','routing-batch','routing-services'):
         raise ValueError('Неподдерживаемая команда')
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     if sys.argv[1] == 'probe':
@@ -3334,6 +3480,7 @@ def main():
                 elif op == 'client-routing': result = client_routing_update(con)
                 elif op == 'routing-check': result = routing_check(con)
                 elif op == 'routing-templates': result = routing_templates_op(con)
+                elif op == 'routing-services': result = routing_services_op(con)
                 elif op == 'routing-batch': result = routing_batch(con)
                 elif op == 'routing-refresh': result = routing_refresh(con)
                 elif op == 'settings': result = settings_update(con)

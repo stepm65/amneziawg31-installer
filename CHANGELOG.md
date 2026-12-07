@@ -3,6 +3,13 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.37.0] — 2026-12-07
+
+- **Service sets of your own:** a “Service sets” block in the server settings — a new set with a name, sites and service networks from the ready lists; built-in sets can be changed or deleted, and “Restore built-in” brings them back. A “Manage sets” link sits next to the “Services” tick boxes.
+- **Network lists you can see and refresh:** a “Network lists” block shows, for every ready list, country and company, its number of networks, when it was downloaded, whether it is fresh, who uses it and why the last download failed; “Refresh all” and the button in a row download again at once, and clients whose routes change get a new configuration.
+- **Server profiles reworked:** a profile fits any server (before, only the one it came from); import from a file (drop it), from text or straight from another server; before applying, what changes group by group (“now → becomes”), and only the ticked groups apply; another server's network is not copied by default and a taken port is refused; routing templates and service sets travel with the profile; an undo point is saved before an import, with an “Undo” button. Buttons no longer stick to the text.
+- **Several snapshots at once:** “Delete several…” in Maintenance → Update removes the ticked snapshots. The extra gap under “Roll back” is gone.
+
 ## [0.36.1] — 2026-12-07
 
 - **Built-in template names follow the panel language** (they were Russian in the English interface).

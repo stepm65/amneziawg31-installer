@@ -661,6 +661,7 @@ ICONS = {
     'hard-drive': '<rect x="2" y="7" width="20" height="11" rx="2"/><path d="M6 14h.01M10 14h.01"/>',
     'route': '<circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="M5 8v7a3 3 0 0 0 3 3h9M19 16V9a3 3 0 0 0-3-3H9"/>',
     'x': '<path d="M18 6L6 18M6 6l12 12"/>',
+    'upload': '<path d="M12 15V3m-4 4 4-4 4 4M4 17v4h16v-4"/>',
 
 }
 
@@ -734,7 +735,8 @@ TG_SCHEDULES = (('0 * * * *', 'tg_s_hourly'), ('0 */6 * * *', 'tg_s_6h'), ('0 */
                 ('0 9 * * *', 'tg_s_daily9'), ('0 21 * * *', 'tg_s_daily21'), ('0 9 * * 1', 'tg_s_weekly'))
 READ_ONLY_OPS = frozenset({'servers', 'list', 'owners', 'status', 'diagnostics', 'history', 'host-history', 'backup-list',
                            'backup-policy', 'backup-encryption', 'backup-remote', 'telegram-status', 'audit-list',
-                           'audit-search', 'logging-status', 'logs-read', 'sessions', 'db-status', 'metrics'})
+                           'audit-search', 'logging-status', 'logs-read', 'sessions', 'db-status', 'metrics',
+                           'geo-status', 'profile-undo-info'})
 _REQUEST_CACHE = contextvars.ContextVar('awg31_ctl_cache', default=None)
 
 
@@ -755,7 +757,7 @@ def ctl(command, data=None):
 
 
 def _ctl_call(command, data=None):
-    timeout = 200 if command in ('telegram-connect', 'backup-verify', 'client-routing', 'routes-refresh') else 120 if command == 'db-vacuum' else \
+    timeout = 200 if command in ('telegram-connect', 'backup-verify', 'client-routing', 'routes-refresh', 'geo-refresh') else 120 if command == 'db-vacuum' else \
         90 if command in ('server-create','backup-create','backup-export','backup-restore','backup-check') else 35
     who = ACTOR.get()
     if who and isinstance(data, dict) and command not in READ_ONLY_OPS:
@@ -992,7 +994,7 @@ def acct_payload(request):
 
 # A viewer sees the panel but changes nothing and gets no keys.
 VIEWER_GET_DENY = re.compile(r'(?:^/client/[^/]+|^/servers/[^/]+/clients/[^/]+)/(?:download|qr|vpn-link)$|^/maintenance/backup/|'
-                             r'^/maintenance/logs/download$|/settings/profile$|^/maintenance/profile$|/export/clients\.csv$')
+                             r'^/maintenance/logs/download$|/settings/profile$|^/maintenance/profile$|/profile/import$|/export/clients\.csv$')
 VIEWER_POST_OK = re.compile(r'^/maintenance/(?:password|totp/(?:enable|disable|regenerate)|totp-recovery|sessions/(?:end|others)|passkeys(?:/options|/delete)?)$')
 VIEWER_TABS = ('diagnostics', 'security', 'audit')
 
@@ -1082,7 +1084,8 @@ def page(title, content, request):
     context = selected_server(request) if authenticated else 'awg0'
     section = request.path_params.get('section', 'overview')
     if '/clients/' in path: section = 'clients'
-    if '/settings/' in path or '/routing-templates/' in path: section = 'settings'
+    if '/settings/' in path or '/routing-templates/' in path or '/routing-services/' in path: section = 'settings'
+    if '/profile/' in path: section = 'maintenance'
     if path.startswith('/maintenance'): section = 'maintenance'
     if path == '/servers': section = 'servers'
     if path == '/': section = 'overview'
@@ -2595,7 +2598,8 @@ def server_content(request: Request, section: str = 'overview'):
         <div class="fields-grid config-fields">{fields}</div>{advanced}
         <div class="config-savebar"><span>{icon('info',16)}{h(t('settings_hint'))}</span>
         <button class="btn btn-primary" type="submit">{icon('check',18)}{h(t('save_restart'))}</button></div>
-        </form></section>''' + rotation_card(request, state, t) + routing_templates_card(request, state, t, lang)
+        </form></section>''' + rotation_card(request, state, t) + routing_templates_card(request, state, t, lang) \
+        + (routing_services_card(request, state, t) + routing_lists_card(request, state, t, lang) if section == 'settings' else '')
     section_titles={'overview':t('server_home'), 'clients':t('server_clients'),
                     'monitoring':t('server_monitor'), 'settings':t('server_settings'),
                     'servers':t('all_servers')}
@@ -4413,19 +4417,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                      <button type="submit" class="btn btn-secondary" {'disabled' if not backups else ''}>{icon('check',17)}{h(t('backup_check'))}</button>
                   </form></section>'''
         elif tab=='profiles':
-            members=server_list()
-            for server in members:
-                iface=server['interface']
-                if not SERVER_RE.fullmatch(iface): continue
-                body+=f'''<section class="maint-form-panel"><div class="scope-banner">
-                 {icon('server',18)}<strong>{h(iface)}</strong><span>{h(server['subnet'])} · UDP {h(server['port'])}</span></div>
-                 <div class="section-title"><h3>{icon('file',19)}{h(t('profile'))} · {h(iface)}</h3></div>
-                 <p>{h(t('profile_note'))}</p>
-                 <a class="btn btn-secondary" href="/servers/{h(iface)}/settings/profile">{icon('download',18)}{h(t('profile_download'))}</a>
-                 <form method="post" action="/servers/{h(iface)}/settings/profile" data-confirm="{h(t('confirm_import'))}">{csrf(request)}
-                 <label class="field"><span>{h(t('profile_content'))} · {h(iface)}</span>
-                 <textarea name="profile" rows="5" required maxlength="16000" spellcheck="false"></textarea></label>
-                 <button class="btn btn-primary" type="submit">{h(t('profile_import'))} · {h(iface)}</button></form></section>'''
+            body+=profile_tab(request,t,lang)
         elif tab=='security':
             body+=f'''<section class="maint-form-panel"><h3>{icon('key',19)}{h(t('password_change'))}</h3>
                 <form method="post" action="/maintenance/password" class="viewer-ok">{csrf(request)}
@@ -4834,19 +4826,6 @@ def export_profile(request: Request, interface: str = ''):
                'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
 
 
-@app.post('/maintenance/profile')
-@app.post('/servers/{interface}/settings/profile')
-async def import_profile(request: Request, interface: str = ''):
-    form=await request.form();require_csrf(request,form.get('csrf',''))
-    content=str(form.get('profile',''))
-    if len(content)>16000: raise HTTPException(413)
-    try:
-        profile=json.loads(content)
-        control(request,'profile-import',{'profile':profile})
-    except (RuntimeError,ValueError) as exc:
-        return error_page(request,tr(lang_of(request),'maintenance_error'),exc)
-    audit_event('profile_imported',selected_server(request))
-    return RedirectResponse('/maintenance?tab=profiles',status_code=303)
 
 
 @app.post('/maintenance/password')
@@ -5053,7 +5032,9 @@ def update_tab(request, t, lang):
     elif request.query_params.get('checked') == '0':
         notice = f'<p class="bulk-notice is-warn" role="status">{icon("alert",16)}<span>{h(t("update_check_failed"))}</span></p>'
     elif request.query_params.get('snapshot') == 'deleted':
-        notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("update_snap_deleted"))}</span></p>'
+        many = request.query_params.get('n', '1')
+        text = t('update_snap_deleted_n').format(n=int(many)) if many.isdigit() and int(many) > 1 else t('update_snap_deleted')
+        notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(text)}</span></p>'
     check = (f'<form method="post" action="/maintenance/update/check" class="inline">{csrf(request)}'
              f'<button class="btn btn-secondary btn-small" type="submit"{" disabled" if running else ""}>{icon("restart",15)}{h(t("update_check"))}</button></form>')
     known = _latest.get('tag') or ''
@@ -5104,6 +5085,26 @@ def update_tab(request, t, lang):
                       f'<input type="hidden" name="name" value="{h(item["name"])}"></form>'
                       for n, item in enumerate(status.get('snapshots', [])))
     partial = [(n, x) for n, x in enumerate(status.get('snapshots', [])) if not x.get('usable')]
+    snaps = status.get('snapshots', [])
+    many = ''
+    if len(snaps) > 1:
+        # 0.37: several snapshots at once, in a dialog with tick boxes.
+        ticks = ''.join(
+            f'<label class="snap-pick"><input type="checkbox" name="name" value="{h(item["name"])}" data-snap-pick>'
+            f'<strong class="mono">{h("v" + item["version"] if item.get("usable") and item.get("version") else t("update_snap_partial"))}</strong>'
+            f'<small class="mono">{h(str(item.get("created",""))[:16].replace("T", " "))} UTC</small></label>' for item in snaps)
+        many = (f'<button class="btn btn-secondary snap-many" type="button" data-modal-open="snap-delete-many"{" disabled" if running else ""}>'
+                f'{icon("trash",15)}{h(t("update_snap_many"))}</button>'
+                f'<dialog id="snap-delete-many" class="awg-modal awg-modal-small">'
+                f'<div class="modal-header"><h2>{icon("trash",20)}{h(t("update_snap_many_title"))}</h2>'
+                f'<button type="button" class="icon-btn modal-close" aria-label="{h(t("close_window"))}">{icon("x",20)}</button></div>'
+                f'<div class="modal-body"><form method="post" action="/maintenance/update/snapshot-delete" class="snap-many-form" data-snap-many '
+                f'data-confirm="{h(t("update_snap_many_confirm"))}">{csrf(request)}'
+                f'<label class="check-field snap-all"><input type="checkbox" data-snap-all><span>{h(t("update_snap_all"))}</span></label>'
+                f'<div class="snap-picks">{ticks}</div>'
+                f'<p class="info-line">{icon("info",14)}<span>{h(t("update_snap_many_hint"))}</span></p>'
+                f'<div class="modal-footer"><button class="btn btn-danger" type="submit" disabled data-snap-submit data-label="{h(t("update_snap_many_run"))}">'
+                f'{icon("trash",16)}<span>{h(t("update_snap_many_run").format(n=0))}</span></button></div></form></div></dialog>')
     if usable:
         rows = ''
         for index, item in enumerate(usable):
@@ -5126,7 +5127,8 @@ def update_tab(request, t, lang):
                     f'<input type="hidden" name="action" value="rollback"><div class="update-snapshots">{rows}</div>'
                     f'<label class="field"><span>{h(t("password"))}</span><input type="password" name="password" required autocomplete="current-password"></label>'
                     f'<button class="btn btn-secondary" type="submit"{" disabled" if running else ""}>{icon("restart",16)}{h(t("update_rollback_button"))}</button>'
-                    f'</form>{deletes}<p class="info-line">{icon("info",14)}<span>{h(t("update_snap_delete_hint"))}</span></p></section>')
+                    f'</form>{deletes}<div class="snap-foot"><p class="info-line">{icon("info",14)}<span>{h(t("update_snap_delete_hint"))}</span></p>'
+                    f'{many}</div></section>')
     else:
         leftovers = ''.join(f'<div class="update-snapshot-row is-partial"><span class="update-snapshot"><span>{h(t("update_snap_partial"))}</span>'
                             f'<small class="mono">{h(str(item.get("created",""))[:16].replace("T", " "))} UTC</small></span>'
@@ -5134,18 +5136,19 @@ def update_tab(request, t, lang):
                             f'aria-label="{h(t("update_snap_delete"))}">{icon("trash",16)}</button></div>' for n, item in partial)
         rollback = (f'<section class="maint-form-panel update-rollback"><h3>{icon("restart",18)}{h(t("update_rollback_title"))}</h3>'
                     f'<p class="info-line">{h(t("update_rollback_none"))}</p>'
-                    + (f'<div class="update-snapshots">{leftovers}</div>{deletes}' if leftovers else '') + '</section>')
+                    + (f'<div class="update-snapshots">{leftovers}</div>{deletes}<div class="snap-foot">{many}</div>' if leftovers else '') + '</section>')
     return notice + head + progress + rollback
 
 
 @app.post('/maintenance/update/snapshot-delete')
 async def snapshot_delete_route(request: Request):
     form = await request.form(); require_csrf(request, form.get('csrf', ''))
-    name = str(form.get('name', ''))
-    if not re.fullmatch(r'awg31-upgrade\.[A-Za-z0-9_.-]{4,64}', name): raise HTTPException(422)
-    try: ctl('snapshot-delete', {'name': name})
+    names = [str(x) for x in form.getlist('name')]
+    if not 1 <= len(names) <= 20 or any(not re.fullmatch(r'awg31-upgrade\.[A-Za-z0-9_.-]{4,64}', n) for n in names): raise HTTPException(422)
+    # One trash button sends one name; the dialog "delete several" (0.37) sends the ticked ones.
+    try: ctl('snapshot-delete', {'name': names[0]} if len(names) == 1 else {'names': names})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'maintenance_error'), exc)
-    return RedirectResponse('/maintenance?tab=update&snapshot=deleted', status_code=303)
+    return RedirectResponse('/maintenance?tab=update&snapshot=deleted' + (f'&n={len(names)}' if len(names) > 1 else ''), status_code=303)
 
 
 @app.post('/maintenance/update/check')
@@ -7245,7 +7248,13 @@ def template_name(x, t):
     return str(x.get('name', ''))
 
 
-def routing_fields(rule, t, modes_keys=ROUTE_MODES, extra=''):
+def service_sets(items=None):
+    """The server's service sets (0.37: editable), or the built-in ones from an older controller."""
+    if items: return [x for x in items if isinstance(x, dict) and x.get('name')]
+    return [{'id': key, 'name': label, 'domains': list(domains), 'lists': list(lists)} for key, label, domains, lists in ROUTE_SERVICES]
+
+
+def routing_fields(rule, t, modes_keys=ROUTE_MODES, extra='', services=None, iface=''):
     """The mode cards and the fields of a routing: the client card and the template editor share them."""
     mode = rule.get('mode') or ''
     modes = ''.join(
@@ -7259,10 +7268,12 @@ def routing_fields(rule, t, modes_keys=ROUTE_MODES, extra=''):
     domains_now = {d.lower() for d in rule.get('domains') or ()}
     lists_now = set(rule.get('lists') or ())
     services = ''.join(
-        f'<label class="route-service"><input type="checkbox" data-route-service data-domains="{h(" ".join(domains))}" '
-        f'data-lists="{h(" ".join(lists))}"{" checked" if set(domains) <= domains_now and set(lists) <= lists_now else ""}>'
-        f'<span>{h(label)}</span></label>'
-        for key, label, domains, lists in ROUTE_SERVICES)
+        f'<label class="route-service"><input type="checkbox" data-route-service data-domains="{h(" ".join(x["domains"]))}" '
+        f'data-lists="{h(" ".join(x["lists"]))}"{" checked" if set(x["domains"]) <= domains_now and set(x["lists"]) <= lists_now else ""}>'
+        f'<span>{h(x["name"])}</span></label>'
+        for x in service_sets(services))
+    manage = (f'<a class="route-manage" href="/servers/{h(iface)}/settings#routing-services">{icon("settings",13)}{h(t("route_svc_manage"))}</a>'
+              if iface else '')
     block_lists = ''.join(
         f'<label class="route-service route-list"><input type="checkbox" name="routing_lists" value="{key}"{" checked" if key in lists_now else ""}>'
         f'<span>{h(t("route_list_" + key.replace("-", "_")))}</span></label>' for key in ROUTE_BLOCK_LISTS)
@@ -7273,7 +7284,7 @@ def routing_fields(rule, t, modes_keys=ROUTE_MODES, extra=''):
       <div class="route-fields">
         <div class="route-services"><span class="route-label">{h(t("route_lists"))}</span>
           <div class="route-service-list">{block_lists}</div><small>{h(t("route_lists_hint"))}</small></div>
-        <div class="route-services" data-service-lists>{service_lists}<span class="route-label">{h(t("route_services"))}</span>
+        <div class="route-services" data-service-lists>{service_lists}<span class="route-label">{h(t("route_services"))}{manage}</span>
           <div class="route-service-list">{services}</div><small>{h(t("route_services_hint"))}</small></div>
         <div class="fields-grid route-grid">
           <div class="field route-countries"><label for="route-countries">{h(t("route_countries"))}</label>
@@ -7354,7 +7365,7 @@ def routing_card(request, name, obj, t, lang):
     return f'''<section class="card detail-card client-routing" id="routing">{head}{notice}{current}
       <form method="post" action="/client/{name_url}/routing" class="route-form" data-route-form data-mode="{mode}"
             data-preview-url="/client/{name_url}/routing/preview" data-lang="{h(lang)}">{csrf(request)}
-      {template_row}{routing_fields(rule, t, extra=save_template)}
+      {template_row}{routing_fields(rule, t, extra=save_template, services=obj.get('routing_services'), iface=obj.get('interface') or selected_server(request))}
       <p class="info-line">{icon("info",14)}<span>{h(t("route_note"))}</span></p>
       <button class="btn btn-primary" type="submit">{icon("check",16)}{h(t("route_save"))}</button>
       </form>
@@ -7540,7 +7551,7 @@ def routing_template_page(request: Request, interface: str, tid: str):
         <input type="hidden" name="id" value="{h('' if builtin or not found else found['id'])}">
         <label class="field template-name"><span>{h(t("route_tpl_name"))}</span>
           <input name="template_name" type="text" maxlength="40" required autocomplete="off" value="{h(name_value)}" placeholder="{h(t('route_tpl_name_ph'))}"></label>
-        {routing_fields(rule, t, modes_keys=('except', 'only'))}
+        {routing_fields(rule, t, modes_keys=('except', 'only'), services=listed_services(interface), iface=interface)}
         <div class="form-actions"><a class="btn btn-secondary" href="{back}">{h(t("route_tpl_cancel"))}</a>
           <button class="btn btn-primary" type="submit">{icon("check",16)}{h(t("route_tpl_save_as") if builtin else t("route_tpl_save"))}</button></div>
       </form></section>'''
@@ -7578,6 +7589,417 @@ def template_summary(rule, t):
     if rule.get('domains'): parts.append(t('route_tpl_n_sites').format(n=len(rule['domains'])))
     if rule.get('networks'): parts.append(t('route_tpl_n_nets').format(n=len(rule['networks'])))
     return f'{mode} ' + ' · '.join(parts)
+
+
+def listed_services(interface):
+    try: return ctl('routing-services', {'interface': interface, 'action': 'list'}).get('services')
+    except RuntimeError: return None
+
+
+def routing_services_card(request, state, t):
+    """The server's service sets (0.37): the tick boxes of the routing fields, editable."""
+    if state.get('mode') != 'full': return ''
+    iface = state['interface']
+    try: listed = ctl('routing-services', {'interface': iface, 'action': 'list'})
+    except RuntimeError: return ''
+    items, missing = listed.get('services') or [], listed.get('missing') or []
+    notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("route_svc_updated"))}</span></p>'
+              if request.query_params.get('services') == '1' else '')
+    rows = ''
+    for x in items:
+        mark = ''
+        if x.get('builtin'): mark = f'<span class="tpl-builtin">{h(t("route_svc_changed" if x.get("changed") else "route_tpl_builtin"))}</span>'
+        edit = f'/servers/{h(iface)}/routing-services/{h(x["id"])}'
+        what = [t('route_tpl_n_sites').format(n=len(x['domains']))] if x['domains'] else []
+        what += [list_label(k, t) for k in x['lists']]
+        rows += (f'<tr><td><a class="tpl-name" href="{edit}"><strong>{h(x["name"])}</strong></a>{mark}</td>'
+                 f'<td>{h(" · ".join(what))}</td><td class="actions-cell"><div class="tpl-actions">'
+                 f'<a class="btn btn-secondary btn-small" href="{edit}">{icon("settings",14)}{h(t("route_tpl_edit"))}</a>'
+                 f'<form method="post" action="/servers/{h(iface)}/routing-services" class="inline" '
+                 f'data-confirm="{h(t("route_svc_delete_confirm").format(name=x["name"]))}">{csrf(request)}<input type="hidden" name="action" value="delete">'
+                 f'<input type="hidden" name="id" value="{h(x["id"])}"><button class="btn btn-secondary btn-small" type="submit">'
+                 f'{icon("trash",14)}{h(t("delete"))}</button></form></div></td></tr>')
+    body = (f'<div class="table-scroll"><table class="tpl-table"><thead><tr><th>{h(t("route_tpl_name"))}</th><th>{h(t("route_svc_what"))}</th>'
+            f'<th></th></tr></thead><tbody>{rows}</tbody></table></div>' if items else
+            f'<p class="info-line">{icon("info",14)}<span>{h(t("route_svc_empty"))}</span></p>')
+    changed = missing or any(x.get('changed') for x in items)
+    reset = (f'<form method="post" action="/servers/{h(iface)}/routing-services" class="tpl-foot" data-confirm="{h(t("route_svc_reset_confirm"))}">'
+             f'{csrf(request)}<input type="hidden" name="action" value="reset"><p class="info-line">{icon("info",14)}<span>'
+             f'{h(t("route_svc_reset_hint"))}</span></p><button class="btn btn-secondary" type="submit">{icon("restart",15)}{h(t("route_svc_reset"))}</button></form>'
+             if changed else '')
+    return (f'{notice}<section class="card settings-card" id="routing-services"><div class="config-group-header"><div>'
+            f'<h2>{h(t("route_svc_title"))}</h2><p>{h(t("route_svc_intro"))}</p></div>'
+            f'<a class="btn btn-primary" href="/servers/{h(iface)}/routing-services/new">{icon("plus",16)}{h(t("route_svc_new"))}</a></div>'
+            f'{body}{reset}</section>')
+
+
+@app.post('/servers/{interface}/routing-services')
+async def server_routing_services(request: Request, interface: str):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    action = str(form.get('action', ''))
+    if action not in ('delete', 'reset'): raise HTTPException(422)
+    sid = str(form.get('id', ''))
+    if action == 'delete' and not re.fullmatch(r'[a-z][a-z0-9-]{0,19}', sid): raise HTTPException(422)
+    try: ctl('routing-services', {'interface': interface, 'action': action, 'id': sid})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    audit_event('routing_services_changed', f'{interface}: {action} {sid}'.strip())
+    return RedirectResponse(f'/servers/{interface}/settings?services=1#routing-services', status_code=303)
+
+
+@app.get('/servers/{interface}/routing-services/{sid}')
+def routing_service_page(request: Request, interface: str, sid: str):
+    """Add or change one service set: its name, its sites and the ready networks of the service."""
+    require_auth(request)
+    if not SERVER_RE.fullmatch(interface) or not (sid == 'new' or re.fullmatch(r'[a-z][a-z0-9-]{0,19}', sid)): raise HTTPException(404)
+    lang = lang_of(request); t = lambda key: tr(lang, key)
+    try: listed = ctl('routing-services', {'interface': interface, 'action': 'list'})
+    except RuntimeError as exc: return error_page(request, t('error'), exc)
+    found = next((x for x in listed.get('services') or [] if x['id'] == sid), None)
+    if sid != 'new' and not found: raise HTTPException(404)
+    item = found or {'id': '', 'name': '', 'domains': [], 'lists': []}
+    lists = ''.join(f'<label class="route-service route-list"><input type="checkbox" name="lists" value="{key}"{" checked" if key in item["lists"] else ""}>'
+                    f'<span>{h(list_label(key, t))}</span></label>' for key in ROUTE_SERVICE_LISTS)
+    note = (f'<p class="info-line">{icon("info",14)}<span>{h(t("route_svc_builtin_note"))}</span></p>' if found and found.get('builtin') else '')
+    back = f'/servers/{h(interface)}/settings#routing-services'
+    title = item['name'] or t('route_svc_new')
+    body = f'''<section class="card detail-card client-routing template-editor service-editor">
+      <div class="section-title"><div><span class="section-overline">ROUTING / SERVICE</span>
+        <h2>{icon("route",20)}{h(title)}</h2><p class="section-subtitle">{h(t("route_svc_editor_hint"))}</p></div>
+        <a class="btn btn-secondary btn-small" href="{back}">{icon("chevron-left",15)}{h(t("route_svc_back"))}</a></div>
+      {note}
+      <form method="post" action="/servers/{h(interface)}/routing-services/save" class="service-form">{csrf(request)}
+        <input type="hidden" name="id" value="{h(item['id'])}">
+        <div class="fields-grid">
+          <label class="field"><span>{h(t("route_tpl_name"))}</span>
+            <input name="name" type="text" maxlength="40" required autocomplete="off" value="{h(item['name'])}" placeholder="{h(t('route_svc_name_ph'))}"></label>
+          <label class="field service-domains"><span>{h(t("route_domains"))}</span>
+            <textarea name="domains" rows="7" spellcheck="false" placeholder="example.com&#10;cdn.example.com">{h(chr(10).join(item['domains']))}</textarea>
+            <small>{h(t("route_svc_domains_hint"))}</small></label>
+        </div>
+        <div class="route-services"><span class="route-label">{h(t("route_svc_lists"))}</span>
+          <div class="route-service-list">{lists}</div><small>{h(t("route_svc_lists_hint"))}</small></div>
+        <div class="form-actions"><a class="btn btn-secondary" href="{back}">{h(t("route_tpl_cancel"))}</a>
+          <button class="btn btn-primary" type="submit">{icon("check",16)}{h(t("route_svc_save"))}</button></div>
+      </form></section>'''
+    return page(title, body, request)
+
+
+@app.post('/servers/{interface}/routing-services/save')
+async def routing_service_save(request: Request, interface: str):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    sid = str(form.get('id', '') or '')
+    if sid and not re.fullmatch(r'[a-z][a-z0-9-]{0,19}', sid): raise HTTPException(422)
+    name = str(form.get('name', '')).strip()[:40]
+    service = {'id': sid, 'name': name, 'domains': str(form.get('domains', ''))[:4000],
+               'lists': [str(x)[:40] for x in form.getlist('lists')][:10]}
+    try: ctl('routing-services', {'interface': interface, 'action': 'save', 'service': service})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    audit_event('routing_services_changed', f'{interface}: {name} saved')
+    return RedirectResponse(f'/servers/{interface}/settings?services=1#routing-services', status_code=303)
+
+
+def age_text(seconds, t):
+    seconds = max(0, int(seconds or 0))
+    if seconds < 3600: return t('age_min').format(n=max(1, seconds // 60))
+    if seconds < 2 * 86400: return t('age_hours').format(n=seconds // 3600)
+    return t('age_days').format(n=seconds // 86400)
+
+
+GEO_COUNTRY_NAMES = {
+    'ru': {'ru': 'Россия', 'by': 'Беларусь', 'kz': 'Казахстан', 'ua': 'Украина', 'us': 'США', 'de': 'Германия', 'cn': 'Китай',
+           'nl': 'Нидерланды', 'fi': 'Финляндия', 'tr': 'Турция', 'ir': 'Иран'},
+    'en': {'ru': 'Russia', 'by': 'Belarus', 'kz': 'Kazakhstan', 'ua': 'Ukraine', 'us': 'United States', 'de': 'Germany', 'cn': 'China',
+           'nl': 'Netherlands', 'fi': 'Finland', 'tr': 'Türkiye', 'ir': 'Iran'}}
+
+
+def geo_label(x, t, lang):
+    if x['kind'] == 'list': return list_label(x['name'], t)
+    if x['kind'] == 'company': return t('route_lists_company').format(asn=x['name'].upper())
+    name = GEO_COUNTRY_NAMES.get(lang, GEO_COUNTRY_NAMES['en']).get(x['name'])
+    return t('route_lists_country').format(name=name or x['name'].upper())
+
+
+def routing_lists_card(request, state, t, lang):
+    """Ready lists, countries and companies (0.37): when each was downloaded, what failed, and a refresh now."""
+    if state.get('mode') != 'full': return ''
+    iface = state['interface']
+    try: status = ctl('geo-status')
+    except RuntimeError: return ''
+    notice = ''
+    q = request.query_params
+    if q.get('lists') == '1':
+        done, failed, changed = (int(q.get(k, '0')) if q.get(k, '0').isdigit() else 0 for k in ('done', 'failed', 'changed'))
+        text = t('route_lists_refreshed').format(done=done, changed=changed)
+        if failed: text += ' ' + t('route_lists_refresh_failed').format(n=failed)
+        notice = (f'<p class="bulk-notice{" is-warn" if failed else ""}" role="status">{icon("alert" if failed else "check",16)}'
+                  f'<span>{h(text)}</span></p>')
+    rows = ''
+    for x in status.get('items') or []:
+        name = geo_label(x, t, lang)
+        if x.get('missing'): chip, chip_text = 'is-muted', t('route_lists_missing')
+        elif x.get('error'): chip, chip_text = 'is-bad', t('route_lists_error')
+        elif x.get('stale'): chip, chip_text = 'is-warn', t('route_lists_stale')
+        else: chip, chip_text = 'is-ok', t('route_lists_fresh')
+        when = '—' if x.get('missing') else f'{nice_time(x.get("at", ""))[:16]} UTC'
+        ago = '' if x.get('missing') else age_text(x.get('age'), t)
+        error = (f'<small class="geo-error">{icon("alert",12)}<span>{h(t("route_lists_error_at").format(at=nice_time(x.get("error_at", ""))[:16]))}: '
+                 f'{h(x["error"][:140])}</span></small>' if x.get('error') else '')
+        used = []
+        if x.get('clients'): used.append(t('route_lists_used_clients').format(n=x['clients']))
+        if x.get('templates'): used.append(t('route_lists_used_templates').format(n=x['templates']))
+        count = '—' if x.get('missing') else f'{int(x.get("count") or 0):,}'.replace(',', ' ')
+        rows += (f'<tr class="{"is-missing" if x.get("missing") else ""}"><td><strong>{h(name)}</strong>{error}</td>'
+                 f'<td><span class="geo-chip {chip}">{h(chip_text)}</span></td>'
+                 f'<td class="num mono">{h(count)}</td>'
+                 f'<td><span class="geo-when"><span class="mono">{h(when)}</span><small>{h(ago)}</small></span></td>'
+                 f'<td><small>{h(", ".join(used)) or "—"}</small></td>'
+                 f'<td class="actions-cell"><form method="post" action="/servers/{h(iface)}/routing-lists/refresh" class="inline" data-busy-form>{csrf(request)}'
+                 f'<input type="hidden" name="code" value="{h(x["code"])}"><button class="icon-btn geo-refresh" type="submit" '
+                 f'title="{h(t("route_lists_download" if x.get("missing") else "route_lists_refresh_one"))}" '
+                 f'aria-label="{h(t("route_lists_download" if x.get("missing") else "route_lists_refresh_one"))}: {h(name)}">'
+                 f'{icon("download" if x.get("missing") else "restart",16)}</button></form></td></tr>')
+    checked = status.get('checked') or ''
+    foot = t('route_lists_auto').format(when=(nice_time(checked)[:16] + ' UTC') if checked else t('route_lists_never'))
+    return (f'{notice}<section class="card settings-card" id="routing-lists"><div class="config-group-header"><div>'
+            f'<h2>{h(t("route_lists_title"))}</h2><p>{h(t("route_lists_intro"))}</p></div>'
+            f'<form method="post" action="/servers/{h(iface)}/routing-lists/refresh" class="inline" data-busy-form data-confirm="{h(t("route_lists_refresh_confirm"))}">{csrf(request)}'
+            f'<button class="btn btn-primary" type="submit">{icon("restart",16)}{h(t("route_lists_refresh_all"))}</button></form></div>'
+            f'<div class="table-scroll"><table class="tpl-table geo-table"><thead><tr><th>{h(t("route_lists_name"))}</th><th>{h(t("route_lists_state"))}</th>'
+            f'<th class="num">{h(t("route_lists_count"))}</th><th>{h(t("route_lists_updated"))}</th><th>{h(t("route_lists_used"))}</th><th></th></tr></thead>'
+            f'<tbody>{rows}</tbody></table></div>'
+            f'<p class="info-line">{icon("info",14)}<span>{h(foot)}</span></p></section>')
+
+
+@app.post('/servers/{interface}/routing-lists/refresh')
+async def routing_lists_refresh(request: Request, interface: str):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    code = str(form.get('code', '') or '')
+    if code and not re.fullmatch(r'[a-z]{2}|as[1-9][0-9]{0,9}|list-[a-z0-9-]{2,40}', code): raise HTTPException(422)
+    try: result = ctl('geo-refresh', {'codes': [code]} if code else {})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    return RedirectResponse(f'/servers/{interface}/settings?lists=1&done={len(result.get("done") or [])}'
+                            f'&failed={len(result.get("failed") or []) + len(result.get("left") or [])}'
+                            f'&changed={int(result.get("changed") or 0)}#routing-lists', status_code=303)
+
+
+# Server profiles (0.37): export, import from a file, a text or another server, a preview of the changes
+# with groups to tick, and one step back.
+PROFILE_GROUP_ORDER = ('obfuscation', 'access', 'timers', 'network', 'routing')
+PROFILE_SECRET_KEYS = ('HeaderProtectionKey',)
+
+
+def profile_tab(request, t, lang):
+    servers = [x for x in server_list() if SERVER_RE.fullmatch(x['interface'])]
+    q = request.query_params
+    notice = ''
+    if q.get('applied') and SERVER_RE.fullmatch(q['applied']):
+        n = int(q['changed']) if q.get('changed', '').isdigit() else 0
+        text = t('prof_applied').format(server=q['applied']) + (' ' + t('prof_applied_reimport').format(n=n) if n else '')
+        notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(text)}</span></p>'
+    elif q.get('undone') and SERVER_RE.fullmatch(q['undone']):
+        notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("prof_undone").format(server=q["undone"]))}</span></p>'
+    rows = ''
+    for x in servers:
+        iface = x['interface']
+        try: undo = ctl('profile-undo-info', {'interface': iface}).get('undo')
+        except RuntimeError: undo = None
+        back = ''
+        if undo:
+            what = ', '.join(t('prof_group_' + g) for g in undo.get('groups') or [] if g in PROFILE_GROUP_ORDER)
+            src = t('prof_undo_from').format(server=undo['source']) if undo.get('source') and undo['source'] != iface else t('prof_undo_file')
+            back = (f'<div class="profile-undo">{icon("restart",14)}<span>{h(t("prof_undo_point").format(at=nice_time(undo.get("at",""))[:16]))}'
+                    f' · {h(src)} · {h(what)}</span>'
+                    f'<form method="post" action="/servers/{h(iface)}/profile/undo" class="inline" data-confirm="{h(t("prof_undo_confirm").format(server=iface))}">'
+                    f'{csrf(request)}<button class="btn btn-secondary btn-small" type="submit">{h(t("prof_undo"))}</button></form></div>')
+        rows += (f'<div class="server-row profile-row"><div class="server-row-main"><span class="instance-nav-status '
+                 f'{"is-up" if x.get("running") else "is-down"}" aria-hidden="true"></span>'
+                 f'<div><strong>{h(iface)}</strong><small class="mono">{h(x["subnet"])} · UDP {h(x["port"])}</small></div></div>'
+                 f'<div class="server-row-actions"><a class="btn btn-secondary btn-small" href="/servers/{h(iface)}/settings/profile" download>'
+                 f'{icon("download",15)}{h(t("prof_export"))}</a>'
+                 f'<a class="btn btn-primary btn-small" href="/servers/{h(iface)}/profile/import">{icon("upload",15)}{h(t("prof_import"))}</a></div>'
+                 f'{back}</div>')
+    return (f'{notice}<section class="maint-form-panel profiles-panel"><div class="profile-rows">{rows}</div>'
+            f'<div class="profile-explain">'
+            + ''.join(f'<div><strong>{icon(glyph,16)}{h(t("prof_tip_" + key))}</strong><p>{h(t("prof_tip_" + key + "_text"))}</p></div>'
+                      for key, glyph in (('what', 'file'), ('where', 'server'), ('safe', 'restart')))
+            + '</div></section>')
+
+
+@app.get('/servers/{interface}/profile/import')
+def profile_import_page(request: Request, interface: str):
+    require_auth(request)
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    lang = lang_of(request); t = lambda key: tr(lang, key)
+    servers = [x for x in server_list() if SERVER_RE.fullmatch(x['interface'])]
+    if interface not in [x['interface'] for x in servers]: raise HTTPException(404)
+    others = [x['interface'] for x in servers if x['interface'] != interface]
+    options = ''.join(f'<option value="{h(o)}">{h(o)}</option>' for o in others)
+    sources = (('file', 'upload', True), ('text', 'file', True), ('server', 'server', bool(others)))
+    cards = ''.join(f'<label class="route-mode profile-source"><input type="radio" name="source" value="{key}"{" checked" if key == "file" else ""}'
+                    f'{"" if ok else " disabled"}><span><strong>{icon(glyph,16)}{h(t("prof_src_" + key))}</strong>'
+                    f'<small>{h(t("prof_src_" + key + "_hint") if ok else t("prof_src_server_none"))}</small></span></label>'
+                    for key, glyph, ok in sources)
+    back = '/maintenance?tab=profiles'
+    body = f'''<section class="card detail-card profile-import">
+      <div class="section-title"><div><span class="section-overline">PROFILE / IMPORT</span>
+        <h2>{icon("upload",20)}{h(t("prof_import_title").format(server=interface))}</h2>
+        <p class="section-subtitle">{h(t("prof_import_hint"))}</p></div>
+        <a class="btn btn-secondary btn-small" href="{back}">{icon("chevron-left",15)}{h(t("prof_back"))}</a></div>
+      <form method="post" action="/servers/{h(interface)}/profile/preview" enctype="multipart/form-data" class="profile-form" data-profile-form>{csrf(request)}
+        <fieldset class="route-modes route-modes-3"><legend class="sr-only">{h(t("prof_source"))}</legend>{cards}</fieldset>
+        <div class="profile-panel" data-source-panel="file">
+          <label class="profile-drop" data-profile-drop>
+            <input type="file" name="profile_file" accept=".json,application/json" data-profile-file>
+            {icon("upload",28)}<strong data-drop-label>{h(t("prof_drop"))}</strong><small>{h(t("prof_drop_hint"))}</small></label></div>
+        <div class="profile-panel" data-source-panel="text">
+          <label class="field"><span>{h(t("profile_content"))}</span>
+          <textarea name="profile" rows="10" maxlength="200000" spellcheck="false" class="mono" placeholder='{{"format": "awg31-profile-v2", …}}'></textarea></label></div>
+        <div class="profile-panel" data-source-panel="server">
+          <label class="field"><span>{h(t("prof_src_server_pick"))}</span><select name="from">{options}</select>
+          <small>{h(t("prof_src_server_note"))}</small></label></div>
+        <div class="form-actions"><a class="btn btn-secondary" href="{back}">{h(t("route_tpl_cancel"))}</a>
+          <button class="btn btn-primary" type="submit">{icon("search",16)}{h(t("prof_show_changes"))}</button></div>
+      </form></section>'''
+    return page(t('prof_import_title').format(server=interface), body, request)
+
+
+async def profile_from_form(request, form, interface):
+    """The profile the person chose: an uploaded file, pasted text or another server's current profile."""
+    source = str(form.get('source', '') or ('text' if form.get('profile') else 'file'))
+    if source == 'server':
+        other = str(form.get('from', ''))
+        if not SERVER_RE.fullmatch(other) or other == interface: raise ValueError(tr(lang_of(request), 'prof_err_server'))
+        return ctl('profile-export', {'interface': other}), other
+    if source == 'file':
+        upload = form.get('profile_file')
+        if upload is None or not hasattr(upload, 'read'): raise ValueError(tr(lang_of(request), 'prof_err_nofile'))
+        raw = await upload.read(200001)
+        if len(raw) > 200000: raise ValueError(tr(lang_of(request), 'prof_err_big'))
+        text = raw.decode('utf-8-sig', 'replace')
+    else:
+        text = str(form.get('profile', ''))
+    if not text.strip(): raise ValueError(tr(lang_of(request), 'prof_err_empty'))
+    try: profile = json.loads(text)
+    except ValueError: raise ValueError(tr(lang_of(request), 'prof_err_json')) from None
+    return profile, ''
+
+
+def profile_value(key, value, t):
+    if value in ('', None): return t('prof_value_none')
+    if key in PROFILE_SECRET_KEYS: return str(value)[:6] + '…'
+    if value in ('on', 'off'): return t('prof_on' if value == 'on' else 'prof_off')
+    return str(value)
+
+
+@app.post('/servers/{interface}/profile/preview')
+@app.post('/servers/{interface}/settings/profile')
+async def profile_preview_route(request: Request, interface: str):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    lang = lang_of(request); t = lambda key: tr(lang, key)
+    try:
+        profile, other = await profile_from_form(request, form, interface)
+        result = ctl('profile-preview', {'interface': interface, 'profile': profile})
+    except (RuntimeError, ValueError) as exc: return error_page(request, t('prof_err_title'), exc)
+    same = result.get('same_server')
+    groups = result.get('groups') or {}
+    sections = ''
+    total = 0
+    for group in PROFILE_GROUP_ORDER:
+        if group == 'routing':
+            routing = result.get('routing')
+            if routing is None: continue
+            items = [(t('prof_tpl'), x) for x in routing.get('templates') or []] + [(t('prof_svc'), x) for x in routing.get('services') or []]
+            changes = [(kind, x) for kind, x in items if x['state'] in ('add', 'replace')]
+            listing = ''.join(f'<tr><td>{h(kind)}</td><td>{h(x["name"])}</td><td><span class="geo-chip is-{"ok" if x["state"] == "add" else "warn"}">'
+                              f'{h(t("prof_state_" + x["state"]))}</span></td></tr>' for kind, x in changes)
+            count = len(changes)
+            # What stays as it is is counted, not listed.
+            rest = [t('prof_rest_' + state).format(n=n) for state in ('same', 'builtin')
+                    if (n := sum(1 for _, x in items if x['state'] == state))]
+            table = ((f'<table class="profile-diff"><thead><tr><th>{h(t("prof_col_kind"))}</th><th>{h(t("route_tpl_name"))}</th>'
+                      f'<th>{h(t("prof_col_result"))}</th></tr></thead><tbody>{listing}</tbody></table>' if changes else '')
+                     + (f'<p class="profile-rest">{h(" · ".join(rest) if items else t("prof_routing_empty"))}</p>' if rest or not items else ''))
+            note = t('prof_routing_note')
+        else:
+            info = groups.get(group) or {}
+            if not info.get('present'): continue
+            changes = info.get('changes') or []
+            count = len(changes)
+            listing = ''.join(f'<tr><td class="mono">{h(x["key"])}</td><td class="mono is-old">{h(profile_value(x["key"], x["now"], t))}</td>'
+                              f'<td class="mono is-new">{h(profile_value(x["key"], x["new"], t))}</td></tr>' for x in changes)
+            table = (f'<table class="profile-diff"><thead><tr><th>{h(t("prof_col_param"))}</th><th>{h(t("prof_col_now"))}</th>'
+                     f'<th>{h(t("prof_col_new"))}</th></tr></thead><tbody>{listing}</tbody></table>' if changes else '')
+            note = t('prof_note_' + group)
+        total += count
+        checked = count and (same or group != 'network')
+        warn = ''
+        if group == 'network' and result.get('port_taken'):
+            warn = f'<p class="info-line is-warn">{icon("alert",14)}<span>{h(t("prof_port_taken").format(server=result["port_taken"]))}</span></p>'
+        if group == 'network' and not same and count:
+            warn += f'<p class="info-line">{icon("info",14)}<span>{h(t("prof_network_other"))}</span></p>'
+        if group == 'obfuscation' and count:
+            warn = f'<p class="info-line is-warn">{icon("alert",14)}<span>{h(t("prof_obf_warn").format(n=result.get("clients", 0)))}</span></p>'
+        sections += (f'<section class="profile-group{"" if count else " is-same"}"><label class="profile-group-head">'
+                     f'<input type="checkbox" name="groups" value="{group}"{" checked" if checked else ""}{"" if count else " disabled"}>'
+                     f'<span><strong>{h(t("prof_group_" + group))}</strong><small>{h(note)}</small></span>'
+                     f'<span class="profile-count{" is-zero" if not count else ""}">{h(t("prof_changes").format(n=count) if count else t("prof_no_changes"))}</span></label>'
+                     f'{warn}{table}</section>')
+    origin = (t('prof_origin_server').format(server=other) if other else
+              t('prof_origin_file').format(server=result.get('source') or '?', at=nice_time(result.get('exported', ''))[:16] or '—',
+                                           version=('v' + result['version']) if result.get('version') else t('prof_old_format')))
+    head = (f'<div class="profile-route"><div><small>{h(t("prof_from"))}</small><strong>{h(origin)}</strong></div>{icon("arrow",20)}'
+            f'<div><small>{h(t("prof_to"))}</small><strong class="mono">{h(interface)}</strong></div></div>')
+    payload = json.dumps(profile, ensure_ascii=False, separators=(',', ':'))
+    back = f'/servers/{h(interface)}/profile/import'
+    if total:
+        actions = (f'<p class="info-line">{icon("info",14)}<span>{h(t("prof_apply_note"))}</span></p>'
+                   f'<div class="form-actions"><a class="btn btn-secondary" href="{back}">{h(t("prof_back_choose"))}</a>'
+                   f'<button class="btn btn-primary" type="submit">{icon("check",16)}{h(t("prof_apply"))}</button></div>')
+    else:
+        actions = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("prof_nothing"))}</span></p>'
+                   f'<div class="form-actions"><a class="btn btn-secondary" href="{back}">{h(t("prof_back_choose"))}</a></div>')
+    body = f'''<section class="card detail-card profile-preview">
+      <div class="section-title"><div><span class="section-overline">PROFILE / PREVIEW</span>
+        <h2>{icon("search",20)}{h(t("prof_preview_title"))}</h2><p class="section-subtitle">{h(t("prof_preview_hint"))}</p></div>
+        <a class="btn btn-secondary btn-small" href="/maintenance?tab=profiles">{icon("chevron-left",15)}{h(t("prof_back"))}</a></div>
+      {head}
+      <form method="post" action="/servers/{h(interface)}/profile/apply" class="profile-apply" data-confirm="{h(t("prof_apply_confirm").format(server=interface))}">{csrf(request)}
+        <textarea name="profile" hidden>{h(payload)}</textarea><input type="hidden" name="from" value="{h(other)}">
+        {sections}{actions}
+      </form></section>'''
+    return page(t('prof_preview_title'), body, request)
+
+
+@app.post('/servers/{interface}/profile/apply')
+async def profile_apply_route(request: Request, interface: str):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    groups = [g for g in form.getlist('groups') if g in PROFILE_GROUP_ORDER]
+    lang = lang_of(request)
+    if not groups: return error_page(request, tr(lang, 'prof_err_title'), ValueError(tr(lang, 'prof_err_groups')))
+    other = str(form.get('from', ''))
+    try:
+        profile = json.loads(str(form.get('profile', '')))
+        result = ctl('profile-apply', {'interface': interface, 'profile': profile, 'groups': groups,
+                                       'note': other if SERVER_RE.fullmatch(other) else ''})
+    except ValueError: return error_page(request, tr(lang, 'prof_err_title'), ValueError(tr(lang, 'prof_err_json')))
+    except RuntimeError as exc: return error_page(request, tr(lang, 'prof_err_title'), exc)
+    audit_event('profile_imported', f'{interface}: {",".join(groups)}' + (f' from {other}' if SERVER_RE.fullmatch(other) else ''))
+    return RedirectResponse(f'/maintenance?tab=profiles&applied={interface}&changed={int(result.get("configs_changed") or 0)}', status_code=303)
+
+
+@app.post('/servers/{interface}/profile/undo')
+async def profile_undo_route(request: Request, interface: str):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    try: ctl('profile-undo', {'interface': interface})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'prof_err_title'), exc)
+    audit_event('profile_undone', interface)
+    return RedirectResponse(f'/maintenance?tab=profiles&undone={interface}', status_code=303)
 
 
 def routing_from_form(form):
@@ -7753,6 +8175,154 @@ TEXT['en'].update({
     'route_unresolved': 'no addresses found: {d}',
     'route_split_server': 'A client’s own routing works on a full-tunnel server. In split mode clients already send only the VPN subnet and the other clients’ networks through the VPN.',
     'filter_routing': 'Own routing', 'filter_shared': 'Several devices', 'shared_off_note': 'Several devices on one configuration',
+})
+
+
+TEXT['ru'].update({
+    'maint_profile_hint': 'Переносите настройки между серверами: файлом, вставленным текстом или напрямую с другого сервера. Перед применением видно, что изменится, а последний импорт можно отменить.',
+    'route_svc_manage': 'Настроить наборы', 'route_svc_title': 'Наборы сервисов',
+    'route_svc_intro': 'Галочки «Сервисы» в маршрутизации клиента и в шаблонах: какие сайты и сети сервиса они добавляют.',
+    'route_svc_new': 'Новый набор', 'route_svc_what': 'Что входит', 'route_svc_updated': 'Наборы сервисов сохранены.',
+    'route_svc_changed': 'встроенный, изменён', 'route_svc_delete_confirm': 'Удалить набор «{name}»? У клиентов и в шаблонах сайты и сети остаются, пропадёт только галочка.',
+    'route_svc_empty': 'Наборов нет. Создайте свой или верните встроенные.',
+    'route_svc_reset': 'Вернуть встроенные', 'route_svc_reset_hint': 'Встроенные наборы изменены или удалены. Можно вернуть их как было; ваши наборы останутся.',
+    'route_svc_reset_confirm': 'Вернуть встроенные наборы как было? Ваши изменения в них пропадут, ваши собственные наборы останутся.',
+    'route_svc_editor_hint': 'Отмеченный набор добавляет свои сайты в поле «Сайты» и сети сервиса из готового списка; снятая галочка убирает их.',
+    'route_svc_builtin_note': 'Встроенный набор можно менять; если что-то пойдёт не так, его можно вернуть кнопкой «Вернуть встроенные».',
+    'route_svc_name_ph': 'Например, Spotify', 'route_svc_domains_hint': 'По одному на строку, до 30. Адреса сайтов узнаются на сервере и проверяются раз в день.',
+    'route_svc_lists': 'Сети сервиса из готовых списков', 'route_svc_lists_hint': 'Точные сети компании: работают, даже когда сервис меняет адреса сайтов.',
+    'route_svc_save': 'Сохранить набор', 'route_svc_back': 'К наборам',
+    'age_min': '{n} мин назад', 'age_hours': '{n} ч назад', 'age_days': '{n} дн назад',
+    'route_lists_title': 'Списки сетей', 'route_lists_intro': 'Готовые списки, страны и компании, которые сервер скачал для маршрутизации. Общие для всех серверов.',
+    'route_lists_refresh_all': 'Обновить все', 'route_lists_refresh_one': 'Обновить сейчас', 'route_lists_download': 'Скачать',
+    'route_lists_refresh_confirm': 'Скачать все списки заново? Это займёт до двух минут; клиенты, у которых изменятся маршруты, получат новую конфигурацию.',
+    'route_lists_busy': 'Обновляю…', 'route_lists_name': 'Список', 'route_lists_state': 'Состояние', 'route_lists_count': 'Сетей',
+    'route_lists_updated': 'Обновлён', 'route_lists_used': 'Используют',
+    'route_lists_fresh': 'свежий', 'route_lists_stale': 'устарел', 'route_lists_missing': 'не скачан', 'route_lists_error': 'ошибка',
+    'route_lists_error_at': 'Не скачался {at} UTC', 'route_lists_used_clients': 'клиентов: {n}', 'route_lists_used_templates': 'шаблонов: {n}',
+    'route_lists_company': 'Компания {asn}', 'route_lists_country': 'Страна: {name}',
+    'route_lists_auto': 'Сервер сам проверяет списки раз в сутки (последняя проверка: {when}): готовые списки скачиваются заново раз в сутки, страны и компании — раз в неделю. Если скачать не удалось, работает прежняя копия.',
+    'route_lists_never': 'ещё не было',
+    'route_lists_refreshed': 'Скачано списков: {done}. Новую конфигурацию получили клиентов: {changed}.',
+    'route_lists_refresh_failed': 'Не скачалось: {n} — подробности в таблице.',
+    'prof_export': 'Экспорт', 'prof_import': 'Импорт…',
+    'prof_tip_what': 'Что в профиле', 'prof_tip_what_text': 'Обфускация, доступ, таймеры, сеть сервера, шаблоны маршрутизации и наборы сервисов. Ключи сервера и клиенты не входят.',
+    'prof_tip_where': 'Куда можно', 'prof_tip_where_text': 'На любой сервер этой или другой панели. Адрес и порт другого сервера по умолчанию не трогаются.',
+    'prof_tip_safe': 'Если что-то не так', 'prof_tip_safe_text': 'Перед импортом сохраняется точка возврата: кнопка «Вернуть как было» отменяет последний импорт.',
+    'prof_undo_point': 'Точка возврата от {at} UTC', 'prof_undo_from': 'импорт с {server}', 'prof_undo_file': 'импорт из файла',
+    'prof_undo': 'Вернуть как было', 'prof_undo_confirm': 'Вернуть {server} настройки, которые были до последнего импорта? Интерфейс перезапустится.',
+    'prof_applied': 'Профиль применён к {server}.', 'prof_applied_reimport': 'Конфигурация изменилась у клиентов: {n} — клиенты без подписки должны импортировать её заново.',
+    'prof_undone': 'На {server} вернулись настройки, что были до импорта.',
+    'prof_import_title': 'Импорт профиля на {server}', 'prof_import_hint': 'Выберите, откуда взять профиль. Ничего не изменится, пока вы не посмотрите изменения и не нажмёте «Применить».',
+    'prof_back': 'К профилям', 'prof_source': 'Откуда взять профиль',
+    'prof_src_file': 'Файл', 'prof_src_file_hint': 'JSON, выгруженный кнопкой «Экспорт»',
+    'prof_src_text': 'Текст', 'prof_src_text_hint': 'Вставить содержимое файла',
+    'prof_src_server': 'Другой сервер', 'prof_src_server_hint': 'Взять текущие настройки сервера этой панели',
+    'prof_src_server_none': 'На панели нет других серверов',
+    'prof_drop': 'Перетащите файл сюда или нажмите, чтобы выбрать', 'prof_drop_hint': '.json до 200 КБ',
+    'prof_src_server_pick': 'Сервер', 'prof_src_server_note': 'Сеть (адрес, порт) по умолчанию не переносится — её можно отметить на следующем шаге.',
+    'prof_show_changes': 'Показать изменения',
+    'prof_err_title': 'Профиль не подошёл', 'prof_err_server': 'Выберите другой сервер этой панели.', 'prof_err_nofile': 'Выберите файл профиля.',
+    'prof_err_big': 'Файл больше 200 КБ: это не профиль панели.', 'prof_err_empty': 'Профиль пустой.', 'prof_err_json': 'Это не JSON: проверьте, что вставлен весь файл.',
+    'prof_err_groups': 'Отметьте хотя бы одну группу.',
+    'prof_preview_title': 'Что изменится', 'prof_preview_hint': 'Отметьте группы, которые нужно применить. Неотмеченные останутся как есть.',
+    'prof_from': 'Откуда', 'prof_to': 'Куда', 'prof_origin_server': 'Сервер {server} этой панели',
+    'prof_origin_file': 'Профиль {server} · {at} · {version}', 'prof_old_format': 'старый формат',
+    'prof_group_obfuscation': 'Обфускация', 'prof_group_access': 'Доступ', 'prof_group_timers': 'Таймеры',
+    'prof_group_network': 'Сеть сервера', 'prof_group_routing': 'Маршрутизация',
+    'prof_note_obfuscation': 'Jc, Jmin, Jmax, S1–S4, H1–H4 и другие параметры маскировки', 'prof_note_access': 'Клиенты друг с другом, частные сети, IPv6, MSS',
+    'prof_note_timers': 'Повтор рукопожатия, keepalive', 'prof_note_network': 'Адрес, домен, порт, MTU и DNS для клиентов',
+    'prof_routing_note': 'Шаблоны и наборы с тем же названием заменяются, остальные добавляются',
+    'prof_changes': 'Изменений: {n}', 'prof_no_changes': 'Без изменений',
+    'prof_col_param': 'Параметр', 'prof_col_now': 'Сейчас', 'prof_col_new': 'Станет', 'prof_col_kind': 'Что', 'prof_col_result': 'Итог',
+    'prof_tpl': 'Шаблон', 'prof_svc': 'Набор сервисов', 'prof_routing_empty': 'В профиле нет шаблонов и наборов.',
+    'prof_rest_same': 'Не меняются: {n}', 'prof_rest_builtin': 'Встроенные шаблоны пропускаются: {n}',
+    'prof_state_add': 'добавится', 'prof_state_replace': 'заменится', 'prof_state_same': 'без изменений', 'prof_state_builtin': 'встроенный — пропускается',
+    'prof_value_none': 'не задано', 'prof_on': 'вкл', 'prof_off': 'выкл',
+    'prof_port_taken': 'Этот порт уже занят сервером {server}: сеть не применится, пока порт не поменять.',
+    'prof_network_other': 'Профиль с другого сервера: если перенести адрес и порт, клиенты этого сервера пойдут по ним.',
+    'prof_obf_warn': 'Клиентам этого сервера (всего {n}) нужна новая конфигурация: с подпиской она обновится сама, остальным выдайте её заново.',
+    'prof_apply_note': 'Интерфейс перезапустится, подключённые клиенты переподключатся за несколько секунд. Перед применением сохранится точка возврата.',
+    'prof_apply': 'Применить выбранное', 'prof_back_choose': 'Выбрать другой профиль',
+    'prof_apply_confirm': 'Применить отмеченное к {server}? Интерфейс перезапустится.',
+    'prof_nothing': 'Профиль совпадает с настройками сервера: применять нечего.',
+    'update_snap_deleted_n': 'Снимков удалено: {n}.', 'update_snap_many': 'Удалить несколько…', 'update_snap_many_title': 'Удалить снимки',
+    'update_snap_all': 'Выбрать все', 'update_snap_many_run': 'Удалить ({n})',
+    'update_snap_many_hint': 'К удалённым версиям откатиться будет нельзя.',
+    'update_snap_many_confirm': 'Удалить отмеченные снимки? Откатиться к этим версиям будет нельзя.',
+})
+TEXT['en'].update({
+    'maint_profile_hint': 'Move settings between servers: as a file, as pasted text or straight from another server. You see what changes before applying, and the last import can be undone.',
+    'route_svc_manage': 'Manage sets', 'route_svc_title': 'Service sets',
+    'route_svc_intro': 'The “Services” tick boxes of client routing and templates: which sites and service networks each one adds.',
+    'route_svc_new': 'New set', 'route_svc_what': 'Contents', 'route_svc_updated': 'Service sets saved.',
+    'route_svc_changed': 'built-in, changed', 'route_svc_delete_confirm': 'Delete the set “{name}”? Clients and templates keep its sites and networks; only the tick box goes.',
+    'route_svc_empty': 'No sets. Create your own or bring the built-in ones back.',
+    'route_svc_reset': 'Restore built-in', 'route_svc_reset_hint': 'Built-in sets were changed or deleted. You can put them back as they were; your own sets stay.',
+    'route_svc_reset_confirm': 'Put the built-in sets back as they were? Your changes to them are lost; your own sets stay.',
+    'route_svc_editor_hint': 'A ticked set adds its sites to the “Sites” field and the service networks from a ready list; unticking removes them.',
+    'route_svc_builtin_note': 'A built-in set can be changed; if something goes wrong, “Restore built-in” puts it back.',
+    'route_svc_name_ph': 'For example, Spotify', 'route_svc_domains_hint': 'One per line, up to 30. Their addresses are looked up on the server and checked daily.',
+    'route_svc_lists': 'Service networks from ready lists', 'route_svc_lists_hint': 'The company’s exact networks: they work even when the service changes its sites’ addresses.',
+    'route_svc_save': 'Save the set', 'route_svc_back': 'Back to sets',
+    'age_min': '{n} min ago', 'age_hours': '{n} h ago', 'age_days': '{n} d ago',
+    'route_lists_title': 'Network lists', 'route_lists_intro': 'Ready lists, countries and companies the server downloaded for routing. Shared by all servers.',
+    'route_lists_refresh_all': 'Refresh all', 'route_lists_refresh_one': 'Refresh now', 'route_lists_download': 'Download',
+    'route_lists_refresh_confirm': 'Download every list again? This takes up to two minutes; clients whose routes change get a new configuration.',
+    'route_lists_busy': 'Refreshing…', 'route_lists_name': 'List', 'route_lists_state': 'State', 'route_lists_count': 'Networks',
+    'route_lists_updated': 'Updated', 'route_lists_used': 'Used by',
+    'route_lists_fresh': 'fresh', 'route_lists_stale': 'outdated', 'route_lists_missing': 'not downloaded', 'route_lists_error': 'error',
+    'route_lists_error_at': 'Failed {at} UTC', 'route_lists_used_clients': 'clients: {n}', 'route_lists_used_templates': 'templates: {n}',
+    'route_lists_company': 'Company {asn}', 'route_lists_country': 'Country: {name}',
+    'route_lists_auto': 'The server checks the lists daily (last check: {when}): ready lists are downloaded again daily, countries and companies weekly. When a download fails, the previous copy keeps working.',
+    'route_lists_never': 'not yet',
+    'route_lists_refreshed': 'Lists downloaded: {done}. Clients that got a new configuration: {changed}.',
+    'route_lists_refresh_failed': 'Failed: {n} — see the table.',
+    'prof_export': 'Export', 'prof_import': 'Import…',
+    'prof_tip_what': 'What a profile holds', 'prof_tip_what_text': 'Obfuscation, access, timers, the server’s network, routing templates and service sets. Server keys and clients are not included.',
+    'prof_tip_where': 'Where it goes', 'prof_tip_where_text': 'To any server of this or another panel. Another server’s address and port are left alone by default.',
+    'prof_tip_safe': 'If something is wrong', 'prof_tip_safe_text': 'An undo point is saved before an import: “Undo” takes the last import back.',
+    'prof_undo_point': 'Undo point from {at} UTC', 'prof_undo_from': 'import from {server}', 'prof_undo_file': 'import from a file',
+    'prof_undo': 'Undo', 'prof_undo_confirm': 'Give {server} back the settings it had before the last import? The interface restarts.',
+    'prof_applied': 'The profile is applied to {server}.', 'prof_applied_reimport': 'Clients whose configuration changed: {n} — clients without a subscription must import it again.',
+    'prof_undone': '{server} has the settings it had before the import again.',
+    'prof_import_title': 'Import a profile to {server}', 'prof_import_hint': 'Choose where the profile comes from. Nothing changes until you have seen the changes and pressed “Apply”.',
+    'prof_back': 'Back to profiles', 'prof_source': 'Where the profile comes from',
+    'prof_src_file': 'File', 'prof_src_file_hint': 'A JSON saved with “Export”',
+    'prof_src_text': 'Text', 'prof_src_text_hint': 'Paste the file’s content',
+    'prof_src_server': 'Another server', 'prof_src_server_hint': 'Take the current settings of a server of this panel',
+    'prof_src_server_none': 'This panel has no other servers',
+    'prof_drop': 'Drop the file here or click to choose', 'prof_drop_hint': '.json up to 200 KB',
+    'prof_src_server_pick': 'Server', 'prof_src_server_note': 'The network (address, port) is not copied by default — you can tick it on the next step.',
+    'prof_show_changes': 'Show changes',
+    'prof_err_title': 'The profile does not fit', 'prof_err_server': 'Choose another server of this panel.', 'prof_err_nofile': 'Choose a profile file.',
+    'prof_err_big': 'The file is over 200 KB: it is not a panel profile.', 'prof_err_empty': 'The profile is empty.', 'prof_err_json': 'This is not JSON: check that the whole file was pasted.',
+    'prof_err_groups': 'Tick at least one group.',
+    'prof_preview_title': 'What changes', 'prof_preview_hint': 'Tick the groups to apply. Unticked ones stay as they are.',
+    'prof_from': 'From', 'prof_to': 'To', 'prof_origin_server': 'Server {server} of this panel',
+    'prof_origin_file': 'Profile of {server} · {at} · {version}', 'prof_old_format': 'old format',
+    'prof_group_obfuscation': 'Obfuscation', 'prof_group_access': 'Access', 'prof_group_timers': 'Timers',
+    'prof_group_network': 'Server network', 'prof_group_routing': 'Routing',
+    'prof_note_obfuscation': 'Jc, Jmin, Jmax, S1–S4, H1–H4 and the other masking parameters', 'prof_note_access': 'Clients to each other, private networks, IPv6, MSS',
+    'prof_note_timers': 'Handshake retries, keepalive', 'prof_note_network': 'Address, domain, port, MTU and DNS for clients',
+    'prof_routing_note': 'Templates and sets with the same name are replaced, the others are added',
+    'prof_changes': 'Changes: {n}', 'prof_no_changes': 'No changes',
+    'prof_col_param': 'Parameter', 'prof_col_now': 'Now', 'prof_col_new': 'Becomes', 'prof_col_kind': 'What', 'prof_col_result': 'Result',
+    'prof_tpl': 'Template', 'prof_svc': 'Service set', 'prof_routing_empty': 'The profile has no templates or sets.',
+    'prof_rest_same': 'Unchanged: {n}', 'prof_rest_builtin': 'Built-in templates skipped: {n}',
+    'prof_state_add': 'added', 'prof_state_replace': 'replaced', 'prof_state_same': 'no change', 'prof_state_builtin': 'built-in — skipped',
+    'prof_value_none': 'not set', 'prof_on': 'on', 'prof_off': 'off',
+    'prof_port_taken': 'Server {server} already uses this port: the network does not apply until the port is changed.',
+    'prof_network_other': 'A profile of another server: moving its address and port sends this server’s clients there.',
+    'prof_obf_warn': 'This server’s clients ({n} in all) need a new configuration: subscriptions update by themselves, give it to the others again.',
+    'prof_apply_note': 'The interface restarts; connected clients reconnect within seconds. An undo point is saved first.',
+    'prof_apply': 'Apply selected', 'prof_back_choose': 'Choose another profile',
+    'prof_apply_confirm': 'Apply the ticked groups to {server}? The interface restarts.',
+    'prof_nothing': 'The profile matches the server’s settings: nothing to apply.',
+    'update_snap_deleted_n': 'Snapshots deleted: {n}.', 'update_snap_many': 'Delete several…', 'update_snap_many_title': 'Delete snapshots',
+    'update_snap_all': 'Select all', 'update_snap_many_run': 'Delete ({n})',
+    'update_snap_many_hint': 'Rolling back to deleted versions will no longer be possible.',
+    'update_snap_many_confirm': 'Delete the ticked snapshots? Rolling back to these versions will no longer be possible.',
 })
 
 

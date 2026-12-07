@@ -305,5 +305,5 @@ def test_routing_ops_are_wired():
     sudoers = (ROOT / 'scripts/sudoers.sh').read_text()
     manager = (ROOT / 'src/awg31mgr').read_text()
     assert ' client-routing routes-refresh ' in sudoers
-    assert "'client-routing'}" in manager and "'routes-refresh'}" in manager and 'admin.routing_prepare(payload)' in manager
+    assert "'client-routing'" in manager and "'routes-refresh'" in manager and 'admin.routing_prepare(payload)' in manager
     assert 'routes=admin.routing_refresh(me)' in manager
