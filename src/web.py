@@ -7166,6 +7166,24 @@ def routing_summary(obj, t, lang='ru'):
     return ' · '.join(parts)
 
 
+# 0.34: ready sets of sites and company networks for popular services (ticked boxes fill the fields below).
+ROUTE_SERVICES = (
+    ('youtube', 'YouTube', ('youtube.com', 'www.youtube.com', 'm.youtube.com', 'youtu.be', 'youtubei.googleapis.com',
+                            'i.ytimg.com', 'yt3.ggpht.com'), ('AS36040', 'AS15169')),
+    ('meta', 'Instagram · Facebook · WhatsApp', ('instagram.com', 'www.instagram.com', 'facebook.com', 'www.facebook.com',
+                                                  'whatsapp.com', 'web.whatsapp.com'), ('AS32934',)),
+    ('telegram', 'Telegram', ('telegram.org', 'web.telegram.org', 't.me'), ('AS62041', 'AS59930', 'AS62014', 'AS211157', 'AS44907')),
+    ('x', 'X (Twitter)', ('x.com', 'twitter.com', 'abs.twimg.com', 'pbs.twimg.com', 't.co'), ('AS13414',)),
+    ('chatgpt', 'ChatGPT', ('chatgpt.com', 'chat.openai.com', 'openai.com', 'api.openai.com', 'auth.openai.com',
+                            'cdn.oaistatic.com', 'ab.chatgpt.com'), ()),
+    ('claude', 'Claude', ('claude.ai', 'anthropic.com', 'api.anthropic.com', 'console.anthropic.com'), ()),
+    ('discord', 'Discord', ('discord.com', 'discord.gg', 'discordapp.com', 'cdn.discordapp.com', 'gateway.discord.gg',
+                            'media.discordapp.net'), ()),
+    ('netflix', 'Netflix', ('netflix.com', 'www.netflix.com'), ('AS2906',)),
+)
+ROUTE_MODES = ('', 'except', 'only')
+
+
 def routing_card(request, name, obj, t, lang):
     name_url = quote(name, safe='')
     rule = routing_rule(obj.get('routing'))
@@ -7179,35 +7197,101 @@ def routing_card(request, name, obj, t, lang):
         notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("route_saved"))}</span></p>'
     summary = routing_summary(obj, t, lang)
     current = (f'<p class="route-summary">{icon("info",14)}<span>{h(summary)}</span></p>' if summary else '')
-    modes = ''.join(f'<option value="{key}"{" selected" if key == mode else ""}>{h(t("route_mode_" + (key or "server")))}</option>'
-                    for key in ('', 'except', 'only'))
+    modes = ''.join(
+        f'<label class="route-mode"><input type="radio" name="routing_mode" value="{key}"{" checked" if key == mode else ""}>'
+        f'<span><strong>{h(t("route_mode_" + (key or "server")))}</strong><small>{h(t("route_mode_" + (key or "server") + "_hint"))}</small></span></label>'
+        for key in ROUTE_MODES)
     limit = int(rule['limit']) if str(rule.get('limit', '')).isdigit() else 2000
     limits = ''.join(f'<option value="{n}"{" selected" if n == limit else ""}>{h(t("route_limit_" + str(n)))}</option>'
                      for n in ROUTE_LIMIT_CHOICES)
     lan_checked = ' checked' if rule.get('lan') or not mode else ''
+    domains_now = {d.lower() for d in rule.get('domains') or ()}
+    asns_now = {a.upper() for a in rule.get('asns') or ()}
+    services = ''.join(
+        f'<label class="route-service"><input type="checkbox" data-route-service data-domains="{h(" ".join(domains))}" '
+        f'data-asns="{h(" ".join(asns))}"{" checked" if set(domains) <= domains_now and set(asns) <= asns_now else ""}>'
+        f'<span>{h(label)}</span></label>'
+        for key, label, domains, asns in ROUTE_SERVICES)
     return f'''<section class="card detail-card client-routing" id="routing">{head}{notice}{current}
-      <form method="post" action="/client/{name_url}/routing">{csrf(request)}
-      <div class="fields-grid route-grid">
-        <label class="field"><span>{h(t("route_mode"))}</span><select name="routing_mode">{modes}</select></label>
-        <label class="field"><span>{h(t("route_limit"))}</span><select name="routing_limit">{limits}</select>
-          <small>{h(t("route_limit_hint"))}</small></label>
-        <label class="field"><span>{h(t("route_countries"))}</span>
-          <input name="routing_countries" type="text" autocomplete="off" spellcheck="false" maxlength="60" placeholder="ru, by"
-           value="{h(', '.join(rule.get('countries') or []))}"><small>{h(t("route_countries_hint"))}</small></label>
-        <label class="field"><span>{h(t("route_asns"))}</span>
-          <input name="routing_asns" type="text" autocomplete="off" spellcheck="false" maxlength="200" placeholder="AS13238"
-           value="{h(', '.join(a.upper() for a in rule.get('asns') or []))}"><small>{h(t("route_asns_hint"))}</small></label>
-        <label class="field"><span>{h(t("route_networks"))}</span>
-          <textarea name="routing_networks" rows="3" spellcheck="false" placeholder="203.0.113.0/24">{h(chr(10).join(rule.get('networks') or []))}</textarea>
-          <small>{h(t("route_networks_hint"))}</small></label>
-        <label class="field"><span>{h(t("route_domains"))}</span>
-          <textarea name="routing_domains" rows="3" spellcheck="false" placeholder="example.com">{h(chr(10).join(rule.get('domains') or []))}</textarea>
-          <small>{h(t("route_domains_hint"))}</small></label>
+      <form method="post" action="/client/{name_url}/routing" class="route-form" data-route-form data-mode="{mode}"
+            data-preview-url="/client/{name_url}/routing/preview" data-lang="{h(lang)}">{csrf(request)}
+      <fieldset class="route-modes"><legend class="sr-only">{h(t("route_mode"))}</legend>{modes}</fieldset>
+      <div class="route-fields">
+        <div class="route-services"><span class="route-label">{h(t("route_services"))}</span>
+          <div class="route-service-list">{services}</div><small>{h(t("route_services_hint"))}</small></div>
+        <div class="fields-grid route-grid">
+          <div class="field route-countries"><label for="route-countries">{h(t("route_countries"))}</label>
+            <input id="route-countries" name="routing_countries" type="text" autocomplete="off" spellcheck="false" maxlength="60" placeholder="ru, by"
+             value="{h(', '.join(rule.get('countries') or []))}" data-country-input
+             data-search="{h(t('route_country_search'))}" data-remove="{h(t('route_country_remove'))}" data-none="{h(t('route_country_none'))}">
+            <small>{h(t("route_countries_hint"))}</small></div>
+          <label class="field"><span>{h(t("route_asns"))}</span>
+            <input name="routing_asns" type="text" autocomplete="off" spellcheck="false" maxlength="300" placeholder="AS13238"
+             value="{h(', '.join(a.upper() for a in rule.get('asns') or []))}" data-route-asns><small>{h(t("route_asns_hint"))}</small></label>
+          <label class="field"><span>{h(t("route_networks"))}</span>
+            <textarea name="routing_networks" rows="3" spellcheck="false" placeholder="203.0.113.0/24">{h(chr(10).join(rule.get('networks') or []))}</textarea>
+            <small>{h(t("route_networks_hint"))}</small></label>
+          <label class="field"><span>{h(t("route_domains"))}</span>
+            <textarea name="routing_domains" rows="3" spellcheck="false" placeholder="example.com" data-route-domains>{h(chr(10).join(rule.get('domains') or []))}</textarea>
+            <small>{h(t("route_domains_hint"))}</small></label>
+          <label class="field"><span>{h(t("route_limit"))}</span><select name="routing_limit">{limits}</select>
+            <small>{h(t("route_limit_hint"))}</small></label>
+        </div>
+        <label class="check-field route-lan"><input type="checkbox" name="routing_lan" value="1"{lan_checked}><span>{h(t("route_lan"))}</span></label>
+        <div class="route-preview" data-route-preview hidden>
+          <button class="btn btn-secondary btn-small" type="button" data-route-preview-run data-busy="{h(t('route_preview_busy'))}">{icon("activity",15)}{h(t("route_preview"))}</button>
+          <div class="route-preview-result" data-route-preview-result aria-live="polite"
+               data-routes="{h(t('route_preview_routes'))}" data-qr-yes="{h(t('route_preview_qr_yes'))}" data-qr-no="{h(t('route_preview_qr_no'))}"
+               data-accuracy="{h(t('route_accuracy'))}" data-missing="{h(t('route_missing'))}" data-unresolved="{h(t('route_unresolved'))}"
+               data-failed="{h(t('route_preview_failed'))}" data-same="{h(t('route_preview_server'))}"></div>
+        </div>
       </div>
-      <label class="check-field"><input type="checkbox" name="routing_lan" value="1"{lan_checked}><span>{h(t("route_lan"))}</span></label>
       <p class="info-line">{icon("info",14)}<span>{h(t("route_note"))}</span></p>
       <button class="btn btn-primary" type="submit">{icon("check",16)}{h(t("route_save"))}</button>
+      </form>
+      <form method="get" action="/client/{name_url}/routing/check" class="route-check" data-route-check
+            data-tunnel="{h(t('route_check_tunnel'))}" data-direct="{h(t('route_check_direct'))}" data-failed="{h(t('route_preview_failed'))}"
+            {" ".join(f'data-why-{k.replace("_", "-")}="{h(t("route_why_" + k))}"' for k in ROUTE_WHY)}>
+        <label class="field"><span>{h(t("route_check"))}</span>
+          <input name="q" type="text" autocomplete="off" spellcheck="false" maxlength="253" placeholder="youtube.com, 1.1.1.1" required>
+          <small>{h(t("route_check_hint"))}</small></label>
+        <button class="btn btn-secondary" type="submit">{icon("search",15)}{h(t("route_check_run"))}</button>
+        <div class="route-check-result" data-route-check-result aria-live="polite"></div>
       </form></section>'''
+
+
+ROUTE_WHY = ('all', 'split', 'default', 'server', 'vpn_subnet', 'dns', 'site', 'network', 'lan', 'company', 'country', 'country_merged')
+
+
+@app.post('/client/{name}/routing/preview')
+@app.post('/servers/{interface}/clients/{name}/routing/preview')
+async def client_routing_preview(request: Request, name: str, interface: str = ''):
+    form = await request.form()
+    require_csrf(request, form.get('csrf', ''))
+    if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
+    try: result = control(request, 'client-routing', {'name': name, 'routing': routing_from_form(form), 'preview': True})
+    except RuntimeError as exc: return JSONResponse({'error': str(exc)}, status_code=400)
+    return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+
+
+@app.get('/client/{name}/routing/check')
+@app.get('/servers/{interface}/clients/{name}/routing/check')
+def client_routing_check(request: Request, name: str, q: str = '', interface: str = ''):
+    if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
+    try: result = control(request, 'routing-check', {'name': name, 'query': q[:253]})
+    except RuntimeError as exc: return JSONResponse({'error': str(exc)}, status_code=400)
+    return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+
+
+def routing_from_form(form):
+    mode = str(form.get('routing_mode', ''))
+    return {} if mode not in ('except', 'only') else {
+        'mode': mode, 'lan': form.get('routing_lan') == '1',
+        'countries': str(form.get('routing_countries', ''))[:200],
+        'asns': str(form.get('routing_asns', ''))[:300],
+        'networks': str(form.get('routing_networks', ''))[:12000],
+        'domains': str(form.get('routing_domains', ''))[:4000],
+        'limit': str(form.get('routing_limit', '2000'))[:5]}
 
 
 @app.post('/client/{name}/routing')
@@ -7215,15 +7299,7 @@ def routing_card(request, name, obj, t, lang):
 async def client_routing(request: Request, name: str, interface: str = ''):
     form = await request.form()
     require_csrf(request, form.get('csrf', ''))
-    mode = str(form.get('routing_mode', ''))
-    routing = {} if mode not in ('except', 'only') else {
-        'mode': mode, 'lan': form.get('routing_lan') == '1',
-        'countries': str(form.get('routing_countries', ''))[:200],
-        'asns': str(form.get('routing_asns', ''))[:300],
-        'networks': str(form.get('routing_networks', ''))[:12000],
-        'domains': str(form.get('routing_domains', ''))[:4000],
-        'limit': str(form.get('routing_limit', '400'))[:5]}
-    try: result = control(request, 'client-routing', {'name': name, 'routing': routing})
+    try: result = control(request, 'client-routing', {'name': name, 'routing': routing_from_form(form)})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
     if result.get('config_changed'):
         # The bot sends the new configuration to an owner allowed to get it.
@@ -7231,24 +7307,43 @@ async def client_routing(request: Request, name: str, interface: str = ''):
     return RedirectResponse(scoped_client(request, name) + '?routed=1#routing', status_code=303)
 
 
-_before_catch_all('/client/{name}/routing', '/servers/{interface}/clients/{name}/routing')
+_before_catch_all('/client/{name}/routing', '/servers/{interface}/clients/{name}/routing',
+                  '/client/{name}/routing/preview', '/servers/{interface}/clients/{name}/routing/preview',
+                  '/client/{name}/routing/check', '/servers/{interface}/clients/{name}/routing/check')
 
 
 TEXT['ru'].update({
     'route_title': 'Маршрутизация клиента',
     'route_subtitle': 'Что этот клиент отправляет через VPN, а что напрямую.',
-    'route_mode': 'Через VPN', 'route_mode_server': 'Весь трафик (как у сервера)',
-    'route_mode_except': 'Всё, кроме перечисленного', 'route_mode_only': 'Только перечисленное',
-    'route_countries': 'Страны', 'route_countries_hint': 'Двухбуквенные коды через запятую. Списки сетей берутся из RIPEstat (запасной источник — ipdeny) и обновляются раз в неделю.',
+    'route_mode': 'Через VPN', 'route_mode_server': 'Весь трафик',
+    'route_mode_except': 'Всё, кроме…', 'route_mode_only': 'Только…',
+    'route_countries': 'Страны', 'route_countries_hint': 'Название или двухбуквенный код. Списки сетей берутся из RIPEstat (запасной источник — ipdeny) и обновляются раз в неделю.',
     'route_networks': 'Сети', 'route_networks_hint': 'IPv4-адреса или CIDR, по одному на строку.',
     'route_domains': 'Сайты', 'route_domains_hint': 'Имена сайтов, по одному на строку. Адреса узнаются на сервере и проверяются раз в день.',
-    'route_lan': 'Локальные сети мимо VPN (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, мультикаст) — для режима «Всё, кроме»',
+    'route_lan': 'Локальные сети мимо VPN (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, мультикаст)',
     'route_limit': 'Сколько маршрутов', 'route_limit_hint': 'Чтобы уложиться в лимит, мелкие сети стран объединяются в крупные, и часть адресов страны идёт не той стороной; процент виден после сохранения. Для «всё, кроме России» точный список — около 22 000 маршрутов: роутеры и компьютеры его выдерживают, телефоны — не всегда. Компании, ваши сети, сайты и локальные сети не объединяются никогда.',
     'route_limit_100': 'До 100 — помещается в QR', 'route_limit_500': 'До 500', 'route_limit_2000': 'До 2000 — обычно',
     'route_limit_5000': 'До 5000 — точнее', 'route_limit_0': 'Точно, без ограничения — для роутеров и компьютеров',
     'route_asns': 'Компании (номера AS)', 'route_asns_hint': 'Все сети компании по номеру её автономной системы, например AS13238 — Яндекс. Учитываются точно. Номер можно узнать по адресу сайта, например на bgp.he.net.',
     'route_note': 'Работает на сервере в режиме full. DNS, подсеть VPN и сети других клиентов всегда идут через VPN, адрес самого сервера — всегда напрямую. Сайты на CDN часто меняют адреса: при изменении клиент получает новую конфигурацию (бот присылает её владельцу, роутер с подпиской забирает сам). После сохранения конфигурацию нужно выдать заново.',
     'route_save': 'Сохранить маршрутизацию', 'route_saved': 'Маршрутизация сохранена. Выдайте клиенту новую конфигурацию.',
+    'route_mode_server_hint': 'Как у сервера: весь трафик через VPN',
+    'route_mode_except_hint': 'Через VPN всё, а перечисленное — напрямую',
+    'route_mode_only_hint': 'Через VPN только перечисленное, остальное — напрямую',
+    'route_services': 'Сервисы', 'route_services_hint': 'Галочка добавляет сайты и сети компании этого сервиса в поля ниже, снятая — убирает.',
+    'route_country_search': 'Начните вводить страну', 'route_country_remove': 'Убрать', 'route_country_none': 'Нет такой страны',
+    'route_preview': 'Рассчитать', 'route_preview_busy': 'Считаю…',
+    'route_preview_routes': 'Маршрутов в конфигурации: {n}', 'route_preview_qr_yes': 'конфигурация поместится в QR-код',
+    'route_preview_qr_no': 'в QR-код не поместится — выдайте файлом',
+    'route_preview_failed': 'Не получилось: {e}', 'route_preview_server': 'Как у сервера: весь трафик через VPN, один маршрут.',
+    'route_check': 'Проверить адрес', 'route_check_hint': 'Сайт или IPv4-адрес: куда он пойдёт у этого клиента по сохранённым настройкам.',
+    'route_check_run': 'Проверить', 'route_check_tunnel': 'через VPN', 'route_check_direct': 'напрямую',
+    'route_why_all': 'у клиента весь трафик идёт через VPN', 'route_why_split': 'сервер в режиме split: через VPN только подсеть VPN и сети других клиентов',
+    'route_why_default': 'так задано режимом для всего, что не перечислено', 'route_why_server': 'это адрес самого сервера, он всегда напрямую',
+    'route_why_vpn_subnet': 'это подсеть VPN', 'route_why_dns': 'это DNS из конфигурации, он всегда через VPN',
+    'route_why_site': 'сайт {m} из списка', 'route_why_network': 'сеть {m} из списка', 'route_why_lan': 'локальная сеть',
+    'route_why_company': 'сеть компании {m}', 'route_why_country': 'страна {m}',
+    'route_why_country_merged': 'страна {m}, но этот адрес попал на другую сторону, когда сети страны объединялись под лимит маршрутов',
     'route_count_one': '{n} маршрут', 'route_count_few': '{n} маршрута', 'route_count_many': '{n} маршрутов', 'route_accuracy': 'страны учтены на {p}%', 'route_missing': 'нет данных: {c}',
     'route_unresolved': 'не нашлись адреса: {d}',
     'route_split_server': 'Своя маршрутизация клиента доступна на сервере в режиме full. В режиме split клиенты и так отправляют в VPN только подсеть VPN и сети других клиентов.',
@@ -7257,18 +7352,35 @@ TEXT['ru'].update({
 TEXT['en'].update({
     'route_title': 'Client routing',
     'route_subtitle': 'What this client sends through the VPN and what goes direct.',
-    'route_mode': 'Through the VPN', 'route_mode_server': 'All traffic (as the server)',
-    'route_mode_except': 'Everything except the listed', 'route_mode_only': 'Only the listed',
-    'route_countries': 'Countries', 'route_countries_hint': 'Two-letter codes separated by commas. Network lists come from RIPEstat (ipdeny as a fallback) and are refreshed weekly.',
+    'route_mode': 'Through the VPN', 'route_mode_server': 'All traffic',
+    'route_mode_except': 'Everything except…', 'route_mode_only': 'Only…',
+    'route_countries': 'Countries', 'route_countries_hint': 'A name or a two-letter code. Network lists come from RIPEstat (ipdeny as a fallback) and are refreshed weekly.',
     'route_networks': 'Networks', 'route_networks_hint': 'IPv4 addresses or CIDRs, one per line.',
     'route_domains': 'Sites', 'route_domains_hint': 'Site names, one per line. The server resolves them and checks them again daily.',
-    'route_lan': 'Local networks bypass the VPN (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, multicast) — for “Everything except”',
+    'route_lan': 'Local networks bypass the VPN (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, multicast)',
     'route_limit': 'How many routes', 'route_limit_hint': 'To fit the limit, small country networks are merged into larger ones and part of the country ends up on the other side; the share shows after saving. For “everything except Russia” the exact list is about 22,000 routes: routers and computers take it, phones not always. Companies, your networks, sites and local networks are never merged.',
     'route_limit_100': 'Up to 100 — fits a QR code', 'route_limit_500': 'Up to 500', 'route_limit_2000': 'Up to 2000 — usual',
     'route_limit_5000': 'Up to 5000 — more exact', 'route_limit_0': 'Exact, no limit — for routers and computers',
     'route_asns': 'Companies (AS numbers)', 'route_asns_hint': 'All networks of a company by its autonomous system number, e.g. AS13238 for Yandex. Never merged. Look the number up by the site’s address, e.g. at bgp.he.net.',
     'route_note': 'Works on a full-tunnel server. DNS, the VPN subnet and the networks of other clients always go through the VPN, the server’s own address always goes direct. Sites on a CDN often change addresses: when they do, the client gets a new configuration (the bot sends it to the owner, a router with a subscription fetches it). After saving, hand the client its configuration again.',
     'route_save': 'Save routing', 'route_saved': 'Routing saved. Give the client its new configuration.',
+    'route_mode_server_hint': 'As the server: all traffic through the VPN',
+    'route_mode_except_hint': 'Everything through the VPN, the listed goes direct',
+    'route_mode_only_hint': 'Only the listed through the VPN, the rest goes direct',
+    'route_services': 'Services', 'route_services_hint': 'A ticked box adds the service’s sites and company networks to the fields below; unticking removes them.',
+    'route_country_search': 'Start typing a country', 'route_country_remove': 'Remove', 'route_country_none': 'No such country',
+    'route_preview': 'Calculate', 'route_preview_busy': 'Calculating…',
+    'route_preview_routes': 'Routes in the configuration: {n}', 'route_preview_qr_yes': 'the configuration fits a QR code',
+    'route_preview_qr_no': 'too big for a QR code: hand it out as a file',
+    'route_preview_failed': 'Did not work: {e}', 'route_preview_server': 'As the server: all traffic through the VPN, one route.',
+    'route_check': 'Check an address', 'route_check_hint': 'A site or an IPv4 address: where it goes for this client with the saved settings.',
+    'route_check_run': 'Check', 'route_check_tunnel': 'through the VPN', 'route_check_direct': 'direct',
+    'route_why_all': 'all of this client’s traffic goes through the VPN', 'route_why_split': 'a split server: only the VPN subnet and other clients’ networks go through the VPN',
+    'route_why_default': 'the mode says so for everything not listed', 'route_why_server': 'it is the server’s own address, always direct',
+    'route_why_vpn_subnet': 'it is the VPN subnet', 'route_why_dns': 'it is the DNS of the configuration, always through the VPN',
+    'route_why_site': 'site {m} from the list', 'route_why_network': 'network {m} from the list', 'route_why_lan': 'a local network',
+    'route_why_company': 'company network {m}', 'route_why_country': 'country {m}',
+    'route_why_country_merged': 'country {m}, but this address went the other way when the country’s networks were merged to fit the route limit',
     'route_count_one': '{n} route', 'route_count_few': '{n} routes', 'route_count_many': '{n} routes', 'route_accuracy': 'countries covered at {p}%', 'route_missing': 'no data: {c}',
     'route_unresolved': 'no addresses found: {d}',
     'route_split_server': 'A client’s own routing works on a full-tunnel server. In split mode clients already send only the VPN subnet and the other clients’ networks through the VPN.',

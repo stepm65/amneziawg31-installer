@@ -4,7 +4,7 @@
 
 An installer and a web console for running **AmneziaWG 3.1** on your own server: a kernel module built with DKMS, an interactive setup wizard and a bilingual (EN/RU) panel for servers, clients, traffic and backups. No Docker, no control plane in the cloud, nothing loaded from a CDN.
 
-Version **0.33.2** · MIT licence · not affiliated with the AmneziaVPN developers.
+Version **0.34.0** · MIT licence · not affiliated with the AmneziaVPN developers.
 
 ![Infrastructure overview](docs/screenshots/en-dashboard.png)
 
@@ -215,7 +215,9 @@ The **Client routing** card on the client page decides what this client sends th
 - **Everything except the listed** — e.g. local networks and `ru`: Russian sites open directly, everything else goes through the VPN.
 - **Only the listed** — only the given countries, networks and sites go through the VPN.
 
-Countries are two-letter codes; the server takes their networks from RIPEstat (ipdeny as a fallback), keeps them in `/var/lib/awg31-panel/geo` and refreshes them weekly. **Companies** are autonomous system numbers (e.g. AS13238 for Yandex): the server takes the networks that AS announces from RIPEstat. Sites are resolved by the server and checked again daily. Networks are IPv4 addresses or CIDRs.
+The mode is chosen with three cards; the fields appear only for the two modes that use them (the local-networks box only for “everything except”). **Countries** are found by name in Russian or English (or by code) and shown as chips. **Services** — YouTube, Instagram · Facebook · WhatsApp, Telegram, X, ChatGPT, Claude, Discord, Netflix — are ready sets: a ticked box adds the service's sites and company networks to the fields, unticking removes them, and you can edit the result. **Calculate** shows, before saving, how many routes the configuration gets, whether it fits a QR code, how much of the countries is covered and what was not found. **Check an address** answers for one site or IPv4 address where it goes for this client with the saved settings, and why: “ya.ru → direct, company AS13238”.
+
+Countries are two-letter codes inside; the server takes their networks from RIPEstat (ipdeny as a fallback), keeps them in `/var/lib/awg31-panel/geo` and refreshes them weekly. **Companies** are autonomous system numbers (e.g. AS13238 for Yandex): the server takes the networks that AS announces from RIPEstat. Sites are resolved by the server and checked again daily. Networks are IPv4 addresses or CIDRs.
 
 A country list can be longer than apps and QR codes can take: the exact “everything except Russia” list is about 22,000 routes. Routers and computers take it, phones not always. So there is a limit: up to 100 routes (fits a QR code), 500, 2000 (the default), 5000, or exact. To fit, the server merges small country networks into larger ones so that as few addresses as possible end up on the wrong side, and shows how much of the country is covered (for Russia at 2000 routes about two thirds of its addresses). It tries hardest not to let addresses that belong in the VPN go direct. Companies, your networks, sites and local networks are never merged, so important services are best listed there. DNS, the VPN subnet and other clients' networks always go through the VPN, the server's own address always goes direct. When the sites' addresses or the country lists change, the client is marked “Needs a new configuration”; the bot sends it to the owner (where allowed), a router with a subscription fetches it. To refresh now: `sudo awg31 routes-refresh`.
 

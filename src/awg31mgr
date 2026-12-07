@@ -25,7 +25,7 @@ OPTIONAL_PROFILE = ('client_to_client', 'private_access', 'ipv6_block', 'host_ac
 OPS = {'status', 'list', 'add', 'add-batch', 'download', 'enable', 'disable', 'delete', 'delete-batch', 'settings', 'client-network', 'client-extra', 'client-policy', 'history', 'sessions',
        'client-rekey', 'client-batch', 'client-invite', 'invite-redeem',
        'sub-token', 'sub-fetch', 'rotate', 'rotate-schedule', 'mask-apply', 'probe', 'watch-set', 'client-history', 'once-link', 'once-fetch',
-       'share-set', 'client-routing'}
+       'share-set', 'routing-check', 'client-routing'}
 ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop', 'server-restart', 'server-delete',
          'sample-all','host-history','backup-create','backup-list','backup-export','backup-check','backup-restore','profile-export',
          'profile-import','audit','audit-list','password-change','diagnostics',
@@ -366,6 +366,8 @@ def main():
         if op=='client-routing':
             # Country lists and the sites' addresses need the network: the manager gets them, the controller computes.
             payload=admin.routing_prepare(payload)
+        if op=='routing-check':
+            payload=admin.routing_check_prepare(payload)
         if op in OWNER_OPS:
             admin.owner_resolve(me,op,iface,payload)
         if op in BLOCK_AWARE:

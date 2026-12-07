@@ -285,7 +285,7 @@ def test_the_client_page_edits_routing(ui):
     assert 'Маршрутизация клиента' in page.text and 'name="routing_mode"' in page.text
     assert '342 маршрута · страны учтены на 97.5% · RU 2026-11-29, AS13238 · не нашлись адреса: a.example' in page.text
     assert 'value="AS13238"' in page.text and '<option value="0" selected>' in page.text
-    assert '<option value="except" selected>' in page.text and 'value="ru"' in page.text
+    assert 'name="routing_mode" value="except" checked' in page.text and 'value="ru"' in page.text and 'data-mode="except"' in page.text
     answer = client.post('/servers/awg0/clients/alpha/routing', data={
         'csrf': token(page), 'routing_mode': 'only', 'routing_countries': 'by', 'routing_asns': 'AS64500', 'routing_networks': '8.8.8.0/24',
         'routing_domains': 'b.example', 'routing_limit': '100'}, follow_redirects=False)

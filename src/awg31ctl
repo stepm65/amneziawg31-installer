@@ -1260,11 +1260,80 @@ def client_routing_update(con):
         try: previous = json.loads(row['routing_nets'] or '{}')
         except ValueError: previous = {}
         computed = json.dumps(compute_routes(settings, data.get('resolved'), previous), separators=(',', ':'))
+    if data.get('preview'):
+        # What saving would give, without saving: the routes, the share of the countries, the QR code.
+        trial = dict(row) | {'routing': settings, 'routing_nets': computed}
+        conf = client_config(cfg, trial, peers)
+        allowed = next((line.split('=', 1)[1] for line in conf.splitlines() if line.startswith('AllowedIPs')), '')
+        return {'ok': True, 'name': name, 'preview': True, 'info': routing_info(trial) if settings else {},
+                'allowed': len([x for x in allowed.split(',') if x.strip()]), 'conf_bytes': len(conf.encode()),
+                'qr': len(conf.encode()) <= QR_BYTES}
     con.execute('UPDATE clients SET routing=?, routing_nets=? WHERE name=?', (settings, computed, name))
     con.commit()
     fresh = dict(con.execute('SELECT * FROM clients WHERE name=?', (name,)).fetchone())
     return {'ok': True, 'name': name, 'routing': settings, 'info': routing_info(fresh),
             'config_changed': config_fingerprint(client_config(cfg, fresh, peer_rows(con))) != before}
+
+
+QR_BYTES = 2900          # what a QR code of the largest size (40-L, binary) holds, with a little room
+
+
+def routing_check(con):
+    """Where one address goes for this client (by its saved settings), and why."""
+    data = read_json()
+    name = str(data.get('name', ''))
+    row = con.execute('SELECT * FROM clients WHERE name=?', (name,)).fetchone() if NAME_RE.fullmatch(name) else None
+    if not row: raise ValueError('Клиент не найден')
+    addresses = []
+    for item in data.get('addresses') or ():
+        try: address = ipaddress.ip_address(str(item))
+        except ValueError: continue
+        if address.version == 4 and str(address) not in addresses: addresses.append(str(address))
+    if not addresses: raise ValueError('Адрес не найден')
+    cfg = get_settings(con)
+    p = dict(row)
+    allowed = client_allowed_ips(cfg, p, peer_rows(con))
+    nets = []
+    for item in allowed.split(','):
+        try: net = ipaddress.ip_network(item.strip(), strict=False)
+        except ValueError: continue
+        if net.version == 4: nets.append(net)
+    rule = json.loads(p['routing']) if p.get('routing') and cfg['mode'] == 'full' else {}
+    try: info = json.loads(p.get('routing_nets') or '{}')
+    except ValueError: info = {}
+    results = []
+    for text in addresses[:8]:
+        address = ipaddress.ip_address(text)
+        tunnel = any(address in net for net in nets)
+        reason, match = 'default', ''
+        if str(address) == str(cfg.get('endpoint') or ''):
+            reason, tunnel = 'server', False          # awg-quick keeps the way to the server outside the tunnel
+        elif address in ipaddress.ip_network(cfg['subnet']):
+            reason = 'vpn_subnet'
+        elif text in [x.strip() for x in str(cfg.get('dns') or '').split(',')]:
+            reason = 'dns'
+        elif rule:
+            for domain, sites in (info.get('domains') or {}).items():
+                if text in sites: reason, match = 'site', domain; break
+            else:
+                for net in rule.get('networks') or ():
+                    if address in ipaddress.ip_network(net): reason, match = 'network', net; break
+                else:
+                    if rule.get('lan') and any(address in ipaddress.ip_network(n) for n in LOCAL_NETS):
+                        reason = 'lan'
+                    for code in (rule.get('asns') or []) + (rule.get('countries') or []):
+                        if reason != 'default': break
+                        found, _ = geo_networks(code)
+                        if found and any(address in net for net in found):
+                            reason, match = ('company' if code.startswith('as') else 'country'), code.upper()
+            # A country merged to fit the limit can send a few of its addresses the other way.
+            listed = reason in ('site', 'network', 'lan', 'company', 'country')
+            wanted_tunnel = (rule['mode'] == 'only') == listed
+            if tunnel != wanted_tunnel and reason == 'country': reason = 'country_merged'
+        if not rule and reason == 'default':
+            reason = 'all' if cfg['mode'] == 'full' else 'split'
+        results.append({'address': text, 'tunnel': tunnel, 'reason': reason, 'match': match})
+    return {'ok': True, 'name': name, 'mode': rule.get('mode') or ('server' if cfg['mode'] == 'full' else 'split'), 'results': results}
 
 
 def routing_refresh(con):
@@ -3047,7 +3116,7 @@ def main():
                                                     'sub-token','sub-fetch','rotate','rotate-schedule','mask-apply','probe',
                                                     'client-export','client-import','watch-set','owner-sync','import-batch','client-history',
                                                     'once-link','once-fetch','db-maintain','metrics',
-                                                    'client-routing','routing-refresh','share-set'):
+                                                    'client-routing','routing-refresh','share-set','routing-check'):
         raise ValueError('Неподдерживаемая команда')
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     if sys.argv[1] == 'probe':
@@ -3101,6 +3170,7 @@ def main():
                 elif op == 'db-maintain': result = db_maintain(con)
                 elif op == 'metrics': result = metrics_snapshot(con)
                 elif op == 'client-routing': result = client_routing_update(con)
+                elif op == 'routing-check': result = routing_check(con)
                 elif op == 'routing-refresh': result = routing_refresh(con)
                 elif op == 'settings': result = settings_update(con)
                 elif op == 'delete-batch': result = clients_delete_batch(con)

@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.34.0] — 2026-12-07
+
+- **Client routing, easier:** the mode is three cards (all traffic / everything except… / only…), and the fields show only for a mode that uses them. **Countries are found by name** (Russian or English) and shown as chips. **Service sets** — YouTube, Instagram · Facebook · WhatsApp, Telegram, X, ChatGPT, Claude, Discord, Netflix — fill in their sites and company networks with one tick.
+- **Calculate before saving:** how many routes the configuration gets, whether it fits a QR code, how much of the countries is covered, what was not found — without saving anything.
+- **Check an address:** for a site or an IPv4 address, where it goes for this client and why (a listed site or network, a company, a country, a country merged to fit the limit, the server itself, DNS).
+
 ## [0.33.2] — 2026-12-07
 
 - **Client traffic chart:** the labels keep their size at any width (they were stretched with the picture), the scale has round steps fitted to the busiest bar (0, 50, 100, 150 MiB instead of 0 … 500.0 MiB), hours are marked every 3 hours, days under the middle of their bars, the hour still in progress is lighter, and pointing at a bar shows its time and traffic. The busiest bar is named above the chart.

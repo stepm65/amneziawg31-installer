@@ -4,6 +4,7 @@ import fcntl
 import hashlib
 import hmac
 import io
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -2818,6 +2819,24 @@ def routing_prepare(payload):
         except UnicodeError: pass
     payload['resolved']=resolve_sites(domains)
     return payload
+
+
+def routing_check_prepare(payload):
+    """An address or a site name to check: a name is resolved here, where the network is."""
+    query=str(payload.get('query','')).strip().lower()[:253]
+    if query.startswith(('http://','https://')): query=query.split('//',1)[1].split('/',1)[0]
+    query=query.split(':',1)[0].rstrip('.')
+    try:
+        ipaddress.ip_address(query)
+        addresses=[query]
+    except ValueError:
+        try: name=query.encode('idna').decode('ascii')
+        except UnicodeError: raise ValueError('Неверное имя сайта') from None
+        if not re.fullmatch(r'(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}',name):
+            raise ValueError('Укажите адрес IPv4 или имя сайта')
+        addresses=resolve_sites([name],deadline=8.0).get(name) or []
+        if not addresses: raise ValueError(f'{name}: адрес не найден')
+    return {'name':str(payload.get('name','')),'query':query,'addresses':addresses[:8]}
 
 
 def routing_refresh(manager,now=None,force=False):

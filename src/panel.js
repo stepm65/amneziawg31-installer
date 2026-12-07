@@ -1394,3 +1394,202 @@ const awgChart = {
     svg.addEventListener('pointerleave', () => { tip.hidden = true; last?.classList.remove('is-hover'); last = null; });
   }
 })();
+
+// 0.34: client routing — the mode cards, service sets, countries by name, a calculation and an address check.
+(() => {
+  const form = document.querySelector('[data-route-form]');
+  if (!form) return;
+  const lang = form.dataset.lang === 'en' ? 'en' : 'ru';
+  // The mode decides which fields matter; the CSS hides the rest.
+  form.addEventListener('change', (event) => {
+    if (event.target.name === 'routing_mode') form.dataset.mode = event.target.value;
+  });
+
+  // Service sets: a ticked box adds its sites and company networks, unticking removes them.
+  const domains = form.querySelector('[data-route-domains]'), asns = form.querySelector('[data-route-asns]');
+  const lines = (text) => text.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean);
+  const services = [...form.querySelectorAll('[data-route-service]')];
+  const syncServices = () => {
+    const haveD = new Set(lines(domains.value.toLowerCase())), haveA = new Set(lines(asns.value.toUpperCase()));
+    for (const box of services) {
+      box.checked = lines(box.dataset.domains).every((d) => haveD.has(d)) && lines(box.dataset.asns).every((a) => haveA.has(a));
+    }
+  };
+  for (const box of services) {
+    box.addEventListener('change', () => {
+      const d = lines(box.dataset.domains), a = lines(box.dataset.asns);
+      let curD = lines(domains.value), curA = lines(asns.value.toUpperCase());
+      if (box.checked) {
+        curD = [...curD, ...d.filter((x) => !curD.map((y) => y.toLowerCase()).includes(x))];
+        curA = [...curA, ...a.filter((x) => !curA.includes(x))];
+      } else {
+        // Leave what another ticked set still needs.
+        const keepD = new Set(), keepA = new Set();
+        for (const other of services) if (other !== box && other.checked) {
+          lines(other.dataset.domains).forEach((x) => keepD.add(x)); lines(other.dataset.asns).forEach((x) => keepA.add(x));
+        }
+        curD = curD.filter((x) => !d.includes(x.toLowerCase()) || keepD.has(x.toLowerCase()));
+        curA = curA.filter((x) => !a.includes(x) || keepA.has(x));
+      }
+      domains.value = curD.join('\n'); asns.value = curA.join(', ');
+      syncServices();
+    });
+  }
+  domains?.addEventListener('input', syncServices); asns?.addEventListener('input', syncServices);
+
+  // Countries: chips found by name; the hidden field keeps the codes, so the form works as before.
+  const source = form.querySelector('[data-country-input]');
+  if (source) {
+    const CODES = ('AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ '
+      + 'CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE '
+      + 'GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP '
+      + 'KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE '
+      + 'NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL '
+      + 'SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS '
+      + 'YE YT ZA ZM ZW').split(' ');
+    let names, other;
+    try { names = new Intl.DisplayNames([lang], {type: 'region'}); other = new Intl.DisplayNames([lang === 'ru' ? 'en' : 'ru'], {type: 'region'}); }
+    catch (_) { names = other = {of: (c) => c}; }
+    const nameOf = (code) => { try { return names.of(code) || code; } catch (_) { return code; } };
+    const index = CODES.map((code) => {
+      let alt = ''; try { alt = other.of(code) || ''; } catch (_) { /* no second name */ }
+      return {code, name: nameOf(code), key: `${nameOf(code)} ${alt} ${code}`.toLowerCase()};
+    }).sort((a, b) => a.name.localeCompare(b.name, lang));
+    const picker = document.createElement('div');
+    picker.className = 'country-picker';
+    const search = document.createElement('input');
+    search.type = 'text'; search.autocomplete = 'off'; search.spellcheck = false;
+    search.placeholder = source.dataset.search; search.setAttribute('role', 'combobox');
+    search.setAttribute('aria-expanded', 'false'); search.setAttribute('aria-autocomplete', 'list');
+    search.id = source.id; source.id = '';
+    const list = document.createElement('ul');
+    list.className = 'country-list'; list.hidden = true; list.setAttribute('role', 'listbox'); list.id = 'country-list';
+    search.setAttribute('aria-controls', list.id);
+    source.type = 'hidden';
+    const box = document.createElement('div');
+    box.className = 'country-box';
+    box.append(picker, list);
+    source.after(box);
+    let chosen = lines(source.value.toUpperCase()).filter((c) => /^[A-Z]{2}$/.test(c));
+    let active = 0, shown = [];
+    const save = () => { source.value = chosen.map((c) => c.toLowerCase()).join(', '); };
+    const draw = () => {
+      // The chips are redrawn; the search field stays where it is, so it keeps the focus.
+      picker.querySelectorAll('.country-chip').forEach((chip) => chip.remove());
+      for (const code of chosen) {
+        const chip = document.createElement('span');
+        chip.className = 'country-chip';
+        const label = document.createElement('span'); label.textContent = nameOf(code);
+        const tag = document.createElement('b'); tag.textContent = code;
+        const remove = document.createElement('button');
+        remove.type = 'button'; remove.textContent = '×'; remove.setAttribute('aria-label', `${source.dataset.remove}: ${nameOf(code)}`);
+        remove.addEventListener('click', () => { chosen = chosen.filter((c) => c !== code); save(); draw(); search.focus(); });
+        chip.append(label, tag, remove);
+        picker.insertBefore(chip, search);
+      }
+    };
+    picker.append(search);
+    const open = () => {
+      const q = search.value.trim().toLowerCase();
+      // The code itself first, then names that start with the text, then words that do, then the rest.
+      const rank = (c) => c.code.toLowerCase() === q ? 0 : c.name.toLowerCase().startsWith(q) ? 1
+        : c.key.split(/[\s-]+/).some((w) => w.startsWith(q)) ? 2 : c.key.includes(q) ? 3 : 9;
+      shown = index.filter((c) => !chosen.includes(c.code) && (!q || rank(c) < 9));
+      if (q) shown.sort((a, b) => rank(a) - rank(b));
+      shown = shown.slice(0, 12);
+      active = 0;
+      list.replaceChildren(...(shown.length ? shown.map((c, i) => {
+        const li = document.createElement('li');
+        li.setAttribute('role', 'option'); li.id = `country-${c.code}`;
+        li.setAttribute('aria-selected', String(i === active));
+        const span = document.createElement('span'); span.textContent = c.name;
+        const tag = document.createElement('b'); tag.textContent = c.code;
+        li.append(span, tag);
+        li.addEventListener('mousedown', (e) => { e.preventDefault(); pick(c.code); });
+        return li;
+      }) : [Object.assign(document.createElement('li'), {className: 'is-empty', textContent: source.dataset.none})]));
+      list.hidden = false; search.setAttribute('aria-expanded', 'true');
+      if (shown.length) search.setAttribute('aria-activedescendant', `country-${shown[0].code}`);
+    };
+    const close = () => { list.hidden = true; search.setAttribute('aria-expanded', 'false'); search.removeAttribute('aria-activedescendant'); };
+    const move = (step) => {
+      if (!shown.length) return;
+      active = (active + step + shown.length) % shown.length;
+      [...list.children].forEach((li, i) => li.setAttribute('aria-selected', String(i === active)));
+      search.setAttribute('aria-activedescendant', `country-${shown[active].code}`);
+      list.children[active].scrollIntoView({block: 'nearest'});
+    };
+    const pick = (code) => { if (!chosen.includes(code)) chosen.push(code); save(); search.value = ''; draw(); close(); search.focus(); };
+    search.addEventListener('input', open);
+    search.addEventListener('focus', open);
+    search.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== search) close(); }, 120));
+    search.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowDown') { event.preventDefault(); if (list.hidden) open(); else move(1); }
+      else if (event.key === 'ArrowUp') { event.preventDefault(); move(-1); }
+      else if (event.key === 'Enter') {
+        // Enter here chooses a country; it never sends the form.
+        event.preventDefault();
+        if (list.hidden) open();
+        if (shown[active]) pick(shown[active].code);
+      }
+      else if (event.key === 'Escape') close();
+      else if (event.key === 'Backspace' && !search.value && chosen.length) { chosen.pop(); save(); draw(); }
+    });
+    picker.addEventListener('click', (event) => { if (event.target === picker) search.focus(); });
+    draw();
+  }
+
+  // A calculation before saving: the routes, the QR code, the share of the countries, what was not found.
+  const preview = form.querySelector('[data-route-preview]');
+  if (preview) {
+    preview.hidden = false;
+    const run = preview.querySelector('[data-route-preview-run]'), out = preview.querySelector('[data-route-preview-result]');
+    const label = run.lastChild.textContent;
+    const piece = (text, cls) => Object.assign(document.createElement('span'), {className: cls || '', textContent: text});
+    run.addEventListener('click', async () => {
+      run.disabled = true; run.lastChild.textContent = run.dataset.busy; out.replaceChildren();
+      try {
+        const reply = await fetch(form.dataset.previewUrl, {method: 'POST', body: new URLSearchParams(new FormData(form)),
+                                                            credentials: 'same-origin', headers: {Accept: 'application/json'}});
+        const data = await reply.json();
+        if (!reply.ok) throw new Error(data.error || reply.status);
+        const info = data.info || {};
+        if (!info.count && form.dataset.mode === '') { out.append(piece(out.dataset.same)); return; }
+        const routes = piece(''); routes.append(out.dataset.routes.replace('{n}', ''), Object.assign(document.createElement('strong'), {textContent: String(data.allowed)}));
+        out.append(routes, piece(data.qr ? out.dataset.qrYes : out.dataset.qrNo, data.qr ? 'is-good' : 'is-warn'));
+        if (info.accuracy !== null && info.accuracy !== undefined && info.accuracy < 100) out.append(piece(out.dataset.accuracy.replace('{p}', info.accuracy), 'is-warn'));
+        if (info.missing?.length) out.append(piece(out.dataset.missing.replace('{c}', info.missing.map((x) => x.toUpperCase()).join(', ')), 'is-warn'));
+        if (info.unresolved?.length) out.append(piece(out.dataset.unresolved.replace('{d}', info.unresolved.slice(0, 5).join(', ')), 'is-warn'));
+      } catch (error) {
+        out.append(piece(out.dataset.failed.replace('{e}', String(error.message).slice(0, 220)), 'is-warn'));
+      } finally { run.disabled = false; run.lastChild.textContent = label; }
+    });
+  }
+
+  // Where one address goes for this client, and why.
+  const check = document.querySelector('[data-route-check]');
+  if (check) {
+    const out = check.querySelector('[data-route-check-result]');
+    check.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const button = check.querySelector('button'); button.disabled = true; out.replaceChildren();
+      try {
+        const query = new URLSearchParams(new FormData(check));
+        const reply = await fetch(`${check.action}?${query}`, {credentials: 'same-origin', headers: {Accept: 'application/json'}});
+        const data = await reply.json();
+        if (!reply.ok) throw new Error(data.error || reply.status);
+        for (const item of data.results || []) {
+          const row = document.createElement('p'); row.className = 'route-verdict';
+          const why = (check.dataset[`why${item.reason.replace(/(^|_)([a-z])/g, (_, __, c) => c.toUpperCase())}`] || '').replace('{m}', item.match || '');
+          row.append(Object.assign(document.createElement('code'), {textContent: item.address}),
+                     Object.assign(document.createElement('strong'), {className: item.tunnel ? 'is-tunnel' : 'is-direct',
+                                                                     textContent: item.tunnel ? check.dataset.tunnel : check.dataset.direct}),
+                     Object.assign(document.createElement('span'), {textContent: why}));
+          out.append(row);
+        }
+      } catch (error) {
+        out.append(Object.assign(document.createElement('p'), {className: 'is-error', textContent: check.dataset.failed.replace('{e}', error.message)}));
+      } finally { button.disabled = false; }
+    });
+  }
+})();
