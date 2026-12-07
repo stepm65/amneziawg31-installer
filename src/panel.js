@@ -1372,3 +1372,25 @@ const awgChart = {
     });
   }
 })();
+
+// 0.33.2: the client traffic bars. The tip follows the bar under the pointer; the text was rendered by the server.
+(() => {
+  for (const chart of document.querySelectorAll('[data-ct]')) {
+    const svg = chart.querySelector('svg'), tip = chart.querySelector('[data-ct-tip]');
+    const bars = [...chart.querySelectorAll('.ct-bar')];
+    if (!svg || !tip || !bars.length) continue;
+    let last = null;
+    const show = (event) => {
+      const rect = svg.getBoundingClientRect();
+      const index = Math.max(0, Math.min(bars.length - 1, Math.floor((event.clientX - rect.left) / rect.width * bars.length)));
+      const bar = bars[index];
+      if (bar !== last) { last?.classList.remove('is-hover'); bar.classList.add('is-hover'); last = bar; }
+      tip.textContent = bar.dataset.tip || '';
+      const centre = (index + 0.5) / bars.length;
+      tip.style.left = `${Math.max(12, Math.min(88, centre * 100)).toFixed(2)}%`;
+      tip.hidden = false;
+    };
+    svg.addEventListener('pointermove', show);
+    svg.addEventListener('pointerleave', () => { tip.hidden = true; last?.classList.remove('is-hover'); last = null; });
+  }
+})();

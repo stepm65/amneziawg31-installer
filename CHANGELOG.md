@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.33.2] — 2026-12-07
+
+- **Client traffic chart:** the labels keep their size at any width (they were stretched with the picture), the scale has round steps fitted to the busiest bar (0, 50, 100, 150 MiB instead of 0 … 500.0 MiB), hours are marked every 3 hours, days under the middle of their bars, the hour still in progress is lighter, and pointing at a bar shows its time and traffic. The busiest bar is named above the chart.
+- **Template comments in the panel's language:** comments of the extra-lines templates inserted in one language read in the other when the panel language changes. Saving without other edits keeps the stored text, so the client's configuration does not change.
+
 ## [0.33.1] — 2026-12-07
 
 - **Actions on the right everywhere:** the button that closes a form, and a row of actions under a form, sit at the right edge of the form on every page (the client page, backups, security, Telegram, logs, owners, accounts, monitoring, update, server settings), like the main Save of the server settings. A browser test fails a form whose action is anywhere else.

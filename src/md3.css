@@ -1496,13 +1496,27 @@ tr:hover .extra-dot {box-shadow:0 0 0 2px #1e2228}
 .ct-totals span {display:inline-flex;align-items:center;gap:8px}
 .ct-totals i {width:13px;height:3px;display:inline-block;border-radius:3px}
 .ct-totals small {color:#8a939d}
-.client-traffic-chart {width:100%;height:auto;display:block}
-.client-traffic-chart .ct-grid {stroke:#272b30;stroke-width:1}
-.client-traffic-chart .ct-tick {fill:#8a939d;font-size:11px;font-family:var(--mono,ui-monospace,monospace)}
+/* 0.33.2: the bars stretch in an SVG, the labels are HTML and keep their size. */
+.ct-chart {display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-rows:200px auto;column-gap:12px;margin-top:16px}
+.ct-yaxis {display:flex;flex-direction:column;justify-content:space-between;align-items:flex-end;margin:-7px 0;color:#8a939d;font-size:11.5px;line-height:14px;white-space:nowrap}
+.ct-plot {position:relative;min-width:0}
+.client-traffic-chart {display:block;width:100%;height:100%;overflow:visible}
+.client-traffic-chart .ct-grid {stroke:#272b30;stroke-width:1;vector-effect:non-scaling-stroke}
 .client-traffic-chart .ct-rx {fill:var(--amber,#f8b444)}
 .client-traffic-chart .ct-tx {fill:var(--blue,#8fb4ff)}
 .client-traffic-chart .ct-hit {fill:transparent}
-.client-traffic-chart g:hover .ct-hit {fill:rgba(255,255,255,.05)}
+.client-traffic-chart .ct-bar:hover .ct-hit, .client-traffic-chart .ct-bar.is-hover .ct-hit {fill:rgba(255,255,255,.05)}
+.client-traffic-chart .ct-bar.is-current :is(.ct-tx, .ct-rx) {opacity:.55}
+.ct-xaxis {grid-column:2;display:grid;margin-top:8px;color:#8a939d;font-size:11.5px;line-height:14px}
+.ct-xaxis span {justify-self:center;white-space:nowrap}
+.ct-xaxis .ct-span-2 {grid-column:span 2} .ct-xaxis .ct-span-3 {grid-column:span 3} .ct-xaxis .ct-span-4 {grid-column:span 4}
+.ct-cols-24 .ct-xaxis {grid-template-columns:repeat(24,minmax(0,1fr))}
+.ct-cols-28 .ct-xaxis {grid-template-columns:repeat(28,minmax(0,1fr))}
+.ct-cols-30 .ct-xaxis {grid-template-columns:repeat(30,minmax(0,1fr))}
+.ct-tip {position:absolute;top:6px;transform:translateX(-50%);z-index:3;padding:7px 10px;border-radius:9px;border:1px solid #3a414a;background:#1b1f25;box-shadow:0 8px 24px rgba(0,0,0,.4);font-size:12px;color:#dfe4ea;white-space:nowrap;pointer-events:none}
+.ct-tip[hidden] {display:none}
+.ct-peak strong {color:var(--text)}
+@media(max-width:640px) {.ct-chart {grid-template-rows:160px auto} .ct-xaxis span {font-size:10.5px}}
 
 /* 0.24: accounts, viewer mode, panel sessions */
 .account-chip {display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border:1px solid var(--md-sys-color-outline-variant);border-radius:999px;color:var(--text,#e9ecf0);text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap}
@@ -2280,12 +2294,15 @@ tr:hover .extra-dot{box-shadow:0 0 0 2px rgba(20,24,30,0.18)}
 .ct-tab.is-active{background:rgba(243,165,30,.14);color:var(--amber-ink,var(--amber))}
 .ct-totals{color:#2b2f36}
 .ct-totals small{color:#545c65}
+.ct-yaxis{color:#545c65}
 .client-traffic-chart .ct-grid{stroke:#e0e6ec}
-.client-traffic-chart .ct-tick{fill:#757d87}
 .client-traffic-chart .ct-rx{fill:var(--amber,#f8b444)}
 .client-traffic-chart .ct-tx{fill:var(--blue,#8fb4ff)}
 .client-traffic-chart .ct-hit{fill:transparent}
-.client-traffic-chart g:hover .ct-hit{fill:rgba(20,24,30,0.05)}
+.client-traffic-chart .ct-bar:hover .ct-hit, .client-traffic-chart .ct-bar.is-hover .ct-hit{fill:rgba(20,24,30,0.05)}
+.ct-xaxis{color:#545c65}
+.ct-tip{border:1px solid #c6cfda;background:#f6f9ff;box-shadow:0 8px 24px rgba(20,24,30,0.18);color:#16191e}
+.ct-peak strong{color:var(--text)}
 .account-chip{border:1px solid var(--md-sys-color-outline-variant);color:var(--text,#121416)}
 .account-chip small{color:var(--muted)}
 .account-chip:hover{border-color:#f3a51e}

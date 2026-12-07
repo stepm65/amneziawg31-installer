@@ -8,6 +8,7 @@ import html
 import io
 import base64
 import json
+import math
 import os
 from pathlib import Path
 import secrets
@@ -1520,8 +1521,35 @@ def extra_template_text(key, t):
                        for block in blocks)
 
 
+# Comments of the templates before 0.29 (one line per template), Russian and English.
+EXTRA_OLD_COMMENTS = (
+    ('Шлюз для локальной сети: трафик из LAN уходит в туннель', 'Gateway for a local network: LAN traffic goes into the tunnel'),
+    ('Clamp MSS: TCP-пакеты подгоняются под MTU туннеля', 'MSS clamping: TCP packets fit the tunnel MTU'),
+    ('NAT: трафик за клиентом выходит с его адреса в туннеле', 'NAT: traffic behind the client leaves with its tunnel address'),
+)
+
+
+def localize_extra(value, t):
+    """The comments of our own templates in the panel's language: a template inserted in Russian reads in English
+    when the panel is in English, and back. Other lines, the user's own comments included, stay as written."""
+    if not value: return value
+    here = {key: t(key) for key in (f'extra_blk_{b}' for b in EXTRA_BLOCKS)}
+    swap = {}
+    for lang in TEXT:
+        for key, text in here.items():
+            other = TEXT[lang].get(key, '')
+            if other and other != text:
+                for theirs, ours in zip(other.split('\n'), text.split('\n')):
+                    swap['# ' + theirs] = '# ' + ours
+    english = t('extra_title') == TEXT['en']['extra_title']
+    for ru, en in EXTRA_OLD_COMMENTS:
+        swap['# ' + (ru if english else en)] = '# ' + (en if english else ru)
+    return '\n'.join(swap.get(line.rstrip(), line) for line in value.split('\n'))
+
+
 def extra_lines_block(prefix, value, t):
     """Textarea with the «Insert a template ▾» menu (variant B chosen by the author)."""
+    stored, value = value, localize_extra(value, t)
     field = f'{prefix}-extra-lines'
     items = ''.join(
         f'<button type="button" class="extra-menu-item" role="menuitem" data-extra-target="{field}" '
@@ -1535,7 +1563,9 @@ def extra_lines_block(prefix, value, t):
             f'<div class="extra-menu-list" role="menu">{items}</div></details></div>'
             f'<textarea id="{field}" name="extra_lines" class="extra-text" rows="{min(14, value.count(chr(10)) + 2) if value else 3}" spellcheck="false" '
             f'autocomplete="off" maxlength="4096" placeholder="PostUp = …">{h(value)}</textarea>'
-            f'<small>{h(t("extra_hint"))}</small></div>')
+            # The text as stored: saving with only our comments translated keeps it, so the .conf does not change.
+            + (f'<input type="hidden" name="extra_lines_stored" value="{h(stored)}">' if stored != value else '')
+            + f'<small>{h(t("extra_hint"))}</small></div>')
 
 
 TEXT['ru'].update({
@@ -2966,6 +2996,10 @@ async def client_network(request: Request, name: str, interface: str = ''):
                **{f'i{n}':str(data.get(f'i{n}','')) for n in range(1,6)}}
     if 'extra_lines' in data:
         payload['extra_lines'] = str(data.get('extra_lines',''))
+        stored = str(data.get('extra_lines_stored', ''))
+        lang_t = lambda key: tr(lang_of(request), key)
+        if stored and payload['extra_lines'].replace('\r\n', '\n') == localize_extra(stored, lang_t):
+            payload['extra_lines'] = stored
     address = str(data.get('ip','')).strip()
     if address:
         payload['ip'] = address
@@ -5963,39 +5997,65 @@ def nice_bytes_max(value):
     return 1024 * unit
 
 
+CT_UNITS = (('B', 1), ('KiB', 1024), ('MiB', 1024 ** 2), ('GiB', 1024 ** 3), ('TiB', 1024 ** 4))
+CT_STEPS = (0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000)
+
+
+def traffic_scale(peak):
+    """Round steps in one unit, as few as fit the peak in at most five: 0, 50, 100, 150 MiB."""
+    peak = max(int(peak or 0), 1)
+    name, size = CT_UNITS[0]
+    for unit_name, unit_size in CT_UNITS:
+        if peak >= unit_size: name, size = unit_name, unit_size
+    for step in CT_STEPS:
+        if (size > 1 or step >= 1) and math.ceil(peak / (step * size) - 1e-9) <= 5: break
+    return name, size, step, max(2, math.ceil(peak / (step * size) - 1e-9))
+
+
+def traffic_label(value, unit):
+    return '0' if not value else f'{value:g} {unit}'
+
+
 def client_traffic_svg(points, bucket, lang, t):
-    width, height, left, top, bottom = 760, 210, 64, 12, 28
-    plot_w, plot_h = width - left - 8, height - top - bottom
-    peak = nice_bytes_max(max((p['rx'] + p['tx'] for p in points), default=0))
+    """Bars in an SVG that stretches, labels in HTML that do not: the text keeps its size at any width."""
     n = max(len(points), 1)
-    slot = plot_w / n
-    bar = max(1.0, slot * 0.72)
-    grid = ''.join(f'<line class="ct-grid" x1="{left}" x2="{width - 8}" y1="{top + plot_h * k / 4:.1f}" y2="{top + plot_h * k / 4:.1f}"/>'
-                   f'<text class="ct-tick" x="{left - 8}" y="{top + plot_h * k / 4 + 4:.1f}" text-anchor="end">{h(human_size(peak * (4 - k) / 4))}</text>'
-                   for k in range(5))
-    fmt = '%H:%M' if bucket < 86400 and len(points) <= 24 else '%d.%m'
-    bars = ''
+    unit, size, step, rows = traffic_scale(max((p['rx'] + p['tx'] for p in points), default=0))
+    top = rows * step * size
+    days = ('пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс') if lang == 'ru' else ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
+    grid = ''.join(f'<line class="ct-grid" x1="0" x2="{n * 10}" y1="{min(99.5, max(0.5, 100 * k / rows)):.2f}" '
+                   f'y2="{min(99.5, max(0.5, 100 * k / rows)):.2f}"/>' for k in range(rows + 1))
+    bars, xs, skip = '', '', 0
     for i, p in enumerate(points):
-        x = left + i * slot + (slot - bar) / 2
-        down = plot_h * p['tx'] / peak
-        up = plot_h * p['rx'] / peak
         start = datetime.fromtimestamp(p['t'], timezone.utc)
         finish = datetime.fromtimestamp(p['t'] + bucket, timezone.utc)
-        label = (f'{start.strftime("%d.%m %H:%M")}–{finish.strftime("%H:%M" if bucket < 86400 else "%d.%m %H:%M")} UTC: '
-                 f'↓ {human_size(p["tx"])} · ↑ {human_size(p["rx"])}')
-        bars += (f'<g><title>{h(label)}</title>'
-                 + (f'<rect class="ct-tx" x="{x:.1f}" y="{top + plot_h - down:.1f}" width="{bar:.1f}" height="{down:.1f}"/>' if down else '')
-                 + (f'<rect class="ct-rx" x="{x:.1f}" y="{top + plot_h - down - up:.1f}" width="{bar:.1f}" height="{up:.1f}"/>' if up else '')
-                 + f'<rect class="ct-hit" x="{left + i * slot:.1f}" y="{top}" width="{slot:.1f}" height="{plot_h}"/></g>')
-    labels = ''
-    for i in sorted({0, len(points) // 2, len(points) - 1}):
-        if 0 <= i < len(points):
-            x = left + i * slot + slot / 2
-            anchor = 'start' if i == 0 else 'end' if i == len(points) - 1 else 'middle'
-            labels += (f'<text class="ct-tick" x="{x:.1f}" y="{height - 8}" text-anchor="{anchor}">'
-                       f'{h(datetime.fromtimestamp(points[i]["t"], timezone.utc).strftime(fmt))}</text>')
-    return (f'<svg class="client-traffic-chart" viewBox="0 0 {width} {height}" role="img" '
-            f'aria-label="{h(t("client_traffic_title"))}">{grid}{bars}{labels}</svg>')
+        when = (f'{start.strftime("%d.%m %H:%M")}–{finish.strftime("%H:%M")}' if bucket < 86400 else start.strftime('%d.%m'))
+        tip = f'{when} UTC · ↓ {human_size(p["tx"])} · ↑ {human_size(p["rx"])}'
+        down, up = 100 * p['tx'] / top, 100 * p['rx'] / top
+        x = i * 10 + 1.5
+        current = ' is-current' if i == len(points) - 1 else ''
+        bars += (f'<g class="ct-bar{current}" data-tip="{h(tip)}"><rect class="ct-hit" x="{i * 10}" y="0" width="10" height="100"/>'
+                 + (f'<rect class="ct-tx" x="{x}" y="{100 - down:.2f}" width="7" height="{down:.2f}"/>' if down >= 0.05 else '')
+                 + (f'<rect class="ct-rx" x="{x}" y="{100 - down - up:.2f}" width="7" height="{up:.2f}"/>' if up >= 0.05 else '')
+                 + '</g>')
+        if skip:
+            skip -= 1
+        elif bucket < 21600:
+            xs += f'<span>{h(start.strftime("%H:%M") if start.hour % 3 == 0 else "")}</span>'
+        elif bucket < 86400 and start.hour == 0:
+            # A day's label sits under the middle of its four bars.
+            width = min(86400 // bucket, len(points) - i)
+            xs += f'<span class="ct-span-{width}">{h(days[start.weekday()] + " " + start.strftime("%d.%m"))}</span>'
+            skip = width - 1
+        elif bucket < 86400:
+            xs += '<span></span>'
+        else:
+            xs += f'<span>{h(start.strftime("%d.%m") if (n - 1 - i) % 5 == 0 else "")}</span>'
+    ys = ''.join(f'<span>{h(traffic_label(round(step * k, 2), unit))}</span>' for k in range(rows, -1, -1))
+    return (f'<div class="ct-chart ct-cols-{n}" data-ct>'
+            f'<div class="ct-yaxis" aria-hidden="true">{ys}</div>'
+            f'<div class="ct-plot"><svg class="client-traffic-chart" viewBox="0 0 {n * 10} 100" preserveAspectRatio="none" role="img" '
+            f'aria-label="{h(t("client_traffic_title"))}">{grid}{bars}</svg><div class="ct-tip" data-ct-tip hidden></div></div>'
+            f'<div class="ct-xaxis" aria-hidden="true">{xs}</div></div>')
 
 
 def client_traffic_section(request, name, t, lang):
@@ -6010,26 +6070,33 @@ def client_traffic_section(request, name, t, lang):
     total_rx, total_tx = int(data.get('total_rx') or 0), int(data.get('total_tx') or 0)
     body = (client_traffic_svg(points, int(data.get('bucket') or 3600), lang, t) if total_rx + total_tx
             else f'<p class="info-line">{h(t("client_traffic_empty"))}</p>')
+    busiest = max(points, key=lambda p: p['rx'] + p['tx'], default=None)
+    peak = ''
+    if busiest and busiest['rx'] + busiest['tx'] and len(points) > 1:
+        bucket = int(data.get('bucket') or 3600)
+        moment = datetime.fromtimestamp(busiest['t'], timezone.utc)
+        when = (moment.strftime('%d.%m %H:%M') if bucket < 86400 else moment.strftime('%d.%m'))
+        peak = f'<span class="ct-peak">{h(t("client_traffic_peak"))}: <strong>{h(human_size(busiest["rx"] + busiest["tx"]))}</strong> · {h(when)}</span>'
     per = t('client_traffic_per_hour' if int(data.get('bucket') or 3600) == 3600 else
             'client_traffic_per_6h' if int(data.get('bucket') or 0) == 21600 else 'client_traffic_per_day')
     return f"""<section class="card detail-card client-traffic" id="client-traffic">
       <div class="section-title"><h2>{icon('activity', 20)}{h(t('client_traffic_title'))}</h2><nav class="ct-tabs">{tabs}</nav></div>
       <p class="ct-totals"><span><i class="legend-tx"></i>{h(t('client_traffic_down'))}: <strong>{h(human_size(total_tx))}</strong></span>
         <span><i class="legend-rx"></i>{h(t('client_traffic_up'))}: <strong>{h(human_size(total_rx))}</strong></span>
-        <small>{h(per)}</small></p>
+        {peak}<small>{h(per)} · UTC</small></p>
       {body}</section>"""
 
 
 TEXT['ru'].update({
     'client_traffic_title': 'Трафик клиента', 'client_traffic_24h': '24 часа', 'client_traffic_7d': '7 дней', 'client_traffic_30d': '30 дней',
     'client_traffic_down': 'Скачивание (к клиенту)', 'client_traffic_up': 'Загрузка (от клиента)',
-    'client_traffic_per_hour': 'столбик — час', 'client_traffic_per_6h': 'столбик — 6 часов', 'client_traffic_per_day': 'столбик — сутки',
+    'client_traffic_peak': 'Пик', 'client_traffic_per_hour': 'столбик — час', 'client_traffic_per_6h': 'столбик — 6 часов', 'client_traffic_per_day': 'столбик — сутки',
     'client_traffic_empty': 'За этот период клиент ничего не передал. Учёт по часам ведётся с версии 0.23 и хранится 62 дня.',
 })
 TEXT['en'].update({
     'client_traffic_title': 'Client traffic', 'client_traffic_24h': '24 hours', 'client_traffic_7d': '7 days', 'client_traffic_30d': '30 days',
     'client_traffic_down': 'Download (to the client)', 'client_traffic_up': 'Upload (from the client)',
-    'client_traffic_per_hour': 'a bar is an hour', 'client_traffic_per_6h': 'a bar is 6 hours', 'client_traffic_per_day': 'a bar is a day',
+    'client_traffic_peak': 'Peak', 'client_traffic_per_hour': 'a bar is an hour', 'client_traffic_per_6h': 'a bar is 6 hours', 'client_traffic_per_day': 'a bar is a day',
     'client_traffic_empty': 'Nothing in this period. Hourly counts are kept since version 0.23, for 62 days.',
 })
 

@@ -121,8 +121,10 @@ def test_client_page_shows_the_chart(ui):
     assert ('client-history', {'name': 'alpha', 'window': '7d', 'interface': 'awg0'}) in calls
     html = page.text
     assert 'id="client-traffic"' in html and '<svg class="client-traffic-chart"' in html
-    assert html.count('class="ct-rx"') == 23 and 'Скачивание (к клиенту): <strong>24.0 GiB</strong>' in html
-    assert '<title>' in html and '↓ 2.0 GiB · ↑ 2.0 MiB' in html and 'aria-current=page>7 дней' in html
+    # Bars too thin to see are left out (a few MiB next to gigabytes).
+    assert 20 <= html.count('class="ct-rx"') <= 23 and 'Скачивание (к клиенту): <strong>24.0 GiB</strong>' in html
+    assert 'data-tip="' in html and '↓ 2.0 GiB · ↑ 2.0 MiB' in html and 'aria-current=page>7 дней' in html
+    assert '<span>2.5 GiB</span>' in html and '<span>0</span>' in html                    # round steps of the scale
     assert 'style=' not in html.split('id="client-traffic"')[1].split('</section>')[0]          # CSP: no inline styles
     client.get('/servers/awg0/clients/alpha?traffic=forever')
     assert [d for op, d in calls if op == 'client-history'][-1] == {'name': 'alpha', 'window': '24h', 'interface': 'awg0'}
