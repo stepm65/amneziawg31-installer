@@ -14,7 +14,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ['3.9', '3.12', '3.14']
+        # 3.12: Ubuntu 24.04, Rocky Linux 10 and, since 0.38, the panel on Rocky Linux 9 (python3.12 from AppStream);
+        # 3.14: Ubuntu 26.04. The 3.9 pins in the lock remain only for running the tests of the system-Python parts.
+        python: ['3.12', '3.14']
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

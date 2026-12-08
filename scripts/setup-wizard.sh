@@ -306,7 +306,9 @@ install -o root -g root -m 644 "$DIR/src/requirements.txt" /opt/awg31-panel/requ
 install -o root -g root -m 644 "$DIR/VERSION" /opt/awg31-panel/VERSION
 
 step 38 venv 'Настройка Python-окружения'
-python3 -m venv /opt/awg31-panel/.venv
+# 0.38: Python 3.11+ for the panel (on Rocky Linux 9 python3.12 from AppStream; the system 3.9 stays as it is).
+PANEL_PY="$(awg31_panel_python)" || say "ВНИМАНИЕ: нет Python 3.11 или новее; панель будет работать на $("$PANEL_PY" -V 2>&1) со старыми версиями пакетов"
+"$PANEL_PY" -m venv /opt/awg31-panel/.venv
 /opt/awg31-panel/.venv/bin/pip install --disable-pip-version-check -r /opt/awg31-panel/requirements.txt
 
 # Enable IPv4 forwarding before bringing up the VPN, not after it.

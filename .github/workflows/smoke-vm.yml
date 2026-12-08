@@ -19,7 +19,8 @@ jobs:
             update: dnf -y -q update kernel kernel-core kernel-modules && dnf -y -q install tar
             # SELinux keeps Nginx off a non-standard port without an interactive consent.
             nginx: 'no'
-            from_previous: 'no'
+            # 0.38: from the previous release, whose panel ran on the system Python 3.9: the update moves it to 3.12.
+            from_previous: 'yes'
           - name: ubuntu2604
             images: >-
               https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img

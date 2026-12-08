@@ -81,7 +81,7 @@ def code_members():
     if app.is_dir():
         for path in sorted(app.rglob('*')):
             rel = path.relative_to(app)
-            if rel.parts[0] == '.venv' or '__pycache__' in rel.parts or path.is_dir():
+            if rel.parts[0].startswith('.venv') or '__pycache__' in rel.parts or path.is_dir():
                 continue
             out.append(str(Path(APP) / rel))
     for name in FILES:

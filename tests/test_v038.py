@@ -269,3 +269,58 @@ def test_the_panel_sets_the_number(ui):
     assert done.headers['location'] == '/maintenance?tab=update&snapshot=keep&n=10' and ('snapshot-keep', {'keep': 10}) in calls
     assert 'Теперь хранятся последние снимки: 10.' in client.get(done.headers['location']).text
     assert client.post('/maintenance/update/snapshot-keep', data={'csrf': token(page), 'keep': '50'}).status_code == 422
+
+
+# ------------------------------------------------------------------ the panel's Python on Rocky Linux 9
+def _panel_python(tmp_path, pythons, dnf_gives=()):
+    """awg31_panel_python with fake interpreters: {name: (major, minor)}; dnf installs dnf_gives."""
+    import os
+    import subprocess
+    fake = tmp_path / 'bin'
+    fake.mkdir()
+    def interpreter(name, version):
+        old = 'exit 1' if version < (3, 11) else 'exit 0'
+        (fake / name).write_text(f'#!/bin/sh\ncase "$*" in *version_info*) {old};; *-V*) echo "Python {version[0]}.{version[1]}.0";; esac\nexit 0\n')
+        os.chmod(fake / name, 0o755)
+    for name, version in pythons.items():
+        interpreter(name, version)
+    if dnf_gives is not None:
+        log = tmp_path / 'dnf.log'
+        script = '#!/bin/sh\necho "$*" >> ' + str(log) + '\n' + ''.join(
+            f"printf '#!/bin/sh\\nexit 0\\n' > {fake}/{name}\nchmod 755 {fake}/{name}\n" for name in dnf_gives) + 'exit 0\n'
+        (fake / 'dnf').write_text(script)
+        os.chmod(fake / 'dnf', 0o755)
+    tools = tmp_path / 'tools'                       # chmod for the fake dnf, and no real python on the PATH
+    tools.mkdir()
+    os.symlink('/bin/chmod', tools / 'chmod')
+    out = subprocess.run(['/bin/bash', '-c', f'source {ROOT}/scripts/os-support.sh; awg31_panel_python'], capture_output=True, text=True,
+                         env={'PATH': f'{fake}:{tools}'})
+    installed = (tmp_path / 'dnf.log').read_text() if (tmp_path / 'dnf.log').exists() else ''
+    return out.returncode, out.stdout.strip().rsplit('/', 1)[-1], installed
+
+
+def test_rocky9_gets_python312_for_the_panel(tmp_path):
+    (tmp_path / 'a').mkdir(); (tmp_path / 'b').mkdir(); (tmp_path / 'c').mkdir()
+    assert _panel_python(tmp_path / 'a', {'python3': (3, 12)}, dnf_gives=None)[:2] == (0, 'python3')        # Ubuntu, Rocky 10
+    code, chosen, installed = _panel_python(tmp_path / 'b', {'python3': (3, 9)}, dnf_gives=('python3.12',))
+    assert (code, chosen) == (0, 'python3.12') and 'install python3.12 python3.12-pip' in installed      # Rocky 9
+    code, chosen, installed = _panel_python(tmp_path / 'c', {'python3': (3, 9)}, dnf_gives=())
+    assert (code, chosen) == (1, 'python3')                                                               # nothing newer: old one, flagged
+
+
+def test_the_update_moves_an_old_environment_and_can_put_it_back():
+    upgrade = (ROOT / 'scripts/upgrade-core.sh').read_text()
+    swap = upgrade.index('mv "$APP/.venv" "$APP/.venv.old"')
+    assert upgrade.index('"$APP/.venv.new/bin/pip" install') < swap                       # built and checked before the swap
+    assert "import fastapi, uvicorn, qrcode, PIL, multipart, itsdangerous" in upgrade
+    restore = upgrade[upgrade.index('restore(){'):upgrade.index('completed=0')]
+    assert restore.index('mv "$APP/.venv.old" "$APP/.venv"') < restore.index('awg31-snapshot.py" restore')  # before the snapshot wipes it
+    assert upgrade.index('rm -rf "$APP/.venv.old"', upgrade.index('completed=1')) > upgrade.index('completed=1')
+    wizard = (ROOT / 'scripts/setup-wizard.sh').read_text()
+    assert 'PANEL_PY="$(awg31_panel_python)"' in wizard and '"$PANEL_PY" -m venv /opt/awg31-panel/.venv' in wizard
+    snapshot = (ROOT / 'scripts/awg31-snapshot.py').read_text()
+    assert "rel.parts[0].startswith('.venv')" in snapshot                                  # neither .venv.old nor .venv.new in a snapshot
+    smoke = (ROOT / '.github/workflows/smoke-vm.yml').read_text()
+    rocky = smoke[smoke.index('- name: rocky9'):smoke.index('- name: ubuntu2604')]
+    assert "from_previous: 'yes'" in rocky
+    assert "python: ['3.12', '3.14']" in (ROOT / '.github/workflows/deps-audit.yml').read_text()

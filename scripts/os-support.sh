@@ -63,6 +63,29 @@ awg31_install_packages() {
   python3 -c 'import venv, ensurepip' || awg31_die 'Python venv/ensurepip unavailable on this OS image'
 }
 
+# The Python for the panel's own environment (0.38): 3.11 or newer. Rocky Linux 9 ships 3.9, for which
+# FastAPI, Starlette, Pillow and friends no longer publish fixed releases (72 known vulnerabilities in the
+# last versions that still support it), so its AppStream python3.12 is installed next to the system one.
+# The system Python is left alone: the controller, the manager and the menu keep using it.
+# Prints the interpreter; returns 1 when only an older one is available (it is printed all the same).
+awg31_panel_python() {
+  local py
+  for py in python3 python3.14 python3.13 python3.12 python3.11; do
+    if command -v "$py" >/dev/null 2>&1 &&
+       "$py" -c 'import sys, venv, ensurepip; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
+      command -v "$py"; return 0
+    fi
+  done
+  if command -v dnf >/dev/null 2>&1; then
+    dnf -y -q install python3.12 python3.12-pip >/dev/null 2>&1 || :
+    if command -v python3.12 >/dev/null 2>&1 && python3.12 -c 'import venv, ensurepip' >/dev/null 2>&1; then
+      command -v python3.12; return 0
+    fi
+  fi
+  command -v python3
+  return 1
+}
+
 # Wait until the panel answers on localhost. `systemctl start` returns as soon
 # as the process is spawned, while uvicorn needs a moment to import the
 # application and bind the port; an immediate request is refused.

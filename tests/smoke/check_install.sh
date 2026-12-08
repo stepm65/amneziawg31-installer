@@ -26,6 +26,9 @@ if [[ -n "${AWG31_SMOKE_FROM:-}" ]]; then
     bash "$ROOT/install.sh"
     [[ "$(awg31 version)" == "$(cat "$ROOT/VERSION")" ]] || fail 'the update did not install the new version'
     panel 18080 || fail 'panel is down after the update from the previous release'
+    # 0.38: an environment on Python 3.9 (Rocky Linux 9) moves to a newer Python during the update.
+    /opt/awg31-panel/.venv/bin/python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || fail 'the update left the panel on an old Python'
+    [[ ! -e /opt/awg31-panel/.venv.old && ! -e /opt/awg31-panel/.venv.new ]] || fail 'the old Python environment was left behind'
     [[ "$(sha256sum "$CONF" | cut -d' ' -f1)" == "$conf_before" ]] || fail 'the update changed the VPN configuration'
     clients_now="$("$MGR" list <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; print(sorted((c["name"],c["public_key"]) for c in json.load(sys.stdin)["clients"]))')"
     [[ "$clients_now" == "$clients_before" ]] || fail 'clients changed during the update'
@@ -52,6 +55,10 @@ systemctl is-active --quiet awg31-sampler.timer awg31-kernel-check.timer || fail
 step 'Primary server has random obfuscation'
 grep -E '^(Jc|S1|H1|H2|H3|H4) = ' "$CONF"
 if grep -qE '^H1 = 1$' "$CONF"; then fail 'H1 is the plain WireGuard value'; fi
+
+step 'The panel runs on Python 3.11 or newer, with the pinned packages'
+/opt/awg31-panel/.venv/bin/python3 -c 'import sys; print(sys.version); sys.exit(sys.version_info < (3, 11))' || fail 'the panel is on an old Python'
+/opt/awg31-panel/.venv/bin/python3 -m pip check --disable-pip-version-check || fail 'the panel packages do not fit together'
 
 step 'Firewall rules of a full-tunnel server'
 forward

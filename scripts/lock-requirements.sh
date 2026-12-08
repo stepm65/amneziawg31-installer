@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Regenerate src/requirements.txt (exact versions and hashes) from src/requirements.in.
-# One file for every supported Python (3.9 Rocky Linux 9 ... 3.14 Ubuntu 26.04): where the newest
-# release of a package does not support an older Python, the file holds a second pin for it.
+# One file for every Python from 3.9 to 3.14: where the newest release of a package does not support an older
+# Python, the file holds a second pin for it. Servers use 3.11+ for the panel since 0.38 (Rocky Linux 9 gets
+# python3.12); the 3.9 pins stay so that the tests of the system-Python parts run on Rocky 9's Python.
 # Needs uv (https://docs.astral.sh/uv/). Run the tests on 3.9 and the newest Python afterwards.
 set -Eeuo pipefail
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"

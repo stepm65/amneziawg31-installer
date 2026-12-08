@@ -30,6 +30,7 @@ backup="$(python3 "$DIR/scripts/awg31-snapshot.py" create --reason upgrade --to 
 say "Snapshot of the installed version: $backup"
 restore(){
     say "Update failed: restoring the previous version from $backup"
+    if [[ -d "$APP/.venv.old" ]]; then rm -rf "$APP/.venv"; mv "$APP/.venv.old" "$APP/.venv"; fi
     python3 "$DIR/scripts/awg31-snapshot.py" restore "$(basename -- "$backup")" --no-snapshot || say 'WARNING: automatic restore failed; see sudo awg31 rollback'
 }
 completed=0
@@ -68,6 +69,26 @@ install -o root -g root -m 644 "$DIR"/src/fonts/* "$APP/fonts/"
 # changed on PyPI is refused. Fixes of FastAPI/Starlette and friends arrive with releases. A failure
 # (for example PyPI unreachable) keeps the packages that already work.
 install -o root -g root -m 644 "$DIR/src/requirements.txt" "$APP/requirements.txt"
+source "$DIR/scripts/os-support.sh"
+# 0.38: an environment on Python older than 3.11 (Rocky Linux 9) is built again on a newer one; the old one
+# is kept until the panel has started, and put back if the update fails.
+if ! "$APP/.venv/bin/python3" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
+    if newpy="$(awg31_panel_python)"; then
+        say "Moving the panel from Python $("$APP/.venv/bin/python3" -V 2>&1 | cut -d' ' -f2) to $("$newpy" -V 2>&1 | cut -d' ' -f2): the packages for the old one have known vulnerabilities"
+        rm -rf "$APP/.venv.new" "$APP/.venv.old"
+        if "$newpy" -m venv "$APP/.venv.new" &&
+           "$APP/.venv.new/bin/pip" install --disable-pip-version-check --quiet -r "$APP/requirements.txt" &&
+           "$APP/.venv.new/bin/python3" -c 'import fastapi, uvicorn, qrcode, PIL, multipart, itsdangerous'; then
+            mv "$APP/.venv" "$APP/.venv.old"
+            mv "$APP/.venv.new" "$APP/.venv"
+        else
+            rm -rf "$APP/.venv.new"
+            say 'WARNING: the new Python environment could not be built; the panel keeps the old one'
+        fi
+    else
+        say 'WARNING: no Python 3.11 or newer here; the panel keeps an older Python with older packages'
+    fi
+fi
 say 'Installing the tested Python packages (exact versions, checked by hash)'
 if "$APP/.venv/bin/pip" install --disable-pip-version-check --quiet --upgrade -r "$APP/requirements.txt"; then
     "$APP/.venv/bin/pip" freeze --disable-pip-version-check > "$APP/installed-packages.txt" 2>/dev/null || :
@@ -77,7 +98,6 @@ else
 fi
 port="$(systemctl cat awg31-panel.service | sed -nE 's/.*--port ([0-9]+).*/\1/p' | tail -n1)"
 [[ "$port" =~ ^[0-9]+$ ]] || die 'Cannot detect localhost panel port'
-source "$DIR/scripts/os-support.sh"
 say 'Kernel network settings for VPN routing (/etc/sysctl.d/96-awg31-network.conf)'
 awg31_network_sysctl
 say 'Updating the control helper'
@@ -87,6 +107,7 @@ awg31_wait_panel "$port" || die 'Panel failed to start after the update'
 runuser -u awgpanel -- sudo -n "$MGR" servers </dev/null >/dev/null || die 'Panel sudo permission failed'
 completed=1
 trap - EXIT
+rm -rf "$APP/.venv.old"
 install -d -o root -g root -m 755 /usr/local/libexec/awg31/scripts
 install -o root -g root -m 755 "$DIR/scripts/setup-nginx.sh" /usr/local/libexec/awg31/scripts/setup-nginx.sh
 if [[ -f /etc/nginx/conf.d/awg31-panel.conf ]] && command -v nginx >/dev/null 2>&1; then
