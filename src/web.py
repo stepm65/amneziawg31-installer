@@ -7341,11 +7341,11 @@ def routing_fields(rule, t, modes_keys=ROUTE_MODES, extra='', services=None, ifa
         <label class="check-field route-lan"><input type="checkbox" name="routing_lan" value="1"{lan_checked}><span>{h(t("route_lan"))}</span></label>
         {extra}
         <div class="route-preview" data-route-preview hidden>
-          <button class="btn btn-secondary btn-small" type="button" data-route-preview-run data-busy="{h(t('route_preview_busy'))}">{icon("activity",15)}{h(t("route_preview"))}</button>
           <div class="route-preview-result" data-route-preview-result aria-live="polite"
                data-routes="{h(t('route_preview_routes'))}" data-qr-yes="{h(t('route_preview_qr_yes'))}" data-qr-no="{h(t('route_preview_qr_no'))}"
                data-accuracy="{h(t('route_accuracy'))}" data-accuracy-lists="{h(t('route_accuracy_lists'))}" data-missing="{h(t('route_missing'))}" data-unresolved="{h(t('route_unresolved'))}"
                data-failed="{h(t('route_preview_failed'))}" data-same="{h(t('route_preview_server'))}"></div>
+          <button class="btn btn-secondary btn-small" type="button" data-route-preview-run data-busy="{h(t('route_preview_busy'))}">{icon("activity",15)}{h(t("route_preview"))}</button>
         </div>
       </div>'''
 

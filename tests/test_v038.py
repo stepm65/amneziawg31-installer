@@ -328,3 +328,12 @@ def test_the_update_moves_an_old_environment_and_can_put_it_back():
     rocky = smoke[smoke.index('- name: rocky9'):smoke.index('- name: ubuntu2604')]
     assert "from_previous: 'yes'" in rocky
     assert "python: ['3.12', '3.14']" in (ROOT / '.github/workflows/deps-audit.yml').read_text()
+
+
+def test_calculate_sits_on_the_right():
+    web = (ROOT / 'src/web.py').read_text()
+    block = web[web.index('<div class="route-preview" data-route-preview hidden>'):]
+    block = block[:block.index('</div>\n      </div>')]
+    assert block.index('data-route-preview-result') < block.index('data-route-preview-run')        # the result first, the button after it
+    css = (ROOT / 'src/md3.css').read_text()
+    assert '.route-preview > [data-route-preview-run] {margin-left:auto}' in css

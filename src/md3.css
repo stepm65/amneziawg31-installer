@@ -1667,6 +1667,9 @@ select::-ms-expand {display:none}
 .country-list li[aria-selected="true"], .country-list li:hover {background:rgba(243,165,30,.12)}
 .country-list li.is-empty {color:var(--muted);cursor:default;background:none}
 .route-preview {display:flex;align-items:center;flex-wrap:wrap;gap:10px 16px;margin-top:16px}
+/* 0.38.1: the result on the left, the button on the right, as everywhere in the panel. */
+.route-preview-result {flex:1 1 280px;min-width:0}
+.route-preview > [data-route-preview-run] {margin-left:auto}
 .route-preview[hidden] {display:none}
 .route-preview-result {display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--muted)}
 .route-preview-result strong {color:var(--text)}

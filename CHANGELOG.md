@@ -3,6 +3,10 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.38.1] — 2026-12-08
+
+- **The “Calculate” button on the right**, like every button of the panel: in client routing and the template editor the result is on the left and the button at the right edge.
+
 ## [0.38.0] — 2026-12-08
 
 - **Python packages pinned:** `src/requirements.txt` now holds exact versions with hashes for every supported Python (3.9 on Rocky 9 to 3.14 on Ubuntu 26.04); the ranges live in `src/requirements.in`. Installs and updates get exactly what passed the tests, and pip refuses a file changed on PyPI. CI looks the pinned versions up in the vulnerability databases weekly.
