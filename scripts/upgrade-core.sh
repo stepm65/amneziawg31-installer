@@ -75,14 +75,16 @@ source "$DIR/scripts/os-support.sh"
 if ! "$APP/.venv/bin/python3" -c 'import sys; sys.exit(sys.version_info < (3, 11))' 2>/dev/null; then
     if newpy="$(awg31_panel_python)"; then
         say "Moving the panel from Python $("$APP/.venv/bin/python3" -V 2>&1 | cut -d' ' -f2) to $("$newpy" -V 2>&1 | cut -d' ' -f2): the packages for the old one have known vulnerabilities"
-        rm -rf "$APP/.venv.new" "$APP/.venv.old"
-        if "$newpy" -m venv "$APP/.venv.new" &&
-           "$APP/.venv.new/bin/pip" install --disable-pip-version-check --quiet -r "$APP/requirements.txt" &&
-           "$APP/.venv.new/bin/python3" -c 'import fastapi, uvicorn, qrcode, PIL, multipart, itsdangerous'; then
-            mv "$APP/.venv" "$APP/.venv.old"
-            mv "$APP/.venv.new" "$APP/.venv"
+        # A venv cannot be moved (its scripts name their own path), so it is built in place: the old one steps aside.
+        rm -rf "$APP/.venv.old"
+        mv "$APP/.venv" "$APP/.venv.old"
+        if "$newpy" -m venv "$APP/.venv" &&
+           "$APP/.venv/bin/pip" install --disable-pip-version-check --quiet -r "$APP/requirements.txt" &&
+           "$APP/.venv/bin/python3" -c 'import fastapi, uvicorn, qrcode, PIL, multipart, itsdangerous'; then
+            chgrp -R awgpanel "$APP/.venv" && chmod -R g+rX "$APP/.venv"      # built under umask 077
         else
-            rm -rf "$APP/.venv.new"
+            rm -rf "$APP/.venv"
+            mv "$APP/.venv.old" "$APP/.venv"
             say 'WARNING: the new Python environment could not be built; the panel keeps the old one'
         fi
     else

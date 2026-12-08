@@ -7,7 +7,7 @@ on:
     - cron: '17 4 * * 1'
   workflow_dispatch:
   push:
-    paths: ['src/requirements.txt', 'src/requirements.in']
+    paths: ['src/requirements.txt', 'src/requirements.in', '.github/workflows/deps-audit.yml']
 jobs:
   audit:
     runs-on: ubuntu-24.04

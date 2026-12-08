@@ -28,7 +28,7 @@ if [[ -n "${AWG31_SMOKE_FROM:-}" ]]; then
     panel 18080 || fail 'panel is down after the update from the previous release'
     # 0.38: an environment on Python 3.9 (Rocky Linux 9) moves to a newer Python during the update.
     /opt/awg31-panel/.venv/bin/python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' || fail 'the update left the panel on an old Python'
-    [[ ! -e /opt/awg31-panel/.venv.old && ! -e /opt/awg31-panel/.venv.new ]] || fail 'the old Python environment was left behind'
+    [[ ! -e /opt/awg31-panel/.venv.old ]] || fail 'the old Python environment was left behind'
     [[ "$(sha256sum "$CONF" | cut -d' ' -f1)" == "$conf_before" ]] || fail 'the update changed the VPN configuration'
     clients_now="$("$MGR" list <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; print(sorted((c["name"],c["public_key"]) for c in json.load(sys.stdin)["clients"]))')"
     [[ "$clients_now" == "$clients_before" ]] || fail 'clients changed during the update'

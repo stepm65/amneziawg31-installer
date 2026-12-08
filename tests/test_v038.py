@@ -310,8 +310,12 @@ def test_rocky9_gets_python312_for_the_panel(tmp_path):
 
 def test_the_update_moves_an_old_environment_and_can_put_it_back():
     upgrade = (ROOT / 'scripts/upgrade-core.sh').read_text()
-    swap = upgrade.index('mv "$APP/.venv" "$APP/.venv.old"')
-    assert upgrade.index('"$APP/.venv.new/bin/pip" install') < swap                       # built and checked before the swap
+    aside = upgrade.index('mv "$APP/.venv" "$APP/.venv.old"')
+    built = upgrade.index('"$newpy" -m venv "$APP/.venv" &&')
+    assert aside < built and '.venv.new' not in upgrade                                    # built at its final path: a venv cannot move
+    assert upgrade.index('chgrp -R awgpanel "$APP/.venv" && chmod -R g+rX "$APP/.venv"', built) < upgrade.index("WARNING: the new Python", built)
+    failed = upgrade[upgrade.index('else', built):upgrade.index("WARNING: the new Python", built)]
+    assert 'mv "$APP/.venv.old" "$APP/.venv"' in failed                                    # a failed build puts the old one back
     assert "import fastapi, uvicorn, qrcode, PIL, multipart, itsdangerous" in upgrade
     restore = upgrade[upgrade.index('restore(){'):upgrade.index('completed=0')]
     assert restore.index('mv "$APP/.venv.old" "$APP/.venv"') < restore.index('awg31-snapshot.py" restore')  # before the snapshot wipes it
@@ -319,7 +323,7 @@ def test_the_update_moves_an_old_environment_and_can_put_it_back():
     wizard = (ROOT / 'scripts/setup-wizard.sh').read_text()
     assert 'PANEL_PY="$(awg31_panel_python)"' in wizard and '"$PANEL_PY" -m venv /opt/awg31-panel/.venv' in wizard
     snapshot = (ROOT / 'scripts/awg31-snapshot.py').read_text()
-    assert "rel.parts[0].startswith('.venv')" in snapshot                                  # neither .venv.old nor .venv.new in a snapshot
+    assert "rel.parts[0].startswith('.venv')" in snapshot                                  # no .venv.old in a snapshot
     smoke = (ROOT / '.github/workflows/smoke-vm.yml').read_text()
     rocky = smoke[smoke.index('- name: rocky9'):smoke.index('- name: ubuntu2604')]
     assert "from_previous: 'yes'" in rocky
