@@ -3,6 +3,10 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.37.1] — 2026-12-08
+
+- **“Refresh all” in Network lists downloads every ready list**, including those not downloaded yet; before, only downloaded and used ones were refreshed. The daily check now keeps every downloaded ready list fresh, even when no client uses it yet.
+
 ## [0.37.0] — 2026-12-07
 
 - **Service sets of your own:** a “Service sets” block in the server settings — a new set with a name, sites and service networks from the ready lists; built-in sets can be changed or deleted, and “Restore built-in” brings them back. A “Manage sets” link sits next to the “Services” tick boxes.

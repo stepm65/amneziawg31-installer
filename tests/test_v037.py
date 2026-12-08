@@ -176,7 +176,8 @@ def test_a_refresh_downloads_again_whatever_the_age(geo_admin, monkeypatch):
     assert asked == ['list-telegram'] and one == {'ok': True, 'done': ['list-telegram'], 'failed': [], 'left': [], 'changed': 2}
     asked.clear()
     every = module.geo_refresh(manager, {})
-    assert 'list-telegram' in asked and 'ru' in asked and 'list-re-filter' not in asked               # kept or used, not every list
+    assert 'list-telegram' in asked and 'ru' in asked and 'list-re-filter' in asked                   # every ready list, even not downloaded
+    assert set(asked) == {'list-' + x for x in module.GEO_LISTS} | {'ru'}
     with pytest.raises(ValueError):
         module.geo_refresh(manager, {'codes': ['list-everything']})
     with pytest.raises(ValueError):
@@ -439,3 +440,16 @@ def test_the_update_tab_deletes_several(ui):
     assert ('snapshot-delete', {'names': [s['name'] for s in snaps]}) in calls
     assert 'Снимков удалено: 2.' in client.get(done.headers['location']).text
     assert client.post('/maintenance/update/snapshot-delete', data={'csrf': token(page), 'name': ['awg31-upgrade.ok000001', '../x']}).status_code == 422
+
+
+def test_the_daily_check_keeps_downloaded_lists_fresh(geo_admin, monkeypatch):
+    module, folder, manager = geo_admin
+    (folder / 'list-netflix.json').write_text(json.dumps({'cc': 'list-netflix', 'at': '2026-12-01T00:00:00Z', 'v4': ['1.2.3.0/24']}))
+    old = time.time() - 2 * 86400
+    os.utime(folder / 'list-netflix.json', (old, old))
+    asked = []
+    monkeypatch.setattr(module, 'geo_fetch', lambda code, opener=None: asked.append(code) or {})
+    monkeypatch.setattr(module, 'resolve_sites', lambda domains: {})
+    module.routing_refresh(manager, force=True)
+    assert 'list-netflix' in asked                    # no client uses it, it is downloaded: it stays fresh
+    assert 'list-re-filter' not in asked              # not downloaded and not used: left alone by the daily check

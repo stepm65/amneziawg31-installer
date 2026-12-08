@@ -2851,8 +2851,9 @@ def geo_refresh(manager,data,opener=None,deadline=150.0):
         if not isinstance(asked,list) or len(asked)>80: raise ValueError('Неверный список')
         codes=[str(c) for c in asked]
     else:
+        # "Refresh all" (0.37.1): every ready list, downloaded or not, plus the countries and companies the server keeps or uses.
         status=geo_status(manager)
-        codes=[x['code'] for x in status['items'] if not x.get('missing') or x['clients'] or x['templates']]
+        codes=[x['code'] for x in status['items'] if x['kind']=='list' or not x.get('missing') or x['clients'] or x['templates']]
     for code in codes:
         if not GEO_CODE.fullmatch(code) or (code.startswith('list-') and code[5:] not in GEO_LISTS):
             raise ValueError('Неверный код списка')
@@ -2973,6 +2974,12 @@ def routing_refresh(manager,now=None,force=False):
     if not force and now-last<ROUTES_EVERY: return {'ok':True,'skipped':True}
     stamp.parent.mkdir(parents=True,exist_ok=True,mode=0o755); stamp.touch(); os.utime(stamp,(now,now))
     summary={'ok':True,'changed':{},'failed':[]}
+    # Downloaded ready lists stay fresh even when no client uses them yet (a template may, the panel shows them) (0.37.1).
+    try: kept=sorted(p.stem for p in geo_dir().glob('list-*.json') if GEO_CODE.fullmatch(p.stem) and p.stem[5:] in GEO_LISTS)
+    except OSError: kept=[]
+    if kept:
+        try: summary['failed']+=geo_ensure(kept)
+        except ValueError as exc: summary['failed'].append(str(exc))
     for iface in manager.interfaces():
         try: clients=manager.child(iface,'list',{}).get('clients') or []
         except (RuntimeError,ValueError,OSError) as exc:
