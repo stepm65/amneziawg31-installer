@@ -7,6 +7,7 @@ What is new in each release. The release script puts the section of its version 
 
 - **Restore reworked:** the archives are a list (date, file name, size, “Encrypted”) instead of two drop-downs; pick one and press **Verify backup** or **Restore** — both on one row at the right. Restore becomes available once the confirmation word is typed; the check result now appears on the same page with a “Verified” mark next to the archive. Without archives the page says so and leads to Copies. Fields are no longer stretched or shifted.
 - **Client import reworked:** the sources are cards with the paths marked; the browser's “Choose files / No file chosen” field gave way to a drop zone that shows how many files were picked and their names; the server and the options sit beside it, the button at the right.
+- **The ⋯ menu of a server closes** on a click anywhere else and on Escape, and opening another one closes the first; before, it stayed open until its own button was pressed again.
 
 ## [0.39.0] — 2026-12-08
 

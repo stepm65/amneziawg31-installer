@@ -23,7 +23,7 @@ def page(ui, request):
             result['expires_at'] = '2028-02-29T22:30:00+00:00'
         return result
     app.ctl = fake
-    paths = ['/servers/awg0/clients', '/servers/awg0/clients/alpha',
+    paths = ['/servers/awg0/clients', '/servers/awg0/clients/alpha', '/servers',
              '/assets/panel.js', '/assets/panel.css', '/assets/md3.css', '/assets/theme-light.css']
     responses = {path: client.get(path) for path in paths}
     anonymous = TestClient(app.app)
@@ -209,3 +209,20 @@ def test_template_blocks_go_in_with_their_own_comments(page):
     assert insert('gateway') == texts['gateway'] and insert('mss') == texts['gateway'], 'nothing new: nothing added'
     area.evaluate('el => { el.value = "PostUp = echo mine"; }')
     assert insert('mss') == 'PostUp = echo mine\n\n' + texts['mss']
+
+
+def test_server_menu_closes_on_a_click_elsewhere_and_on_escape(page):
+    """0.39.1: the ⋯ menu of a server stayed open until its own button was pressed again."""
+    page.goto('http://panel.test/servers')
+    menus = page.locator('details.instance-action-menu')
+    first, second = menus.nth(0), menus.nth(1)
+    first.locator('summary').click()
+    assert first.get_attribute('open') is not None
+    page.locator('h1').first.click()
+    assert first.get_attribute('open') is None
+    first.locator('summary').click()
+    second.evaluate('menu => { menu.open = true; }')                    # the open menu covers the next button
+    page.wait_for_timeout(100)
+    assert first.get_attribute('open') is None and second.get_attribute('open') is not None
+    page.keyboard.press('Escape')
+    assert second.get_attribute('open') is None

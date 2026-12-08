@@ -1746,6 +1746,20 @@ const awgChart = {
     word.addEventListener('input', update);
     update();
   }
+  // 0.39.1: the ⋯ menu of a server closes on a click elsewhere and on Escape, and only one stays open.
+  const serverMenus = () => [...document.querySelectorAll('details.instance-action-menu[open]')];
+  for (const menu of document.querySelectorAll('details.instance-action-menu')) {
+    menu.addEventListener('toggle', () => {
+      if (menu.open) for (const other of serverMenus()) if (other !== menu) other.removeAttribute('open');
+    });
+  }
+  document.addEventListener('click', (event) => {
+    for (const menu of serverMenus()) if (!menu.contains(event.target)) menu.removeAttribute('open');
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    for (const menu of serverMenus()) { menu.removeAttribute('open'); menu.querySelector('summary')?.focus(); }
+  });
   // On a narrow screen the maintenance group row scrolls: keep the open group in view.
   const groupRow = document.querySelector('.maint-tabs');
   const openGroup = groupRow?.querySelector('.maint-nav-link.is-active');
