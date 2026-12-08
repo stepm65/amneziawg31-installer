@@ -2607,7 +2607,7 @@ def server_content(request: Request, section: str = 'overview'):
         <div class="config-savebar"><span>{icon('info',16)}{h(t('settings_hint'))}</span>
         <button class="btn btn-primary" type="submit">{icon('check',18)}{h(t('save_restart'))}</button></div>
         </form></section>''' + rotation_card(request, state, t) + routing_templates_card(request, state, t, lang) \
-        + (routing_services_card(request, state, t) if section == 'settings' else '')
+        + routing_services_card(request, state, t)
     section_titles={'overview':t('server_home'), 'clients':t('server_clients'),
                     'monitoring':t('server_monitor'), 'settings':t('server_settings'),
                     'servers':t('all_servers')}
@@ -4240,7 +4240,7 @@ MAINT_GROUPS = (
     ('backups', 'maint_g_backups', 'archive', (('backups', 'maint_p_copies'), ('backup-schedule', 'maint_p_schedule'),
                                                ('backup-encryption', 'maint_p_encryption'), ('restore', 'maint_restore'))),
     ('transfer', 'maint_g_transfer', 'file', (('profiles', 'maint_profiles'), ('import', 'maint_import'))),
-    ('routing', 'maint_g_routing', 'route', (('lists', 'maint_lists'),)),
+    ('routing', 'maint_g_routing', 'route', (('templates', 'maint_p_templates'), ('service-sets', 'maint_p_service_sets'), ('lists', 'maint_lists'))),
     ('access', 'maint_g_access', 'lock', (('security', 'maint_p_signin'), ('sessions', 'maint_p_sessions'), ('accounts', 'maint_accounts'),
                                          ('telegram', 'maint_telegram'), ('telegram-requests', 'maint_p_tg_requests'),
                                          ('telegram-broadcast', 'maint_p_tg_broadcast'))),
@@ -4335,7 +4335,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
     info_key={
         'diagnostics':'maint_diagnostics_hint','backups':'maint_backups_hint','restore':'maint_restore_hint',
         'backup-schedule':'maint_p_schedule_hint','backup-encryption':'maint_p_encryption_hint',
-        'profiles':'maint_profile_hint','lists':'route_lists_intro','security':'maint_security_hint','sessions':'maint_p_sessions_hint',
+        'profiles':'maint_profile_hint','lists':'route_lists_intro','templates':'maint_p_templates_hint','service-sets':'maint_p_service_sets_hint','security':'maint_security_hint','sessions':'maint_p_sessions_hint',
         'audit':'maint_audit_hint','import':'maint_import_hint',
         'accounts':'maint_accounts_hint','metrics':'maint_metrics_hint',
         'telegram':'maint_telegram_hint','telegram-requests':'maint_p_tg_requests_hint','telegram-broadcast':'maint_p_tg_broadcast_hint',
@@ -4464,6 +4464,10 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
             body+=profile_tab(request,t,lang)
         elif tab=='lists':
             body+=routing_lists_panel(request,t,lang)
+        elif tab=='templates':
+            body+=templates_panel(request,t,lang)
+        elif tab=='service-sets':
+            body+=service_sets_panel(request,t)
         elif tab=='security':
             body+=f'''<section class="maint-form-panel"><h3>{icon('key',19)}{h(t('password_change'))}</h3>
                 <form method="post" action="/maintenance/password" class="viewer-ok">{csrf(request)}
@@ -7406,7 +7410,7 @@ def routing_fields(rule, t, modes_keys=ROUTE_MODES, extra='', services=None, ifa
         f'data-lists="{h(" ".join(x["lists"]))}"{" checked" if set(x["domains"]) <= domains_now and set(x["lists"]) <= lists_now else ""}>'
         f'<span>{h(x["name"])}</span></label>'
         for x in service_sets(services))
-    manage = (f'<a class="route-manage" href="/servers/{h(iface)}/settings#routing-services">{icon("settings",13)}{h(t("route_svc_manage"))}</a>'
+    manage = (f'<a class="route-manage" href="/maintenance?tab=service-sets">{icon("settings",13)}{h(t("route_svc_manage"))}</a>'
               if iface else '')
     lists_state = (f'<a class="route-manage" href="/maintenance?tab=lists">{icon("restart",13)}{h(t("route_lists_state_link"))}</a>'
                    if iface else '')
@@ -7608,6 +7612,13 @@ async def clients_bulk_routing(request: Request, interface: str):
     return RedirectResponse(f'/servers/{interface}/clients?bulk=routing&changed={len(result.get("names", []))}', status_code=303)
 
 
+def library_server():
+    """Templates and service sets are shared by every server (0.40): any server's controller reads them."""
+    names = server_names()
+    if not names: raise HTTPException(404, detail='No servers yet')
+    return names[0]
+
+
 @app.post('/servers/{interface}/routing-templates')
 async def server_routing_templates(request: Request, interface: str):
     form = await request.form()
@@ -7619,54 +7630,90 @@ async def server_routing_templates(request: Request, interface: str):
     try: ctl('routing-templates', {'interface': interface, 'action': action, 'id': tid})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
     audit_event('routing_template_changed', f'{interface}: {action} {tid or "none"}')
+    if action == 'delete': return RedirectResponse('/maintenance?tab=templates&saved=1', status_code=303)
     return RedirectResponse(f'/servers/{interface}/settings?templates=1#routing-templates', status_code=303)
 
 
+@app.post('/routing/templates')
+async def library_templates(request: Request):
+    require_auth(request)
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    tid = str(form.get('id', ''))
+    if str(form.get('action', '')) != 'delete' or not re.fullmatch(r't[0-9a-f]{8}', tid): raise HTTPException(422)
+    try: ctl('routing-templates', {'interface': library_server(), 'action': 'delete', 'id': tid})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    audit_event('routing_template_changed', f'delete {tid}')
+    return RedirectResponse('/maintenance?tab=templates&saved=1', status_code=303)
+
+
 def routing_templates_card(request, state, t, lang):
-    """The server's routing templates: what each sends where, which one new clients get."""
+    """The server keeps only the template its new clients get (0.40); the templates themselves are shared."""
     iface = state['interface']
-    items = state.get('routing_templates') or []
     if state.get('mode') != 'full':
         return ''
+    items = state.get('routing_templates') or []
     default = state.get('routing_default') or ''
     notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("route_tpl_updated"))}</span></p>'
               if request.query_params.get('templates') == '1' else '')
-    if items:
-        rows = ''
-        for x in items:
-            mark = f'<span class="tpl-default">{h(t("route_tpl_default_mark"))}</span>' if x['id'] == default else ''
-            if x.get('builtin'): mark += f'<span class="tpl-builtin">{h(t("route_tpl_builtin"))}</span>'
-            edit = f'/servers/{h(iface)}/routing-templates/{h(x["id"])}'
-            rows += (f'<tr><td><a class="tpl-name" href="{edit}"><strong>{h(template_name(x, t))}</strong></a>{mark}</td>'
-                     f'<td>{h(template_summary(x["routing"], t))}</td><td class="actions-cell"><div class="tpl-actions">'
-                     f'<a class="btn btn-secondary btn-small" href="{edit}">{icon("file" if x.get("builtin") else "settings",14)}'
-                     f'{h(t("route_tpl_open" if x.get("builtin") else "route_tpl_edit"))}</a>'
-                     + ('' if x.get('builtin') else
-                        f'<form method="post" action="/servers/{h(iface)}/routing-templates" class="inline" '
-                        f'data-confirm="{h(t("route_tpl_delete_confirm"))}">{csrf(request)}<input type="hidden" name="action" value="delete">'
-                        f'<input type="hidden" name="id" value="{h(x["id"])}"><button class="btn btn-secondary btn-small" type="submit">'
-                        f'{icon("trash",14)}{h(t("delete"))}</button></form>') + '</div></td></tr>')
-        options = ''.join(f'<option value="{h(x["id"])}"{" selected" if x["id"] == default else ""}>{h(template_name(x, t))}</option>' for x in items)
-        body = (f'<div class="table-scroll"><table class="tpl-table"><thead><tr><th>{h(t("route_tpl_name"))}</th><th>{h(t("route_tpl_what"))}</th>'
-                f'<th></th></tr></thead><tbody>{rows}</tbody></table></div>'
-                f'<form method="post" action="/servers/{h(iface)}/routing-templates" class="tpl-default-form">{csrf(request)}'
-                f'<input type="hidden" name="action" value="default"><label class="field"><span>{h(t("route_tpl_default"))}</span>'
-                f'<select name="id"><option value="">{h(t("route_tpl_default_none"))}</option>{options}</select>'
-                f'<small>{h(t("route_tpl_default_hint"))}</small></label>'
-                f'<button class="btn btn-secondary" type="submit">{h(t("watch_save"))}</button></form>')
-    else:
-        body = f'<p class="info-line">{icon("info",14)}<span>{h(t("route_tpl_empty"))}</span></p>'
-    return (f'{notice}<section class="card settings-card" id="routing-templates"><div class="config-group-header"><div>'
-            f'<h2>{h(t("route_tpl_title"))}</h2><p>{h(t("route_tpl_intro"))}</p></div>'
-            f'<a class="btn btn-primary" href="/servers/{h(iface)}/routing-templates/new">{icon("plus",16)}{h(t("route_tpl_new"))}</a></div>'
-            f'{body}</section>')
+    options = ''.join(f'<option value="{h(x["id"])}"{" selected" if x["id"] == default else ""}>{h(template_name(x, t))}</option>' for x in items)
+    return (f'{notice}<section class="card settings-card routing-default-card" id="routing-templates"><div class="config-group-header"><div>'
+            f'<h2>{h(t("route_tpl_default_title"))}</h2><p>{h(t("route_tpl_default_hint"))}</p></div>'
+            f'<div class="tpl-links"><a class="btn btn-secondary btn-small" href="/maintenance?tab=templates">{icon("route",14)}{h(t("route_tpl_title"))}</a>'
+            f'<a class="btn btn-secondary btn-small" href="/maintenance?tab=service-sets">{icon("layers",14)}{h(t("route_svc_title"))}</a></div></div>'
+            f'<form method="post" action="/servers/{h(iface)}/routing-templates" class="tpl-default-form">{csrf(request)}'
+            f'<input type="hidden" name="action" value="default"><label class="field"><span>{h(t("route_tpl_default"))}</span>'
+            f'<select name="id"><option value="">{h(t("route_tpl_default_none"))}</option>{options}</select></label>'
+            f'<button class="btn btn-secondary" type="submit">{icon("check",15)}{h(t("watch_save"))}</button></form>'
+            f'<p class="info-line">{icon("info",14)}<span>{h(t("route_tpl_shared_note"))}</span></p></section>')
+
+
+def templates_panel(request, t, lang):
+    """Maintenance → Routing → Templates (0.40): one list for every server, and which server gives which to new clients."""
+    defaults, listed = {}, None
+    for iface in server_names():
+        try: listed = ctl('routing-templates', {'interface': iface, 'action': 'list'})   # also brings the server's own ones in
+        except RuntimeError: continue
+        if listed.get('default'): defaults.setdefault(listed['default'], []).append(iface)
+    if listed is None:
+        return f'<section class="maint-form-panel"><p class="info-line">{icon("info",14)}<span>{h(t("route_lib_no_servers"))}</span></p></section>'
+    items = listed.get('templates') or []
+    notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("route_tpl_updated"))}</span></p>'
+              if request.query_params.get('saved') == '1' else '')
+    rows = ''
+    for x in items:
+        mark = f'<span class="tpl-builtin">{h(t("route_tpl_builtin"))}</span>' if x.get('builtin') else ''
+        if defaults.get(x['id']): mark += f'<span class="tpl-default">{h(t("route_tpl_default_on").format(servers=", ".join(defaults[x["id"]])))}</span>'
+        edit = f'/routing/templates/{h(x["id"])}'
+        rows += (f'<tr><td><a class="tpl-name" href="{edit}"><strong>{h(template_name(x, t))}</strong></a>{mark}</td>'
+                 f'<td>{h(template_summary(x["routing"], t))}</td><td class="actions-cell"><div class="tpl-actions">'
+                 f'<a class="btn btn-secondary btn-small" href="{edit}">{icon("file" if x.get("builtin") else "settings",14)}'
+                 f'{h(t("route_tpl_open" if x.get("builtin") else "route_tpl_edit"))}</a>'
+                 + ('' if x.get('builtin') else
+                    f'<form method="post" action="/routing/templates" class="inline" '
+                    f'data-confirm="{h(t("route_tpl_delete_confirm"))}">{csrf(request)}<input type="hidden" name="action" value="delete">'
+                    f'<input type="hidden" name="id" value="{h(x["id"])}"><button class="btn btn-secondary btn-small" type="submit">'
+                    f'{icon("trash",14)}{h(t("delete"))}</button></form>') + '</div></td></tr>')
+    return (f'{notice}<section class="maint-form-panel lib-panel"><div class="lib-head"><h3>{icon("route",19)}{h(t("route_tpl_title"))}</h3>'
+            f'<a class="btn btn-primary btn-small" href="/routing/templates/new">{icon("plus",15)}{h(t("route_tpl_new"))}</a></div>'
+            f'<p class="info-line">{h(t("route_lib_tpl_intro"))}</p>'
+            f'<div class="table-scroll"><table class="tpl-table"><thead><tr><th>{h(t("route_tpl_name"))}</th><th>{h(t("route_tpl_what"))}</th>'
+            f'<th></th></tr></thead><tbody>{rows}</tbody></table></div></section>')
 
 
 @app.get('/servers/{interface}/routing-templates/{tid}')
-def routing_template_page(request: Request, interface: str, tid: str):
-    """View or edit one routing template; a built-in one is saved as a copy under another name."""
+def routing_template_page_old(request: Request, interface: str, tid: str):
+    """The editor moved to Maintenance → Routing (0.40): old links still open it."""
     if not SERVER_RE.fullmatch(interface) or not (tid == 'new' or re.fullmatch(r't[0-9a-f]{8}', tid)): raise HTTPException(404)
+    return RedirectResponse(f'/routing/templates/{tid}', status_code=307)
+
+
+@app.get('/routing/templates/{tid}')
+def routing_template_page(request: Request, tid: str):
+    """View or edit one routing template; a built-in one is saved as a copy under another name."""
+    require_auth(request)
+    if not (tid == 'new' or re.fullmatch(r't[0-9a-f]{8}', tid)): raise HTTPException(404)
     lang = lang_of(request); t = lambda key: tr(lang, key)
+    interface = library_server()
     try: listed = ctl('routing-templates', {'interface': interface, 'action': 'list'})
     except RuntimeError as exc: return error_page(request, t('error'), exc)
     found = next((x for x in listed.get('templates') or [] if x['id'] == tid), None)
@@ -7676,14 +7723,14 @@ def routing_template_page(request: Request, interface: str, tid: str):
     title = t('route_tpl_new') if not found else template_name(found, t)
     name_value = (template_name(found, t) + ' ' + t('route_tpl_copy_suffix')) if builtin else (found or {}).get('name', '')
     note = (f'<p class="info-line">{icon("info",14)}<span>{h(t("route_tpl_builtin_note"))}</span></p>' if builtin else '')
-    back = f'/servers/{h(interface)}/settings#routing-templates'
+    back = '/maintenance?tab=templates'
     body = f'''<section class="card detail-card client-routing template-editor" id="routing">
       <div class="section-title"><div><span class="section-overline">ROUTING / TEMPLATE</span>
         <h2>{icon("route",20)}{h(title)}</h2><p class="section-subtitle">{h(t("route_tpl_editor_hint"))}</p></div>
         <a class="btn btn-secondary btn-small" href="{back}">{icon("chevron-left",15)}{h(t("route_tpl_back"))}</a></div>
       {note}
-      <form method="post" action="/servers/{h(interface)}/routing-templates/save" class="route-form" data-route-form data-mode="{h(rule.get('mode') or 'only')}"
-            data-preview-url="/servers/{h(interface)}/routing-templates/preview" data-lang="{h(lang)}">{csrf(request)}
+      <form method="post" action="/routing/templates/save" class="route-form" data-route-form data-mode="{h(rule.get('mode') or 'only')}"
+            data-preview-url="/routing/templates/preview" data-lang="{h(lang)}">{csrf(request)}
         <input type="hidden" name="id" value="{h('' if builtin or not found else found['id'])}">
         <label class="field template-name"><span>{h(t("route_tpl_name"))}</span>
           <input name="template_name" type="text" maxlength="40" required autocomplete="off" value="{h(name_value)}" placeholder="{h(t('route_tpl_name_ph'))}"></label>
@@ -7694,26 +7741,46 @@ def routing_template_page(request: Request, interface: str, tid: str):
     return page(title, body, request)
 
 
-@app.post('/servers/{interface}/routing-templates/save')
-async def routing_template_save(request: Request, interface: str):
+async def _template_save(request, interface):
     form = await request.form(); require_csrf(request, form.get('csrf', ''))
-    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
     title = str(form.get('template_name', '')).strip()[:40]
     tid = str(form.get('id', '') or '')
     if tid and not re.fullmatch(r't[0-9a-f]{8}', tid): raise HTTPException(422)
     try: ctl('routing-templates', {'interface': interface, 'action': 'save', 'id': tid, 'name': title, 'routing': routing_from_form(form)})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
-    audit_event('routing_template_changed', f'{interface}: {title} saved')
-    return RedirectResponse(f'/servers/{interface}/settings?templates=1#routing-templates', status_code=303)
+    audit_event('routing_template_changed', f'{title} saved')
+    return RedirectResponse('/maintenance?tab=templates&saved=1', status_code=303)
 
 
-@app.post('/servers/{interface}/routing-templates/preview')
-async def routing_template_preview(request: Request, interface: str):
-    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+@app.post('/routing/templates/save')
+async def routing_template_save(request: Request):
+    require_auth(request)
+    return await _template_save(request, library_server())
+
+
+@app.post('/servers/{interface}/routing-templates/save')
+async def routing_template_save_old(request: Request, interface: str):
     if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    return await _template_save(request, interface)
+
+
+async def _template_preview(request, interface):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
     try: result = ctl('client-routing', {'interface': interface, 'name': '', 'routing': routing_from_form(form), 'preview': True})
     except RuntimeError as exc: return JSONResponse({'error': str(exc)}, status_code=400)
     return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+
+
+@app.post('/routing/templates/preview')
+async def routing_template_preview(request: Request):
+    require_auth(request)
+    return await _template_preview(request, library_server())
+
+
+@app.post('/servers/{interface}/routing-templates/preview')
+async def routing_template_preview_old(request: Request, interface: str):
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    return await _template_preview(request, interface)
 
 
 def template_summary(rule, t):
@@ -7733,25 +7800,35 @@ def listed_services(interface):
 
 
 def routing_services_card(request, state, t):
-    """The server's service sets (0.37): the tick boxes of the routing fields, editable."""
-    if state.get('mode') != 'full': return ''
-    iface = state['interface']
-    try: listed = ctl('routing-services', {'interface': iface, 'action': 'list'})
-    except RuntimeError: return ''
+    """Before 0.40 the server settings had the sets; they are in Maintenance → Routing now."""
+    return ''
+
+
+def service_sets_panel(request, t):
+    """Maintenance → Routing → Service sets (0.40): the tick boxes of the routing fields, for every server."""
+    try:
+        interface = library_server()
+        for iface in server_names():                                           # every server's own sets join the library first
+            if iface != interface: ctl('routing-services', {'interface': iface, 'action': 'list'})
+        listed = ctl('routing-services', {'interface': interface, 'action': 'list'})
+    except HTTPException:
+        return f'<section class="maint-form-panel"><p class="info-line">{icon("info",14)}<span>{h(t("route_lib_no_servers"))}</span></p></section>'
+    except RuntimeError as exc:
+        return f'<p class="bulk-notice is-warn" role="alert">{icon("alert",16)}<span>{h(str(exc))}</span></p>'
     items, missing = listed.get('services') or [], listed.get('missing') or []
     notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("route_svc_updated"))}</span></p>'
-              if request.query_params.get('services') == '1' else '')
+              if request.query_params.get('saved') == '1' else '')
     rows = ''
     for x in items:
         mark = ''
         if x.get('builtin'): mark = f'<span class="tpl-builtin">{h(t("route_svc_changed" if x.get("changed") else "route_tpl_builtin"))}</span>'
-        edit = f'/servers/{h(iface)}/routing-services/{h(x["id"])}'
+        edit = f'/routing/services/{h(x["id"])}'
         what = [t('route_tpl_n_sites').format(n=len(x['domains']))] if x['domains'] else []
         what += [list_label(k, t) for k in x['lists']]
         rows += (f'<tr><td><a class="tpl-name" href="{edit}"><strong>{h(x["name"])}</strong></a>{mark}</td>'
                  f'<td>{h(" · ".join(what))}</td><td class="actions-cell"><div class="tpl-actions">'
                  f'<a class="btn btn-secondary btn-small" href="{edit}">{icon("settings",14)}{h(t("route_tpl_edit"))}</a>'
-                 f'<form method="post" action="/servers/{h(iface)}/routing-services" class="inline" '
+                 f'<form method="post" action="/routing/services" class="inline" '
                  f'data-confirm="{h(t("route_svc_delete_confirm").format(name=x["name"]))}">{csrf(request)}<input type="hidden" name="action" value="delete">'
                  f'<input type="hidden" name="id" value="{h(x["id"])}"><button class="btn btn-secondary btn-small" type="submit">'
                  f'{icon("trash",14)}{h(t("delete"))}</button></form></div></td></tr>')
@@ -7759,37 +7836,52 @@ def routing_services_card(request, state, t):
             f'<th></th></tr></thead><tbody>{rows}</tbody></table></div>' if items else
             f'<p class="info-line">{icon("info",14)}<span>{h(t("route_svc_empty"))}</span></p>')
     changed = missing or any(x.get('changed') for x in items)
-    reset = (f'<form method="post" action="/servers/{h(iface)}/routing-services" class="tpl-foot" data-confirm="{h(t("route_svc_reset_confirm"))}">'
+    reset = (f'<form method="post" action="/routing/services" class="tpl-foot" data-confirm="{h(t("route_svc_reset_confirm"))}">'
              f'{csrf(request)}<input type="hidden" name="action" value="reset"><p class="info-line">{icon("info",14)}<span>'
              f'{h(t("route_svc_reset_hint"))}</span></p><button class="btn btn-secondary" type="submit">{icon("restart",15)}{h(t("route_svc_reset"))}</button></form>'
              if changed else '')
-    return (f'{notice}<section class="card settings-card" id="routing-services"><div class="config-group-header"><div>'
-            f'<h2>{h(t("route_svc_title"))}</h2><p>{h(t("route_svc_intro"))}</p></div>'
-            f'<a class="btn btn-primary" href="/servers/{h(iface)}/routing-services/new">{icon("plus",16)}{h(t("route_svc_new"))}</a></div>'
-            f'{body}{reset}</section>')
+    return (f'{notice}<section class="maint-form-panel lib-panel" id="routing-services"><div class="lib-head"><h3>{icon("layers",19)}{h(t("route_svc_title"))}</h3>'
+            f'<a class="btn btn-primary btn-small" href="/routing/services/new">{icon("plus",15)}{h(t("route_svc_new"))}</a></div>'
+            f'<p class="info-line">{h(t("route_lib_svc_intro"))}</p>{body}{reset}</section>')
 
 
-@app.post('/servers/{interface}/routing-services')
-async def server_routing_services(request: Request, interface: str):
+async def _services_action(request, interface):
     form = await request.form(); require_csrf(request, form.get('csrf', ''))
-    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
     action = str(form.get('action', ''))
     if action not in ('delete', 'reset'): raise HTTPException(422)
     sid = str(form.get('id', ''))
     if action == 'delete' and not re.fullmatch(r'[a-z][a-z0-9-]{0,19}', sid): raise HTTPException(422)
     try: ctl('routing-services', {'interface': interface, 'action': action, 'id': sid})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
-    audit_event('routing_services_changed', f'{interface}: {action} {sid}'.strip())
-    return RedirectResponse(f'/servers/{interface}/settings?services=1#routing-services', status_code=303)
+    audit_event('routing_services_changed', f'{action} {sid}'.strip())
+    return RedirectResponse('/maintenance?tab=service-sets&saved=1', status_code=303)
+
+
+@app.post('/routing/services')
+async def library_services(request: Request):
+    require_auth(request)
+    return await _services_action(request, library_server())
+
+
+@app.post('/servers/{interface}/routing-services')
+async def server_routing_services(request: Request, interface: str):
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    return await _services_action(request, interface)
 
 
 @app.get('/servers/{interface}/routing-services/{sid}')
-def routing_service_page(request: Request, interface: str, sid: str):
+def routing_service_page_old(request: Request, interface: str, sid: str):
+    if not SERVER_RE.fullmatch(interface) or not (sid == 'new' or re.fullmatch(r'[a-z][a-z0-9-]{0,19}', sid)): raise HTTPException(404)
+    return RedirectResponse(f'/routing/services/{sid}', status_code=307)
+
+
+@app.get('/routing/services/{sid}')
+def routing_service_page(request: Request, sid: str):
     """Add or change one service set: its name, its sites and the ready networks of the service."""
     require_auth(request)
-    if not SERVER_RE.fullmatch(interface) or not (sid == 'new' or re.fullmatch(r'[a-z][a-z0-9-]{0,19}', sid)): raise HTTPException(404)
+    if not (sid == 'new' or re.fullmatch(r'[a-z][a-z0-9-]{0,19}', sid)): raise HTTPException(404)
     lang = lang_of(request); t = lambda key: tr(lang, key)
-    try: listed = ctl('routing-services', {'interface': interface, 'action': 'list'})
+    try: listed = ctl('routing-services', {'interface': library_server(), 'action': 'list'})
     except RuntimeError as exc: return error_page(request, t('error'), exc)
     found = next((x for x in listed.get('services') or [] if x['id'] == sid), None)
     if sid != 'new' and not found: raise HTTPException(404)
@@ -7797,14 +7889,14 @@ def routing_service_page(request: Request, interface: str, sid: str):
     lists = ''.join(f'<label class="route-service route-list"><input type="checkbox" name="lists" value="{key}"{" checked" if key in item["lists"] else ""}>'
                     f'<span>{h(list_label(key, t))}</span></label>' for key in ROUTE_SERVICE_LISTS)
     note = (f'<p class="info-line">{icon("info",14)}<span>{h(t("route_svc_builtin_note"))}</span></p>' if found and found.get('builtin') else '')
-    back = f'/servers/{h(interface)}/settings#routing-services'
+    back = '/maintenance?tab=service-sets'
     title = item['name'] or t('route_svc_new')
     body = f'''<section class="card detail-card client-routing template-editor service-editor">
       <div class="section-title"><div><span class="section-overline">ROUTING / SERVICE</span>
         <h2>{icon("route",20)}{h(title)}</h2><p class="section-subtitle">{h(t("route_svc_editor_hint"))}</p></div>
         <a class="btn btn-secondary btn-small" href="{back}">{icon("chevron-left",15)}{h(t("route_svc_back"))}</a></div>
       {note}
-      <form method="post" action="/servers/{h(interface)}/routing-services/save" class="service-form">{csrf(request)}
+      <form method="post" action="/routing/services/save" class="service-form">{csrf(request)}
         <input type="hidden" name="id" value="{h(item['id'])}">
         <div class="fields-grid">
           <label class="field"><span>{h(t("route_tpl_name"))}</span>
@@ -7821,10 +7913,8 @@ def routing_service_page(request: Request, interface: str, sid: str):
     return page(title, body, request)
 
 
-@app.post('/servers/{interface}/routing-services/save')
-async def routing_service_save(request: Request, interface: str):
+async def _service_save(request, interface):
     form = await request.form(); require_csrf(request, form.get('csrf', ''))
-    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
     sid = str(form.get('id', '') or '')
     if sid and not re.fullmatch(r'[a-z][a-z0-9-]{0,19}', sid): raise HTTPException(422)
     name = str(form.get('name', '')).strip()[:40]
@@ -7832,8 +7922,20 @@ async def routing_service_save(request: Request, interface: str):
                'lists': [str(x)[:40] for x in form.getlist('lists')][:10]}
     try: ctl('routing-services', {'interface': interface, 'action': 'save', 'service': service})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
-    audit_event('routing_services_changed', f'{interface}: {name} saved')
-    return RedirectResponse(f'/servers/{interface}/settings?services=1#routing-services', status_code=303)
+    audit_event('routing_services_changed', f'{name} saved')
+    return RedirectResponse('/maintenance?tab=service-sets&saved=1', status_code=303)
+
+
+@app.post('/routing/services/save')
+async def routing_service_save(request: Request):
+    require_auth(request)
+    return await _service_save(request, library_server())
+
+
+@app.post('/servers/{interface}/routing-services/save')
+async def routing_service_save_old(request: Request, interface: str):
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    return await _service_save(request, interface)
 
 
 def age_text(seconds, t):
@@ -8226,18 +8328,18 @@ TEXT['ru'].update({
     'route_why_service': '{m} (готовый список)', 'route_why_list': 'список «{m}»',
     'route_why_list_merged': 'список «{m}», но этот адрес попал на другую сторону, когда сети списка объединялись под лимит маршрутов',
     'route_tpl_use': 'Из шаблона', 'route_tpl_use_hint': 'Заполняет поля ниже настройками шаблона; сохраните, если всё верно.',
-    'route_tpl_save_open': 'Сохранить как шаблон сервера', 'route_tpl_name': 'Название', 'route_tpl_name_ph': 'Например, «Всё, кроме России»',
+    'route_tpl_save_open': 'Сохранить как шаблон', 'route_tpl_name': 'Название', 'route_tpl_name_ph': 'Например, «Всё, кроме России»',
     'route_tpl_save': 'Сохранить шаблон', 'route_tpl_save_hint': 'Шаблон сохраняет то, что сейчас в полях (не обязательно сохранённое у клиента). Шаблон с тем же названием заменяется.',
     'route_tpl_saved': 'Шаблон сохранён. Он виден в настройках сервера и в действии «Маршрутизация» для отмеченных клиентов.',
     'route_copy': 'Скопировать эту маршрутизацию', 'route_copy_groups': 'Группе целиком', 'route_copy_clients': 'Клиенту',
     'route_copy_hint': 'Копируется сохранённая маршрутизация. Клиенты получат новую конфигурацию: бот пришлёт её владельцам, роутеры с подпиской заберут сами.',
     'route_copy_run': 'Скопировать', 'route_copy_confirm': 'Заменить маршрутизацию выбранных клиентов этой?',
     'route_copied': 'Маршрутизация скопирована, клиентов: {n}.',
-    'route_tpl_title': 'Шаблоны маршрутизации', 'route_tpl_intro': 'Готовые настройки «что через VPN» для клиентов этого сервера.',
+    'route_tpl_title': 'Шаблоны маршрутизации', 'route_tpl_intro': 'Готовые настройки «что через VPN» — общие для всех серверов.',
     'route_tpl_what': 'Что задаёт', 'route_tpl_default': 'Для новых клиентов', 'route_tpl_default_none': 'Весь трафик (без шаблона)',
     'route_tpl_default_hint': 'Новые клиенты этого сервера сразу получают маршрутизацию по выбранному шаблону — из панели, пакетом и через бота.',
     'route_tpl_default_mark': 'для новых', 'route_tpl_delete_confirm': 'Удалить шаблон? У клиентов маршрутизация останется как есть.',
-    'route_tpl_empty': 'Шаблонов пока нет. Нажмите «Новый шаблон» или сохраните маршрутизацию клиента кнопкой «Сохранить как шаблон сервера».',
+    'route_tpl_empty': 'Шаблонов пока нет. Нажмите «Новый шаблон» или сохраните маршрутизацию клиента кнопкой «Сохранить как шаблон».',
     'route_tpl_updated': 'Шаблоны сохранены.',
     'route_tpl_n_asns': 'компаний: {n}', 'route_tpl_n_sites': 'сайтов: {n}', 'route_tpl_n_nets': 'сетей: {n}',
     'bulk_routing': 'Маршрутизация', 'bulk_routing_title': 'Маршрутизация для выбранных', 'bulk_routing_source': 'Какую задать',
@@ -8297,18 +8399,18 @@ TEXT['en'].update({
     'route_why_service': '{m} (a ready list)', 'route_why_list': 'the “{m}” list',
     'route_why_list_merged': 'the “{m}” list, but this address went the other way when the list was merged to fit the route limit',
     'route_tpl_use': 'From a template', 'route_tpl_use_hint': 'Fills the fields below with the template; save if it is right.',
-    'route_tpl_save_open': 'Save as a server template', 'route_tpl_name': 'Name', 'route_tpl_name_ph': 'E.g. “Everything except Russia”',
+    'route_tpl_save_open': 'Save as a template', 'route_tpl_name': 'Name', 'route_tpl_name_ph': 'E.g. “Everything except Russia”',
     'route_tpl_save': 'Save the template', 'route_tpl_save_hint': 'The template keeps what is in the fields now (not necessarily what the client has saved). A template with the same name is replaced.',
     'route_tpl_saved': 'Template saved. It is in the server settings and in the “Routing” action for the selected clients.',
     'route_copy': 'Copy this routing', 'route_copy_groups': 'To a whole group', 'route_copy_clients': 'To a client',
     'route_copy_hint': 'The saved routing is copied. The clients get a new configuration: the bot sends it to the owners, routers with a subscription fetch it.',
     'route_copy_run': 'Copy', 'route_copy_confirm': 'Replace the routing of the chosen clients with this one?',
     'route_copied': 'Routing copied to {n} clients.',
-    'route_tpl_title': 'Routing templates', 'route_tpl_intro': 'Ready “what goes through the VPN” settings for this server’s clients.',
+    'route_tpl_title': 'Routing templates', 'route_tpl_intro': 'Ready “what goes through the VPN” settings, shared by every server.',
     'route_tpl_what': 'What it sets', 'route_tpl_default': 'For new clients', 'route_tpl_default_none': 'All traffic (no template)',
     'route_tpl_default_hint': 'New clients of this server get the chosen template’s routing at once: from the panel, in a batch and through the bot.',
     'route_tpl_default_mark': 'for new', 'route_tpl_delete_confirm': 'Delete the template? Clients keep their routing as it is.',
-    'route_tpl_empty': 'No templates yet. Press “New template” or save a client’s routing with “Save as a server template”.',
+    'route_tpl_empty': 'No templates yet. Press “New template” or save a client’s routing with “Save as a template”.',
     'route_tpl_updated': 'Templates saved.',
     'route_tpl_n_asns': '{n} companies', 'route_tpl_n_sites': '{n} sites', 'route_tpl_n_nets': '{n} networks',
     'bulk_routing': 'Routing', 'bulk_routing_title': 'Routing for the selected clients', 'bulk_routing_source': 'Which routing',
@@ -8330,6 +8432,14 @@ TEXT['en'].update({
 
 TEXT['ru'].update({
     'maint_profile_hint': 'Переносите настройки между серверами: файлом, вставленным текстом или напрямую с другого сервера. Перед применением видно, что изменится, а последний импорт можно отменить.',
+    'maint_p_templates': 'Шаблоны', 'maint_p_service_sets': 'Наборы сервисов',
+    'maint_p_templates_hint': 'Готовые настройки «что через VPN» — общие для всех серверов. Какой шаблон получают новые клиенты, задаётся в настройках сервера.',
+    'maint_p_service_sets_hint': 'Галочки «Сервисы» в маршрутизации клиента и в шаблонах — общие для всех серверов.',
+    'route_lib_tpl_intro': 'Шаблон применяется к клиенту как копия: изменение шаблона не меняет маршрутизацию тех, кому он уже применён.',
+    'route_lib_svc_intro': 'Набор добавляет сайты и сети сервиса в маршрутизацию, когда ставится его галочка; уже настроенных клиентов изменение не трогает.',
+    'route_lib_no_servers': 'Серверов пока нет: шаблоны и наборы появятся вместе с первым сервером.',
+    'route_tpl_default_on': 'для новых: {servers}', 'route_tpl_default_title': 'Маршрутизация новых клиентов',
+    'route_tpl_shared_note': 'Шаблоны и наборы сервисов общие для всех серверов: они настраиваются в «Обслуживание → Маршрутизация».',
     'route_svc_manage': 'Настроить наборы', 'route_svc_title': 'Наборы сервисов',
     'route_svc_intro': 'Галочки «Сервисы» в маршрутизации клиента и в шаблонах: какие сайты и сети сервиса они добавляют.',
     'route_svc_new': 'Новый набор', 'route_svc_what': 'Что входит', 'route_svc_updated': 'Наборы сервисов сохранены.',
@@ -8404,6 +8514,14 @@ TEXT['ru'].update({
 })
 TEXT['en'].update({
     'maint_profile_hint': 'Move settings between servers: as a file, as pasted text or straight from another server. You see what changes before applying, and the last import can be undone.',
+    'maint_p_templates': 'Templates', 'maint_p_service_sets': 'Service sets',
+    'maint_p_templates_hint': 'Ready “what goes through the VPN” settings, shared by every server. Which one new clients get is set in each server’s settings.',
+    'maint_p_service_sets_hint': 'The “Services” tick boxes of client routing and templates, shared by every server.',
+    'route_lib_tpl_intro': 'A template is copied into a client: changing it does not change the routing of clients it was already applied to.',
+    'route_lib_svc_intro': 'A set adds its sites and service networks to a routing when its box is ticked; clients already set up are not touched.',
+    'route_lib_no_servers': 'No servers yet: templates and sets come with the first server.',
+    'route_tpl_default_on': 'for new: {servers}', 'route_tpl_default_title': 'Routing of new clients',
+    'route_tpl_shared_note': 'Templates and service sets are shared by every server: they are set up under Maintenance → Routing.',
     'route_svc_manage': 'Manage sets', 'route_svc_title': 'Service sets',
     'route_svc_intro': 'The “Services” tick boxes of client routing and templates: which sites and service networks each one adds.',
     'route_svc_new': 'New set', 'route_svc_what': 'Contents', 'route_svc_updated': 'Service sets saved.',

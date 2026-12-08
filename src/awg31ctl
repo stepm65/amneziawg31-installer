@@ -1320,7 +1320,7 @@ def client_routing_update(con):
             'config_changed': config_fingerprint(client_config(cfg, fresh, peer_rows(con))) != before}
 
 
-TEMPLATES_MAX = 20
+TEMPLATES_MAX = 40
 TEMPLATE_ID_RE = re.compile(r'^t[0-9a-f]{8}$')
 
 
@@ -1333,12 +1333,111 @@ BUILTIN_TEMPLATES = (
 )
 
 
-def routing_templates(cfg, builtin=True):
-    """The server's routing templates: [{id, name, routing}] with routing as stored (compact JSON); the built-in first."""
-    try: items = json.loads(cfg.get('routing_templates') or '[]')
-    except ValueError: items = []
-    own = [x for x in items if isinstance(x, dict) and TEMPLATE_ID_RE.fullmatch(str(x.get('id', ''))) and x.get('routing')
-           and not any(x['id'] == b['id'] for b in BUILTIN_TEMPLATES)]
+def own_templates(items):
+    """Templates as stored (a server before 0.40, or the library): the valid own ones."""
+    return [x for x in items if isinstance(x, dict) and TEMPLATE_ID_RE.fullmatch(str(x.get('id', ''))) and x.get('routing')
+            and isinstance(x.get('name'), str) and not any(x['id'] == b['id'] for b in BUILTIN_TEMPLATES)] if isinstance(items, list) else []
+
+
+def library_path():
+    """Routing templates and service sets shared by every server (0.40): the manager passes the path;
+    otherwise the file sits in the panel's folder, next to the first server's database."""
+    if os.environ.get('AWG31_ROUTING_LIBRARY'): return Path(os.environ['AWG31_ROUTING_LIBRARY'])
+    return (DB.parent.parent if DB.parent.name == 'servers' else DB.parent) / 'routing-library.json'
+
+
+def library_read():
+    """The shared library: {templates: [...], services: [...] or None (the built-in sets)}."""
+    path = library_path()
+    try: data = json.loads(path.read_text())
+    except FileNotFoundError: data = {}
+    except (OSError, ValueError): raise RuntimeError('Библиотека маршрутизации повреждена: ' + str(path))
+    if not isinstance(data, dict): data = {}
+    services = data.get('services')
+    return {'format': 'awg31-routing-library-v1', 'templates': own_templates(data.get('templates')),
+            'services': services if isinstance(services, list) else None}
+
+
+def library_write(library):
+    path = library_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f'.{path.name}.{os.getpid()}.tmp')
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w') as out: json.dump(library, out, ensure_ascii=False, separators=(',', ':'))
+    os.replace(tmp, path)
+
+
+def _free_name(name, taken):
+    """A name not yet in the library: the server's name is added to the one that clashes."""
+    suffix = f' ({IFACE})'
+    candidate = name[:40 - len(suffix)].rstrip() + suffix
+    n = 2
+    while candidate.lower() in taken:
+        tail = f' ({IFACE} {n})'; candidate = name[:40 - len(tail)].rstrip() + tail; n += 1
+    return candidate
+
+
+def library_migrate(con):
+    """0.40: the templates and sets of this server join the shared library once; the same ones merge,
+    a different one with a taken name gets the server's name added. Runs again after an older backup is restored."""
+    cfg = get_settings(con)
+    if cfg.get('routing_library') == '1': return
+    library = library_read()
+    changed = False
+    try: mine = own_templates(json.loads(cfg.get('routing_templates') or '[]'))
+    except ValueError: mine = []
+    remap = {}
+    for item in mine:
+        names = {x['name'].lower(): x for x in library['templates']}
+        same = names.get(item['name'].lower())
+        if same and same['routing'] == item['routing']: remap[item['id']] = same['id']; continue
+        if not same:
+            same_content = next((x for x in library['templates'] if x['routing'] == item['routing'] and x['name'] == item['name']), None)
+            if same_content: remap[item['id']] = same_content['id']; continue
+        if len(library['templates']) >= TEMPLATES_MAX: continue
+        name = item['name'] if not same and item['name'].lower() not in {b['name'].lower() for b in BUILTIN_TEMPLATES} \
+            else _free_name(item['name'], set(names) | {b['name'].lower() for b in BUILTIN_TEMPLATES})
+        tid = item['id'] if all(x['id'] != item['id'] for x in library['templates']) else 't' + secrets.token_hex(4)
+        library['templates'].append({'id': tid, 'name': name, 'routing': item['routing']})
+        remap[item['id']] = tid; changed = True
+    default = cfg.get('routing_default', '')
+    if default in remap and remap[default] != default: put_settings(con, {'routing_default': remap[default]})
+    raw = cfg.get('routing_services')
+    if raw:
+        try: theirs = json.loads(raw)
+        except ValueError: theirs = []
+        sets = routing_services(cfg) if library['services'] is not None else [
+            dict(x, domains=list(x['domains']), lists=list(x['lists'])) for x in BUILTIN_SERVICES]
+        builtin = {x['id']: x for x in BUILTIN_SERVICES}
+        for raw_item in theirs if isinstance(theirs, list) else ():
+            try: item = valid_service(raw_item)
+            except ValueError: continue
+            if not item['id']: continue
+            key = lambda x: (x['name'], list(x['domains']), list(x['lists']))
+            by_id = next((x for x in sets if x['id'] == item['id']), None)
+            if by_id and key(by_id) == key(item): continue
+            original = builtin.get(item['id'])
+            as_built = original and (original['name'], list(original['domains']), list(original['lists']))
+            if original and key(item) == as_built: continue      # never changed on this server: nothing to bring
+            if by_id and original and key(by_id) == as_built:
+                by_id.update(item); changed = True          # a built-in set changed on this server: the change is kept
+                continue
+            names = {x['name'].lower(): x for x in sets}
+            same = names.get(item['name'].lower())
+            if same and key(same) == key(item): continue
+            if len(sets) >= SERVICES_MAX: continue
+            if same: item['name'] = _free_name(item['name'], set(names))
+            if by_id or not SERVICE_ID_RE.fullmatch(item['id']): item['id'] = 's' + secrets.token_hex(4)
+            sets.append(item); changed = True
+        if changed or library['services'] is not None: library['services'] = sets
+    if changed: library_write(library)
+    put_settings(con, {'routing_library': '1'})
+    con.commit()
+
+
+def routing_templates(cfg=None, builtin=True):
+    """The routing templates of every server: [{id, name, routing}] with routing as stored (compact JSON); the built-in first."""
+    own = library_read()['templates']
     return ([dict(b, builtin=True) for b in BUILTIN_TEMPLATES] if builtin else []) + own
 
 
@@ -1390,15 +1489,14 @@ def routing_templates_op(con):
         if any(b['id'] == tid for b in BUILTIN_TEMPLATES): raise ValueError('Встроенный шаблон удалить нельзя')
         if not any(x['id'] == tid for x in items): raise ValueError('Шаблон не найден')
         items = [x for x in items if x['id'] != tid]
-        if default == tid: default = ''
+        if default == tid: default = ''          # other servers forget it when they read it: the id is gone
     elif action == 'default':
         tid = str(data.get('id', '') or '')
         if tid and not any(x['id'] == tid for x in every): raise ValueError('Шаблон не найден')
         default = tid
     elif action == 'import':
-        # From a server profile (0.37): templates with the same name are replaced, the others are added;
-        # an undo puts back exactly the templates the server had.
-        if data.get('replace') is True: items = []
+        # From a server profile (0.37): templates with the same name are replaced, the others are added.
+        # The library belongs to every server (0.40): an import never empties it.
         for raw in data.get('templates') or []:
             if not isinstance(raw, dict): raise ValueError('Шаблон: неверный формат')
             name = re.sub(r'\s+', ' ', str(raw.get('name', ''))).strip()
@@ -1419,8 +1517,10 @@ def routing_templates_op(con):
             else: default = ''
     elif action != 'list':
         raise ValueError('action: list, save, delete, default или import')
+    if action in ('save', 'delete', 'import'):
+        library = library_read(); library['templates'] = items; library_write(library)
     if action != 'list':
-        put_settings(con, {'routing_templates': json.dumps(items, ensure_ascii=False, separators=(',', ':')), 'routing_default': default})
+        put_settings(con, {'routing_default': default})
         con.commit()
     saved = (same['id'] if action == 'save' else '')
     return {'ok': True, 'templates': template_list(cfg if action == 'list' else get_settings(con)), 'default': default, 'id': saved}
@@ -1461,12 +1561,10 @@ def valid_service(raw):
     return {'id': sid, 'name': name, 'domains': domains, 'lists': lists}
 
 
-def routing_services(cfg):
-    """The server's service sets; the built-in ones until the first change."""
-    raw = cfg.get('routing_services')
-    if not raw: return [dict(x, domains=list(x['domains']), lists=list(x['lists'])) for x in BUILTIN_SERVICES]
-    try: items = json.loads(raw)
-    except ValueError: items = []
+def routing_services(cfg=None):
+    """The service sets of every server (0.40: from the library); the built-in ones until the first change."""
+    items = library_read()['services']
+    if items is None: return [dict(x, domains=list(x['domains']), lists=list(x['lists'])) for x in BUILTIN_SERVICES]
     result = []
     for item in items if isinstance(items, list) else ():
         try: clean = valid_service(item)
@@ -1521,8 +1619,7 @@ def routing_services_op(con):
                and all(b['name'].lower() != x['name'].lower() for b in BUILTIN_SERVICES)]
         items = builtin + own
     elif action == 'import':
-        # From a server profile: sets with the same name are replaced, the others are added; an undo replaces them all.
-        if data.get('replace') is True: items = []
+        # From a server profile: sets with the same name are replaced, the others are added; the library is never emptied.
         for raw in data.get('services') or []:
             if not isinstance(raw, dict): raise ValueError('Набор: неверный формат')
             clean = valid_service(dict(raw, id=''))
@@ -1536,11 +1633,13 @@ def routing_services_op(con):
     elif action != 'list':
         raise ValueError('action: list, save, delete, reset или import')
     if action != 'list':
-        put_settings(con, {'routing_services': json.dumps(items, ensure_ascii=False, separators=(',', ':'))})
-        con.commit()
-        cfg = get_settings(con)
+        library = library_read(); library['services'] = items; library_write(library)
     listed, missing = service_list(cfg)
     return {'ok': True, 'services': listed, 'missing': missing, 'id': saved}
+
+
+# Operations that read the templates or the sets: the server's own ones join the library first.
+LIBRARY_OPS = {'status', 'list', 'download', 'add', 'add-batch', 'client-routing', 'routing-templates', 'routing-services', 'routing-batch'}
 
 
 def template_list(cfg):
@@ -3444,6 +3543,7 @@ def main():
         else:
             con = get_conn()
             try:
+                if op in LIBRARY_OPS: library_migrate(con)
                 if op == 'status': result = get_status(con)
                 elif op == 'list': result = get_status(con, True)
                 elif op == 'add': result = clients_add(con)

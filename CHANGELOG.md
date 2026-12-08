@@ -3,6 +3,14 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.40.0] — 2026-12-08
+
+- **Routing templates and service sets are shared by every server.** They moved from each server's settings to **Maintenance → Routing**, which now has three parts: **Templates**, **Service sets** and **Network lists**. A template made on one server is at once available on the others. The template list shows which servers give a template to their new clients.
+- **The server keeps only its choice:** its settings have a short **Routing of new clients** block with the template for new clients and links to the templates and sets. Templates still work only on servers in “all traffic through the VPN” mode.
+- **Moving to the shared library:** on the first use after the update, the templates and sets of every server join one library. The same ones merge; a different one with a name already taken gets the server's name added, for example “Office (awg1)”, and the server keeps it for new clients. A built-in set changed on a server keeps the change. Nothing changes for clients: a template and a set are copied into a client when applied.
+- **Profiles and backups:** a server profile still carries templates and sets, and its import adds them to the library; undoing an import takes back only what it added. Backups now include the library (`routing/library.json`); restoring an older backup brings its servers' templates into the library the same way.
+- Old links to the template and set editors lead to the new pages. “Save as a server template” is now “Save as a template”.
+
 ## [0.39.1] — 2026-12-08
 
 - **Restore reworked:** the archives are a list (date, file name, size, “Encrypted”) instead of two drop-downs; pick one and press **Verify backup** or **Restore** — both on one row at the right. Restore becomes available once the confirmation word is typed; the check result now appears on the same page with a “Verified” mark next to the archive. Without archives the page says so and leads to Copies. Fields are no longer stretched or shifted.

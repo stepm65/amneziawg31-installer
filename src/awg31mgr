@@ -149,7 +149,8 @@ def child(iface, command, payload):
            'AWG31_INTERFACE':iface,
            'AWG31_DB':str(db_path(iface)),
            'AWG31_CONF':str(conf_path(iface)),
-           'AWG31_LOCK':str(BASE/'control.lock')}
+           'AWG31_LOCK':str(BASE/'control.lock'),
+           'AWG31_ROUTING_LIBRARY':str(BASE/'routing-library.json')}
     env.pop('AWG31_GENERATE_PARAMS',None)
     if command == 'init': env['AWG31_GENERATE_PARAMS']='1'
     return json.loads(child_exec(env,command,payload))
@@ -307,7 +308,7 @@ def _undo_save(iface, record):
     return point
 
 
-def profile_apply(iface, incoming, groups, admin, note='', undo=True, replace=False):
+def profile_apply(iface, incoming, groups, admin, note='', undo=True, replace=False, remove=None):
     """Apply the ticked groups of a profile. The server's profile before the change is kept for one undo."""
     if not isinstance(groups, list) or not groups or not set(groups) <= set(PROFILE_GROUPS) | {'routing'}:
         raise ValueError('Выберите, что применить')
@@ -332,11 +333,30 @@ def profile_apply(iface, incoming, groups, admin, note='', undo=True, replace=Fa
             (_undo_dir(iface) / f'{point}.json').unlink(missing_ok=True)
         raise
     if routing is not None:
-        templates = {'action': 'import', 'replace': replace, 'templates': routing.get('templates') or []}
+        # The templates and sets are shared by every server (0.40): an import adds or replaces by name, and an undo
+        # takes back what that import added instead of emptying the library.
+        names = lambda op, key: {x['name'].lower() for x in child(iface, op, {'action': 'list'}).get(key) or []}
+        had_t, had_s = names('routing-templates', 'templates'), names('routing-services', 'services')
+        templates = {'action': 'import', 'templates': routing.get('templates') or []}
         if 'default' in routing: templates['default'] = routing.get('default') or {}
         child(iface, 'routing-templates', templates)
-        if routing.get('services') or replace:
-            child(iface, 'routing-services', {'action': 'import', 'replace': replace, 'services': routing.get('services') or []})
+        if routing.get('services'):
+            child(iface, 'routing-services', {'action': 'import', 'services': routing.get('services') or []})
+        for kind, op, key in (('templates', 'routing-templates', 'templates'), ('services', 'routing-services', 'services')):
+            gone = {str(x).lower() for x in (remove or {}).get(kind) or []}
+            if not gone: continue
+            for item in child(iface, op, {'action': 'list'}).get(key) or []:
+                if item['name'].lower() in gone and not (kind == 'templates' and item.get('builtin')):
+                    child(iface, op, {'action': 'delete', 'id': item['id']})
+        if point:
+            added = {'templates': sorted(names('routing-templates', 'templates') - had_t),
+                     'services': sorted(names('routing-services', 'services') - had_s)}
+            path = _undo_dir(iface) / f'{point}.json'
+            record = json.loads(path.read_text()); record['added'] = added
+            tmp = path.with_name(f'.{point}.tmp')
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+            with os.fdopen(fd, 'w') as out: json.dump(record, out, ensure_ascii=False)
+            os.replace(tmp, path)
     return result
 
 
@@ -362,11 +382,13 @@ def profile_undo(iface, admin, point=''):
     used = points[:index + 1]
     try: record = json.loads(used[-1][1].read_text())
     except (OSError, ValueError): raise ValueError('Точка возврата повреждена') from None
-    groups = []
+    groups, remove = [], {'templates': [], 'services': []}
     for _, path in used:                         # the groups of this import and of every later one
-        try: groups += [g for g in json.loads(path.read_text()).get('groups') or [] if g not in groups]
+        try: later = json.loads(path.read_text())
         except (OSError, ValueError): continue
-    result = profile_apply(iface, profile_parse(record.get('profile')), groups, admin, undo=False, replace=True)
+        groups += [g for g in later.get('groups') or [] if g not in groups]
+        for kind in remove: remove[kind] += [str(x) for x in (later.get('added') or {}).get(kind) or []]
+    result = profile_apply(iface, profile_parse(record.get('profile')), groups, admin, undo=False, replace=True, remove=remove)
     for _, path in used: path.unlink(missing_ok=True)
     return {**result, 'undone': len(used)}
 

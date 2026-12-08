@@ -62,30 +62,34 @@ def test_built_in_names_follow_the_language(ui):
     client.cookies.set('awg31_lang', 'en')
     page = client.get('/servers/awg0/clients/alpha').text
     assert 'Only blocked in Russia</option>' in page and 'Только заблокированное' not in page and 'Офис</option>' in page
-    settings = client.get('/servers/awg0/settings').text
-    assert 'Only blocked in Russia' in settings and 'href="/servers/awg0/routing-templates/new"' in settings
-    assert 'href="/servers/awg0/routing-templates/t00000aaa"' in settings and 'href="/servers/awg0/routing-templates/t0000b001"' in settings
+    library = client.get('/maintenance?tab=templates').text                              # 0.40: shared by every server
+    assert 'Only blocked in Russia' in library and 'href="/routing/templates/new"' in library
+    assert 'href="/routing/templates/t00000aaa"' in library and 'href="/routing/templates/t0000b001"' in library
 
 
 def test_the_editor_shows_changes_and_saves(ui):
     app, client, calls = fake(ui, TEMPLATES)
-    own = client.get('/servers/awg0/routing-templates/t00000aaa')
+    old_link = client.get('/servers/awg0/routing-templates/t00000aaa', follow_redirects=False)
+    assert old_link.status_code == 307 and old_link.headers['location'] == '/routing/templates/t00000aaa'
+    own = client.get('/routing/templates/t00000aaa')
     html = own.text
     assert own.status_code == 200 and 'value="Офис"' in html and 'name="id" value="t00000aaa"' in html
     assert 'data-mode="except"' in html and 'name="routing_mode" value="except" checked' in html and 'value=""' not in html.split('route-modes')[1][:400]
-    assert 'data-preview-url="/servers/awg0/routing-templates/preview"' in html
-    saved = client.post('/servers/awg0/routing-templates/save', data={'csrf': token(own), 'id': 't00000aaa', 'template_name': 'Офис 2',
+    assert 'data-preview-url="/routing/templates/preview"' in html and 'action="/routing/templates/save"' in html
+    saved = client.post('/routing/templates/save', data={'csrf': token(own), 'id': 't00000aaa', 'template_name': 'Офис 2',
                                                                        'routing_mode': 'only', 'routing_lists': ['telegram']}, follow_redirects=False)
-    assert saved.status_code == 303 and saved.headers['location'] == '/servers/awg0/settings?templates=1#routing-templates'
+    assert saved.status_code == 303 and saved.headers['location'] == '/maintenance?tab=templates&saved=1'
     sent = [d for op, d in calls if op == 'routing-templates'][-1]
     assert sent['action'] == 'save' and sent['id'] == 't00000aaa' and sent['name'] == 'Офис 2' and sent['routing']['lists'] == 'telegram'
-    builtin = client.get('/servers/awg0/routing-templates/t0000b001').text
+    builtin = client.get('/routing/templates/t0000b001').text
     assert 'name="id" value=""' in builtin and 'value="Только заблокированное в РФ (копия)"' in builtin
     assert 'Встроенный шаблон изменить нельзя' in builtin and 'Сохранить как новый шаблон' in builtin
-    new = client.get('/servers/awg0/routing-templates/new').text
+    new = client.get('/routing/templates/new').text
     assert 'Новый шаблон' in new and 'name="routing_mode" value="only" checked' in new
-    assert client.get('/servers/awg0/routing-templates/t99999999').status_code == 404
-    assert client.get('/servers/awg0/routing-templates/../x').status_code == 404
-    preview = client.post('/servers/awg0/routing-templates/preview', data={'csrf': token(own), 'routing_mode': 'only', 'routing_lists': 'telegram'})
+    assert client.get('/routing/templates/t99999999').status_code == 404
+    assert client.get('/routing/templates/../x').status_code == 404
+    preview = client.post('/routing/templates/preview', data={'csrf': token(own), 'routing_mode': 'only', 'routing_lists': 'telegram'})
     assert preview.json()['allowed'] == 5 and [d for op, d in calls if op == 'client-routing'][-1]['name'] == ''
-    assert client.post('/servers/awg0/routing-templates/save', data={'csrf': token(own), 'id': '../x', 'template_name': 'x'}).status_code == 422
+    assert client.post('/routing/templates/save', data={'csrf': token(own), 'id': '../x', 'template_name': 'x'}).status_code == 422
+    gone = client.post('/routing/templates', data={'csrf': token(own), 'action': 'delete', 'id': 't00000aaa'}, follow_redirects=False)
+    assert gone.headers['location'] == '/maintenance?tab=templates&saved=1' and [d for op, d in calls if op == 'routing-templates'][-1]['action'] == 'delete'

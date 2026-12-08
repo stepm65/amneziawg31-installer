@@ -1720,6 +1720,9 @@ def _collect(manager):
     if auth_file().is_file(): sources['auth/auth.json']=auth_file()
     for iface in manager.interfaces():
         sources[f'configs/{iface}.conf']=manager.conf_path(iface)
+    base=getattr(manager,'BASE',None)
+    library=Path(base)/'routing-library.json' if base else None
+    if library and library.is_file() and not library.is_symlink(): sources['routing/library.json']=library   # 0.40: shared by every server
     return sources
 
 

@@ -66,8 +66,9 @@ def test_sets_and_templates_import_from_a_profile(db):
     names = [x['name'] for x in merged['services']]
     assert names.count('YouTube') == 1 and 'Mine' in names and 'Other' in names                 # same name: replaced, not doubled
     assert next(x for x in merged['services'] if x['name'] == 'YouTube')['domains'] == ['youtube.com']
+    # 0.40: the sets belong to every server, so an import never empties them.
     replaced = call(ctl.routing_services_op, {'action': 'import', 'replace': True, 'services': [{'name': 'Only', 'domains': ['only.example']}]})
-    assert [x['name'] for x in replaced['services']] == ['Only']
+    assert {'Only', 'Mine', 'YouTube'} <= {x['name'] for x in replaced['services']}
     call(ctl.routing_templates_op, {'action': 'save', 'name': 'Office', 'routing': {'mode': 'only', 'networks': '10.9.0.0/16'}})
     rule = {'mode': 'except', 'lan': True, 'countries': ['ru'], 'asns': [], 'networks': [], 'domains': [], 'limit': 2000}
     done = call(ctl.routing_templates_op, {'action': 'import', 'templates': [
@@ -79,7 +80,7 @@ def test_sets_and_templates_import_from_a_profile(db):
     builtin = call(ctl.routing_templates_op, {'action': 'import', 'templates': [], 'default': {'builtin': 't0000b002'}})
     assert builtin['default'] == 't0000b002'
     undone = call(ctl.routing_templates_op, {'action': 'import', 'replace': True, 'templates': [], 'default': {}})
-    assert [x for x in undone['templates'] if not x['builtin']] == [] and undone['default'] == ''
+    assert [x['name'] for x in undone['templates'] if not x['builtin']] == ['Office', 'New one'] and undone['default'] == ''
 
 
 def test_the_card_and_the_editor_use_the_server_sets(ui):
@@ -102,24 +103,25 @@ def test_the_card_and_the_editor_use_the_server_sets(ui):
     app.ctl = fake
     page = client.get('/servers/awg0/clients/alpha').text
     assert page.count('data-route-service ') == 2 and '<span>Spotify</span>' in page
-    assert 'href="/servers/awg0/settings#routing-services"' in page                          # "Manage sets" next to the boxes
-    settings = client.get('/servers/awg0/settings')
+    assert 'href="/maintenance?tab=service-sets"' in page                                   # "Manage sets" next to the boxes (0.40)
+    settings = client.get('/maintenance?tab=service-sets')
     card = settings.text.split('id="routing-services"')[1].split('</section>')[0]
-    assert 'встроенный, изменён' in card and 'href="/servers/awg0/routing-services/smine"' in card
+    assert 'встроенный, изменён' in card and 'href="/routing/services/smine"' in card and 'id="routing-services"' not in client.get('/servers/awg0/settings').text
     assert 'value="reset"' in card and 'Вернуть встроенные' in card                           # something built-in is missing
-    editor = client.get('/servers/awg0/routing-services/youtube')
+    editor = client.get('/routing/services/youtube')
+    assert client.get('/servers/awg0/routing-services/youtube', follow_redirects=False).headers['location'] == '/routing/services/youtube'
     assert editor.status_code == 200 and 'name="lists" value="google" checked' in editor.text and 'youtube.com</textarea>' in editor.text
-    assert client.get('/servers/awg0/routing-services/new').status_code == 200
-    assert client.get('/servers/awg0/routing-services/NOPE').status_code == 404
-    done = client.post('/servers/awg0/routing-services/save', data={'csrf': token(settings), 'id': 'youtube', 'name': 'YouTube',
+    assert client.get('/routing/services/new').status_code == 200
+    assert client.get('/routing/services/NOPE').status_code == 404
+    done = client.post('/routing/services/save', data={'csrf': token(settings), 'id': 'youtube', 'name': 'YouTube',
                                                                     'domains': 'youtube.com\ngooglevideo.com', 'lists': ['google', 'cloudflare']},
                        follow_redirects=False)
-    assert done.status_code == 303 and done.headers['location'].endswith('?services=1#routing-services')
+    assert done.status_code == 303 and done.headers['location'] == '/maintenance?tab=service-sets&saved=1'
     sent = [d for op, d in calls if op == 'routing-services' and d.get('action') == 'save'][-1]
     assert sent['service'] == {'id': 'youtube', 'name': 'YouTube', 'domains': 'youtube.com\ngooglevideo.com', 'lists': ['google', 'cloudflare']}
-    client.post('/servers/awg0/routing-services', data={'csrf': token(settings), 'action': 'reset'})
-    assert [d for op, d in calls if op == 'routing-services'][-2]['action'] == 'reset'
-    assert client.post('/servers/awg0/routing-services', data={'csrf': token(settings), 'action': 'wipe'}).status_code == 422
+    client.post('/routing/services', data={'csrf': token(settings), 'action': 'reset'})
+    assert [d for op, d in calls if op == 'routing-services' and d.get('action') == 'reset']
+    assert client.post('/routing/services', data={'csrf': token(settings), 'action': 'wipe'}).status_code == 422
     # Other sections do not ask for the sets or the lists.
     calls.clear(); client.get('/servers/awg0/clients')
     assert not any(op in ('routing-services', 'geo-status') for op, _ in calls)
@@ -245,11 +247,15 @@ def servers(monkeypatch, tmp_path):
                 applied.append((iface, op, data))
                 s['templates'] = [] if data.get('replace') else s['templates']
                 s['templates'] += [{'id': 't2222222' + str(n), **x} for n, x in enumerate(data['templates'])]
+            if data.get('action') == 'delete':                                           # 0.40: an undo takes back what was added
+                applied.append((iface, op, data)); s['templates'] = [x for x in s['templates'] if x['id'] != data['id']]
             return {'templates': [{'id': 't0000b001', 'name': 'Только заблокированное в РФ', 'routing': {}, 'builtin': True}]
                     + [dict(x, builtin=False) for x in s['templates']], 'default': s['default']}
         if op == 'routing-services':
             if data.get('action') == 'import':
                 applied.append((iface, op, data)); s['services'] = data['services']
+            if data.get('action') == 'delete':
+                applied.append((iface, op, data)); s['services'] = [x for x in s['services'] if x['id'] != data['id']]
             return {'services': s['services']}
         if op == 'settings':
             applied.append((iface, op, data))

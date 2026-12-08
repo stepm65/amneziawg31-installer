@@ -112,8 +112,9 @@ def test_built_in_templates_and_the_card(ui):
     assert [d for op, d in calls if op == 'client-routing'][-1]['routing']['lists'] == 'ru-blocked-community,telegram'
     settings = client.get('/servers/awg0/settings').text
     card = settings.split('id="routing-templates"')[1].split('</section>')[0]
-    assert card.count('встроенный') == 2 and 'value="delete"' not in card and 'для новых' in card
-    assert 'Заблокированное в РФ — сообщество' in card
+    # 0.40: the server keeps the template of its new clients; the templates are in Maintenance → Routing.
+    assert 'Только заблокированное в РФ</option>' in card and 'value="delete"' not in card and 'Для новых клиентов' in card
+    assert 'href="/maintenance?tab=templates"' in card and 'href="/maintenance?tab=service-sets"' in card
 
 
 def test_the_server_list_is_one_row_per_server(ui):

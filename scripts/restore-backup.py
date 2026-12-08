@@ -23,6 +23,7 @@ BASE=Path(os.environ.get('AWG31_ROOT','/var/lib/awg31-panel'))
 CONF=Path(os.environ.get('AWG31_CONFIG_DIR','/etc/amnezia/amneziawg'))
 AUTH=Path(os.environ.get('AWG31_AUTH','/etc/awg31-panel/auth.json'))
 OWNERS='databases/owners.sqlite3'                 # owners and their shared limits (0.20), optional
+LIBRARY='routing/library.json'                    # routing templates and service sets of every server (0.40), optional
 VALID_NAME=re.compile(r'^awg31-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.tar\.gz(?:\.gpg)?$')
 VALID_IFACE=re.compile(r'^awg(?:0|[1-9][0-9]?)$')
 MAX_ARCHIVE=20*1024*1024
@@ -61,7 +62,7 @@ def validate(name):
                     raise ValueError('Unsafe backup archive member')
                 if not (m.name=='manifest.json' or m.name=='auth/auth.json' or
                         re.fullmatch(r'configs/awg(?:0|[1-9][0-9]?)\.conf',m.name) or
-                        re.fullmatch(r'databases/awg(?:0|[1-9][0-9]?)\.sqlite3',m.name) or m.name==OWNERS):
+                        re.fullmatch(r'databases/awg(?:0|[1-9][0-9]?)\.sqlite3',m.name) or m.name in (OWNERS,LIBRARY)):
                     raise ValueError('Unexpected backup path')
                 total_size+=m.size
                 if total_size>48*1024*1024:raise ValueError('Backup uncompressed size limit exceeded')
@@ -80,11 +81,17 @@ def validate(name):
     digests=manifest.get('files')
     # Owners (0.20) are optional: older archives have none.
     if isinstance(digests,dict) and OWNERS in digests: required|={OWNERS}
+    if isinstance(digests,dict) and LIBRARY in digests: required|={LIBRARY}
     if not isinstance(digests,dict) or set(digests)!=required or set(raw)!=(required|{'manifest.json'}):
         raise ValueError('Backup manifest does not match files')
     for key in required:
         if not isinstance(digests[key],str) or hashlib.sha256(raw[key]).hexdigest()!=digests[key]:
             raise ValueError('Backup checksum mismatch')
+    if LIBRARY in raw:
+        try: library=json.loads(raw[LIBRARY])
+        except (ValueError,UnicodeError): raise ValueError('Invalid routing library') from None
+        if not isinstance(library,dict) or not isinstance(library.get('templates',[]),list):
+            raise ValueError('Invalid routing library')
     auth=json.loads(raw['auth/auth.json'])
     if not isinstance(auth,dict) or not all(k in auth for k in ('salt','password_hash','session_key')):
         raise ValueError('Invalid backup authentication file')
@@ -113,9 +120,10 @@ def validate(name):
     return manifest,raw
 
 
-def target_files(ifaces, owners=False):
+def target_files(ifaces, owners=False, library=False):
     result={'auth/auth.json':AUTH}
     if owners: result[OWNERS]=BASE/'owners.sqlite3'
+    if library: result[LIBRARY]=BASE/'routing-library.json'
     for x in ifaces:
         result[f'configs/{x}.conf']=CONF/(x+'.conf')
         result[f'databases/{x}.sqlite3']=BASE/'state.sqlite3' if x=='awg0' else BASE/'servers'/(x+'.sqlite3')
@@ -137,7 +145,7 @@ def atomic_write(path,data,mode,owner=None):
 def apply(name):
     manifest,raw=validate(name)
     ifaces=manifest['interfaces']
-    desired=target_files(ifaces,OWNERS in raw)
+    desired=target_files(ifaces,OWNERS in raw,LIBRARY in raw)
     # An old archive must not bring back an old administrator password or
     # session key: panel credentials are restored only when none exist.
     if AUTH.exists():
@@ -162,7 +170,7 @@ def apply(name):
     safe_copy=mod.create_backup(manager, enforce_limit=False)
     prior={}
     owners={}
-    for key,path in target_files(sorted(existing),True).items():
+    for key,path in target_files(sorted(existing),True,True).items():
         if path.exists():
             prior[key]=path.read_bytes()
             stat=path.stat();owners[key]=(stat.st_uid,stat.st_gid,stat.st_mode & 0o777)

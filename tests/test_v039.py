@@ -22,11 +22,10 @@ def test_seven_groups_each_leading_to_its_first_part(ui):
     page = client.get('/maintenance').text
     found = groups(page)
     assert [label for _, _, label in found] == ['Состояние', 'Резервные копии', 'Перенос', 'Маршрутизация', 'Доступ', 'Журналы', 'Обновление']
-    assert [key for _, key, _ in found] == ['diagnostics', 'backups', 'profiles', 'lists', 'security', 'audit', 'update']
+    assert [key for _, key, _ in found] == ['diagnostics', 'backups', 'profiles', 'templates', 'security', 'audit', 'update']
     assert [bool(a) for a, _, _ in found] == [True] + [False] * 6
     assert [key for _, key in pills(page)] == ['diagnostics', 'metrics']
-    # A group with a single part shows no pills.
-    assert pills(client.get('/maintenance?tab=lists').text) == []
+    assert [key for _, key in pills(client.get('/maintenance?tab=lists').text)] == ['templates', 'service-sets', 'lists']   # 0.40
     # Every part opens, marks its group and itself.
     for group in app.MAINT_GROUPS:
         for key, _ in group[3]:
