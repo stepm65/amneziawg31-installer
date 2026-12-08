@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.39.1] — 2026-12-08
+
+- **Restore reworked:** the archives are a list (date, file name, size, “Encrypted”) instead of two drop-downs; pick one and press **Verify backup** or **Restore** — both on one row at the right. Restore becomes available once the confirmation word is typed; the check result now appears on the same page with a “Verified” mark next to the archive. Without archives the page says so and leads to Copies. Fields are no longer stretched or shifted.
+- **Client import reworked:** the sources are cards with the paths marked; the browser's “Choose files / No file chosen” field gave way to a drop zone that shows how many files were picked and their names; the server and the options sit beside it, the button at the right.
+
 ## [0.39.0] — 2026-12-08
 
 - **Maintenance in seven groups.** The row of 14 tabs no longer fits a screen, so it became seven groups: **Health** (diagnostics, monitoring), **Backups** (copies, schedule and checks, encryption and off-site, restore), **Transfer** (server profiles, client import), **Routing** (network lists), **Access** (my sign-in, sessions, accounts, Telegram bot, access requests, broadcast), **Logs** (audit, service logs, connections, debugging and report) and **Update** (version, rollback and snapshots). The parts of a group are pills under the group row; on a phone the group row scrolls and keeps the open group in view, and the pills wrap.

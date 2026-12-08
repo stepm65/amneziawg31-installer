@@ -492,6 +492,8 @@ TEXT['ru'].update({
     'maint_refresh':'Проверить ещё раз',
     'maint_backup_count':'Доступные архивы',
     'maint_no_backups':'Резервных копий пока нет',
+    'restore_empty_hint':'Создайте копию в разделе «Копии» — восстановить её можно будет здесь.', 'restore_go_copies':'К копиям',
+    'restore_encrypted':'Зашифрована', 'restore_verified':'Проверена',
     'maint_backups_hint':'Архив содержит конфигурации, базы и приватные ключи. Скачивайте его только в доверенном окружении.',
     'maint_restore_hint':'Выберите сохранённый архив. Перед восстановлением содержимое проверяется, а текущее состояние сохраняется в аварийной копии.',
     'maint_restore_empty':'Сначала создайте резервную копию во вкладке «Резервные копии».',
@@ -552,6 +554,8 @@ TEXT['en'].update({
     'maint_refresh':'Run checks again',
     'maint_backup_count':'Available archives',
     'maint_no_backups':'No backups yet',
+    'restore_empty_hint':'Make one under Copies; it can then be restored here.', 'restore_go_copies':'Go to copies',
+    'restore_encrypted':'Encrypted', 'restore_verified':'Verified',
     'maint_backups_hint':'Archives contain configuration, databases and private keys. Download only to a trusted environment.',
     'maint_restore_hint':'Select an existing backup. Its contents are verified and a safety snapshot is created before restoration.',
     'maint_restore_empty':'Create a backup first in the Backups section.',
@@ -4455,20 +4459,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                      </div><button type="submit" class="btn btn-primary">{icon('check',16)}{h(t('backup_policy_save'))}</button>
                    </form></section>'''
             else:
-                entries=''.join(f'''<option value="{h(item['name'])}">{h(item['name'])} · {h(human_size(item['size']))}</option>''' for item in backups)
-                body+=f'''<div class="maint-warning">{icon('alert',20)}<p>{h(t('maint_restore_warning_short'))}</p></div>
-                  <section class="restore-picker-panel"><h3>{icon('archive',20)}{h(t('backup_select'))}</h3>
-                  <p class="info-line">{h(t('backup_global_note'))}</p>
-                  <form method="post" action="/maintenance/restore" class="restore-form" data-confirm="{h(t('restore_warn'))}">{csrf(request)}
-                     <label class="field"><span>{h(t('backup_select'))}</span>
-                     <select id="backup-restore-selection" name="name" required>{entries}</select></label>
-                     <label class="field"><span>{h(t('restore_confirm'))}</span>
-                     <input type="text" name="confirmation" autocomplete="off" required placeholder="{'ВОССТАНОВИТЬ' if lang=='ru' else 'RESTORE'}"></label>
-                     <button type="submit" class="btn btn-danger" {'disabled' if not backups else ''}>{icon('restart',17)}{h(t('backup_restore'))}</button>
-                  </form><form method="post" action="/maintenance/backup/check" class="backup-check-form">{csrf(request)}
-                     <label class="field"><span>{h(t('backup_check'))}</span><select name="name" required>{entries}</select></label>
-                     <button type="submit" class="btn btn-secondary" {'disabled' if not backups else ''}>{icon('check',17)}{h(t('backup_check'))}</button>
-                  </form></section>'''
+                body+=restore_panel(request,t,lang,backups)
         elif tab=='profiles':
             body+=profile_tab(request,t,lang)
         elif tab=='lists':
@@ -4720,6 +4711,48 @@ async def backup_encryption_change(request: Request, action: str):
     return RedirectResponse('/maintenance?tab=backup-encryption',status_code=303)
 
 
+def restore_panel(request, t, lang, backups):
+    """0.39.1: the archives as a list to pick from, the check and the restore side by side."""
+    word = 'ВОССТАНОВИТЬ' if lang == 'ru' else 'RESTORE'
+    warning = f'<div class="maint-warning">{icon("alert",20)}<p>{h(t("maint_restore_warning_short"))}</p></div>'
+    if not backups:
+        return (warning + f'<section class="maint-form-panel restore-panel"><div class="restore-empty">{icon("archive",28)}'
+                f'<strong>{h(t("maint_no_backups"))}</strong><p>{h(t("restore_empty_hint"))}</p>'
+                f'<a class="btn btn-secondary" href="/maintenance?tab=backups">{icon("plus",16)}{h(t("restore_go_copies"))}</a></div></section>')
+    checked = request.query_params.get('checked', '')
+    notice = ''
+    if checked and any(item['name'] == checked for item in backups):
+        notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("backup_check_good"))}: '
+                  f'<span class="mono">{h(checked)}</span></span></p>')
+    chosen = checked if notice else backups[0]['name']
+    items = ''
+    for item in backups:
+        stamp = str(item.get('created_at') or item['name'][6:22])
+        when = (f'{stamp[0:4]}-{stamp[4:6]}-{stamp[6:8]} {stamp[9:11]}:{stamp[11:13]} UTC'
+                if re.fullmatch(r'[0-9]{8}T[0-9]{6}Z?', stamp[:16]) else stamp)
+        lock = (f'<span class="restore-tag is-locked">{icon("lock",13)}{h(t("restore_encrypted"))}</span>'
+                if item.get('encrypted') or item['name'].endswith('.gpg') else '')
+        good = (f'<span class="restore-tag is-good">{icon("check",13)}{h(t("restore_verified"))}</span>'
+                if notice and item['name'] == checked else '')
+        items += (f'<label class="restore-item"><input type="radio" name="name" value="{h(item["name"])}"'
+                  f'{" checked" if item["name"] == chosen else ""} required>'
+                  f'<span class="restore-item-main"><strong>{h(when)}</strong><small class="mono">{h(item["name"])}</small></span>'
+                  f'<span class="restore-item-meta">{good}{lock}<span class="restore-size">{h(human_size(int(item.get("size") or 0)))}</span></span></label>')
+    return (warning + notice + f'''<section class="maint-form-panel restore-panel">
+      <div class="restore-head"><h3>{icon('archive',19)}{h(t('backup_select'))}</h3><span class="info-chip">{h(t('maint_backup_count'))}: {len(backups)}</span></div>
+      <p class="info-line">{h(t('backup_global_note'))}</p>
+      <form method="post" action="/maintenance/restore" class="restore-picker" data-restore-form>{csrf(request)}
+        <fieldset class="restore-list"><legend class="sr-only">{h(t('backup_select'))}</legend>{items}</fieldset>
+        <div class="restore-actions">
+          <label class="field restore-word"><span>{h(t('restore_confirm'))}</span>
+            <input type="text" name="confirmation" autocomplete="off" required placeholder="{word}" data-restore-word="{word}"></label>
+          <div class="restore-buttons">
+            <button class="btn btn-secondary" type="submit" formaction="/maintenance/backup/check" formnovalidate>{icon('check',16)}{h(t('backup_check'))}</button>
+            <button class="btn btn-danger" type="submit" data-restore-submit data-confirm-submit="{h(t('restore_warn'))}">{icon('restart',16)}{h(t('backup_restore'))}</button>
+          </div></div>
+      </form></section>''')
+
+
 @app.post('/maintenance/backup/check')
 async def verify_backup(request: Request):
     form=await request.form();require_csrf(request,form.get('csrf',''))
@@ -4728,10 +4761,7 @@ async def verify_backup(request: Request):
         raise HTTPException(400)
     try: outcome=ctl('backup-check',{'name':name})
     except RuntimeError as exc: return error_page(request,tr(lang_of(request),'maintenance_error'),exc)
-    return page(tr(lang_of(request),'backup_check'),f'''<section class="card message-card">
-       <h2>{icon('check',22)}{h(tr(lang_of(request),'backup_check_good'))}</h2>
-       <p class="mono">{h(name)}</p>
-       <a href="/maintenance?tab=restore" class="btn btn-secondary">{h(tr(lang_of(request),'back'))}</a></section>''',request)
+    return RedirectResponse(f'/maintenance?tab=restore&checked={quote(name)}',status_code=303)
 
 
 @app.post('/maintenance/restore')
@@ -5949,20 +5979,35 @@ def import_options(t, servers, chosen='', keep_keys=True, keep_addresses=True, c
             + box('create_owners', create_owners, 'import_create_owners'))
 
 
+def import_where(text):
+    """Paths and file names of a source as code, the words around them as text."""
+    parts = re.split(r'(/[A-Za-z0-9_./-]+|\b[A-Za-z0-9_-]+\.(?:conf|db|json)\b|\bclientsTable\b)', text)
+    return ''.join(f'<code>{h(x[:1]) + h(x[1:]).replace("/", "/<wbr>")}</code>' if n % 2 else h(x) for n, x in enumerate(parts))
+
+
 def import_tab(request, t):
     servers = server_names()
-    sources = ''.join(f'<li><strong>{h(t("import_src_" + key))}</strong><span>{h(t("import_where_" + key))}</span></li>'
+    sources = ''.join(f'<li><strong>{h(t("import_src_" + key))}</strong><span>{import_where(t("import_where_" + key))}</span></li>'
                       for key in ('wg_easy', 'xui', 'amnezia', 'conf'))
-    return f"""<section class="maint-form-panel import-panel"><h3>{icon('users', 19)}{h(t('import_title'))}</h3>
+    return f"""<section class="maint-form-panel import-panel">
+      <h3>{icon('file', 19)}{h(t('import_title'))}</h3>
       <ul class="import-sources">{sources}</ul>
       <form method="post" action="/maintenance/import" enctype="multipart/form-data" class="import-form">{csrf(request)}
-      <label class="field" for="import-files"><span>{h(t('import_files'))}</span>
-        <input id="import-files" type="file" name="files" multiple required accept=".db,.json,.conf,.sqlite,.sqlite3,clientsTable,application/json,text/plain">
-        <small>{h(t('import_files_hint'))}</small></label>
-      {import_options(t, servers, servers[0] if servers else '')}
-      <button class="btn btn-primary" type="submit" data-busy-text="{h(t('import_reading'))}">{icon('search', 16)}{h(t('import_preview'))}</button>
-      </form>
-      <p class="info-line">{icon('info', 14)}<span>{h(t('import_note'))}</span></p></section>"""
+        <div class="import-setup">
+          <div class="import-files">
+            <span class="import-label">{h(t('import_files'))}</span>
+            <label class="profile-drop file-drop" data-file-drop>
+              <input id="import-files" type="file" name="files" multiple required data-file-input
+                accept=".db,.json,.conf,.sqlite,.sqlite3,clientsTable,application/json,text/plain">
+              {icon('upload', 26)}<strong data-file-label data-many="{h(t('import_files_many'))}">{h(t('import_drop'))}</strong>
+              <small>{h(t('import_files_hint'))}</small></label>
+            <ul class="file-drop-list" data-file-list hidden></ul>
+          </div>
+          <div class="import-target">{import_options(t, servers, servers[0] if servers else '')}</div>
+        </div>
+        <div class="import-footer"><p class="info-line">{icon('info', 14)}<span>{h(t('import_note'))}</span></p>
+          <button class="btn btn-primary" type="submit" data-busy-text="{h(t('import_reading'))}">{icon('search', 16)}{h(t('import_preview'))}</button></div>
+      </form></section>"""
 
 
 def no_store(response):
@@ -6063,7 +6108,8 @@ TEXT['ru'].update({
     'import_src_xui': '3x-ui', 'import_where_xui': '/etc/x-ui/x-ui.db — подключения WireGuard и AmneziaWG, клиенты и их устройства',
     'import_src_amnezia': 'AmneziaVPN (свой сервер)', 'import_where_amnezia': 'из контейнера amnezia-awg: /opt/amnezia/awg/awg0.conf (или wg0.conf) и /opt/amnezia/awg/clientsTable — оба файла вместе',
     'import_src_conf': 'Любой сервер WireGuard', 'import_where_conf': 'wg0.conf с блоками [Peer]; имя берётся из комментария над пиром',
-    'import_files': 'Файлы', 'import_files_hint': 'Можно выбрать несколько файлов сразу, до 32 МиБ каждый. Файлы читаются только здесь и не сохраняются.',
+    'import_files': 'Файлы', 'import_files_hint': 'Несколько файлов сразу, до 32 МиБ каждый. Читаются только здесь и не сохраняются.',
+    'import_drop': 'Перетащите файлы сюда или нажмите, чтобы выбрать', 'import_files_many': 'Выбрано файлов: {n}',
     'import_target': 'На какой сервер', 'import_keep_keys': 'Сохранить ключи клиентов, если они есть в файле',
     'import_keep_addresses': 'Сохранить адреса, если они попадают в подсеть сервера и свободны',
     'import_create_owners': 'Создать владельцев (клиенты 3x-ui с несколькими устройствами, Telegram ID)',
@@ -6091,6 +6137,7 @@ TEXT['en'].update({
     'import_src_amnezia': 'AmneziaVPN (self-hosted)', 'import_where_amnezia': 'from the amnezia-awg container: /opt/amnezia/awg/awg0.conf (or wg0.conf) and /opt/amnezia/awg/clientsTable — both together',
     'import_src_conf': 'Any WireGuard server', 'import_where_conf': 'wg0.conf with [Peer] blocks; the name comes from the comment above each peer',
     'import_files': 'Files', 'import_files_hint': 'Several files at once, up to 32 MiB each. They are read here only and not kept.',
+    'import_drop': 'Drop the files here or click to choose', 'import_files_many': 'Files chosen: {n}',
     'import_target': 'To which server', 'import_keep_keys': 'Keep the clients’ keys when the file has them',
     'import_keep_addresses': 'Keep the addresses when they are inside the server subnet and free',
     'import_create_owners': 'Create owners (3x-ui clients with several devices, Telegram IDs)',

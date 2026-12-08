@@ -217,7 +217,7 @@ def test_import_page_preview_and_apply(ui, tmp_path):
         return original(op, data)
     app.ctl = fake
     tab = client.get('/maintenance?tab=import')
-    assert tab.status_code == 200 and 'enctype="multipart/form-data"' in tab.text and '/etc/x-ui/x-ui.db' in tab.text
+    assert tab.status_code == 200 and 'enctype="multipart/form-data"' in tab.text and '/etc/<wbr>x-ui/<wbr>x-ui.db' in tab.text
     p1, u1 = pair()
     data = json.dumps({'server': {}, 'clients': {'a': {'name': 'Мама', 'address': '10.8.0.2', 'privateKey': p1, 'publicKey': u1, 'enabled': True},
                                                  'b': {'name': 'papa', 'address': '10.8.0.3', 'privateKey': k(), 'publicKey': k(), 'enabled': True}}})

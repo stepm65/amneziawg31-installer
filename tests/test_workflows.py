@@ -112,9 +112,8 @@ def test_backup_selection_delete_schedule_and_csrf(ui):
     assert 'name="retention_days"' in schedule and 'value="21"' in schedule
     assert 'value="daily" selected' in schedule
     restore=c.get('/maintenance?tab=restore')
-    assert restore.text.count('name="name"')==2 # one dropdown for verify, one for restore
-    assert 'name="confirmation"' in restore.text
-    assert restore.text.count('<option value="awg31-')==4
+    assert restore.text.count('type="radio" name="name"')==2 # 0.39.1: one list of archives for the check and the restore
+    assert 'name="confirmation"' in restore.text and 'formaction="/maintenance/backup/check"' in restore.text
     assert c.post('/maintenance/backup/delete',data={'csrf':'bad','name':'some'}).status_code==403
     good=token(page)
     archive='awg31-20261112T030000Z-0123456789.tar.gz'
@@ -129,7 +128,7 @@ def test_backup_selection_delete_schedule_and_csrf(ui):
     assert restored.status_code==202
     assert ('backup-restore',{'name':archive}) in calls
     verified=c.post('/maintenance/backup/check',data={'csrf':token(restore),'name':archive})
-    assert verified.status_code==200 and 'Целостность архива' in verified.text
+    assert verified.status_code==200 and 'Целостность архива' in verified.text and 'Проверена' in verified.text
 
 
 def test_admin_policy_and_safe_pruning(tmp_path,monkeypatch):

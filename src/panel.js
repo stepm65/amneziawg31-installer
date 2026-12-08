@@ -246,6 +246,7 @@ const awgChart = {
       const form = button.form;
       if (!form) return;
       event.preventDefault();
+      if (!button.formNoValidate && !form.reportValidity()) return;   // ask only for a form that can go
       confirmedForm = form; confirmedSubmitter = button;
       modal.querySelector('p').textContent = button.dataset.confirmSubmit;
       modal.showModal();
@@ -1708,6 +1709,42 @@ const awgChart = {
         for (const other of document.querySelectorAll('form[data-busy-form] button[type="submit"]')) other.disabled = true;
       }, 0);
     });
+  }
+  // 0.39.1: a drop zone for several files shows how many were chosen and their names.
+  for (const drop of document.querySelectorAll('[data-file-drop]')) {
+    const input = drop.querySelector('[data-file-input]');
+    const label = drop.querySelector('[data-file-label]');
+    const list = drop.parentElement.querySelector('[data-file-list]');
+    if (!input || !label) continue;
+    const first = label.textContent;
+    const named = () => {
+      const files = [...(input.files || [])];
+      drop.classList.toggle('has-file', files.length > 0);
+      label.textContent = files.length === 1 ? files[0].name : files.length ? label.dataset.many.replace('{n}', files.length) : first;
+      if (!list) return;
+      list.replaceChildren(...(files.length > 1 ? files : []).map((file) => {
+        const item = document.createElement('li');
+        item.textContent = file.name;
+        return item;
+      }));
+      list.hidden = files.length < 2;
+    };
+    input.addEventListener('change', named);
+    for (const type of ['dragenter', 'dragover']) drop.addEventListener(type, (event) => { event.preventDefault(); drop.classList.add('is-over'); });
+    for (const type of ['dragleave', 'drop']) drop.addEventListener(type, () => drop.classList.remove('is-over'));
+    drop.addEventListener('drop', (event) => {
+      event.preventDefault();
+      if (event.dataTransfer && event.dataTransfer.files.length) { input.files = event.dataTransfer.files; named(); }
+    });
+  }
+  // Restore goes only after the word is typed as asked.
+  for (const form of document.querySelectorAll('form[data-restore-form]')) {
+    const word = form.querySelector('[data-restore-word]');
+    const go = form.querySelector('[data-restore-submit]');
+    if (!word || !go) continue;
+    const update = () => { go.disabled = word.value.trim() !== word.dataset.restoreWord; };
+    word.addEventListener('input', update);
+    update();
   }
   // On a narrow screen the maintenance group row scrolls: keep the open group in view.
   const groupRow = document.querySelector('.maint-tabs');

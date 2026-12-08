@@ -1,4 +1,5 @@
-"""0.39: Maintenance in seven groups, each with its parts as pills; long pages split into parts."""
+"""0.39: Maintenance in seven groups, each with its parts as pills; long pages split into parts.
+0.39.1: restore from a list of archives, client import with a drop zone."""
 import re
 
 from test_workflows import ui  # noqa: F401  (pytest fixture)
@@ -97,3 +98,39 @@ def test_a_viewer_sees_only_its_parts(ui):
     assert [k for _, k in pills(viewer.get('/maintenance?tab=security').text)] == ['security', 'sessions']
     for hidden in ('metrics', 'backups', 'rollback', 'debug', 'telegram'):
         assert viewer.get(f'/maintenance?tab={hidden}').status_code == 403, hidden
+
+
+def test_restore_is_a_list_with_the_check_beside_it(ui):
+    app, client, calls = ui
+    page = client.get('/maintenance?tab=restore').text
+    form = page.split('data-restore-form')[1].split('</form>')[0]
+    assert form.count('type="radio" name="name"') == 2 and form.count(' checked') == 1
+    assert 'value="awg31-20261112T030000Z-0123456789.tar.gz"' in form and '2026-11-12 03:00 UTC' in form
+    assert 'formaction="/maintenance/backup/check" formnovalidate' in form and 'data-confirm-submit=' in form
+    assert 'data-restore-word="ВОССТАНОВИТЬ"' in form and '<select' not in form
+    done = client.post('/maintenance/backup/check', data={'csrf': re.search(r'name="csrf" value="([^"]+)"', page).group(1),
+                                                         'name': 'awg31-20261112T030000Z-0123456789.tar.gz'}, follow_redirects=False)
+    assert done.status_code == 303 and done.headers['location'] == '/maintenance?tab=restore&checked=awg31-20261112T030000Z-0123456789.tar.gz'
+    checked = client.get(done.headers['location']).text
+    assert 'Целостность архива подтверждена' in checked and 'restore-tag is-good' in checked
+    assert re.search(r'value="awg31-20261112T030000Z-0123456789\.tar\.gz" checked', checked)
+    # A name not in the list marks nothing.
+    assert 'is-good' not in client.get('/maintenance?tab=restore&checked=awg31-x').text
+
+
+def test_restore_without_archives_points_to_copies(ui):
+    app, client, calls = ui
+    original = app.ctl
+    app.ctl = lambda op, data=None: {'backups': []} if op == 'backup-list' else original(op, data)
+    page = client.get('/maintenance?tab=restore').text
+    assert 'restore-empty' in page and 'href="/maintenance?tab=backups"' in page and 'data-restore-form' not in page
+
+
+def test_import_has_a_drop_zone_and_sources_as_cards(ui):
+    app, client, calls = ui
+    page = client.get('/maintenance?tab=import').text
+    zone = page.split('data-file-drop')[1].split('</label>')[0]
+    assert 'type="file" name="files" multiple required data-file-input' in zone and 'Перетащите файлы сюда' in zone
+    assert page.count('<li><strong>') >= 4 and '<code>/etc/<wbr>x-ui/<wbr>x-ui.db</code>' in page
+    assert 'name="interface"' in page.split('class="import-target"')[1].split('</div>')[0]
+
