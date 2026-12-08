@@ -6,6 +6,7 @@ What is new in each release. The release script puts the section of its version 
 ## [0.37.1] — 2026-12-08
 
 - **“Refresh all” in Network lists downloads every ready list**, including those not downloaded yet; before, only downloaded and used ones were refreshed. The daily check now keeps every downloaded ready list fresh, even when no client uses it yet.
+- **Deleting snapshots no longer ends in “Internal Server Error”.** The snapshot tool asked the helper to write the audit entry and waited for the lock the helper itself held: 30 seconds per snapshot. One snapshot took half a minute, two or more outlasted the panel's wait. The helper now writes the entry, and a deletion takes a fraction of a second. If the server still does not answer in time, the panel shows a clear error instead of “Internal Server Error”.
 
 ## [0.37.0] — 2026-12-07
 

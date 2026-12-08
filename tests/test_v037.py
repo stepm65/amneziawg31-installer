@@ -409,10 +409,17 @@ def test_several_snapshots_go_at_once(admin, monkeypatch):
     ran = []
     monkeypatch.setattr(module, '_snapshot_list', lambda: listed)
     monkeypatch.setattr(module, '_update_running', lambda: False)
-    monkeypatch.setattr(module.subprocess, 'run', lambda args, **k: ran.append(args[3]) or types.SimpleNamespace(returncode=0, stdout='', stderr=''))
+    envs = []
+    monkeypatch.setattr(module.subprocess, 'run', lambda args, **k: ran.append(args[3]) or envs.append(k.get('env') or {})
+                        or types.SimpleNamespace(returncode=0, stdout='', stderr=''))
     result = module.snapshot_delete({'names': [listed[0]['name'], listed[1]['name'], 'awg31-upgrade.Gone0001']})
     assert result == {'ok': True, 'deleted': [listed[0]['name'], listed[1]['name']], 'gone': ['awg31-upgrade.Gone0001']}
     assert ran == [listed[0]['name'], listed[1]['name']]
+    # 0.37.1: the tool must not ask awg31mgr for the audit entry (it would wait 30 s for the lock this call holds);
+    # the manager writes it.
+    assert all(e.get('AWG31_SNAPSHOT_NO_AUDIT') == '1' for e in envs)
+    events = [json.loads(x) for x in (tmp / 'audit.jsonl').read_text().splitlines()]
+    assert [(e['event'], e['target']) for e in events] == [('snapshot_deleted', listed[0]['name']), ('snapshot_deleted', listed[1]['name'])]
     with pytest.raises(ValueError):
         module.snapshot_delete({'names': [listed[0]['name'], '../x']})
     assert ran == [listed[0]['name'], listed[1]['name']]                                   # nothing deleted when one name is bad
@@ -453,3 +460,33 @@ def test_the_daily_check_keeps_downloaded_lists_fresh(geo_admin, monkeypatch):
     module.routing_refresh(manager, force=True)
     assert 'list-netflix' in asked                    # no client uses it, it is downloaded: it stays fresh
     assert 'list-re-filter' not in asked              # not downloaded and not used: left alone by the daily check
+
+
+def test_the_snapshot_tool_skips_its_own_audit_under_the_manager(monkeypatch):
+    tool = SourceFileLoader('awg31snapshot_v037', str(ROOT / 'scripts/awg31-snapshot.py')).load_module()
+    ran = []
+    monkeypatch.setattr(tool, 'ROOT', Path('/'))
+    monkeypatch.setattr(tool.subprocess, 'run', lambda *a, **k: ran.append(a))
+    monkeypatch.setenv('AWG31_SNAPSHOT_NO_AUDIT', '1')
+    tool.audit('snapshot_deleted', 'x')
+    assert ran == []
+    monkeypatch.delenv('AWG31_SNAPSHOT_NO_AUDIT')
+    tool.audit('snapshot_deleted', 'x')                  # "awg31 rollback delete" at the console still writes it
+    assert len(ran) == 1
+
+
+def test_a_slow_operation_is_an_error_page_not_a_crash(ui, monkeypatch):
+    import subprocess
+    app, client, calls = ui
+    page = client.get('/maintenance?tab=update')
+    original = app.ctl
+
+    def slow(command, text=None, timeout=35):
+        raise subprocess.TimeoutExpired(command, timeout)
+    monkeypatch.setattr(app.awg31client, 'call', slow)
+    app.ctl = lambda op, data=None: app._ctl_call(op, data) if op == 'snapshot-delete' else original(op, data)
+    with pytest.raises(RuntimeError, match='не ответил за 35 с'):
+        app._ctl_call('snapshot-delete', {'name': 'awg31-upgrade.20261120T100000Z-abcd'})
+    reply = client.post('/maintenance/update/snapshot-delete', data={'csrf': token(page), 'name': ['awg31-upgrade.20261120T100000Z-abcd',
+                                                                                                    'awg31-upgrade.20261121T100000Z-abcd']})
+    assert reply.status_code != 500 and 'не ответил за 35 с' in reply.text

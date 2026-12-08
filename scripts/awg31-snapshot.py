@@ -218,7 +218,9 @@ def systemctl(*args):
 
 
 def audit(event, target):
-    if ROOT != Path('/'):
+    # awg31mgr runs "delete" while it holds its lock and writes the audit entry itself: asking it here
+    # would wait 30 seconds for that lock for every snapshot (0.37.1).
+    if ROOT != Path('/') or os.environ.get('AWG31_SNAPSHOT_NO_AUDIT') == '1':
         return
     try:
         subprocess.run(['/usr/local/sbin/awg31mgr', 'audit'], input=json.dumps({'event': event, 'target': target}),

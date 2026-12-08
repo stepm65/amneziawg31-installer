@@ -764,6 +764,10 @@ def _ctl_call(command, data=None):
         data = {**data, '_actor': who}                 # the audit log names the account
     try:
         code, stdout, stderr = awg31client.call(command, json.dumps(data) if data is not None else None, timeout)
+    except subprocess.TimeoutExpired:
+        # Not "Internal Server Error": the operation may still finish on the server (0.37.1).
+        print(f'awg31mgr {command}: no answer within {timeout} s', file=sys.stderr, flush=True)
+        raise RuntimeError(f'Сервер не ответил за {timeout} с. Операция может завершиться позже: обновите страницу через минуту.') from None
     except (OSError, ConnectionError) as exc:
         print(f'awg31mgr {command}: control helper failed: {exc}', file=sys.stderr, flush=True)
         raise RuntimeError('Ошибка контроллера: см. журнал службы') from None

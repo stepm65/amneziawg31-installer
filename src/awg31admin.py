@@ -2179,9 +2179,13 @@ def snapshot_delete(data):
     for name in dict.fromkeys(names):
         # Already gone: a form sent twice (a reload after a timeout) is not an error (0.32.2).
         if name not in present: gone.append(name); continue
-        cp=subprocess.run(['python3',str(SNAPSHOT_TOOL),'delete',name,'--background'],capture_output=True,text=True,timeout=120,check=False)
+        cp=subprocess.run(['python3',str(SNAPSHOT_TOOL),'delete',name,'--background'],capture_output=True,text=True,timeout=120,check=False,
+                          env={**os.environ,'AWG31_SNAPSHOT_NO_AUDIT':'1'})
         if cp.returncode: raise RuntimeError((cp.stderr or cp.stdout or 'delete failed').strip()[:200])
         deleted.append(name)
+        # The tool would ask awg31mgr to write this and wait for the lock this process holds (0.37.1).
+        try: audit({'event':'snapshot_deleted','target':name})
+        except (ValueError,OSError): pass
     if not isinstance(data.get('names'),list):              # one snapshot: the answer of 0.32
         return {'ok':True,'name':names[0],**({'gone':True} if gone else {})}
     return {'ok':True,'deleted':deleted,'gone':gone}
