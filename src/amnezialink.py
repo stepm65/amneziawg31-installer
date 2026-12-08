@@ -1,8 +1,15 @@
 """AmneziaVPN native vpn:// export for an AWG 3.1 peer.
 
-This is an optional export alongside the canonical AmneziaWG .conf. The
-native structure follows AmneziaVPN client JSON export conventions and still
-should be checked against the AmneziaVPN app release you actually deploy.
+An optional export alongside the canonical AmneziaWG .conf. Checked in 0.38 against the AmneziaVPN
+client source (amnezia-client 5.1, which imports AmneziaWG 3.1 since 5.0.1.5):
+- the link is vpn:// + URL-safe Base64 without padding of qCompress(JSON): a 4-byte big-endian length,
+  then zlib at level 8, exactly as ExportController::generateVpnUrl builds it (the importer also accepts
+  uncompressed JSON, which earlier versions of this panel sent);
+- the JSON is SelfHostedAdminServerConfig: format_version 1, description, hostName, containers,
+  defaultContainer, dns1/dns2, without userName/password/port (a connection-only share);
+- the container is "amnezia-awg2" (DockerContainer::Awg2) with its protocol object under "awg":
+  AwgServerConfig fields plus last_config, the AwgClientConfig JSON as a string;
+- protocol_version "3.1" is protocols::awg::awgV3.
 """
 from __future__ import annotations
 
@@ -11,6 +18,8 @@ import configparser
 import ipaddress
 import json
 import re
+import struct
+import zlib
 from typing import Mapping
 
 # Values expected in AmneziaWG 3.1 client [Interface] configuration.
@@ -97,6 +106,7 @@ def build_vpn_uri(conf: str, *, name: str, server_ip: str,
             client[key] = interface[key]
     awg['last_config'] = json.dumps(client, ensure_ascii=False, separators=(',', ':'))
     root = {
+        'format_version': 1,
         'containers': [{'container': 'amnezia-awg2', 'awg': awg}],
         'defaultContainer': 'amnezia-awg2',
         'description': f'AWG 3.1 - {name}',
@@ -108,4 +118,17 @@ def build_vpn_uri(conf: str, *, name: str, server_ip: str,
             ipaddress.IPv4Address(value)
             root[f'dns{idx}'] = value
     payload = json.dumps(root, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
-    return 'vpn://' + base64.urlsafe_b64encode(payload).decode('ascii').rstrip('=')
+    return 'vpn://' + base64.urlsafe_b64encode(q_compress(payload)).decode('ascii').rstrip('=')
+
+
+def q_compress(data: bytes) -> bytes:
+    """Qt's qCompress(data, 8): the uncompressed length as 4 big-endian bytes, then a zlib stream."""
+    return struct.pack('>I', len(data)) + zlib.compress(data, 8)
+
+
+def q_uncompress(data: bytes) -> bytes:
+    """Qt's qUncompress, as the AmneziaVPN importer runs it; b'' when the data is not qCompress output."""
+    if len(data) < 5: return b''
+    try: out = zlib.decompress(data[4:])
+    except zlib.error: return b''
+    return out if len(out) == struct.unpack('>I', data[:4])[0] else b''

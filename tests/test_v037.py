@@ -204,19 +204,20 @@ def test_the_lists_card_and_its_buttons(ui):
             calls.append((op, dict(data or {}))); return {'ok': False, 'done': ['list-telegram'], 'failed': ['x'], 'left': [], 'changed': 3}
         return original(op, data)
     app.ctl = fake
-    page = client.get('/servers/awg0/settings')
+    page = client.get('/maintenance?tab=lists')                                       # 0.38: in Maintenance
     card = page.text.split('id="routing-lists"')[1].split('</section>')[0]
+    assert 'id="routing-lists"' not in client.get('/servers/awg0/settings').text
     assert 'сети Telegram' in card and 'клиентов: 2' in card and '2 ч назад' in card and 'geo-chip is-ok' in card
     assert 'не скачан' in card and 'Страна: Россия' in card and 'geo-chip is-bad' in card and 'stat.ripe.net: timed out' in card
     assert '8 690' in card and 'последняя проверка: 2026-12-07 08:00 UTC' in card and card.count('data-busy-form') == 4
-    done = client.post('/servers/awg0/routing-lists/refresh', data={'csrf': token(page), 'code': 'list-telegram'}, follow_redirects=False)
+    done = client.post('/maintenance/lists/refresh', data={'csrf': token(page), 'code': 'list-telegram'}, follow_redirects=False)
     assert ('geo-refresh', {'codes': ['list-telegram']}) in calls
-    assert done.headers['location'] == '/servers/awg0/settings?lists=1&done=1&failed=1&changed=3#routing-lists'
+    assert done.headers['location'] == '/maintenance?tab=lists&lists=1&done=1&failed=1&changed=3'
     shown = client.get(done.headers['location']).text
     assert 'Скачано списков: 1. Новую конфигурацию получили клиентов: 3.' in shown and 'Не скачалось: 1' in shown
-    client.post('/servers/awg0/routing-lists/refresh', data={'csrf': token(page)})
+    client.post('/maintenance/lists/refresh', data={'csrf': token(page)})
     assert [c for c in calls if c[0] == 'geo-refresh'][-1] == ('geo-refresh', {})
-    assert client.post('/servers/awg0/routing-lists/refresh', data={'csrf': token(page), 'code': '../../x'}).status_code == 422
+    assert client.post('/maintenance/lists/refresh', data={'csrf': token(page), 'code': '../../x'}).status_code == 422
 
 
 # ------------------------------------------------------------------ server profiles (manager)
@@ -286,13 +287,13 @@ def test_a_profile_goes_to_another_server_with_a_preview(servers):
     sent = next(d for i, op, d in applied if op == 'settings')
     assert sent == {'Jc': 8, 'H1': '100'}                                                # only the ticked group
     assert state['awg1']['settings']['client_to_client'] == 'on' and state['awg1']['templates'][0]['name'] == 'Office'
-    undo = tmp / 'profiles/awg1.undo.json'
+    (undo,) = list((tmp / 'profiles/awg1').glob('*.json'))                     # 0.38: a history of points
     assert oct(undo.stat().st_mode & 0o777) == '0o600' and oct(undo.parent.stat().st_mode & 0o777) == '0o700'
     info = mgr.profile_undo_info('awg1')['undo']
     assert info['groups'] == ['obfuscation', 'routing'] and info['source'] == 'awg0' and info['note'] == 'awg0'
     mgr.profile_undo('awg1', admin_stub)
     assert state['awg1']['settings']['Jc'] == 4 and state['awg1']['settings']['H1'] == '200' and state['awg1']['templates'] == []
-    assert not undo.exists() and mgr.profile_undo_info('awg1') == {'undo': None}
+    assert not undo.exists() and mgr.profile_undo_info('awg1') == {'undo': None, 'points': []}
     with pytest.raises(ValueError, match='Возвращать нечего'):
         mgr.profile_undo('awg1', admin_stub)
 
@@ -312,12 +313,12 @@ def test_old_profiles_import_and_bad_ones_do_not(servers):
             mgr.profile_parse(bad)
     with pytest.raises(ValueError, match='Выберите'):
         mgr.profile_apply('awg1', parsed, ['keys'], admin_stub)
-    # A failed import keeps the earlier undo point as it was.
+    # A failed import leaves no undo point of its own; the earlier ones stay.
     mgr.profile_apply('awg1', parsed, ['obfuscation'], admin_stub)
-    before = (tmp / 'profiles/awg1.undo.json').read_bytes()
+    before = sorted(p.name for p in (tmp / 'profiles/awg1').glob('*.json'))
     with pytest.raises(RuntimeError):
         mgr.profile_apply('awg1', mgr.profile_parse({**v1, 'settings': {'port': 'bad'}}), ['network'], admin_stub)
-    assert (tmp / 'profiles/awg1.undo.json').read_bytes() == before
+    assert sorted(p.name for p in (tmp / 'profiles/awg1').glob('*.json')) == before and len(before) == 1
     # profile-import (before 0.37) still applies the whole profile.
     assert "groups=payload.get('groups') if op=='profile-apply' else list(PROFILE_GROUPS)+['routing']" in (ROOT / 'src/awg31mgr').read_text()
 
@@ -344,15 +345,17 @@ def test_the_profiles_tab_import_preview_apply_and_undo(ui):
                           'network': {'present': 6, 'changes': [{'key': 'port', 'now': 51821, 'new': 45678}]}},
                'routing': {'templates': [{'name': 'Office', 'state': 'add'}, {'name': 'Всё, кроме России', 'state': 'builtin'}],
                            'services': [{'name': 'YouTube', 'state': 'same'}], 'default': {}, 'default_now': {}}}
-    undo = {'awg1': {'at': '2026-12-07T08:57:00Z', 'note': 'awg0', 'groups': ['obfuscation', 'routing'], 'source': 'awg0'}}
+    undo = {'awg1': {'id': '20261207T085700Z-abcdef', 'at': '2026-12-07T08:57:00Z', 'note': 'awg0', 'groups': ['obfuscation', 'routing'], 'source': 'awg0'}}
 
     def fake(op, data=None):
         data = data or {}
-        if op == 'profile-undo-info': return {'undo': undo.get(data.get('interface'))}
+        if op == 'profile-undo-info':
+            point = undo.get(data.get('interface'))
+            return {'undo': point, 'points': [point] if point else []}
         if op == 'profile-export': return {'format': 'awg31-profile-v2', 'interface': data['interface'], 'settings': {'Jc': 8}}
         if op in ('profile-preview', 'profile-apply', 'profile-undo'):
             calls.append((op, dict(data)))
-            return preview if op == 'profile-preview' else {'ok': True, 'configs_changed': 4}
+            return preview if op == 'profile-preview' else {'ok': True, 'configs_changed': 4, 'undone': 1}
         return original(op, data)
     app.ctl = fake
     tab = client.get('/maintenance?tab=profiles').text
@@ -391,7 +394,7 @@ def test_the_profiles_tab_import_preview_apply_and_undo(ui):
     assert 'Профиль применён к awg1' in client.get(done.headers['location']).text
     assert client.post('/servers/awg1/profile/apply', data={'csrf': token(page), 'profile': body}).status_code == 400
     back = client.post('/servers/awg1/profile/undo', data={'csrf': token(page)}, follow_redirects=False)
-    assert back.headers['location'] == '/maintenance?tab=profiles&undone=awg1' and last('profile-undo') == ('profile-undo', {'interface': 'awg1'})
+    assert back.headers['location'] == '/maintenance?tab=profiles&undone=awg1' and last('profile-undo') == ('profile-undo', {'interface': 'awg1', 'point': ''})
 
 
 def test_a_viewer_cannot_open_the_import(ui):

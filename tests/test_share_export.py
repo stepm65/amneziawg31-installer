@@ -42,7 +42,9 @@ PersistentKeepalive = 25
 def decoded(uri):
     assert uri.startswith('vpn://')
     payload = uri[6:]
-    return json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))
+    raw = base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4))
+    from amnezialink import q_uncompress
+    return json.loads(q_uncompress(raw))                      # 0.38: qCompress, as the AmneziaVPN app writes it
 
 
 def test_native_uri_shape_is_v3_and_has_no_I_when_off():

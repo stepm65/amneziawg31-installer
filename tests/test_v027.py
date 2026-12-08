@@ -226,7 +226,13 @@ def metrics_app(ui, tmp_path, per_client=True):
     app.METRICS_FILE = file
     app.METRICS_CACHE.update(at=0.0, body='')
     original = app.ctl
-    app.ctl = lambda op, data=None: (calls.append((op, {})) or {**SNAPSHOT, 'per_client': per_client}) if op == 'metrics' else original(op, data)
+    def snapshot():
+        # The handshake is 30 seconds before the request, not before the import of this module: a long test run
+        # would otherwise leave the client offline (0.38).
+        fresh = json.loads(json.dumps(SNAPSHOT))
+        fresh['servers'][0]['clients'][0]['handshake'] = int(time.time()) - 30
+        return {**fresh, 'per_client': per_client}
+    app.ctl = lambda op, data=None: (calls.append((op, {})) or snapshot()) if op == 'metrics' else original(op, data)
     app._sub_hits.clear(); app._sub_failures.clear()
     return app, client, calls, token_
 

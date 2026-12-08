@@ -30,7 +30,26 @@ from pathlib import Path
 ROOT = Path(os.environ.get('AWG31_SNAPSHOT_ROOT', '/'))
 BACKUPS = ROOT / 'var/backups'
 PREFIX = 'awg31-upgrade.'
-KEEP = 5
+KEEP = 5                     # snapshots kept unless the administrator chose another number (0.38)
+KEEP_RANGE = (1, 20)
+KEEP_FILE = ROOT / 'var/lib/awg31-panel/snapshots.json'
+
+
+def keep_count():
+    try: n = int(json.loads(KEEP_FILE.read_text()).get('keep', KEEP))
+    except (OSError, ValueError, TypeError, AttributeError): return KEEP
+    return min(max(n, KEEP_RANGE[0]), KEEP_RANGE[1])
+
+
+def set_keep(n):
+    """How many snapshots to keep; the extra ones go at the next update, not now."""
+    if not KEEP_RANGE[0] <= n <= KEEP_RANGE[1]:
+        raise SystemExit(f'Keep between {KEEP_RANGE[0]} and {KEEP_RANGE[1]} snapshots')
+    KEEP_FILE.parent.mkdir(parents=True, exist_ok=True)
+    tmp = KEEP_FILE.with_name('.snapshots.json.tmp')
+    tmp.write_text(json.dumps({'keep': n}) + '\n')
+    os.replace(tmp, KEEP_FILE)
+    return n
 APP = 'opt/awg31-panel'
 FILES = ('usr/local/sbin/awg31ctl', 'usr/local/sbin/awg31mgr', 'usr/local/sbin/awg31admin.py',
          'usr/local/sbin/awg31helper', 'usr/local/bin/awg31',
@@ -101,7 +120,8 @@ def snapshots():
     return found
 
 
-def prune(keep=KEEP, protect=()):
+def prune(keep=None, protect=()):
+    keep = keep_count() if keep is None else keep
     for item in snapshots()[keep:]:
         if item['name'] in protect:
             continue
@@ -338,6 +358,8 @@ def main(argv=None):
     d = sub.add_parser('delete')
     d.add_argument('name')
     d.add_argument('--background', action='store_true')
+    k = sub.add_parser('keep', help='show or set how many snapshots are kept')
+    k.add_argument('count', nargs='?', type=int)
     args = parser.parse_args(argv)
     if ROOT == Path('/') and os.geteuid() != 0:
         raise SystemExit('Run as root')
@@ -354,6 +376,9 @@ def main(argv=None):
                 label = f'v{item["version"]}' if item['version'] else 'older copy (partial)'
                 why = f'before the update to {item["to"]}' if item['reason'] == 'upgrade' and item['to'] else item['reason']
                 print(f'{item["name"]:52} {item["created"]:26} {label:12} {why}')
+    elif args.command == 'keep':
+        print(json.dumps({'keep': set_keep(args.count) if args.count is not None else keep_count(), 'default': KEEP,
+                          'range': list(KEEP_RANGE)}))
     elif args.command == 'delete':
         sweep()
         print(f'Deleted {delete(args.name, background=args.background)}')

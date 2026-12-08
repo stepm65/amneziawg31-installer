@@ -97,8 +97,10 @@ if not r.get("changed") and not r.get("failed"): print("No clients with their ow
             list) python3 "$tool" list; exit 0 ;;
             delete) [[ $# -eq 2 && "$2" == awg31-upgrade.* ]] || { echo 'Usage: awg31 rollback delete SNAPSHOT' >&2; exit 2; }
                     exec python3 "$tool" delete "$2" ;;
+            keep) [[ $# -le 2 && ( $# -eq 1 || "$2" =~ ^[0-9]{1,2}$ ) ]] || { echo 'Usage: awg31 rollback keep [1-20]' >&2; exit 2; }
+                  exec python3 "$tool" keep ${2:+"$2"} ;;
             awg31-upgrade.*) name="$arg" ;;
-            *) echo 'Usage: awg31 rollback [list | SNAPSHOT | delete SNAPSHOT] [--yes]' >&2; exit 2 ;;
+            *) echo 'Usage: awg31 rollback [list | SNAPSHOT | delete SNAPSHOT | keep [N]] [--yes]' >&2; exit 2 ;;
         esac
     done
     python3 "$tool" list

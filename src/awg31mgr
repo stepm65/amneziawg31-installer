@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import sqlite3
 import subprocess
@@ -35,7 +36,7 @@ ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop
          'backup-encryption','backup-encryption-set','backup-export-encrypted',
          'backup-encryption-change','backup-remote','backup-remote-set','backup-remote-test',
          'audit-search','logging-status','logging-set','logs-read','handshake-debug','support-report',
-         'owners','owner-set','owner-delete','owner-device-add','clients-import','snapshot-delete','account-set','account-delete','session-save','passkey-add','passkey-delete','passkey-used',
+         'owners','owner-set','owner-delete','owner-device-add','clients-import','snapshot-delete','snapshot-keep','account-set','account-delete','session-save','passkey-add','passkey-delete','passkey-used',
          'backup-verify','db-status','db-vacuum','metrics','metrics-set','telegram-broadcast','routes-refresh','geo-status','geo-refresh'}
 # Ops that may give a client an owner, and ops that must know which owners are blocked.
 OWNER_OPS = {'add', 'client-policy', 'client-batch'}
@@ -263,8 +264,47 @@ def profile_preview(iface, incoming, admin):
             'groups': groups, 'routing': routing, 'port_taken': taken, 'clients': clients}
 
 
+UNDO_KEEP = 10                                   # undo points per server (0.38: a history, not one step)
+UNDO_ID = re.compile(r'^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$')
+
+
+def _undo_dir(iface):
+    return BASE / 'profiles' / iface
+
+
 def _undo_path(iface):
+    """The single undo point of 0.37; moved into the history the first time it is looked at."""
     return BASE / 'profiles' / f'{iface}.undo.json'
+
+
+def _undo_points(iface):
+    """The server's undo points, newest first: [(id, path)]."""
+    legacy = _undo_path(iface)
+    if legacy.is_file() and not legacy.is_symlink():
+        try: at = json.loads(legacy.read_text()).get('at', '')
+        except (OSError, ValueError): at = ''
+        stamp = re.sub(r'[^0-9TZ]', '', str(at))[:16] or datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+        folder = _undo_dir(iface); folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        target = folder / f'{stamp}-000000.json'
+        if UNDO_ID.fullmatch(target.stem): os.replace(legacy, target)
+        else: legacy.unlink(missing_ok=True)
+    try: files = [p for p in _undo_dir(iface).glob('*.json') if UNDO_ID.fullmatch(p.stem) and not p.is_symlink()]
+    except OSError: return []
+    return [(p.stem, p) for p in sorted(files, key=lambda p: p.stem, reverse=True)]
+
+
+def _undo_save(iface, record):
+    folder = _undo_dir(iface)
+    folder.mkdir(parents=True, exist_ok=True, mode=0o700); os.chmod(folder, 0o700)
+    os.chmod(folder.parent, 0o700)
+    point = f'{datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")}-{secrets.token_hex(3)}'
+    tmp = folder / f'.{point}.tmp'
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+    with os.fdopen(fd, 'w') as out: json.dump(record, out, ensure_ascii=False)
+    os.replace(tmp, folder / f'{point}.json')
+    for _, old in _undo_points(iface)[UNDO_KEEP:]:
+        old.unlink(missing_ok=True)
+    return point
 
 
 def profile_apply(iface, incoming, groups, admin, note='', undo=True, replace=False):
@@ -277,26 +317,19 @@ def profile_apply(iface, incoming, groups, admin, note='', undo=True, replace=Fa
     if 'port' in settings:
         taken = _port_owner(iface, settings['port'])
         if taken: raise ValueError(f'Порт {settings["port"]} уже занят сервером {taken}')
+    point = ''
     if undo:
         before = profile_build(iface, admin)
-        record = {'at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'note': note, 'groups': groups,
-                  'source': incoming['interface'], 'profile': before}
-        folder = _undo_path(iface).parent
-        folder.mkdir(parents=True, exist_ok=True, mode=0o700); os.chmod(folder, 0o700)
-        tmp = folder / f'.{iface}.undo.tmp'
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
-        with os.fdopen(fd, 'w') as out: json.dump(record, out, ensure_ascii=False)
-        previous = _undo_path(iface).read_bytes() if _undo_path(iface).exists() else None
-        os.replace(tmp, _undo_path(iface))
+        point = _undo_save(iface, {'at': datetime.now(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'), 'note': note, 'groups': groups,
+                                   'source': incoming['interface'], 'profile': before})
     result = {'ok': True, 'configs_changed': 0, 'reimport_clients': False, 'applied': groups}
     try:
         if settings:
             done = child(iface, 'settings', settings)
             result.update(configs_changed=done.get('configs_changed', 0), reimport_clients=done.get('reimport_clients', False))
     except Exception:
-        if undo:                                   # nothing changed: the old undo point stays
-            if previous is None: _undo_path(iface).unlink(missing_ok=True)
-            else: _undo_path(iface).write_bytes(previous)
+        if point:                                  # nothing changed: no point for it
+            (_undo_dir(iface) / f'{point}.json').unlink(missing_ok=True)
         raise
     if routing is not None:
         templates = {'action': 'import', 'replace': replace, 'templates': routing.get('templates') or []}
@@ -308,18 +341,34 @@ def profile_apply(iface, incoming, groups, admin, note='', undo=True, replace=Fa
 
 
 def profile_undo_info(iface):
-    try: record = json.loads(_undo_path(iface).read_text())
-    except (OSError, ValueError): return {'undo': None}
-    return {'undo': {k: record.get(k) for k in ('at', 'note', 'groups', 'source')}}
+    """The undo points, newest first; "undo" is the newest one (as in 0.37)."""
+    points = []
+    for point, path in _undo_points(iface):
+        try: record = json.loads(path.read_text())
+        except (OSError, ValueError): continue
+        points.append({'id': point, **{k: record.get(k) for k in ('at', 'note', 'groups', 'source')}})
+    return {'undo': points[0] if points else None, 'points': points}
 
 
-def profile_undo(iface, admin):
-    """Put back the profile the server had before the last import; there is one step back, not a history."""
-    try: record = json.loads(_undo_path(iface).read_text())
-    except (OSError, ValueError): raise ValueError('Возвращать нечего') from None
-    result = profile_apply(iface, profile_parse(record.get('profile')), record.get('groups') or [], admin, undo=False, replace=True)
-    _undo_path(iface).unlink(missing_ok=True)
-    return result
+def profile_undo(iface, admin, point=''):
+    """Put back the server as it was before an import: the newest one, or an older one with every import after it.
+    The chosen point and the newer ones are used up; older points stay."""
+    points = _undo_points(iface)
+    if not points: raise ValueError('Возвращать нечего')
+    if point and not UNDO_ID.fullmatch(point): raise ValueError('Неверная точка возврата')
+    ids = [p for p, _ in points]
+    if point and point not in ids: raise ValueError('Точка возврата не найдена')
+    index = ids.index(point) if point else 0
+    used = points[:index + 1]
+    try: record = json.loads(used[-1][1].read_text())
+    except (OSError, ValueError): raise ValueError('Точка возврата повреждена') from None
+    groups = []
+    for _, path in used:                         # the groups of this import and of every later one
+        try: groups += [g for g in json.loads(path.read_text()).get('groups') or [] if g not in groups]
+        except (OSError, ValueError): continue
+    result = profile_apply(iface, profile_parse(record.get('profile')), groups, admin, undo=False, replace=True)
+    for _, path in used: path.unlink(missing_ok=True)
+    return {**result, 'undone': len(used)}
 
 
 def main():
@@ -365,6 +414,7 @@ def main():
     if op=='update-status': return admin.update_status(data)
     if op=='update-start': return admin.update_start(data)
     if op=='snapshot-delete': return admin.snapshot_delete(data)
+    if op=='snapshot-keep': return admin.snapshot_keep(data)
     if op=='account-set': return admin.account_set(data)
     if op=='account-delete': return admin.account_delete(data)
     if op=='session-save': return admin.session_save(data)
@@ -515,7 +565,7 @@ def main():
     if op=='profile-undo-info':
         return profile_undo_info(iface)
     if op=='profile-undo':
-        return profile_undo(iface,admin)
+        return profile_undo(iface,admin,str(payload.get('point','') or ''))
     if op in OPS:
         if op=='client-routing':
             # Country lists and the sites' addresses need the network: the manager gets them, the controller computes.

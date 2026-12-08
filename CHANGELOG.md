@@ -3,6 +3,17 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.38.0] — 2026-12-08
+
+- **Python packages pinned:** `src/requirements.txt` now holds exact versions with hashes for every supported Python (3.9 on Rocky 9 to 3.14 on Ubuntu 26.04); the ranges live in `src/requirements.in`. Installs and updates get exactly what passed the tests, and pip refuses a file changed on PyPI. CI looks the pinned versions up in the vulnerability databases weekly.
+- **Public IP without a third party:** the installer takes the public address from the server's interfaces and asks outside only behind NAT — several services in turn (icanhazip, Amazon, ipify, ifconfig.me) instead of ipify alone; with `AWG31_ENDPOINT` set it asks none.
+- **`vpn://` links checked against AmneziaVPN:** the format is checked against the 5.1 app source; the link is now compressed the way the app writes it (qCompress), so it is shorter, and carries `format_version`.
+- **Several profile undo points:** the ten newest are kept, and you can go back to any of them — every import after it is undone with it. The undo point of 0.37 is kept.
+- **Network lists moved to Maintenance:** one shared section instead of a block in every server's settings, so server settings open faster. A “State and refresh” link in client routing and templates leads there.
+- **Fallback sources for networks:** company (AS) networks come from ipverse/as-ip-blocks on GitHub when RIPEstat does not answer; countries get ipverse/country-ip-blocks as a third source.
+- **Snapshots to keep:** pick the number (1–20) in Maintenance → Update or with `sudo awg31 rollback keep N`; extra snapshots go at the next update.
+- Fixed a metrics test that failed when the whole test run took over three minutes.
+
 ## [0.37.1] — 2026-12-08
 
 - **“Refresh all” in Network lists downloads every ready list**, including those not downloaded yet; before, only downloaded and used ones were refreshed. The daily check now keeps every downloaded ready list fresh, even when no client uses it yet.

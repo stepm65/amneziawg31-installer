@@ -40,7 +40,7 @@ VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_adde
                'metrics_changed', 'access_request_granted', 'access_request_refused', 'owners_broadcast',
                'client_routes_updated', 'country_lists_failed',
                'config_shared', 'routing_template_changed', 'share_guard_changed', 'share_mark_changed', 'subscription_other_device', 'subscription_unbound',
-               'routing_lists_refreshed', 'routing_services_changed', 'profile_undone'}
+               'routing_lists_refreshed', 'routing_services_changed', 'profile_undone', 'snapshot_keep_changed'}
 ACCOUNT_RE=re.compile(r'^[a-z][a-z0-9_.-]{1,31}$')
 ROLES=('admin','viewer')
 MAX_ACCOUNTS=20
@@ -2167,6 +2167,28 @@ def _snapshot_list():
     return [x for x in items if isinstance(x,dict)][:20]
 
 
+def _snapshot_keep():
+    if not SNAPSHOT_TOOL.exists(): return 5
+    cp=subprocess.run(['python3',str(SNAPSHOT_TOOL),'keep'],capture_output=True,text=True,timeout=30,check=False,
+                      env={**os.environ,'AWG31_SNAPSHOT_NO_AUDIT':'1'})
+    try: return int(json.loads(cp.stdout).get('keep',5))
+    except (ValueError,TypeError,AttributeError): return 5
+
+
+def snapshot_keep(data):
+    """How many snapshots before an update are kept (0.38). Extra ones are removed at the next update."""
+    if 'keep' not in data: return {'ok':True,'keep':_snapshot_keep()}
+    keep=data.get('keep')
+    if not isinstance(keep,int) or isinstance(keep,bool) or not 1<=keep<=20: raise ValueError('Keep 1 to 20 snapshots')
+    before=_snapshot_keep()
+    cp=subprocess.run(['python3',str(SNAPSHOT_TOOL),'keep',str(keep)],capture_output=True,text=True,timeout=30,check=False,
+                      env={**os.environ,'AWG31_SNAPSHOT_NO_AUDIT':'1'})
+    if cp.returncode: raise RuntimeError((cp.stderr or cp.stdout or 'keep failed').strip()[:200])
+    try: audit({'event':'snapshot_keep_changed','target':f'{before} -> {keep}'})
+    except (ValueError,OSError): pass
+    return {'ok':True,'keep':keep}
+
+
 def snapshot_delete(data):
     """Delete rollback snapshots: one ("name") or several at once ("names", 0.37).
     Not while an update or a rollback runs: it may be using them."""
@@ -2206,7 +2228,7 @@ def update_status(data=None):
         tail=''
     lines=tail.splitlines()[-200:]
     return {'state':state,'running':running,'log':redact('\n'.join(lines)),
-            'version':_installed_version(),'snapshots':_snapshot_list(),
+            'version':_installed_version(),'snapshots':_snapshot_list(),'keep':_snapshot_keep(),
             'available':UPDATE_RUNNER.exists() and SNAPSHOT_TOOL.exists()}
 
 
@@ -2696,10 +2718,14 @@ def clients_import(manager, iface, data):
 # ---- Per-client routing (0.30): country network lists and the addresses of sites.
 
 GEO_SOURCES=('https://stat.ripe.net/data/country-resource-list/data.json?resource={cc}&v4_format=prefix&sourceapp=awg31-console',
-             'https://www.ipdeny.com/ipblocks/data/aggregated/{cc}-aggregated.zone')
+             'https://www.ipdeny.com/ipblocks/data/aggregated/{cc}-aggregated.zone',
+             # 0.38: a third source on GitHub, which is reachable where the other two are not.
+             'https://raw.githubusercontent.com/ipverse/country-ip-blocks/master/country/{cc}/ipv4-aggregated.txt')
 # A company's networks by its AS number: the prefixes it announces (RIPEstat sees every RIR).
-# RIPEstat answers this one slowly at times: a longer wait, and one more try.
-ASN_SOURCES=('https://stat.ripe.net/data/announced-prefixes/data.json?resource={cc}&sourceapp=awg31-console',)*2
+# RIPEstat answers this one slowly at times: a longer wait. Since 0.38 ipverse/as-ip-blocks on GitHub
+# (the same announcements, rebuilt daily, CC0) is the second source instead of asking RIPEstat again.
+ASN_SOURCES=('https://stat.ripe.net/data/announced-prefixes/data.json?resource={cc}&sourceapp=awg31-console',
+             'https://raw.githubusercontent.com/ipverse/as-ip-blocks/master/as/{asn}/ipv4-aggregated.txt')
 # Ready lists of networks (0.36): what is blocked in Russia, the mobile whitelist, the networks of some services.
 # runetfreedom/russia-blocked-geoip rebuilds them every 6 hours; the same names as ROUTE_LISTS in awg31ctl.
 GEO_LISTS=('ru-blocked-community','re-filter','ru-blocked','ru-whitelist','telegram','google','facebook','twitter','netflix','cloudflare')
@@ -2751,7 +2777,7 @@ def geo_fetch(code,opener=None):
     errors=[]
     sources=(LIST_SOURCES if code.startswith('list-') else ASN_SOURCES if code.startswith('as') else GEO_SOURCES)
     for template in sources:
-        url=template.format(cc=code,name=code[5:])
+        url=template.format(cc=code,name=code[5:],asn=code[2:])
         try:
             request=urllib.request.Request(url,headers={'User-Agent':'awg31-console'})
             with opener(request,timeout=45 if code.startswith('as') else 25) as reply:

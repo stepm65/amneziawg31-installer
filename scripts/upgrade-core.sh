@@ -64,10 +64,11 @@ if [[ -f "$DIR/VERSION" ]]; then install -o root -g root -m 644 "$DIR/VERSION" "
 # Self-hosted UI fonts (no CDN); older installations do not have them yet.
 install -d -o root -g root -m 755 "$APP/fonts"
 install -o root -g root -m 644 "$DIR"/src/fonts/* "$APP/fonts/"
-# Security fixes of FastAPI/Starlette and friends arrive only this way. A failure
+# Exact versions with hashes (0.38): every server gets the packages the tests ran with, and a package
+# changed on PyPI is refused. Fixes of FastAPI/Starlette and friends arrive with releases. A failure
 # (for example PyPI unreachable) keeps the packages that already work.
 install -o root -g root -m 644 "$DIR/src/requirements.txt" "$APP/requirements.txt"
-say 'Refreshing Python packages within the supported version ranges'
+say 'Installing the tested Python packages (exact versions, checked by hash)'
 if "$APP/.venv/bin/pip" install --disable-pip-version-check --quiet --upgrade -r "$APP/requirements.txt"; then
     "$APP/.venv/bin/pip" freeze --disable-pip-version-check > "$APP/installed-packages.txt" 2>/dev/null || :
     chgrp -R awgpanel "$APP/.venv" && chmod -R g+rX "$APP/.venv"

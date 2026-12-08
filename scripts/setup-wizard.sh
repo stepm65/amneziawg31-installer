@@ -56,7 +56,12 @@ fi
 
 say 'Мастер установки AmneziaWG 3.1 · только модуль ядра · IPv4 only · без Docker'
 DEFAULT_UPLINK="$(ip -4 route show default | awk '/default/ {print $5; exit}')"
-DEFAULT_IP="$(curl -4fsS --connect-timeout 3 --max-time 5 https://api.ipify.org 2>/dev/null || true)"
+source "$DIR/scripts/public-ip.sh"
+if [[ -n "${AWG31_ENDPOINT:-}" ]]; then
+    DEFAULT_IP="$AWG31_ENDPOINT"                 # given: nothing to look up
+else
+    DEFAULT_IP="$(awg31_public_ipv4 "${DEFAULT_UPLINK:-}" || true)"
+fi
 if [[ -z "$DEFAULT_IP" ]]; then
     DEFAULT_IP="$(ip -4 -o addr show dev "${DEFAULT_UPLINK:-lo}" scope global | awk 'NR==1 {split($4,a,"/"); print a[1]}')"
     say 'Публичный IPv4 не определён. Для локального теста будет предложен адрес интерфейса; для доступа из интернета укажите внешний IP/DNS и настройте проброс UDP.'

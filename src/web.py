@@ -2603,7 +2603,7 @@ def server_content(request: Request, section: str = 'overview'):
         <div class="config-savebar"><span>{icon('info',16)}{h(t('settings_hint'))}</span>
         <button class="btn btn-primary" type="submit">{icon('check',18)}{h(t('save_restart'))}</button></div>
         </form></section>''' + rotation_card(request, state, t) + routing_templates_card(request, state, t, lang) \
-        + (routing_services_card(request, state, t) + routing_lists_card(request, state, t, lang) if section == 'settings' else '')
+        + (routing_services_card(request, state, t) if section == 'settings' else '')
     section_titles={'overview':t('server_home'), 'clients':t('server_clients'),
                     'monitoring':t('server_monitor'), 'settings':t('server_settings'),
                     'servers':t('all_servers')}
@@ -4234,6 +4234,7 @@ MAINTENANCE_TABS = (
     ('backups', 'maint_backups', 'archive'),
     ('restore', 'maint_restore', 'restart'),
     ('profiles', 'maint_profiles', 'file'),
+    ('lists', 'maint_lists', 'route'),
     ('import', 'maint_import', 'users'),
     ('security', 'maint_security', 'lock'),
     ('accounts', 'maint_accounts', 'users'),
@@ -4295,7 +4296,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                 for key,label,glyph in shown)
     info_key={
         'diagnostics':'maint_diagnostics_hint','backups':'maint_backups_hint','restore':'maint_restore_hint',
-        'profiles':'maint_profile_hint','security':'maint_security_hint','audit':'maint_audit_hint','import':'maint_import_hint',
+        'profiles':'maint_profile_hint','lists':'route_lists_intro','security':'maint_security_hint','audit':'maint_audit_hint','import':'maint_import_hint',
         'accounts':'maint_accounts_hint','metrics':'maint_metrics_hint',
         'telegram':'maint_telegram_hint','logs':'maint_logs_hint',
         'system':'maint_system_hint','update':'maint_update_hint'}
@@ -4422,6 +4423,8 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                   </form></section>'''
         elif tab=='profiles':
             body+=profile_tab(request,t,lang)
+        elif tab=='lists':
+            body+=routing_lists_panel(request,t,lang)
         elif tab=='security':
             body+=f'''<section class="maint-form-panel"><h3>{icon('key',19)}{h(t('password_change'))}</h3>
                 <form method="post" action="/maintenance/password" class="viewer-ok">{csrf(request)}
@@ -5035,6 +5038,9 @@ def update_tab(request, t, lang):
                   f'{h(t("update_checked_new").format(version=newer) if newer else t("update_checked_none"))}</span></p>')
     elif request.query_params.get('checked') == '0':
         notice = f'<p class="bulk-notice is-warn" role="status">{icon("alert",16)}<span>{h(t("update_check_failed"))}</span></p>'
+    elif request.query_params.get('snapshot') == 'keep' and request.query_params.get('n', '').isdigit():
+        notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>'
+                  f'{h(t("update_snap_keep_saved").format(n=int(request.query_params["n"])))}</span></p>')
     elif request.query_params.get('snapshot') == 'deleted':
         many = request.query_params.get('n', '1')
         text = t('update_snap_deleted_n').format(n=int(many)) if many.isdigit() and int(many) > 1 else t('update_snap_deleted')
@@ -5090,6 +5096,14 @@ def update_tab(request, t, lang):
                       for n, item in enumerate(status.get('snapshots', [])))
     partial = [(n, x) for n, x in enumerate(status.get('snapshots', [])) if not x.get('usable')]
     snaps = status.get('snapshots', [])
+    keep = int(status.get('keep') or 5)
+    # 0.38: how many snapshots to keep (1-20); extra ones go at the next update.
+    keep_options = ''.join(f'<option value="{n}"{" selected" if n == keep else ""}>{n}</option>' for n in (1, 2, 3, 4, 5, 7, 10, 15, 20))
+    if keep not in (1, 2, 3, 4, 5, 7, 10, 15, 20): keep_options = f'<option value="{keep}" selected>{keep}</option>' + keep_options
+    keep_form = (f'<form method="post" action="/maintenance/update/snapshot-keep" class="snap-keep">{csrf(request)}'
+                 f'<div class="snap-keep-text"><strong>{h(t("update_snap_keep"))}</strong><small>{h(t("update_snap_keep_hint"))}</small></div>'
+                 f'<label class="field snap-keep-field"><span class="sr-only">{h(t("update_snap_keep"))}</span><select name="keep">{keep_options}</select></label>'
+                 f'<button class="btn btn-secondary" type="submit">{icon("check",16)}{h(t("save"))}</button></form>')
     many = ''
     if len(snaps) > 1:
         # 0.37: several snapshots at once, in a dialog with tick boxes.
@@ -5126,13 +5140,13 @@ def update_tab(request, t, lang):
                         f'aria-label="{h(t("update_snap_delete"))}"{" disabled" if running else ""}>{icon("trash",16)}</button></div>'
                         for n, item in partial)
         rollback = (f'<section class="maint-form-panel update-rollback"><h3>{icon("restart",18)}{h(t("update_rollback_title"))}</h3>'
-                    f'<p class="info-line">{h(t("update_rollback_hint"))}</p>'
+                    f'<p class="info-line">{h(t("update_rollback_hint").format(n=keep))}</p>'
                     f'<form method="post" action="/maintenance/update" data-confirm="{h(t("update_rollback_confirm"))}">{csrf(request)}'
                     f'<input type="hidden" name="action" value="rollback"><div class="update-snapshots">{rows}</div>'
                     f'<label class="field"><span>{h(t("password"))}</span><input type="password" name="password" required autocomplete="current-password"></label>'
                     f'<button class="btn btn-secondary" type="submit"{" disabled" if running else ""}>{icon("restart",16)}{h(t("update_rollback_button"))}</button>'
                     f'</form>{deletes}<div class="snap-foot"><p class="info-line">{icon("info",14)}<span>{h(t("update_snap_delete_hint"))}</span></p>'
-                    f'{many}</div></section>')
+                    f'{many}</div>{keep_form}</section>')
     else:
         leftovers = ''.join(f'<div class="update-snapshot-row is-partial"><span class="update-snapshot"><span>{h(t("update_snap_partial"))}</span>'
                             f'<small class="mono">{h(str(item.get("created",""))[:16].replace("T", " "))} UTC</small></span>'
@@ -5140,8 +5154,18 @@ def update_tab(request, t, lang):
                             f'aria-label="{h(t("update_snap_delete"))}">{icon("trash",16)}</button></div>' for n, item in partial)
         rollback = (f'<section class="maint-form-panel update-rollback"><h3>{icon("restart",18)}{h(t("update_rollback_title"))}</h3>'
                     f'<p class="info-line">{h(t("update_rollback_none"))}</p>'
-                    + (f'<div class="update-snapshots">{leftovers}</div>{deletes}<div class="snap-foot">{many}</div>' if leftovers else '') + '</section>')
+                    + (f'<div class="update-snapshots">{leftovers}</div>{deletes}<div class="snap-foot">{many}</div>' if leftovers else '') + keep_form + '</section>')
     return notice + head + progress + rollback
+
+
+@app.post('/maintenance/update/snapshot-keep')
+async def snapshot_keep_route(request: Request):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    keep = str(form.get('keep', ''))
+    if not keep.isdigit() or not 1 <= int(keep) <= 20: raise HTTPException(422)
+    try: ctl('snapshot-keep', {'keep': int(keep)})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'maintenance_error'), exc)
+    return RedirectResponse(f'/maintenance?tab=update&snapshot=keep&n={int(keep)}', status_code=303)
 
 
 @app.post('/maintenance/update/snapshot-delete')
@@ -5203,7 +5227,9 @@ TEXT['ru'].update({
     'update_running': 'Идёт…', 'update_ok': 'Готово', 'update_failed': 'Не удалось',
     'update_restarting': 'Панель перезапускается…', 'update_reload': 'Обновить страницу',
     'update_rollback_title': 'Откат к версии до обновления',
-    'update_rollback_hint': 'Перед каждым обновлением сохраняется снимок программы: панели, контроллера, скриптов и правил sudo. Откат возвращает программу из снимка. Клиенты, серверы и настройки, сделанные после обновления, остаются. Хранятся пять последних снимков.',
+    'update_rollback_hint': 'Перед каждым обновлением сохраняется снимок программы: панели, контроллера, скриптов и правил sudo. Откат возвращает программу из снимка. Клиенты, серверы и настройки, сделанные после обновления, остаются. Хранятся последние снимки: {n}.',
+    'update_snap_keep': 'Сколько снимков хранить', 'update_snap_keep_hint': 'Лишние удалятся при следующем обновлении; удалить их сейчас можно кнопкой «Удалить несколько…».',
+    'update_snap_keep_saved': 'Теперь хранятся последние снимки: {n}.',
     'update_rollback_none': 'Снимков пока нет: первый появится при следующем обновлении.',
     'update_snap_delete': 'Удалить снимок', 'update_snap_delete_confirm': 'Удалить снимок v{version}? Откатиться к этой версии будет нельзя.',
     'update_snap_partial': 'Неполная копия от старой версии — откатиться к ней нельзя',
@@ -5230,7 +5256,9 @@ TEXT['en'].update({
     'update_running': 'Running…', 'update_ok': 'Done', 'update_failed': 'Failed',
     'update_restarting': 'The panel is restarting…', 'update_reload': 'Reload the page',
     'update_rollback_title': 'Roll back to the version before an update',
-    'update_rollback_hint': 'Before every update a snapshot of the program is saved: the panel, the controller, the scripts and the sudo rules. A rollback puts the program back from it. Clients, servers and settings made after the update stay. The five newest snapshots are kept.',
+    'update_rollback_hint': 'Before every update a snapshot of the program is saved: the panel, the controller, the scripts and the sudo rules. A rollback puts the program back from it. Clients, servers and settings made after the update stay. Snapshots kept: the newest {n}.',
+    'update_snap_keep': 'Snapshots to keep', 'update_snap_keep_hint': 'Extra ones are removed at the next update; “Delete several…” removes them now.',
+    'update_snap_keep_saved': 'The newest {n} snapshots are kept from now on.',
     'update_rollback_none': 'No snapshots yet: the first one is saved at the next update.',
     'update_snap_delete': 'Delete snapshot', 'update_snap_delete_confirm': 'Delete the snapshot of v{version}? Rolling back to that version will no longer be possible.',
     'update_snap_partial': 'Partial copy from an old version — no rollback to it',
@@ -7278,6 +7306,8 @@ def routing_fields(rule, t, modes_keys=ROUTE_MODES, extra='', services=None, ifa
         for x in service_sets(services))
     manage = (f'<a class="route-manage" href="/servers/{h(iface)}/settings#routing-services">{icon("settings",13)}{h(t("route_svc_manage"))}</a>'
               if iface else '')
+    lists_state = (f'<a class="route-manage" href="/maintenance?tab=lists">{icon("restart",13)}{h(t("route_lists_state_link"))}</a>'
+                   if iface else '')
     block_lists = ''.join(
         f'<label class="route-service route-list"><input type="checkbox" name="routing_lists" value="{key}"{" checked" if key in lists_now else ""}>'
         f'<span>{h(t("route_list_" + key.replace("-", "_")))}</span></label>' for key in ROUTE_BLOCK_LISTS)
@@ -7286,7 +7316,7 @@ def routing_fields(rule, t, modes_keys=ROUTE_MODES, extra='', services=None, ifa
                             for key in ROUTE_SERVICE_LISTS if key in lists_now)
     return f'''<fieldset class="route-modes route-modes-{len(modes_keys)}"><legend class="sr-only">{h(t("route_mode"))}</legend>{modes}</fieldset>
       <div class="route-fields">
-        <div class="route-services"><span class="route-label">{h(t("route_lists"))}</span>
+        <div class="route-services"><span class="route-label">{h(t("route_lists"))}{lists_state}</span>
           <div class="route-service-list">{block_lists}</div><small>{h(t("route_lists_hint"))}</small></div>
         <div class="route-services" data-service-lists>{service_lists}<span class="route-label">{h(t("route_services"))}{manage}</span>
           <div class="route-service-list">{services}</div><small>{h(t("route_services_hint"))}</small></div>
@@ -7725,10 +7755,9 @@ def geo_label(x, t, lang):
     return t('route_lists_country').format(name=name or x['name'].upper())
 
 
-def routing_lists_card(request, state, t, lang):
-    """Ready lists, countries and companies (0.37): when each was downloaded, what failed, and a refresh now."""
-    if state.get('mode') != 'full': return ''
-    iface = state['interface']
+def routing_lists_panel(request, t, lang):
+    """Ready lists, countries and companies (0.37; in Maintenance since 0.38, they are shared by every server):
+    when each was downloaded, what failed, and a refresh now."""
     try: status = ctl('geo-status')
     except RuntimeError: return ''
     notice = ''
@@ -7759,34 +7788,32 @@ def routing_lists_card(request, state, t, lang):
                  f'<td class="num mono">{h(count)}</td>'
                  f'<td><span class="geo-when"><span class="mono">{h(when)}</span><small>{h(ago)}</small></span></td>'
                  f'<td><small>{h(", ".join(used)) or "—"}</small></td>'
-                 f'<td class="actions-cell"><form method="post" action="/servers/{h(iface)}/routing-lists/refresh" class="inline" data-busy-form>{csrf(request)}'
+                 f'<td class="actions-cell"><form method="post" action="/maintenance/lists/refresh" class="inline" data-busy-form>{csrf(request)}'
                  f'<input type="hidden" name="code" value="{h(x["code"])}"><button class="icon-btn geo-refresh" type="submit" '
                  f'title="{h(t("route_lists_download" if x.get("missing") else "route_lists_refresh_one"))}" '
                  f'aria-label="{h(t("route_lists_download" if x.get("missing") else "route_lists_refresh_one"))}: {h(name)}">'
                  f'{icon("download" if x.get("missing") else "restart",16)}</button></form></td></tr>')
     checked = status.get('checked') or ''
     foot = t('route_lists_auto').format(when=(nice_time(checked)[:16] + ' UTC') if checked else t('route_lists_never'))
-    return (f'{notice}<section class="card settings-card" id="routing-lists"><div class="config-group-header"><div>'
-            f'<h2>{h(t("route_lists_title"))}</h2><p>{h(t("route_lists_intro"))}</p></div>'
-            f'<form method="post" action="/servers/{h(iface)}/routing-lists/refresh" class="inline" data-busy-form data-confirm="{h(t("route_lists_refresh_confirm"))}">{csrf(request)}'
+    return (f'{notice}<section class="maint-form-panel lists-panel" id="routing-lists"><div class="lists-head">'
+            f'<p class="info-line">{icon("info",14)}<span>{h(foot)}</span></p>'
+            f'<form method="post" action="/maintenance/lists/refresh" class="inline" data-busy-form data-confirm="{h(t("route_lists_refresh_confirm"))}">{csrf(request)}'
             f'<button class="btn btn-primary" type="submit">{icon("restart",16)}{h(t("route_lists_refresh_all"))}</button></form></div>'
             f'<div class="table-scroll"><table class="tpl-table geo-table"><thead><tr><th>{h(t("route_lists_name"))}</th><th>{h(t("route_lists_state"))}</th>'
             f'<th class="num">{h(t("route_lists_count"))}</th><th>{h(t("route_lists_updated"))}</th><th>{h(t("route_lists_used"))}</th><th></th></tr></thead>'
-            f'<tbody>{rows}</tbody></table></div>'
-            f'<p class="info-line">{icon("info",14)}<span>{h(foot)}</span></p></section>')
+            f'<tbody>{rows}</tbody></table></div></section>')
 
 
-@app.post('/servers/{interface}/routing-lists/refresh')
-async def routing_lists_refresh(request: Request, interface: str):
+@app.post('/maintenance/lists/refresh')
+async def routing_lists_refresh(request: Request):
     form = await request.form(); require_csrf(request, form.get('csrf', ''))
-    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
     code = str(form.get('code', '') or '')
     if code and not re.fullmatch(r'[a-z]{2}|as[1-9][0-9]{0,9}|list-[a-z0-9-]{2,40}', code): raise HTTPException(422)
     try: result = ctl('geo-refresh', {'codes': [code]} if code else {})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
-    return RedirectResponse(f'/servers/{interface}/settings?lists=1&done={len(result.get("done") or [])}'
+    return RedirectResponse(f'/maintenance?tab=lists&lists=1&done={len(result.get("done") or [])}'
                             f'&failed={len(result.get("failed") or []) + len(result.get("left") or [])}'
-                            f'&changed={int(result.get("changed") or 0)}#routing-lists', status_code=303)
+                            f'&changed={int(result.get("changed") or 0)}', status_code=303)
 
 
 # Server profiles (0.37): export, import from a file, a text or another server, a preview of the changes
@@ -7808,16 +7835,31 @@ def profile_tab(request, t, lang):
     rows = ''
     for x in servers:
         iface = x['interface']
-        try: undo = ctl('profile-undo-info', {'interface': iface}).get('undo')
-        except RuntimeError: undo = None
+        try: points = ctl('profile-undo-info', {'interface': iface}).get('points') or []
+        except RuntimeError: points = []
         back = ''
-        if undo:
-            what = ', '.join(t('prof_group_' + g) for g in undo.get('groups') or [] if g in PROFILE_GROUP_ORDER)
-            src = t('prof_undo_from').format(server=undo['source']) if undo.get('source') and undo['source'] != iface else t('prof_undo_file')
-            back = (f'<div class="profile-undo">{icon("restart",14)}<span>{h(t("prof_undo_point").format(at=nice_time(undo.get("at",""))[:16]))}'
-                    f' · {h(src)} · {h(what)}</span>'
-                    f'<form method="post" action="/servers/{h(iface)}/profile/undo" class="inline" data-confirm="{h(t("prof_undo_confirm").format(server=iface))}">'
-                    f'{csrf(request)}<button class="btn btn-secondary btn-small" type="submit">{h(t("prof_undo"))}</button></form></div>')
+
+        def describe(point):
+            what = ', '.join(t('prof_group_' + g) for g in point.get('groups') or [] if g in PROFILE_GROUP_ORDER)
+            src = t('prof_undo_from').format(server=point['source']) if point.get('source') and point['source'] != iface else t('prof_undo_file')
+            return f'{src} · {what}'
+
+        def undo_form(point, label, confirm, small=True):
+            return (f'<form method="post" action="/servers/{h(iface)}/profile/undo" class="inline" data-confirm="{h(confirm)}">'
+                    f'{csrf(request)}<input type="hidden" name="point" value="{h(point["id"])}">'
+                    f'<button class="btn btn-secondary btn-small" type="submit">{h(label)}</button></form>')
+        if points:
+            newest = points[0]
+            back = (f'<div class="profile-undo">{icon("restart",14)}<span>{h(t("prof_undo_point").format(at=nice_time(newest.get("at",""))[:16]))}'
+                    f' · {h(describe(newest))}</span>{undo_form(newest, t("prof_undo"), t("prof_undo_confirm").format(server=iface))}</div>')
+            if len(points) > 1:
+                # 0.38: older points too; going back to one also takes back every import after it.
+                older = ''.join(
+                    f'<li><span><span class="mono">{h(nice_time(p.get("at",""))[:16])} UTC</span> · {h(describe(p))}</span>'
+                    f'{undo_form(p, t("prof_undo_to"), t("prof_undo_to_confirm").format(server=iface, n=n + 2))}</li>'
+                    for n, p in enumerate(points[1:]))
+                back += (f'<details class="profile-history"><summary>{icon("clock",14)}{h(t("prof_history").format(n=len(points) - 1))}</summary>'
+                         f'<ul>{older}</ul></details>')
         rows += (f'<div class="server-row profile-row"><div class="server-row-main"><span class="instance-nav-status '
                  f'{"is-up" if x.get("running") else "is-down"}" aria-hidden="true"></span>'
                  f'<div><strong>{h(iface)}</strong><small class="mono">{h(x["subnet"])} · UDP {h(x["port"])}</small></div></div>'
@@ -8000,9 +8042,11 @@ async def profile_apply_route(request: Request, interface: str):
 async def profile_undo_route(request: Request, interface: str):
     form = await request.form(); require_csrf(request, form.get('csrf', ''))
     if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
-    try: ctl('profile-undo', {'interface': interface})
+    point = str(form.get('point', '') or '')
+    if point and not re.fullmatch(r'[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}', point): raise HTTPException(422)
+    try: result = ctl('profile-undo', {'interface': interface, 'point': point})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'prof_err_title'), exc)
-    audit_event('profile_undone', interface)
+    audit_event('profile_undone', f'{interface}: {int(result.get("undone") or 1)} import(s)')
     return RedirectResponse(f'/maintenance?tab=profiles&undone={interface}', status_code=303)
 
 
@@ -8043,7 +8087,7 @@ TEXT['ru'].update({
     'route_subtitle': 'Что этот клиент отправляет через VPN, а что напрямую.',
     'route_mode': 'Через VPN', 'route_mode_server': 'Весь трафик',
     'route_mode_except': 'Всё, кроме…', 'route_mode_only': 'Только…',
-    'route_countries': 'Страны', 'route_countries_hint': 'Название или двухбуквенный код. Списки сетей берутся из RIPEstat (запасной источник — ipdeny) и обновляются раз в неделю.',
+    'route_countries': 'Страны', 'route_countries_hint': 'Название или двухбуквенный код. Списки сетей берутся из RIPEstat (запасные источники — ipdeny и ipverse) и обновляются раз в неделю.',
     'route_networks': 'Сети', 'route_networks_hint': 'IPv4-адреса или CIDR, по одному на строку.',
     'route_domains': 'Сайты', 'route_domains_hint': 'Имена сайтов, по одному на строку. Адреса узнаются на сервере и проверяются раз в день.',
     'route_lan': 'Локальные сети мимо VPN (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, мультикаст)',
@@ -8114,7 +8158,7 @@ TEXT['en'].update({
     'route_subtitle': 'What this client sends through the VPN and what goes direct.',
     'route_mode': 'Through the VPN', 'route_mode_server': 'All traffic',
     'route_mode_except': 'Everything except…', 'route_mode_only': 'Only…',
-    'route_countries': 'Countries', 'route_countries_hint': 'A name or a two-letter code. Network lists come from RIPEstat (ipdeny as a fallback) and are refreshed weekly.',
+    'route_countries': 'Countries', 'route_countries_hint': 'A name or a two-letter code. Network lists come from RIPEstat (ipdeny and ipverse as fallbacks) and are refreshed weekly.',
     'route_networks': 'Networks', 'route_networks_hint': 'IPv4 addresses or CIDRs, one per line.',
     'route_domains': 'Sites', 'route_domains_hint': 'Site names, one per line. The server resolves them and checks them again daily.',
     'route_lan': 'Local networks bypass the VPN (10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16, 100.64.0.0/10, multicast)',
@@ -8195,7 +8239,7 @@ TEXT['ru'].update({
     'route_svc_builtin_note': 'Встроенный набор можно менять; если что-то пойдёт не так, его можно вернуть кнопкой «Вернуть встроенные».',
     'route_svc_name_ph': 'Например, Spotify', 'route_svc_domains_hint': 'По одному на строку, до 30. Адреса сайтов узнаются на сервере и проверяются раз в день.',
     'route_svc_lists': 'Сети сервиса из готовых списков', 'route_svc_lists_hint': 'Точные сети компании: работают, даже когда сервис меняет адреса сайтов.',
-    'route_svc_save': 'Сохранить набор', 'route_svc_back': 'К наборам',
+    'route_svc_save': 'Сохранить набор', 'route_svc_back': 'К наборам', 'maint_lists': 'Списки сетей', 'route_lists_state_link': 'Состояние и обновление',
     'age_min': '{n} мин назад', 'age_hours': '{n} ч назад', 'age_days': '{n} дн назад',
     'route_lists_title': 'Списки сетей', 'route_lists_intro': 'Готовые списки, страны и компании, которые сервер скачал для маршрутизации. Общие для всех серверов.',
     'route_lists_refresh_all': 'Обновить все', 'route_lists_refresh_one': 'Обновить сейчас', 'route_lists_download': 'Скачать',
@@ -8212,9 +8256,10 @@ TEXT['ru'].update({
     'prof_export': 'Экспорт', 'prof_import': 'Импорт…',
     'prof_tip_what': 'Что в профиле', 'prof_tip_what_text': 'Обфускация, доступ, таймеры, сеть сервера, шаблоны маршрутизации и наборы сервисов. Ключи сервера и клиенты не входят.',
     'prof_tip_where': 'Куда можно', 'prof_tip_where_text': 'На любой сервер этой или другой панели. Адрес и порт другого сервера по умолчанию не трогаются.',
-    'prof_tip_safe': 'Если что-то не так', 'prof_tip_safe_text': 'Перед импортом сохраняется точка возврата: кнопка «Вернуть как было» отменяет последний импорт.',
+    'prof_tip_safe': 'Если что-то не так', 'prof_tip_safe_text': 'Перед каждым импортом сохраняется точка возврата, хранятся десять последних: «Вернуть как было» отменяет последний импорт, а можно вернуться и к более ранней точке.',
     'prof_undo_point': 'Точка возврата от {at} UTC', 'prof_undo_from': 'импорт с {server}', 'prof_undo_file': 'импорт из файла',
-    'prof_undo': 'Вернуть как было', 'prof_undo_confirm': 'Вернуть {server} настройки, которые были до последнего импорта? Интерфейс перезапустится.',
+    'prof_undo': 'Вернуть как было', 'prof_undo_to': 'Вернуть к этой точке', 'prof_history': 'Более ранние точки возврата: {n}',
+    'prof_undo_to_confirm': 'Вернуть {server} к этой точке? Отменятся последние импорты: {n}. Интерфейс перезапустится.', 'prof_undo_confirm': 'Вернуть {server} настройки, которые были до последнего импорта? Интерфейс перезапустится.',
     'prof_applied': 'Профиль применён к {server}.', 'prof_applied_reimport': 'Конфигурация изменилась у клиентов: {n} — клиенты без подписки должны импортировать её заново.',
     'prof_undone': 'На {server} вернулись настройки, что были до импорта.',
     'prof_import_title': 'Импорт профиля на {server}', 'prof_import_hint': 'Выберите, откуда взять профиль. Ничего не изменится, пока вы не посмотрите изменения и не нажмёте «Применить».',
@@ -8268,7 +8313,7 @@ TEXT['en'].update({
     'route_svc_builtin_note': 'A built-in set can be changed; if something goes wrong, “Restore built-in” puts it back.',
     'route_svc_name_ph': 'For example, Spotify', 'route_svc_domains_hint': 'One per line, up to 30. Their addresses are looked up on the server and checked daily.',
     'route_svc_lists': 'Service networks from ready lists', 'route_svc_lists_hint': 'The company’s exact networks: they work even when the service changes its sites’ addresses.',
-    'route_svc_save': 'Save the set', 'route_svc_back': 'Back to sets',
+    'route_svc_save': 'Save the set', 'route_svc_back': 'Back to sets', 'maint_lists': 'Network lists', 'route_lists_state_link': 'State and refresh',
     'age_min': '{n} min ago', 'age_hours': '{n} h ago', 'age_days': '{n} d ago',
     'route_lists_title': 'Network lists', 'route_lists_intro': 'Ready lists, countries and companies the server downloaded for routing. Shared by all servers.',
     'route_lists_refresh_all': 'Refresh all', 'route_lists_refresh_one': 'Refresh now', 'route_lists_download': 'Download',
@@ -8285,9 +8330,10 @@ TEXT['en'].update({
     'prof_export': 'Export', 'prof_import': 'Import…',
     'prof_tip_what': 'What a profile holds', 'prof_tip_what_text': 'Obfuscation, access, timers, the server’s network, routing templates and service sets. Server keys and clients are not included.',
     'prof_tip_where': 'Where it goes', 'prof_tip_where_text': 'To any server of this or another panel. Another server’s address and port are left alone by default.',
-    'prof_tip_safe': 'If something is wrong', 'prof_tip_safe_text': 'An undo point is saved before an import: “Undo” takes the last import back.',
+    'prof_tip_safe': 'If something is wrong', 'prof_tip_safe_text': 'An undo point is saved before every import, the ten newest are kept: “Undo” takes the last import back, and you can go back to an earlier point too.',
     'prof_undo_point': 'Undo point from {at} UTC', 'prof_undo_from': 'import from {server}', 'prof_undo_file': 'import from a file',
-    'prof_undo': 'Undo', 'prof_undo_confirm': 'Give {server} back the settings it had before the last import? The interface restarts.',
+    'prof_undo': 'Undo', 'prof_undo_to': 'Go back to this point', 'prof_history': 'Earlier undo points: {n}',
+    'prof_undo_to_confirm': 'Take {server} back to this point? The last imports are undone: {n}. The interface restarts.', 'prof_undo_confirm': 'Give {server} back the settings it had before the last import? The interface restarts.',
     'prof_applied': 'The profile is applied to {server}.', 'prof_applied_reimport': 'Clients whose configuration changed: {n} — clients without a subscription must import it again.',
     'prof_undone': '{server} has the settings it had before the import again.',
     'prof_import_title': 'Import a profile to {server}', 'prof_import_hint': 'Choose where the profile comes from. Nothing changes until you have seen the changes and pressed “Apply”.',

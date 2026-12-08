@@ -16,7 +16,10 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - name: Install test requirements
-        run: python -m pip install -r src/requirements.txt pytest httpx cryptography
+        # The panel's packages exactly as servers get them (versions and hashes), then the test tools.
+        run: |
+          python -m pip install -r src/requirements.txt
+          python -m pip install pytest httpx cryptography
       - name: Bash syntax
         run: find . -name '*.sh' -type f -print0 | xargs -0 -n1 bash -n
       - name: Python syntax and tests

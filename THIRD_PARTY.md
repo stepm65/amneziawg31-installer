@@ -15,7 +15,7 @@ The project is not affiliated with the AmneziaVPN developers.
 
 These are fetched by the server when a client's routing uses them; none of them is part of this repository.
 
-- Country networks and a company's announced prefixes: RIPEstat (https://stat.ripe.net), ipdeny.com as a fallback for countries.
+- Country networks and a company's announced prefixes: RIPEstat (https://stat.ripe.net); fallbacks: ipdeny.com and ipverse/country-ip-blocks for countries, ipverse/as-ip-blocks for companies (0.38; https://github.com/ipverse, CC0-1.0).
 - Ready lists for routing (0.36): https://github.com/runetfreedom/russia-blocked-geoip (text lists in the `release` branch; the repository is GPL-3.0, its data comes from antifilter.download, re:filter and other sources named there).
 
 ## Fonts bundled with the web panel
