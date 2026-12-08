@@ -51,13 +51,13 @@ def test_update_tab_has_a_delete_button_per_snapshot(ui):
             return {'ok': True}
         return original(op, data)
     app.ctl = fake
-    page = client.get('/maintenance?tab=update')
+    page = client.get('/maintenance?tab=rollback')
     assert page.text.count('class="icon-btn snapshot-delete"') == 2 and 'form="snapdel-0"' in page.text and 'form="snapdel-1"' in page.text
     assert 'id="snapdel-1"' in page.text and 'Неполная копия от старой версии' in page.text
     assert 'Удалить снимок v0.15.0?' in page.text
     done = client.post('/maintenance/update/snapshot-delete', data={'csrf': token(page), 'name': 'awg31-upgrade.Legacy01'},
                        follow_redirects=False)
-    assert done.headers['location'] == '/maintenance?tab=update&snapshot=deleted'
+    assert done.headers['location'] == '/maintenance?tab=rollback&snapshot=deleted'
     assert ('snapshot-delete', {'name': 'awg31-upgrade.Legacy01'}) in calls
     assert 'Снимок удалён' in client.get(done.headers['location']).text
     assert client.post('/maintenance/update/snapshot-delete', data={'csrf': token(page), 'name': '../etc'}).status_code == 422

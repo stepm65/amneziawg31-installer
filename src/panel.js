@@ -1709,4 +1709,11 @@ const awgChart = {
       }, 0);
     });
   }
+  // On a narrow screen the maintenance group row scrolls: keep the open group in view.
+  const groupRow = document.querySelector('.maint-tabs');
+  const openGroup = groupRow?.querySelector('.maint-nav-link.is-active');
+  if (openGroup && groupRow.scrollWidth > groupRow.clientWidth) {
+    const left = openGroup.getBoundingClientRect().left - groupRow.getBoundingClientRect().left + groupRow.scrollLeft;
+    groupRow.scrollLeft = left - (groupRow.clientWidth - openGroup.offsetWidth) / 2;
+  }
 })();

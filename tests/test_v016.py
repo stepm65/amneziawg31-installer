@@ -284,8 +284,9 @@ def test_update_tab_offers_the_newer_release_and_the_snapshots(ui, monkeypatch):
     html = page.text
     assert 'Доступна v0.17.0' in html and 'Обновить до v0.17.0' in html and 'value="v0.17.0"' in html
     assert 'What changed\nFaster &lt;script&gt;' in html and '<script>alert' not in html
-    assert 'awg31-upgrade.20261120T100000Z-abcd' in html and 'value="awg31-upgrade.Legacy01" checked' not in html
-    assert 'type="radio" name="target" value="awg31-upgrade.Legacy01"' not in html and 'до обновления на 0.16.0' in html
+    back = client.get('/maintenance?tab=rollback').text                                 # 0.39: snapshots in their own part
+    assert 'awg31-upgrade.20261120T100000Z-abcd' in back and 'value="awg31-upgrade.Legacy01" checked' not in back
+    assert 'type="radio" name="target" value="awg31-upgrade.Legacy01"' not in back and 'до обновления на 0.16.0' in back
     assert 'class="sidebar-update" href="/maintenance?tab=update"' in html
     started = client.post('/maintenance/update', data={'csrf': token(page), 'action': 'update', 'target': 'v0.17.0', 'password': 'pw'},
                           follow_redirects=False)
@@ -304,7 +305,7 @@ def test_update_progress_is_followed_live(ui):
     app, client, calls = update_ui(ui, status)
     html = client.get('/maintenance?tab=update').text
     assert 'id="update-progress"' in html and 'data-update-running="1"' in html and 'Downloading release v0.17.0 &lt;b&gt;' in html
-    assert 'Снимков пока нет' in html and 'type="submit" disabled>' in html
+    assert 'Снимков пока нет' in client.get('/maintenance?tab=rollback').text
     api = client.get('/api/update-status').json()
     assert api['running'] is True and api['state']['target'] == 'v0.17.0' and 'snapshots' not in api
     client.cookies.clear()

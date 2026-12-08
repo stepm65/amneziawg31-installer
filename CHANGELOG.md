@@ -3,6 +3,13 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.39.0] — 2026-12-08
+
+- **Maintenance in seven groups.** The row of 14 tabs no longer fits a screen, so it became seven groups: **Health** (diagnostics, monitoring), **Backups** (copies, schedule and checks, encryption and off-site, restore), **Transfer** (server profiles, client import), **Routing** (network lists), **Access** (my sign-in, sessions, accounts, Telegram bot, access requests, broadcast), **Logs** (audit, service logs, connections, debugging and report) and **Update** (version, rollback and snapshots). The parts of a group are pills under the group row; on a phone the group row scrolls and keeps the open group in view, and the pills wrap.
+- **Shorter pages:** the long ones are split into parts — backups, sign-in and sessions, the bot, logs and update each show one part at a time. The system commands moved to Diagnostics, next to the kernel warning.
+- **A compact audit log:** one line per action in a single list instead of a card per entry — a page of 50 entries is almost a third shorter.
+- Old links (`?tab=system`, `?tab=backups`, `?tab=logs` and so on) keep working; the guide and troubleshooting notes name the new places.
+
 ## [0.38.1] — 2026-12-08
 
 - **The “Calculate” button on the right**, like every button of the panel: in client routing and the template editor the result is on the left and the button at the right edge.

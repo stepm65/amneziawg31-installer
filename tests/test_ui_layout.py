@@ -93,12 +93,15 @@ def test_diagnostics_cards_health_and_no_duplicate_title(ui):
 def test_maintenance_independent_subpages_and_404(ui):
     _,client,calls=ui
     assert client.get('/maintenance?tab=unknown').status_code==404
-    for tab in ('diagnostics','backups','restore','profiles','security','logs','audit','system'):
+    for tab in ('diagnostics','backups','restore','profiles','security','logs','audit','system','backup-schedule','sessions','rollback'):
         r=client.get('/maintenance?tab='+tab)
         assert r.status_code==200,tab
         assert 'class="maint-tabs"' in r.text
         assert r.text.count('class="maint-nav-link is-active"')==1
-        assert 'href="/maintenance?tab='+tab+'"' in r.text
+        # 0.39: a group row and the parts of the open group; "system" is now part of the diagnostics.
+        part='diagnostics' if tab=='system' else tab
+        assert 'href="/maintenance?tab='+part+'"' in r.text
+        assert r.text.count('class="maint-subtab is-active"')==(0 if tab in ('profiles',) and False else 1)
     b=client.get('/maintenance?tab=backups')
     assert 'Создать полную резервную копию' in b.text
     assert 'action="/maintenance/backup"' in b.text
@@ -137,7 +140,7 @@ def test_locale_and_auth_boundaries(ui):
     _,client,_=ui
     r=client.get('/lang/en?next=%2Fmaintenance');assert r.status_code==200 or r.status_code==303
     html=client.get('/maintenance?tab=security').text
-    assert 'Security' in html and 'Maintenance sections' in html
+    assert 'Access' in html and 'My sign-in' in html and 'Maintenance sections' in html
     assert 'Change administrator password' in html
     client.get('/logout')
     assert client.get('/maintenance?tab=diagnostics',follow_redirects=False).status_code==303

@@ -203,7 +203,7 @@ def test_panel_forms_send_the_password(ui):
             return {'ok': True, 'reencrypted': 2, 'skipped': []}
         return original(op, data)
     app.ctl = fake
-    page = client.get('/maintenance?tab=backups')
+    page = client.get('/maintenance?tab=backup-encryption')
     assert page.text.count('name="password"') >= 2 and 'action="/maintenance/backup/encryption/change"' in page.text
     client.post('/maintenance/backup/encryption/disable', data={'csrf': token(page), 'password': 'pw'})
     client.post('/maintenance/backup/encryption/change', data={'csrf': token(page), 'password': 'pw',

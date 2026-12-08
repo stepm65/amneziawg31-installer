@@ -950,7 +950,7 @@ def test_bot_warns_once_about_a_kernel_without_the_module_and_about_failed_uploa
 
 def test_backups_page_shows_the_remote_storage_and_the_kernel_warning(ui):
     app, client, calls = ui
-    assert 'sudo awg31 backup-remote s3' in client.get('/maintenance?tab=backups').text
+    assert 'sudo awg31 backup-remote s3' in client.get('/maintenance?tab=backup-encryption').text
     original = app.ctl
 
     def fake(op, data=None):
@@ -961,7 +961,7 @@ def test_backups_page_shows_the_remote_storage_and_the_kernel_warning(ui):
             reply['next_kernel'] = {'ok': False, 'output': '7.0.0-50-generic'}
         return reply
     app.ctl = fake
-    assert 's3://my-backups/vpn/' in client.get('/maintenance?tab=backups').text
+    assert 's3://my-backups/vpn/' in client.get('/maintenance?tab=backup-encryption').text
     system = client.get('/maintenance?tab=system').text
     assert '7.0.0-50-generic' in system and 'sudo awg31 update' in system
 

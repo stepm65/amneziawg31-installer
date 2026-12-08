@@ -440,13 +440,13 @@ def test_the_update_tab_deletes_several(ui):
         if op == 'update-status': return {'state': {}, 'running': False, 'log': '', 'version': '0.37.0', 'snapshots': snaps, 'available': True}
         return original(op, data)
     app.ctl = fake
-    page = client.get('/maintenance?tab=update')
+    page = client.get('/maintenance?tab=rollback')
     dialog = page.text.split('id="snap-delete-many"')[1].split('</dialog>')[0]
     assert 'data-modal-open="snap-delete-many"' in page.text and dialog.count('data-snap-pick') == 2 and 'data-snap-all' in dialog
     assert 'action="/maintenance/update/snapshot-delete"' in dialog and 'data-confirm=' in dialog
     done = client.post('/maintenance/update/snapshot-delete', data={'csrf': token(page), 'name': [s['name'] for s in snaps]},
                        follow_redirects=False)
-    assert done.headers['location'] == '/maintenance?tab=update&snapshot=deleted&n=2'
+    assert done.headers['location'] == '/maintenance?tab=rollback&snapshot=deleted&n=2'
     assert ('snapshot-delete', {'names': [s['name'] for s in snaps]}) in calls
     assert 'Снимков удалено: 2.' in client.get(done.headers['location']).text
     assert client.post('/maintenance/update/snapshot-delete', data={'csrf': token(page), 'name': ['awg31-upgrade.ok000001', '../x']}).status_code == 422

@@ -107,9 +107,10 @@ def test_backup_selection_delete_schedule_and_csrf(ui):
     _,c,calls=ui
     page=c.get('/maintenance?tab=backups')
     assert 'action="/maintenance/backup/delete"' in page.text
-    assert 'action="/maintenance/backup/policy"' in page.text
-    assert 'name="retention_days"' in page.text and 'value="21"' in page.text
-    assert 'value="daily" selected' in page.text
+    schedule=c.get('/maintenance?tab=backup-schedule').text                                # 0.39: its own part
+    assert 'action="/maintenance/backup/policy"' in schedule
+    assert 'name="retention_days"' in schedule and 'value="21"' in schedule
+    assert 'value="daily" selected' in schedule
     restore=c.get('/maintenance?tab=restore')
     assert restore.text.count('name="name"')==2 # one dropdown for verify, one for restore
     assert 'name="confirmation"' in restore.text

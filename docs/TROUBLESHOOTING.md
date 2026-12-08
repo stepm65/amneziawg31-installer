@@ -2,7 +2,7 @@
 
 Short recipes for common trouble. Every command runs on the server itself as root (`sudo`). Русский: [TROUBLESHOOTING.ru.md](TROUBLESHOOTING.ru.md).
 
-If nothing helps, make a **support report** (Maintenance → Logs → Support report). Keys, tokens and public addresses are replaced in it, but look through it before you send it.
+If nothing helps, make a **support report** (Maintenance → Logs → Debugging and report). Keys, tokens and public addresses are replaced in it, but look through it before you send it.
 
 ## The panel does not open
 
@@ -16,17 +16,17 @@ If nothing helps, make a **support report** (Maintenance → Logs → Support re
 
 `sudo awg31 reset-password` shows the main account's sign-in name, lets you change it and sets a new password. Every open session ends.
 
-An administrator changes another account's password under Maintenance → Accounts → Change.
+An administrator changes another account's password under Maintenance → Access → Accounts → Change.
 
 ## The phone with two-factor sign-in is lost
 
-- At sign-in, enter one of the **recovery codes** (`XXXXX-XXXXX`) given when two-factor sign-in was turned on, instead of the app code. Each code works once. Get new codes under Maintenance → Security.
+- At sign-in, enter one of the **recovery codes** (`XXXXX-XXXXX`) given when two-factor sign-in was turned on, instead of the app code. Each code works once. Get new codes under Maintenance → Access → My sign-in.
 - Without recovery codes, `sudo awg31 totp-off` turns two-factor sign-in off for the main account. Turn it on again with the new phone.
 - For another account the console cannot turn it off: an administrator deletes that account and creates it again.
 
 ## A passkey is lost
 
-Sign in with the password (and the code, if two-factor sign-in is on) and delete the lost passkey under Maintenance → Security → Passkeys. The password does not depend on passkeys and keeps working.
+Sign in with the password (and the code, if two-factor sign-in is on) and delete the lost passkey under Maintenance → Access → My sign-in → Passkeys. The password does not depend on passkeys and keeps working.
 
 ## The VPN did not come up after a kernel update
 
@@ -44,7 +44,7 @@ The AmneziaWG module is built by DKMS for each kernel. The console checks a new 
 1. `sudo awg31 status` shows whether the server runs.
 2. The server's UDP port must be open in the provider's cloud firewall too, not only in ufw or firewalld.
 3. The “Check incoming packets (15 s)” button on the server page (“📡 Packets 15 s” in the bot) listens on the port for 15 seconds. If no packets arrive, they are cut on the way: a firewall or a block, not the client settings.
-4. Maintenance → Logs → Handshake debug shows for 15 minutes what the kernel module thinks of the attempts.
+4. Maintenance → Logs → Debugging and report shows for 15 minutes what the kernel module thinks of the attempts.
 5. A client marked “Need a new configuration” needs one: the server settings changed. The bot sends it to owners itself where allowed.
 6. If the tunnel is up but sites do not open, lower the MTU (e.g. to 1200) or turn on MSS clamping in the server settings.
 
@@ -90,11 +90,11 @@ To make a move fast, set up encrypted backups with a remote storage (`backup-enc
 2. `sudo awg31 telegram test` sends a test message to the administrators.
 3. If the token was regenerated in BotFather, connect the bot again with `sudo awg31 telegram`.
 4. The bot answers administrators, viewers and client owners only (and strangers when access requests are on). Each must press **Start** once.
-5. The bot's journal is under Maintenance → Logs (source “Telegram bot”).
+5. The bot's journal is under Maintenance → Logs → Service logs (source “Telegram bot”).
 
 ## The disk is filling up
 
-- `sudo awg31 db-vacuum` compacts the databases. Shorten the traffic history under Maintenance → Logs.
+- `sudo awg31 db-vacuum` compacts the databases. Shorten the traffic history under Maintenance → Logs → Connections.
 - For backups, set the retention and count in the backup schedule, or delete one with `sudo awg31 backup-delete NAME`.
 - Update snapshots (`/var/backups/awg31-upgrade.*`): `sudo awg31 rollback delete NAME`.
 - The system journal: `journalctl --vacuum-size=200M`.

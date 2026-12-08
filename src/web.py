@@ -1000,7 +1000,7 @@ def acct_payload(request):
 VIEWER_GET_DENY = re.compile(r'(?:^/client/[^/]+|^/servers/[^/]+/clients/[^/]+)/(?:download|qr|vpn-link)$|^/maintenance/backup/|'
                              r'^/maintenance/logs/download$|/settings/profile$|^/maintenance/profile$|/profile/import$|/export/clients\.csv$')
 VIEWER_POST_OK = re.compile(r'^/maintenance/(?:password|totp/(?:enable|disable|regenerate)|totp-recovery|sessions/(?:end|others)|passkeys(?:/options|/delete)?)$')
-VIEWER_TABS = ('diagnostics', 'security', 'audit')
+VIEWER_TABS = ('diagnostics', 'security', 'sessions', 'audit')
 
 
 def audit_event(event,target=''):
@@ -3424,7 +3424,7 @@ TEXT['ru'].update({
     'invite_hint': 'Одноразовая ссылка на бота. Человек открывает её, нажимает «Старт» и становится владельцем клиента: '
                    'видит состояние, трафик и срок, а если разрешено — сам получает конфигурацию. Узнавать его Telegram ID не нужно.',
     'invite_no_bot': 'Приглашения работают через Telegram-бота, а он не подключён.',
-    'invite_no_bot_link': 'Подключить в «Обслуживание → Telegram»',
+    'invite_no_bot_link': 'Подключить в «Обслуживание → Доступ → Telegram-бот»',
     'invite_active': 'Есть действующее приглашение до {when} UTC',
     'invite_revoke': 'Отозвать',
     'invite_replaces': 'Сейчас владелец — Telegram ID {id}. Тот, кто откроет новую ссылку, заменит его.',
@@ -3471,7 +3471,7 @@ TEXT['en'].update({
     'invite_hint': 'A one-time link to the bot. The person opens it, presses Start and becomes the owner of the client: '
                    'they see its state, traffic and expiry and, if allowed, get the configuration themselves. No need to learn their Telegram ID.',
     'invite_no_bot': 'Invitations work through the Telegram bot, and it is not connected.',
-    'invite_no_bot_link': 'Connect it under Maintenance → Telegram',
+    'invite_no_bot_link': 'Connect it under Maintenance → Access → Telegram bot',
     'invite_active': 'An invitation is valid until {when} UTC',
     'invite_revoke': 'Revoke',
     'invite_replaces': 'The owner now is Telegram ID {id}. Whoever opens the new link replaces them.',
@@ -4229,22 +4229,41 @@ def client_operation(request: Request, name: str, action: str, csrf: str = Form(
 
 # Maintenance panels are fetched/rendered independently. A failed backup/audit
 # command must not make the diagnostics tab unavailable (or vice versa).
-MAINTENANCE_TABS = (
-    ('diagnostics', 'maint_diagnostics', 'activity'),
-    ('backups', 'maint_backups', 'archive'),
-    ('restore', 'maint_restore', 'restart'),
-    ('profiles', 'maint_profiles', 'file'),
-    ('lists', 'maint_lists', 'route'),
-    ('import', 'maint_import', 'users'),
-    ('security', 'maint_security', 'lock'),
-    ('accounts', 'maint_accounts', 'users'),
-    ('metrics', 'maint_metrics', 'activity'),
-    ('telegram', 'maint_telegram', 'radio'),
-    ('logs', 'maint_logs', 'logs'),
-    ('audit', 'maint_audit', 'list'),
-    ('system', 'maint_system', 'terminal'),
-    ('update', 'maint_update', 'arrow-up'),
+# 0.39: seven groups with their own parts instead of fourteen tabs in one row. A part key is what ?tab= takes;
+# the keys of the old tabs stay, so old links, bookmarks and redirects keep working.
+MAINT_GROUPS = (
+    ('state', 'maint_g_state', 'activity', (('diagnostics', 'maint_diagnostics'), ('metrics', 'maint_metrics'))),
+    ('backups', 'maint_g_backups', 'archive', (('backups', 'maint_p_copies'), ('backup-schedule', 'maint_p_schedule'),
+                                               ('backup-encryption', 'maint_p_encryption'), ('restore', 'maint_restore'))),
+    ('transfer', 'maint_g_transfer', 'file', (('profiles', 'maint_profiles'), ('import', 'maint_import'))),
+    ('routing', 'maint_g_routing', 'route', (('lists', 'maint_lists'),)),
+    ('access', 'maint_g_access', 'lock', (('security', 'maint_p_signin'), ('sessions', 'maint_p_sessions'), ('accounts', 'maint_accounts'),
+                                         ('telegram', 'maint_telegram'), ('telegram-requests', 'maint_p_tg_requests'),
+                                         ('telegram-broadcast', 'maint_p_tg_broadcast'))),
+    ('logs', 'maint_g_logs', 'logs', (('audit', 'maint_audit'), ('logs', 'maint_p_services'), ('connections', 'maint_p_connections'),
+                                      ('debug', 'maint_p_debug'))),
+    ('update', 'maint_g_update', 'arrow-up', (('update', 'maint_p_version'), ('rollback', 'maint_p_rollback'))),
 )
+MAINT_ALIASES = {'system': 'diagnostics'}
+# Parts drawn by an older tab: (tab, part of its page). Leading content of such a page belongs to the first part.
+MAINT_SPLIT = {'backups': ('backups', 'copies'), 'backup-schedule': ('backups', 'schedule'), 'backup-encryption': ('backups', 'encryption'),
+               'security': ('security', 'signin'), 'sessions': ('security', 'sessions'),
+               'telegram': ('telegram', 'settings'), 'telegram-requests': ('telegram', 'requests'), 'telegram-broadcast': ('telegram', 'broadcast'),
+               'logs': ('logs', 'services'), 'connections': ('logs', 'connections'), 'debug': ('logs', 'debug'),
+               'update': ('update', 'version'), 'rollback': ('update', 'rollback')}
+MAINT_FIRST = {'backups': 'copies', 'security': 'signin', 'telegram': 'settings', 'logs': 'services', 'update': 'version'}
+MAINTENANCE_TABS = tuple((key, label, glyph) for _, _, glyph, parts in MAINT_GROUPS for key, label in parts)
+
+
+def pick_part(html, part, first):
+    """The piece of a page that belongs to one part: <!--part:NAME--> starts a piece, the lead belongs to `first`."""
+    pieces = re.split(r'<!--part:([a-z-]+)-->', html)
+    found = {first: pieces[0]}
+    for name, piece in zip(pieces[1::2], pieces[2::2]):
+        found[name] = found.get(name, '') + piece
+    return found.get(part, '')
+
+
 
 DIAG_LABELS = {
     'kernel':('maint_kern','cpu'), 'installed_module':('maint_mod_installed','layers'),
@@ -4285,27 +4304,48 @@ def diagnostic_card(lang, key, value):
 def maintenance(request: Request, tab: str = 'diagnostics'):
     require_auth(request)
     lang=lang_of(request);t=lambda k:tr(lang,k)
+    tab=MAINT_ALIASES.get(tab,tab)
     known={key for key, _, _ in MAINTENANCE_TABS}
     if tab not in known: raise HTTPException(status_code=404,detail='Unknown maintenance section')
-    shown=[x for x in MAINTENANCE_TABS if is_admin(request) or x[0] in VIEWER_TABS]
-    if tab not in {key for key,_,_ in shown}: raise HTTPException(status_code=403,detail=t('viewer_denied'))
-
-    nav=''.join(f'<a class="maint-nav-link{" is-active" if key==tab else ""}" '
-                f'href="/maintenance?tab={key}" aria-current="{"page" if key==tab else "false"}">'
-                f'{icon(glyph,19)}<span>{h(t(label))}</span></a>'
-                for key,label,glyph in shown)
+    allowed=lambda key: is_admin(request) or key in VIEWER_TABS
+    if not allowed(tab): raise HTTPException(status_code=403,detail=t('viewer_denied'))
+    group=next(g for g in MAINT_GROUPS if tab in {k for k,_ in g[3]})
+    parts=[(k,label) for k,label in group[3] if allowed(k)]
+    if group[0]=='access' and is_admin(request):
+        # Requests and broadcast exist once the bot is connected.
+        try: bot_ready=bool(ctl('telegram-status',{}).get('configured'))
+        except RuntimeError: bot_ready=False
+        if not bot_ready: parts=[(k,label) for k,label in parts if not k.startswith('telegram-')]
+    nav=''
+    for key,label,glyph,items in MAINT_GROUPS:
+        visible=[k for k,_ in items if allowed(k)]
+        if not visible: continue
+        active=key==group[0]
+        nav+=(f'<a class="maint-nav-link{" is-active" if active else ""}" href="/maintenance?tab={visible[0]}" '
+              f'aria-current="{"page" if active else "false"}">{icon(glyph,19)}<span>{h(t(label))}</span></a>')
+    subnav=('' if len(parts)<2 else
+            f'<nav class="maint-subtabs" aria-label="{h(t(group[1]))}">'
+            + ''.join(f'<a class="maint-subtab{" is-active" if k==tab else ""}" href="/maintenance?tab={k}" '
+                      f'aria-current="{"page" if k==tab else "false"}">{h(t(label))}</a>' for k,label in parts)
+            + '</nav>')
     info_key={
         'diagnostics':'maint_diagnostics_hint','backups':'maint_backups_hint','restore':'maint_restore_hint',
-        'profiles':'maint_profile_hint','lists':'route_lists_intro','security':'maint_security_hint','audit':'maint_audit_hint','import':'maint_import_hint',
+        'backup-schedule':'maint_p_schedule_hint','backup-encryption':'maint_p_encryption_hint',
+        'profiles':'maint_profile_hint','lists':'route_lists_intro','security':'maint_security_hint','sessions':'maint_p_sessions_hint',
+        'audit':'maint_audit_hint','import':'maint_import_hint',
         'accounts':'maint_accounts_hint','metrics':'maint_metrics_hint',
-        'telegram':'maint_telegram_hint','logs':'maint_logs_hint',
-        'system':'maint_system_hint','update':'maint_update_hint'}
+        'telegram':'maint_telegram_hint','telegram-requests':'maint_p_tg_requests_hint','telegram-broadcast':'maint_p_tg_broadcast_hint',
+        'logs':'maint_logs_hint','connections':'maint_p_connections_hint','debug':'maint_p_debug_hint',
+        'update':'maint_update_hint','rollback':'maint_p_rollback_hint'}
     section_title=next(t(label) for key,label,_ in MAINTENANCE_TABS if key==tab)
+    page_tab,part=MAINT_SPLIT.get(tab,(tab,''))
     body=f'''<div class="maint-workspace"><nav class="maint-tabs" aria-label="{h(t('maint_choose'))}">
-      {nav}</nav>
+      {nav}</nav>{subnav}
       <div class="maint-panel" id="maintenance-panel"><div class="maint-panel-heading">
       <div><h2>{h(section_title)}</h2><p>{h(t(info_key[tab]))}</p></div>
       </div>'''
+    start=len(body)
+    real_tab,tab=tab,page_tab
     try:
         if tab in ('diagnostics','system'):
             diag=control(request,'diagnostics')
@@ -4323,11 +4363,19 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                         diag_group('Сеть и службы' if lang=='ru' else 'Network and services',runtime_keys)+
                         diag_group('Прочее' if lang=='ru' else 'Other',tuple(k for k,_ in items if k not in known_keys)))
                 checked=datetime.now(timezone.utc).strftime('%H:%M UTC')
+                upcoming=diag.get('next_kernel') or {}
+                kernel_warning=(f'<p class="error-message" role="alert">{h(t("next_kernel_bad").format(version=upcoming.get("output") or "?"))}</p>'
+                                if upcoming.get('ok') is False else '')
+                # 0.39: the commands of the former "System" tab sit under the checks.
+                commands=f'''<section class="maint-command-box"><h3>{icon('terminal',18)}{h(t('maint_system_cmds'))}</h3>
+                 <p>{h(t('maint_system_hint_vpn'))}</p>
+                 <code>sudo awg31 doctor</code><code>sudo awg31 status</code><code>sudo awg31 restart-panel</code>
+                 </section>'''
                 body+=f'''<div class="diagnostics-toolbar"><span class="system-status-dot {'is-up' if passed==len(items) else 'is-down'}"></span>
                     <strong>{passed} / {len(items)}</strong><span>{h(t('maint_checks_passed'))}</span>
                     <span class="diagnostics-checked">{h(checked)}</span>
                     <a class="quiet-link" href="/maintenance?tab=diagnostics">{icon('restart',15)}{h(t('maint_refresh'))}</a></div>
-                    {checks}'''
+                    {kernel_warning}{checks}{commands}'''
             else:
                 core=''.join(diagnostic_card(lang,k,diag[k]) for k in ('kernel','installed_module','loaded_module','dkms') if k in diag)
                 upcoming=diag.get('next_kernel') or {}
@@ -4376,7 +4424,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                   <form method="post" action="/maintenance/backup">{csrf(request)}
                   <button class="btn btn-primary" type="submit">{icon('plus',19)}{h(t('backup_make'))}</button></form></section>
 
-                  <section class="backup-encryption-panel">
+                  <!--part:encryption--><section class="backup-encryption-panel">
                     <h3>{icon('lock',18)}{'Шифрование резервных копий' if lang=='ru' else 'Backup Encryption'}</h3>
                     <div class="encryption-status {enc_class}">{icon(enc_icon,14)}{h(enc_text)}</div>
                     <form method="post" action="/maintenance/backup/encryption/{'disable' if enc_enabled else 'enable'}">{csrf(request)}
@@ -4391,9 +4439,9 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                    </section>
 
                    <p class="info-line">{h(t('remote_on') + ' ' + str(remote.get('target','')) if remote.get('configured') else t('remote_off'))}</p>
-                  {verify_card}
-                  <div class="backup-list">{cards or '<p class="empty-state">'+h(t('maint_no_backups'))+'</p>'}</div>
-                  <section class="backup-policy-card"><div class="section-title"><h3>{icon('clock',20)}{h(t('backup_policy_title'))}</h3></div>
+                  <!--part:schedule-->{verify_card}
+                  <!--part:copies--><div class="backup-list">{cards or '<p class="empty-state">'+h(t('maint_no_backups'))+'</p>'}</div>
+                  <!--part:schedule--><section class="backup-policy-card"><div class="section-title"><h3>{icon('clock',20)}{h(t('backup_policy_title'))}</h3></div>
                    <p class="info-line">{h(t('backup_policy_note'))}</p>
                    <form method="post" action="/maintenance/backup/policy">{csrf(request)}
                      <div class="backup-policy-grid">
@@ -4482,7 +4530,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                 <label class="field"><span>{h(t('totp_code'))}</span>
                 <input name="code" inputmode="numeric" maxlength="7" required autocomplete="one-time-code"></label></div>
                 <button class="btn btn-primary" type="submit">{icon('shield',18)}{h(t('totp_enable'))}</button></form></section>'''
-            body+=passkeys_section(request,t,lang)+panel_sessions_section(request,t,lang)
+            body+=passkeys_section(request,t,lang)+'<!--part:sessions-->'+panel_sessions_section(request,t,lang)
         elif tab=='accounts':
             body+=accounts_tab(request,t,lang)
         elif tab=='metrics':
@@ -4600,13 +4648,15 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
         elif tab=='import':
             body+=import_tab(request,t)
         elif tab=='logs':
-            body+=logs_tab(request,t,lang)
+            body+=logs_tab(request,t,lang,part)
         elif tab=='update':
-            body+=update_tab(request,t,lang)
+            body+=update_tab(request,t,lang,part)
         elif tab=='audit':
             body+=audit_tab(request,t)
     except (RuntimeError,ValueError,KeyError,TypeError) as exc:
         return error_page(request,t('maintenance_error'),exc)
+    if part and page_tab in ('backups','security','telegram'):
+        body=body[:start]+pick_part(body[start:],part,MAINT_FIRST[page_tab])
     body+='</div></div>'
     return page(t('nav_maintenance_short'),body,request)
 
@@ -4637,7 +4687,7 @@ async def backup_schedule_update(request: Request):
     data={key: str(form.get(key,'')) for key in fields}
     try: ctl('backup-policy-set',data)
     except RuntimeError as exc: return error_page(request,tr(lang_of(request),'maintenance_error'),exc)
-    return RedirectResponse('/maintenance?tab=backups',status_code=303)
+    return RedirectResponse('/maintenance?tab=backup-schedule',status_code=303)
 
 
 @app.post('/maintenance/backup/encryption/{action}')
@@ -4665,9 +4715,9 @@ async def backup_encryption_change(request: Request, action: str):
                 f'<p>{h(tr(lang,"enc_reencrypted").format(count=reply.get("reencrypted",0)))}</p>'
                 f'<p class="info-line">{h(tr(lang,"enc_skipped"))}</p><ul>'
                 + ''.join(f'<li class="mono">{h(name)}</li>' for name in reply['skipped'])
-                + f'</ul><a class="btn btn-primary" href="/maintenance?tab=backups">{h(tr(lang,"back"))}</a></section>')
+                + f'</ul><a class="btn btn-primary" href="/maintenance?tab=backup-encryption">{h(tr(lang,"back"))}</a></section>')
         return page(tr(lang, 'enc_change'), body, request)
-    return RedirectResponse('/maintenance?tab=backups',status_code=303)
+    return RedirectResponse('/maintenance?tab=backup-encryption',status_code=303)
 
 
 @app.post('/maintenance/backup/check')
@@ -4882,7 +4932,7 @@ def log_query(request):
     return {'source': source, 'level': level, 'lines': lines, 'query': query}
 
 
-def logs_tab(request, t, lang):
+def logs_tab(request, t, lang, part='services'):
     choice = log_query(request)
     status = ctl('logging-status', {})
     settings, debug = status.get('settings', {}), status.get('debug', {})
@@ -4953,7 +5003,10 @@ def logs_tab(request, t, lang):
       <form method="post" action="/maintenance/logs/report" class="tg-actions">{csrf(request)}
         <button class="btn btn-secondary" type="submit">{icon('download', 16)}{h(t('logs_report_button'))}</button></form>
     </section>'''
-    return f'<div class="logs-workspace">{viewer}{history_form}{database_card(request, t, lang)}{debug_card}{report_card}</div>'
+    if part == 'connections': inner = history_form + database_card(request, t, lang)
+    elif part == 'debug': inner = debug_card + report_card
+    else: inner = viewer
+    return f'<div class="logs-workspace">{inner}</div>'
 
 
 def audit_tab(request, t):
@@ -4992,7 +5045,7 @@ def sessions_section(request, name, t, lang):
     items = data.get('sessions', [])
     if not data.get('history') and not items:
         return (f'<section class="card detail-card client-sessions"><div class="section-title"><h2>{icon("clock", 20)}{h(t("sessions_title"))}</h2></div>'
-                f'<p class="info-line">{h(t("sessions_off"))} <a href="/maintenance?tab=logs">{h(t("sessions_enable"))}</a></p></section>')
+                f'<p class="info-line">{h(t("sessions_off"))} <a href="/maintenance?tab=connections">{h(t("sessions_enable"))}</a></p></section>')
     now = time.time()
     rows = ''
     for item in items:
@@ -5026,7 +5079,7 @@ def nice_time(stamp):
     return str(stamp or '').replace('T', ' ').replace('Z', ' UTC')
 
 
-def update_tab(request, t, lang):
+def update_tab(request, t, lang, part='version'):
     status = ctl('update-status')
     state = status.get('state') or {}
     version = status.get('version') or panel_version()
@@ -5057,8 +5110,10 @@ def update_tab(request, t, lang):
             f'{checked_note}</div>'
             f'<div class="update-check">{check}</div></div>')
     if not status.get('available'):
-        head += f'<p class="info-line">{icon("info",14)}<span>{h(t("update_unavailable"))}</span></p></section>'
-        return notice + head
+        unavailable = f'<p class="info-line">{icon("info",14)}<span>{h(t("update_unavailable"))}</span></p></section>'
+        if part == 'rollback':                                      # no updater, so no snapshots either
+            return notice + '<section class="maint-form-panel update-card">' + unavailable
+        return notice + head + unavailable
     if newer:
         notes = release_notes_text(_latest.get('body'))
         url = _latest.get('url') or f'https://github.com/{REPOSITORY}/releases/tag/{newer}'
@@ -5155,7 +5210,7 @@ def update_tab(request, t, lang):
         rollback = (f'<section class="maint-form-panel update-rollback"><h3>{icon("restart",18)}{h(t("update_rollback_title"))}</h3>'
                     f'<p class="info-line">{h(t("update_rollback_none"))}</p>'
                     + (f'<div class="update-snapshots">{leftovers}</div>{deletes}<div class="snap-foot">{many}</div>' if leftovers else '') + keep_form + '</section>')
-    return notice + head + progress + rollback
+    return notice + (rollback if part == 'rollback' else head + progress)
 
 
 @app.post('/maintenance/update/snapshot-keep')
@@ -5165,7 +5220,7 @@ async def snapshot_keep_route(request: Request):
     if not keep.isdigit() or not 1 <= int(keep) <= 20: raise HTTPException(422)
     try: ctl('snapshot-keep', {'keep': int(keep)})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'maintenance_error'), exc)
-    return RedirectResponse(f'/maintenance?tab=update&snapshot=keep&n={int(keep)}', status_code=303)
+    return RedirectResponse(f'/maintenance?tab=rollback&snapshot=keep&n={int(keep)}', status_code=303)
 
 
 @app.post('/maintenance/update/snapshot-delete')
@@ -5176,7 +5231,7 @@ async def snapshot_delete_route(request: Request):
     # One trash button sends one name; the dialog "delete several" (0.37) sends the ticked ones.
     try: ctl('snapshot-delete', {'name': names[0]} if len(names) == 1 else {'names': names})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'maintenance_error'), exc)
-    return RedirectResponse('/maintenance?tab=update&snapshot=deleted' + (f'&n={len(names)}' if len(names) > 1 else ''), status_code=303)
+    return RedirectResponse('/maintenance?tab=rollback&snapshot=deleted' + (f'&n={len(names)}' if len(names) > 1 else ''), status_code=303)
 
 
 @app.post('/maintenance/update/check')
@@ -5297,7 +5352,7 @@ async def logs_settings(request: Request):
                              'traffic_days': str(form.get('traffic_days', '32')),
                              'client_traffic_days': str(form.get('client_traffic_days', '62'))})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'maintenance_error'), exc)
-    return RedirectResponse('/maintenance?tab=logs', status_code=303)
+    return RedirectResponse('/maintenance?tab=connections', status_code=303)
 
 
 @app.post('/maintenance/logs/debug')
@@ -5305,7 +5360,7 @@ async def logs_debug(request: Request):
     form = await request.form(); require_csrf(request, form.get('csrf', ''))
     try: ctl('handshake-debug', {'enable': form.get('enable') == '1'})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'maintenance_error'), exc)
-    return RedirectResponse('/maintenance?tab=logs', status_code=303)
+    return RedirectResponse('/maintenance?tab=debug', status_code=303)
 
 
 @app.post('/maintenance/logs/report')
@@ -5347,7 +5402,7 @@ def audit_csv(request: Request):
 
 TEXT['ru'].update({
     'maint_logs': 'Журналы',
-    'maint_logs_hint': 'Системные журналы панели, бота и серверов, история подключений клиентов, маскировка адресов, отладка и отчёт для поддержки.',
+    'maint_logs_hint': 'Системные журналы панели, бота и серверов: источник, уровень и поиск по тексту.',
     'logs_view': 'Просмотр журналов',
     'logs_view_hint': 'Журналы могут содержать имена клиентов и адреса. Публичные IP показываются так, как задано в маскировке ниже.',
     'logs_source': 'Источник', 'logs_level': 'Уровень', 'logs_lines': 'Строк', 'logs_search': 'Поиск', 'logs_show': 'Показать',
@@ -5373,14 +5428,14 @@ TEXT['ru'].update({
     'audit_pages': 'Страницы журнала', 'audit_newer': 'Новее', 'audit_older': 'Старше',
     'audit_page': 'Страница {page} из {pages} · записей: {total}',
     'sessions_title': 'История подключений', 'sessions_off': 'История подключений выключена.',
-    'sessions_enable': 'Включить в «Обслуживание → Журналы»',
+    'sessions_enable': 'Включить в «Обслуживание → Журналы → Подключения»',
     'sessions_now': 'на связи', 'sessions_start': 'Начало (UTC)', 'sessions_end': 'Конец', 'sessions_length': 'Длительность',
     'sessions_address': 'Адрес', 'sessions_traffic': 'Трафик', 'sessions_empty': 'Подключений пока не было.',
     'sessions_note': 'Последние 50 подключений, хранятся {days} дн.', 'sessions_paused': 'Запись сейчас выключена.',
 })
 TEXT['en'].update({
     'maint_logs': 'Logs',
-    'maint_logs_hint': 'System journals of the panel, bot and servers, client connection history, address masking, debugging and a support report.',
+    'maint_logs_hint': 'System journals of the panel, bot and servers: source, level and a text search.',
     'logs_view': 'Journal viewer',
     'logs_view_hint': 'Journals may contain client names and addresses. Public IPs are shown as the masking below says.',
     'logs_source': 'Source', 'logs_level': 'Level', 'logs_lines': 'Lines', 'logs_search': 'Search', 'logs_show': 'Show',
@@ -5406,7 +5461,7 @@ TEXT['en'].update({
     'audit_pages': 'Audit log pages', 'audit_newer': 'Newer', 'audit_older': 'Older',
     'audit_page': 'Page {page} of {pages} · {total} entries',
     'sessions_title': 'Connection history', 'sessions_off': 'Connection history is off.',
-    'sessions_enable': 'Switch it on under Maintenance → Logs',
+    'sessions_enable': 'Switch it on under Maintenance → Logs → Connections',
     'sessions_now': 'online', 'sessions_start': 'Start (UTC)', 'sessions_end': 'End', 'sessions_length': 'Duration',
     'sessions_address': 'Address', 'sessions_traffic': 'Traffic', 'sessions_empty': 'No connections yet.',
     'sessions_note': 'The last 50 connections, kept for {days} days.', 'sessions_paused': 'Recording is off now.',
@@ -6459,7 +6514,7 @@ async def panel_session_end(request: Request):
     if key == me['hash']:
         request.session.clear()
         return RedirectResponse('/login', status_code=303)
-    return RedirectResponse('/maintenance?tab=security#panel-sessions', status_code=303)
+    return RedirectResponse('/maintenance?tab=sessions#panel-sessions', status_code=303)
 
 
 @app.post('/maintenance/sessions/others')
@@ -6467,7 +6522,7 @@ async def panel_session_others(request: Request):
     form = await request.form(); require_csrf(request, form.get('csrf', ''))
     me = current(request)
     end_sessions(account=me['name'], keep=me['hash'], why=f'{me["name"]}: other sessions ended')
-    return RedirectResponse('/maintenance?tab=security#panel-sessions', status_code=303)
+    return RedirectResponse('/maintenance?tab=sessions#panel-sessions', status_code=303)
 
 
 @app.post('/maintenance/sessions/all')
@@ -6837,7 +6892,7 @@ async def backup_verify_now(request: Request):
     form = await request.form(); require_csrf(request, form.get('csrf', ''))
     try: ctl('backup-verify', {})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'maintenance_error'), exc)
-    return RedirectResponse('/maintenance?tab=backups', status_code=303)
+    return RedirectResponse('/maintenance?tab=backup-schedule', status_code=303)
 
 
 def database_card(request, t, lang):
@@ -6862,7 +6917,7 @@ async def databases_vacuum(request: Request):
     form = await request.form(); require_csrf(request, form.get('csrf', ''))
     try: result = ctl('db-vacuum', {})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'maintenance_error'), exc)
-    return RedirectResponse(f'/maintenance?tab=logs&compacted={int(result.get("freed") or 0)}#databases', status_code=303)
+    return RedirectResponse(f'/maintenance?tab=connections&compacted={int(result.get("freed") or 0)}#databases', status_code=303)
 
 
 METRICS_FILE = AUTH_FILE.with_name('metrics.json')
@@ -7142,7 +7197,7 @@ def telegram_extras(request, t, bot):
     notice = (f'<p class="tg-notice" role="status">{icon("check",16)}{h(t("tg_" + done))}</p>'
               if done in ('requests_saved', 'broadcast_queued') else '')
     requests_card = (
-        f'<section class="maint-form-panel" id="tg-requests"><h3>{icon("users",18)}{h(t("tg_requests"))}</h3>'
+        f'<!--part:requests--><section class="maint-form-panel" id="tg-requests"><h3>{icon("users",18)}{h(t("tg_requests"))}</h3>'
         f'<p class="info-line">{h(t("tg_requests_hint"))}</p>'
         f'<form method="post" action="/maintenance/telegram/requests">{csrf(request)}'
         f'<div class="tg-row"><div class="tg-row-text"><strong>{h(t("tg_requests_on"))}</strong><small>{h(t("tg_requests_on_hint"))}</small></div>'
@@ -7156,7 +7211,7 @@ def telegram_extras(request, t, bot):
         f'</div><label class="check-field"><input type="checkbox" name="export" value="1"{checked(req.get("export", True))}><span>{h(t("tg_requests_export"))}</span></label>'
         f'<div class="tg-actions"><button class="btn btn-primary" type="submit">{icon("check",16)}{h(t("tg_save"))}</button></div></form></section>')
     broadcast_card = (
-        f'<section class="maint-form-panel" id="tg-broadcast"><h3>{icon("send",18)}{h(t("tg_broadcast"))}</h3>'
+        f'<!--part:broadcast--><section class="maint-form-panel" id="tg-broadcast"><h3>{icon("send",18)}{h(t("tg_broadcast"))}</h3>'
         f'<p class="info-line">{h(t("tg_broadcast_hint").format(n=reach))}</p>'
         f'<form method="post" action="/maintenance/telegram/broadcast" data-confirm="{h(t("tg_broadcast_confirm").format(n=reach))}">{csrf(request)}'
         f'<label class="field"><span>{h(t("tg_broadcast_text"))}</span><textarea name="text" rows="4" maxlength="1000" required></textarea></label>'
@@ -7177,7 +7232,7 @@ async def telegram_requests_save(request: Request):
                                           'days': str(form.get('days', '0') or 0), 'quota_gb': str(form.get('quota_gb', '0') or 0),
                                           'speed': str(form.get('speed', '0') or 0), 'export': form.get('export') == '1'}})
     except RuntimeError as exc: return error_page(request, tr(lang, 'maintenance_error'), exc)
-    return RedirectResponse('/maintenance?tab=telegram&done=requests_saved#tg-requests', status_code=303)
+    return RedirectResponse('/maintenance?tab=telegram-requests&done=requests_saved#tg-requests', status_code=303)
 
 
 @app.post('/maintenance/telegram/broadcast')
@@ -7185,7 +7240,7 @@ async def telegram_broadcast_send(request: Request):
     form = await request.form(); require_csrf(request, form.get('csrf', ''))
     try: ctl('telegram-broadcast', {'text': str(form.get('text', ''))[:1000], 'button': form.get('button') == '1'})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'maintenance_error'), exc)
-    return RedirectResponse('/maintenance?tab=telegram&done=broadcast_queued#tg-broadcast', status_code=303)
+    return RedirectResponse('/maintenance?tab=telegram-broadcast&done=broadcast_queued#tg-broadcast', status_code=303)
 
 
 TEXT['ru'].update({
@@ -8373,6 +8428,42 @@ TEXT['en'].update({
     'update_snap_all': 'Select all', 'update_snap_many_run': 'Delete ({n})',
     'update_snap_many_hint': 'Rolling back to deleted versions will no longer be possible.',
     'update_snap_many_confirm': 'Delete the ticked snapshots? Rolling back to these versions will no longer be possible.',
+})
+
+
+TEXT['ru'].update({
+    'maint_g_state': 'Состояние', 'maint_g_backups': 'Резервные копии', 'maint_g_transfer': 'Перенос', 'maint_g_routing': 'Маршрутизация',
+    'maint_g_access': 'Доступ', 'maint_g_logs': 'Журналы', 'maint_g_update': 'Обновление',
+    'maint_p_copies': 'Копии', 'maint_p_schedule': 'Расписание и проверка', 'maint_p_encryption': 'Шифрование и вынос',
+    'maint_p_signin': 'Мой вход', 'maint_p_sessions': 'Сессии', 'maint_p_tg_requests': 'Запросы доступа', 'maint_p_tg_broadcast': 'Рассылка',
+    'maint_p_services': 'Журналы служб', 'maint_p_connections': 'Подключения', 'maint_p_debug': 'Отладка и отчёт',
+    'maint_p_version': 'Версия', 'maint_p_rollback': 'Откат и снимки',
+    'maint_p_schedule_hint': 'Когда сервер сам делает копии, сколько их хранить и как часто проверять, что из них можно восстановиться.',
+    'maint_p_encryption_hint': 'Пароль, которым шифруются копии, и копирование их на другой сервер.',
+    'maint_p_sessions_hint': 'Где сейчас открыта панель: браузер, адрес, время входа. Лишнюю сессию можно завершить.',
+    'maint_p_tg_requests_hint': 'Кто просит доступ через бота и что ему разрешено.',
+    'maint_p_tg_broadcast_hint': 'Сообщение всем владельцам клиентов через бота.',
+    'maint_p_connections_hint': 'История подключений клиентов, сколько её хранить, маскировка адресов и размер баз.',
+    'maint_p_debug_hint': 'Подробный журнал рукопожатий AmneziaWG на время поиска проблемы и отчёт для поддержки.',
+    'maint_p_rollback_hint': 'Возврат к версии до обновления, снимки и сколько их хранить.',
+    'maint_security_hint': 'Пароль, двухфакторный вход и ключи доступа вашей учётной записи. После смены пароля другие ваши сессии завершатся.',
+})
+TEXT['en'].update({
+    'maint_g_state': 'Health', 'maint_g_backups': 'Backups', 'maint_g_transfer': 'Transfer', 'maint_g_routing': 'Routing',
+    'maint_g_access': 'Access', 'maint_g_logs': 'Logs', 'maint_g_update': 'Update',
+    'maint_p_copies': 'Copies', 'maint_p_schedule': 'Schedule and checks', 'maint_p_encryption': 'Encryption and off-site',
+    'maint_p_signin': 'My sign-in', 'maint_p_sessions': 'Sessions', 'maint_p_tg_requests': 'Access requests', 'maint_p_tg_broadcast': 'Broadcast',
+    'maint_p_services': 'Service logs', 'maint_p_connections': 'Connections', 'maint_p_debug': 'Debugging and report',
+    'maint_p_version': 'Version', 'maint_p_rollback': 'Rollback and snapshots',
+    'maint_p_schedule_hint': 'When the server makes copies by itself, how many it keeps and how often it checks that they restore.',
+    'maint_p_encryption_hint': 'The password that encrypts the copies, and copying them to another server.',
+    'maint_p_sessions_hint': 'Where the panel is open now: browser, address, sign-in time. End a session you do not need.',
+    'maint_p_tg_requests_hint': 'Who asks for access through the bot and what they may do.',
+    'maint_p_tg_broadcast_hint': 'A message to every client owner through the bot.',
+    'maint_p_connections_hint': 'Client connection history, how long it is kept, address masking and the size of the databases.',
+    'maint_p_debug_hint': 'A detailed AmneziaWG handshake log while you look for a problem, and a report for support.',
+    'maint_p_rollback_hint': 'Going back to the version before an update, the snapshots and how many are kept.',
+    'maint_security_hint': 'The password, two-factor sign-in and passkeys of your account. Changing the password ends your other sessions.',
 })
 
 

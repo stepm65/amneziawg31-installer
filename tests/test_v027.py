@@ -92,7 +92,7 @@ def test_backups_tab_shows_the_last_check_and_runs_one(ui):
             calls.append((op, dict(data))); return {'ok': True}
         return original(op, data)
     app.ctl = fake
-    page = client.get('/maintenance?tab=backups')
+    page = client.get('/maintenance?tab=backup-schedule')
     assert 'Проверка резервных копий' in page.text and 'Не пройдена 2026-11-28' in page.text and 'Backup checksum mismatch' in page.text
     assert '<option value="each" selected>Каждую новую</option>' in page.text
     done = client.post('/maintenance/backup/verify', data={'csrf': token(page)}, follow_redirects=False)
@@ -166,12 +166,12 @@ def test_logs_tab_has_retention_and_a_compact_button(ui):
         if op == 'db-vacuum': calls.append((op, {})); return {'ok': True, 'freed': 1 << 20}
         return original(op, data)
     app.ctl = fake
-    page = client.get('/maintenance?tab=logs')
+    page = client.get('/maintenance?tab=connections')
     assert 'name="traffic_days"' in page.text and 'name="client_traffic_days"' in page.text and 'id="databases"' in page.text
     assert '<td class="mono">awg0</td><td>2.0 MiB</td><td>2026-11-28 03:20</td>' in page.text
     done = client.post('/maintenance/databases/vacuum', data={'csrf': token(page)}, follow_redirects=False)
-    assert done.headers['location'] == '/maintenance?tab=logs&compacted=1048576#databases' and ('db-vacuum', {}) in calls
-    assert 'Базы сжаты, освобождено' in client.get('/maintenance?tab=logs&compacted=1048576').text
+    assert done.headers['location'] == '/maintenance?tab=connections&compacted=1048576#databases' and ('db-vacuum', {}) in calls
+    assert 'Базы сжаты, освобождено' in client.get('/maintenance?tab=connections&compacted=1048576').text
 
 
 # ------------------------------------------------------------------ metrics

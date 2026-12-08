@@ -262,11 +262,11 @@ def test_the_panel_sets_the_number(ui):
             calls.append((op, dict(data))); return {'ok': True, 'keep': data['keep']}
         return original(op, data)
     app.ctl = fake
-    page = client.get('/maintenance?tab=update')
+    page = client.get('/maintenance?tab=rollback')
     assert '<option value="7" selected>7</option>' in page.text and 'Хранятся последние снимки: 7.' in page.text
     assert 'action="/maintenance/update/snapshot-keep"' in page.text
     done = client.post('/maintenance/update/snapshot-keep', data={'csrf': token(page), 'keep': '10'}, follow_redirects=False)
-    assert done.headers['location'] == '/maintenance?tab=update&snapshot=keep&n=10' and ('snapshot-keep', {'keep': 10}) in calls
+    assert done.headers['location'] == '/maintenance?tab=rollback&snapshot=keep&n=10' and ('snapshot-keep', {'keep': 10}) in calls
     assert 'Теперь хранятся последние снимки: 10.' in client.get(done.headers['location']).text
     assert client.post('/maintenance/update/snapshot-keep', data={'csrf': token(page), 'keep': '50'}).status_code == 422
 

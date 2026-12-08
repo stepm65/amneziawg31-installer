@@ -191,10 +191,10 @@ def test_sessions_are_listed_and_one_can_be_ended(ui):
     with_users(app, olga=record('olga-password-1'))
     olga, _ = sign_in(app, 'olga', 'olga-password-1')
     second, _ = sign_in(app, 'admin', 'correct-test-password')
-    page = client.get('/maintenance?tab=security')
+    page = client.get('/maintenance?tab=sessions')
     html = page.text.split('id="panel-sessions"')[1]
     assert html.count('<tr') == 4 and 'Эта сессия' in html and '<td>olga</td>' in html and 'Выйти везде' in html
-    own = olga.get('/maintenance?tab=security').text.split('id="panel-sessions"')[1]
+    own = olga.get('/maintenance?tab=sessions').text.split('id="panel-sessions"')[1]
     assert own.count('<tr') == 2 and '<td>admin</td>' not in own and 'Выйти везде' not in own
     olga_id = next(k for k, e in app.PANEL_SESSIONS.items() if e['account'] == 'olga')[:16]
     admin_ids = [k[:16] for k, e in app.PANEL_SESSIONS.items() if e['account'] == 'admin']

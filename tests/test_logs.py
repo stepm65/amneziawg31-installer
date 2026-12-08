@@ -319,14 +319,15 @@ def test_panel_logs_pages(monkeypatch, tmp_path):
     page = client.get('/maintenance?tab=logs&source=server:awg0&level=error&lines=500&query=handshake')
     assert page.status_code == 200 and '=cmd started &lt;b&gt;' in page.text and 'Сервер awg0 (awg-quick)' in page.text
     assert ('logs-read', {'source': 'server:awg0', 'level': 'error', 'lines': 500, 'query': 'handshake'}) in calls
-    assert 'Включена до' in page.text and 'value="0">Выключить сейчас' in page.text
+    debug = client.get('/maintenance?tab=debug')                                       # 0.39: its own part
+    assert 'Включена до' in debug.text and 'value="0">Выключить сейчас' in debug.text
     odd = client.get('/maintenance?tab=logs&source=;rm&lines=7&level=x')
     assert ('logs-read', {'source': 'panel', 'level': 'all', 'lines': 200, 'query': ''}) in calls and odd.status_code == 200
     api = client.get('/api/logs?source=bot')
     assert api.json()['lines'] == ['2026-11-20 uvicorn: =cmd started <b>']
     text = client.get('/maintenance/logs/download?source=kernel')
     assert text.headers['content-type'].startswith('text/plain') and 'attachment; filename="awg31-kernel-' in text.headers['content-disposition']
-    token = __import__('re').search(r'name="csrf" value="([^"]+)"', page.text).group(1)
+    token = __import__('re').search(r'name="csrf" value="([^"]+)"', debug.text).group(1)
     client.post('/maintenance/logs/settings', data={'csrf': token, 'history': '1', 'retention_days': '7', 'masking': 'full'})
     assert ('logging-set', {'history': True, 'retention_days': '7', 'masking': 'full', 'traffic_days': '32', 'client_traffic_days': '62'}) in calls
     client.post('/maintenance/logs/debug', data={'csrf': token, 'enable': '1'})
