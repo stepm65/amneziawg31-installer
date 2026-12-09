@@ -1830,7 +1830,33 @@ def diagnose(manager,iface):
             'secure_boot':command(['mokutil','--sb-state']),
             'panel':command(['systemctl','is-active','awg31-panel.service']),
             'upload_shaping':upload_shaping_state(iface),
+            **route_checks(manager,iface),
             'next_kernel':next_kernel_state()}
+
+
+def route_checks(manager,iface):
+    """0.41: the mode of the server and, for the full tunnel, its uplink and NAT. A handshake without internet
+    is what a wrong uplink, missing NAT or the "VPN network only" mode look like on a phone."""
+    try: me=manager.info(iface)
+    except (OSError,KeyError,ValueError,sqlite3.Error) as exc: return {'mode':{'ok':False,'output':str(exc)[:200]}}
+    if me.get('mode')!='full':
+        return {'mode':{'ok':True,'output':'split'}}
+    uplink=str(me.get('uplink') or '')
+    default=getattr(manager,'default_uplink',lambda:'')()
+    root=Path(os.environ.get('AWG31_SYS_NET','/sys/class/net'))
+    exists=bool(re.fullmatch(r'[A-Za-z0-9_.@-]{1,15}',uplink)) and (root/uplink).exists()
+    result={'mode':{'ok':True,'output':'full'},
+            'uplink':{'ok':exists and (not default or default==uplink),
+                      'output':f'{uplink or "—"} · '+('default route: '+default if default else 'no default route')
+                               +('' if exists else ' · interface not found')}}
+    if exists:
+        rule=['-s',str(me.get('subnet','')),'-o',uplink,'-j','MASQUERADE']
+        try:
+            cp=subprocess.run(['iptables','-w','-t','nat','-C','POSTROUTING',*rule],capture_output=True,text=True,timeout=10,check=False)
+            result['nat']={'ok':cp.returncode==0,'output':' '.join(['-A POSTROUTING',*rule]) if cp.returncode==0 else (cp.stderr.strip() or 'no rule')[:300]}
+        except (OSError,subprocess.TimeoutExpired) as exc:
+            result['nat']={'ok':False,'output':str(exc)[:200]}
+    return result
 
 
 def upload_shaping_state(iface):

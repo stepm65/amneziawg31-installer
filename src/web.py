@@ -142,7 +142,15 @@ TEXT = {
         'login_limited': 'Слишком много попыток. Повторите позже.',
         'vpn_running': 'VPN запущен', 'vpn_stopped': 'VPN остановлен',
         'interface': 'Интерфейс', 'subnet': 'Подсеть', 'udp_port': 'UDP-порт',
-        'mode': 'Режим', 'full': 'Весь IPv4 через VPN', 'split': 'Только VPN-подсеть',
+        'mode': 'Режим', 'full': 'VPN: весь интернет через сервер', 'split': 'Только сеть VPN',
+        'mode_full_hint': 'Обычный VPN: сайты, приложения и DNS клиентов идут через этот сервер и выходят в интернет с его адреса.',
+        'mode_split_hint': 'Через туннель идут только связь между клиентами и сети за ними; интернет клиентов идёт напрямую, мимо сервера.',
+        'mode_split_notice': 'Режим «Только сеть VPN»: интернет клиентов идёт напрямую, мимо туннеля — через сервер идут только связь между клиентами и сети за ними.',
+        'mode_switch_link': 'Сменить режим',
+        'mode_change_note': 'Смена режима или внешнего интерфейса перезапустит сервер, а конфигурации всех клиентов изменятся — их нужно будет выдать заново.',
+        'uplink_found': 'Сетевая карта, через которую сервер выходит в интернет. На этом сервере: {name}.',
+        'uplink_unknown': 'Сетевая карта, через которую сервер выходит в интернет (слово после dev в «ip route show default»).',
+        'server_routing_title': 'Режим сервера',
         'endpoint': 'Endpoint', 'dns': 'DNS', 'ipv4_only': 'Только IPv4',
         'overview': 'Состояние VPN', 'vpn_ip': 'VPN-IP', 'name': 'Имя', 'status': 'Состояние',
         'traffic': 'Трафик', 'actions': 'Действия', 'active': 'Активен',
@@ -207,7 +215,15 @@ TEXT = {
         'login_limited': 'Too many attempts. Try again later.',
         'vpn_running': 'VPN running', 'vpn_stopped': 'VPN stopped',
         'interface': 'Interface', 'subnet': 'Subnet', 'udp_port': 'UDP port',
-        'mode': 'Mode', 'full': 'Route all IPv4 through VPN', 'split': 'VPN subnet only',
+        'mode': 'Mode', 'full': 'VPN: all internet through the server', 'split': 'VPN network only',
+        'mode_full_hint': 'A regular VPN: sites, apps and DNS of clients go through this server and reach the internet from its address.',
+        'mode_split_hint': 'Only traffic between clients and networks behind them goes through the tunnel; clients reach the internet directly.',
+        'mode_split_notice': '“VPN network only” mode: clients reach the internet directly, past the tunnel; only traffic between clients and networks behind them goes through the server.',
+        'mode_switch_link': 'Change the mode',
+        'mode_change_note': 'Changing the mode or the uplink restarts the server and changes every client configuration; clients need to get them again.',
+        'uplink_found': 'The network interface the server reaches the internet through. On this server: {name}.',
+        'uplink_unknown': 'The network interface the server reaches the internet through (the word after dev in “ip route show default”).',
+        'server_routing_title': 'Server mode',
         'endpoint': 'Endpoint', 'dns': 'DNS', 'ipv4_only': 'IPv4 only',
         'overview': 'VPN overview', 'vpn_ip': 'VPN IP', 'name': 'Name', 'status': 'Status',
         'traffic': 'Traffic', 'actions': 'Actions', 'active': 'Enabled',
@@ -514,7 +530,9 @@ TEXT['ru'].update({
     'maint_mod_loaded':'Модуль AWG · загружен',
     'maint_dkms':'DKMS',
     'maint_device':'VPN-интерфейс',
-    'maint_forward':'IPv4 Forwarding',
+    'maint_forward':'IPv4 Forwarding', 'maint_mode':'Режим сервера', 'maint_uplink':'Внешний интерфейс', 'maint_nat':'NAT для клиентов',
+    'maint_uplink_route':'маршрут в интернет:', 'maint_uplink_noroute':'нет маршрута в интернет', 'maint_uplink_missing':'интерфейс не найден',
+    'maint_nat_ok':'Правило на месте', 'maint_nat_missing':'Правила нет: клиенты не выйдут в интернет',
     'maint_service':'VPN-служба',
     'maint_secureboot':'Secure Boot',
     'maint_panel':'Веб-панель',
@@ -576,7 +594,9 @@ TEXT['en'].update({
     'maint_mod_loaded':'AWG module · loaded',
     'maint_dkms':'DKMS',
     'maint_device':'VPN interface',
-    'maint_forward':'IPv4 forwarding',
+    'maint_forward':'IPv4 forwarding', 'maint_mode':'Server mode', 'maint_uplink':'Uplink interface', 'maint_nat':'NAT for clients',
+    'maint_uplink_route':'internet route:', 'maint_uplink_noroute':'no internet route', 'maint_uplink_missing':'interface not found',
+    'maint_nat_ok':'Rule in place', 'maint_nat_missing':'No rule: clients will not reach the internet',
     'maint_service':'VPN service',
     'maint_secureboot':'Secure Boot',
     'maint_panel':'Web panel',
@@ -2099,6 +2119,29 @@ def switch_field(field_id, name, text_prefix, state, lang, order=('on', 'off')):
             f'<small>{h(tr(lang, text_prefix + "_hint"))}</small></label>')
 
 
+def split_notice(state, t, link=True):
+    """A server without the full tunnel says so where it is looked at (0.41): a handshake and no internet was the symptom."""
+    if state.get('mode') == 'full': return ''
+    more = f' <a href="/servers/{h(state["interface"])}/settings#server-mode">{h(t("mode_switch_link"))}</a>' if link else ''
+    return f'<p class="bulk-notice is-warn mode-notice" role="status">{icon("alert",16)}<span>{h(t("mode_split_notice"))}{more}</span></p>'
+
+
+def mode_choice(current, t, prefix):
+    """The two modes of a server as cards with what each means (0.41): a list of two short names was easy to misread."""
+    cards = ''
+    for mode in ('full', 'split'):
+        cards += (f'<label class="mode-card"><input type="radio" name="mode" value="{mode}"{" checked" if current == mode else ""}>'
+                  f'<span class="mode-card-body"><strong>{icon("globe" if mode == "full" else "network",17)}{h(t(mode))}</strong>'
+                  f'<small>{h(t("mode_" + mode + "_hint"))}</small></span></label>')
+    return f'<fieldset class="mode-choice" id="{prefix}-mode"><legend>{h(t("server_mode"))}</legend>{cards}</fieldset>'
+
+
+def uplink_field(value, t, field_id):
+    found = _default_uplink()
+    hint = t('uplink_found').format(name=found) if found else t('uplink_unknown')
+    return form_field('uplink', value or found, t('server_uplink'), hint, field_id=field_id)
+
+
 def form_field(name, val, label, help='', required=True, field_id=None):
     extra = ' inputmode="numeric"' if name in ('port', 'mtu', 'telegram_id', 'speed_limit_mbit', 'speed_up_mbit', 'count', 'start') else ''
     field_id = field_id or name
@@ -2526,7 +2569,8 @@ def server_content(request: Request, section: str = 'overview'):
         return (f'<div class="server-row{" is-current" if iface == current else ""}">'
                 f'<div class="server-row-main"><span class="instance-nav-status {"is-up" if up else "is-down"}" aria-hidden="true"></span>'
                 f'<div><strong>{h(iface)}</strong><small class="mono">{h(x["subnet"])} · UDP {h(x["port"])} · '
-                f'{h(t("server_peers").format(n=x.get("clients", 0)))}</small></div></div>'
+                f'{h(t("server_peers").format(n=x.get("clients", 0)))}'
+                f'{(" · " + h(t("split"))) if x.get("mode") == "split" else ""}</small></div></div>'
                 f'<span class="pill pill-{"running" if up else "stopped"}">{h(t("vpn_running" if up else "vpn_stopped"))}</span>'
                 f'<div class="server-row-actions"><a class="btn btn-secondary btn-small" href="/server/{h(iface)}">{h(t("server_switch"))}</a>'
                 f'{toggle}{menu}</div></div>{dialog}')
@@ -2551,10 +2595,8 @@ def server_content(request: Request, section: str = 'overview'):
           {form_field('port','51821',t('server_port'),field_id='create-port')}
           {form_field('mtu','1280',t('mtu_label'),field_id='create-mtu')}
           {form_field('dns',state['dns'],t('client_dns'),field_id='create-dns')}
-          {form_field('uplink',state.get('uplink','ens33'),t('server_uplink'),field_id='create-uplink')}
-          <label class="field"><span>{h(t('server_mode'))}</span><select name="mode">
-          <option value="full">{h(t('full'))}</option><option value="split">{h(t('split'))}</option>
-          </select></label></div>
+          {uplink_field(_default_uplink() or state.get('uplink', ''), t, 'create-uplink')}</div>
+          {mode_choice('full', t, 'create')}
           <div class="modal-footer"><button class="btn btn-primary" type="submit">{icon('plus',16)}{h(t('new_server'))}</button></div>
           </form></div></dialog>'''
 
@@ -2599,11 +2641,15 @@ def server_content(request: Request, section: str = 'overview'):
         key = 'dom_warn_mismatch_seen' if domain_warning == 'mismatch' and seen else 'dom_warn_' + domain_warning
         saved_notice += (f'<p class="bulk-notice is-warn" role="alert">{icon("alert",16)}<span>'
                          f'{h(t(key).format(d=state["endpoint_domain"], ip=state["endpoint"], seen=", ".join(seen)))}</span></p>')
-    settings = f'''{saved_notice}<section class="card settings-card" id="settings">
+    settings = f'''{saved_notice}{split_notice(state, t, link=False)}<section class="card settings-card" id="settings">
         <form method="post" action="/settings" data-confirm="{h(t('confirm_restart'))}">{csrf(request)}
         <div class="config-group-header"><div><h2>{h('Подключение' if lang=='ru' else 'Connection')}</h2>
         <p>{h('Параметры только этого VPN-интерфейса' if lang=='ru' else 'Settings for this VPN instance only')}</p></div></div>
-        <div class="fields-grid config-fields">{fields}</div>{advanced}
+        <div class="fields-grid config-fields">{fields}</div>
+        <section class="server-mode-box" id="server-mode" data-mode-box data-mode="{h(state.get('mode', 'full'))}" data-uplink="{h(state.get('uplink', ''))}"><h3>{icon('route',16)}{h(t('server_routing_title'))}</h3>
+          {mode_choice(state.get('mode', 'full'), t, 'settings')}
+          <div class="fields-grid">{uplink_field(state.get('uplink', ''), t, 'settings-uplink')}</div>
+          <p class="info-line">{icon('info',14)}<span>{h(t('mode_change_note'))}</span></p></section>{advanced}
         <div class="config-savebar"><span>{icon('info',16)}{h(t('settings_hint'))}</span>
         <button class="btn btn-primary" type="submit">{icon('check',18)}{h(t('save_restart'))}</button></div>
         </form></section>''' + rotation_card(request, state, t) + routing_templates_card(request, state, t, lang) \
@@ -2625,11 +2671,13 @@ def server_content(request: Request, section: str = 'overview'):
             ('MTU',str(state['mtu'])),
             (t('client_dns'),state['dns']),
             (t('mode'),t('full' if state['mode']=='full' else 'split')),
+            *([(t('server_uplink'), state.get('uplink', ''))] if state['mode'] == 'full' and state.get('uplink') else []),
         ]
         details_html=''.join(f'<div class="server-detail"><dt>{h(label)}</dt><dd>{h(value)}</dd></div>' for label,value in details)
         silent = (f'<p class="bulk-notice is-warn" role="alert">{icon("alert",16)}<span>{h(t("watch_silent_overview"))} '
                   f'<a href="/servers/{h(state["interface"])}/settings#rotation">{h(t("watch_what_now"))}</a></span></p>'
                   if (state.get('watch') or {}).get('state') == 'silent' else '')
+        silent += split_notice(state, t)
         section_html=silent+f'''<div class="server-home-grid">
           <section class="card server-home-card"><div class="server-home-top">
             <div><h2>{h('Состояние' if lang=='ru' else 'Status')}</h2>
@@ -2833,7 +2881,7 @@ async def settings(request: Request, interface: str = ''):
     form=await request.form()
     require_csrf(request,form.get('csrf',''))
     lang=lang_of(request)
-    payload={k: str(form[k]) for k in ('endpoint','endpoint_domain','use_domain','port','mtu','dns','client_to_client','private_access','ipv6_block','host_access','mss_clamp') if k in form}
+    payload={k: str(form[k]) for k in ('endpoint','endpoint_domain','use_domain','port','mtu','dns','client_to_client','private_access','ipv6_block','host_access','mss_clamp','mode','uplink') if k in form}
     payload.update({k: str(form[k]) for k in OBF_EDIT_FIELDS if k in form})
     try:
         result = control(request,'settings',payload)
@@ -4275,6 +4323,7 @@ DIAG_LABELS = {
     'device':('maint_device','server'), 'forwarding':('maint_forward','route'),
     'service':('maint_service','activity'), 'secure_boot':('maint_secureboot','lock'),
     'panel':('maint_panel','globe'), 'upload_shaping':('maint_upload','activity'),
+    'mode':('maint_mode','globe'), 'uplink':('maint_uplink','network'), 'nat':('maint_nat','route'),
 }
 
 
@@ -4295,6 +4344,9 @@ def diagnostic_card(lang, key, value):
     if key=='forwarding': short=t('maint_status_enabled') if short=='1' else t('maint_status_disabled') if short=='0' else short
     if key in ('service','panel') and short=='active':short=t('maint_status_active')
     if key=='upload_shaping': short=t('maint_upload_'+short) if short in ('ifb','police','none') else short
+    if key=='mode': short=t(short) if short in ('full','split') else short
+    if key=='uplink': short=short.replace('default route:',t('maint_uplink_route')).replace('no default route',t('maint_uplink_noroute')).replace('interface not found',t('maint_uplink_missing'))
+    if key=='nat': short=t('maint_nat_ok' if ok else 'maint_nat_missing')
     return f'''<div class="diag-row {'diag-ok' if ok else 'diag-bad'}">
       <span class="diag-icon">{icon(icon_name,18)}</span>
       <div class="diag-entry"><strong>{h(title)}</strong><span>{h(short)}</span></div>
@@ -4358,7 +4410,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
             passed=sum(v.get('ok') is True for _,v in items)
             if tab=='diagnostics':
                 core_keys=('kernel','installed_module','loaded_module','dkms','secure_boot')
-                runtime_keys=('device','forwarding','service','panel','upload_shaping')
+                runtime_keys=('device','service','mode','uplink','nat','forwarding','panel','upload_shaping')
                 known_keys=set(core_keys+runtime_keys)
                 def diag_group(title,keys):
                     rows=''.join(diagnostic_card(lang,k,diag[k]) for k in keys if k in diag)

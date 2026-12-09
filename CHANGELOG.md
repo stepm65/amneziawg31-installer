@@ -3,6 +3,14 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.41.0] — 2026-12-09
+
+- **The server mode is explained and can be changed.** Creating a server offers two cards instead of a list: **VPN: all internet through the server** (chosen by default) and **VPN network only** — with what each means. The names “Route all IPv4 through VPN” and “VPN subnet only” were easy to misread: a server made in the second mode gives a handshake and no internet through the tunnel.
+- **Change the mode and the uplink later** in the server settings (**Server mode**), without making the server again. The server is stopped with its old configuration first, so the old mode's rules go away, and started with the new one; every client configuration changes, and the panel marks them for reissue as usual.
+- **A server in “VPN network only” mode says so** on its page and in its settings, with a link to change it; the server list marks it too.
+- **The uplink interface is checked:** the create dialog suggests the interface of this machine's internet route, and a full-tunnel server is not created or switched with an interface the machine does not have — the error lists the ones it has.
+- **Diagnostics show the route of the clients:** the server mode, whether the uplink is the interface of the internet route, and whether NAT for the server's clients is in place. The troubleshooting notes start “the tunnel is up but nothing goes through it” with these checks.
+
 ## [0.40.0] — 2026-12-08
 
 - **Routing templates and service sets are shared by every server.** They moved from each server's settings to **Maintenance → Routing**, which now has three parts: **Templates**, **Service sets** and **Network lists**. A template made on one server is at once available on the others. The template list shows which servers give a template to their new clients.

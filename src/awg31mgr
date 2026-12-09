@@ -85,7 +85,7 @@ def info(iface):
         count = con.execute('SELECT count(*) FROM clients').fetchone()[0]
     active = subprocess.run(['ip','link','show',iface], capture_output=True).returncode == 0
     return {'interface':iface,'subnet':config['subnet'],'port':int(config['port']),
-            'mtu':int(config['mtu']),'mode':config['mode'],'running':active,'clients':count}
+            'mtu':int(config['mtu']),'mode':config['mode'],'uplink':config.get('uplink',''),'running':active,'clients':count}
 
 
 def random_subnet(iface, data):
@@ -142,6 +142,29 @@ def check_new(iface, data):
     if re.search(rf'(?<![0-9]):{valid["port"]}(?![0-9])',ss):
         raise ValueError('UDP port is already listening')
     return valid
+
+
+def uplink_check(name):
+    """The uplink of a full tunnel is a real network interface of this machine (0.41): a mistyped one gives
+    clients a handshake and no internet, as NAT never matches."""
+    name = str(name or '')
+    root = Path(os.environ.get('AWG31_SYS_NET', '/sys/class/net'))
+    if not re.fullmatch(r'[A-Za-z0-9_.@-]{1,15}', name) or not (root / name).exists():
+        known = sorted(x.name for x in root.iterdir() if x.name != 'lo' and not x.name.startswith('awg')) if root.is_dir() else []
+        raise ValueError(f'Внешний интерфейс {name or "—"} не найден на сервере' + (f'; есть: {", ".join(known[:8])}' if known else ''))
+
+
+def default_uplink():
+    """The interface of the IPv4 default route, or ''."""
+    try: out = subprocess.run(['ip', '-4', 'route', 'show', 'default'], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.TimeoutExpired): return ''
+    found = re.search(r'\bdev\s+(\S+)', out)
+    return found.group(1) if found else ''
+
+
+def forwarding_on():
+    run('sysctl','-w','net.ipv4.ip_forward=1')
+    Path('/etc/sysctl.d/96-awg31-ipv4.conf').write_text('net.ipv4.ip_forward = 1\n')
 
 
 def child(iface, command, payload):
@@ -554,10 +577,10 @@ def main():
             random_subnet(iface, payload)
         else:
             check_new(iface,payload)
-        # An additional full tunnel also needs IPv4 forwarding.
+        # An additional full tunnel also needs IPv4 forwarding and an uplink that exists.
         if payload.get('mode','full')=='full':
-            run('sysctl','-w','net.ipv4.ip_forward=1')
-            Path('/etc/sysctl.d/96-awg31-ipv4.conf').write_text('net.ipv4.ip_forward = 1\n')
+            uplink_check(payload.get('uplink',''))
+            forwarding_on()
         return child(iface,'init',payload)
     if not exists(iface): raise ValueError('Server not found')
     if op=='diagnostics': return admin.diagnose(sys.modules[__name__],iface)
@@ -622,6 +645,9 @@ def main():
                 admin.audit({'event':'subscription_other_device',
                              'target':f'{iface}/{result["name"]}: {result.get("addr") or "?"}{" (no device ID)" if result.get("unknown") else ""}'})
             return result
+        if op=='settings' and payload.get('mode','')=='full':
+            uplink_check(payload.get('uplink', info(iface).get('uplink', '')))
+            forwarding_on()                              # a server switched to the full tunnel (0.41)
         if op=='settings' and 'port' in payload:
             proposed = int(payload['port'])
             if not 1 <= proposed <= 65535: raise ValueError('Invalid port')

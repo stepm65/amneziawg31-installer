@@ -1760,6 +1760,16 @@ const awgChart = {
     if (event.key !== 'Escape') return;
     for (const menu of serverMenus()) { menu.removeAttribute('open'); menu.querySelector('summary')?.focus(); }
   });
+  // 0.41: a changed mode or uplink of a server is marked: it restarts the server and changes every client file.
+  for (const box of document.querySelectorAll('[data-mode-box]')) {
+    const uplink = box.querySelector('input[name="uplink"]');
+    const mark = () => {
+      const mode = box.querySelector('input[name="mode"]:checked');
+      box.classList.toggle('is-changed', (mode && mode.value !== box.dataset.mode) || (uplink && uplink.value.trim() !== box.dataset.uplink));
+    };
+    box.addEventListener('change', mark);
+    uplink?.addEventListener('input', mark);
+  }
   // On a narrow screen the maintenance group row scrolls: keep the open group in view.
   const groupRow = document.querySelector('.maint-tabs');
   const openGroup = groupRow?.querySelector('.maint-nav-link.is-active');

@@ -46,7 +46,8 @@ The AmneziaWG module is built by DKMS for each kernel. The console checks a new 
 3. The “Check incoming packets (15 s)” button on the server page (“📡 Packets 15 s” in the bot) listens on the port for 15 seconds. If no packets arrive, they are cut on the way: a firewall or a block, not the client settings.
 4. Maintenance → Logs → Debugging and report shows for 15 minutes what the kernel module thinks of the attempts.
 5. A client marked “Need a new configuration” needs one: the server settings changed. The bot sends it to owners itself where allowed.
-6. If the tunnel is up but sites do not open, lower the MTU (e.g. to 1200) or turn on MSS clamping in the server settings.
+6. If the tunnel is up but nothing goes through it, check the server mode first: in “VPN network only” mode clients reach the internet directly, past the tunnel. The mode is shown on the server page and changed in its settings (Server mode). Maintenance → Health → Diagnostics shows the mode, whether the uplink interface is the one of the internet route, and whether NAT for clients is in place.
+7. If the tunnel is up but sites open only partly, lower the MTU (e.g. to 1200) or turn on MSS clamping in the server settings.
 
 ## A client's own routing does not work as expected
 

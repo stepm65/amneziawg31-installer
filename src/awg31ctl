@@ -1810,16 +1810,23 @@ def atomic_write(path, content):
     os.replace(tmp, path)
 
 
-def apply(cfg, con, initial=False, restart=False):
+def apply(cfg, con, initial=False, restart=False, reroute=False):
     new_content = server_config(cfg, peer_rows(con))
     former = CONF.read_text() if CONF.exists() else None
     previous_routes = committed_routed() if not initial else set()
     desired_routes = routed_from_rows(peer_rows(con))
     was_running = subprocess.run(['ip','link','show',IFACE],capture_output=True).returncode == 0
+    stopped = False
     try:
+        if reroute and was_running and not initial:
+            # The PostDown lines of the file on disk are the old mode's: stop with it before it is replaced.
+            run('systemctl', 'stop', f'awg-quick@{IFACE}'); stopped = True
         atomic_write(CONF, new_content)
         if initial:
             run('systemctl', 'enable', '--now', f'awg-quick@{IFACE}')
+        elif stopped:
+            subprocess.run(['systemctl', 'reset-failed', f'awg-quick@{IFACE}'], capture_output=True, check=False)
+            run('systemctl', 'start', f'awg-quick@{IFACE}')
         elif restart:
             # A deliberately stopped interface should stay stopped after editing.
             running = subprocess.run(['ip','link','show',IFACE],capture_output=True).returncode == 0
@@ -1847,7 +1854,10 @@ def apply(cfg, con, initial=False, restart=False):
             try:
                 if was_running and not restart:
                     reconcile_routed(desired_routes, previous_routes)
-                if restart: run('systemctl', 'restart', f'awg-quick@{IFACE}')
+                if stopped:
+                    subprocess.run(['systemctl', 'stop', f'awg-quick@{IFACE}'], capture_output=True, check=False)
+                    run('systemctl', 'start', f'awg-quick@{IFACE}')
+                elif restart: run('systemctl', 'restart', f'awg-quick@{IFACE}')
                 else:
                     prior = run('awg-quick', 'strip', str(CONF)) + '\n'
                     with tempfile.NamedTemporaryFile(dir=CONF.parent, mode='w', delete=False) as f:
@@ -3265,9 +3275,9 @@ def settings_update(con):
     cfg = {**old, **new, **obf, **switches}
     stored = {**new, **obf, **switches}
     stored['header_key'] = obf['header_key']
-    # Refuse mode change to avoid PostDown from the old mode being skipped at restart.
-    if new['mode'] != old_mode or new['uplink'] != old['uplink']:
-        raise ValueError('Смена режима маршрутизации/интерфейса после установки пока запрещена')
+    # 0.41: the mode and the uplink can change; the server is stopped with its old file first,
+    # so the old mode's rules (NAT on the old uplink) go away before the new file is written.
+    reroute = new['mode'] != old_mode or new['uplink'] != old['uplink']
     # Save durable recovery copies before replacing any live config.
     backup = SETTINGS_BACKUPS / (
         datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')+'-'+IFACE+'-'+secrets.token_hex(3))
@@ -3282,13 +3292,13 @@ def settings_update(con):
     peers = peer_rows(con)
     before = {p['name']: config_fingerprint(client_config(old, p, peers)) for p in peers}
     put_settings(con, stored)
-    apply(cfg, con, restart=True)
+    apply(cfg, con, restart=True, reroute=reroute)
     con.commit()
     after = get_settings(con)
     changed = [p['name'] for p in peers if config_fingerprint(client_config(after, p, peers)) != before[p['name']]]
     seen = []
     return {'ok':True,'reimport_clients':bool(changed),'configs_changed':len(changed),'backup':str(backup),
-            'domain_warning':domain_check(after, seen), 'domain_seen':seen}
+            'domain_warning':domain_check(after, seen), 'domain_seen':seen, 'rerouted':reroute}
 
 
 def logging_settings():
