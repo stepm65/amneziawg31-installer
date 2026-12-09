@@ -1996,8 +1996,8 @@ button.is-busy svg {animation:awg-spin 1s linear infinite}
 .mode-card:has(input:checked) {border-color:rgba(255,180,63,.6);background:rgba(255,180,63,.07)}
 .mode-card input {flex:none;width:17px;height:17px;margin:2px 0 0;accent-color:var(--amber)}
 .mode-card-body {display:grid;gap:5px;min-width:0}
-.mode-card-body strong {display:flex;align-items:center;gap:8px;font-size:14px;color:#e9ecf0}
-.mode-card-body strong svg {color:var(--amber);flex:none}
+.mode-card-body strong {display:flex;align-items:flex-start;gap:8px;font-size:14px;line-height:20px;color:#e9ecf0}
+.mode-card-body strong svg {color:var(--amber);flex:none;margin-top:1.5px}
 .mode-card-body small {font-size:12.5px;line-height:1.5;color:#9aa4ae}
 .server-mode-box {margin-top:22px;padding:18px 20px;border:1px solid #30363d;border-radius:14px;background:#191d22}
 .server-mode-box h3 {display:flex;align-items:center;gap:8px;margin:0;font-size:15px}

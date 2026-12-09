@@ -2131,7 +2131,7 @@ def mode_choice(current, t, prefix):
     cards = ''
     for mode in ('full', 'split'):
         cards += (f'<label class="mode-card"><input type="radio" name="mode" value="{mode}"{" checked" if current == mode else ""}>'
-                  f'<span class="mode-card-body"><strong>{icon("globe" if mode == "full" else "network",17)}{h(t(mode))}</strong>'
+                  f'<span class="mode-card-body"><strong>{icon("globe" if mode == "full" else "network",17)}<span>{h(t(mode))}</span></strong>'
                   f'<small>{h(t("mode_" + mode + "_hint"))}</small></span></label>')
     return f'<fieldset class="mode-choice" id="{prefix}-mode"><legend>{h(t("server_mode"))}</legend>{cards}</fieldset>'
 
