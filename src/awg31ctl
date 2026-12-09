@@ -2323,6 +2323,34 @@ def traffic_history(con, request):
     return {'window':window, 'bucket':size, 'points':[{'ts':int(r[0]),'rx':int(r[1]),'tx':int(r[2])} for r in rows]}
 
 
+def service_uptime():
+    """When the VPN service of this server became active, as a Unix time; None when it is not running."""
+    try:
+        shown = subprocess.run(['systemctl', 'show', f'awg-quick@{IFACE}', '-p', 'ActiveState', '-p', 'ActiveEnterTimestampMonotonic'],
+                               capture_output=True, text=True, timeout=5).stdout
+        values = dict(line.split('=', 1) for line in shown.splitlines() if '=' in line)
+        if values.get('ActiveState') != 'active': return None
+        monotonic = int(values.get('ActiveEnterTimestampMonotonic') or 0) / 1e6
+        boot = float(Path('/proc/uptime').read_text().split()[0])
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return None
+    if monotonic <= 0 or monotonic > boot: return None
+    return int(_time.time() - (boot - monotonic))
+
+
+def overview_data(con):
+    """0.42: what the Status card of the server page shows beyond the counters: the traffic of the last day,
+    the clients that used most of it and how long the server has been up."""
+    since = int(datetime.now(timezone.utc).timestamp()) - 86400
+    bins = con.execute('''SELECT CAST(measured_at / 1800 AS INTEGER)*1800, SUM(rx_delta), SUM(tx_delta) FROM traffic_samples
+                          WHERE measured_at>=? GROUP BY 1 ORDER BY 1''', (since,)).fetchall()
+    top = con.execute('''SELECT client, SUM(rx), SUM(tx) FROM client_traffic WHERE hour>=? GROUP BY client
+                         ORDER BY SUM(rx)+SUM(tx) DESC LIMIT 3''', (since - since % 3600,)).fetchall()
+    return {'interface': IFACE, 'started': service_uptime(), 'bucket': 1800,
+            'points': [{'ts': int(r[0]), 'rx': int(r[1] or 0), 'tx': int(r[2] or 0)} for r in bins],
+            'top': [{'name': r[0], 'rx': int(r[1] or 0), 'tx': int(r[2] or 0)} for r in top if (r[1] or 0) + (r[2] or 0) > 0]}
+
+
 def client_policy_update(con):
     data = read_json()
     name = str(data.get('name',''))
@@ -3533,7 +3561,7 @@ def main():
                                                     'client-export','client-import','watch-set','owner-sync','import-batch','client-history',
                                                     'once-link','once-fetch','db-maintain','metrics',
                                                     'client-routing','routing-refresh','share-set','routing-check',
-                                                    'routing-templates','routing-batch','routing-services'):
+                                                    'routing-templates','routing-batch','routing-services','overview'):
         raise ValueError('Неподдерживаемая команда')
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     if sys.argv[1] == 'probe':
@@ -3581,6 +3609,7 @@ def main():
                 elif op == 'owner-sync': result = owner_sync(con)
                 elif op == 'import-batch': result = import_batch(con)
                 elif op == 'history': result = traffic_history(con,read_json())
+                elif op == 'overview': result = overview_data(con)
                 elif op == 'sessions': result = client_sessions(con)
                 elif op == 'client-history': result = client_history(con)
                 elif op == 'once-link': result = once_link(con)

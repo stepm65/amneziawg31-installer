@@ -330,6 +330,11 @@ const awgChart = {
   statusFilters.forEach(input => input.addEventListener('change', applyFilter));
   groupFilter?.addEventListener('change', applyFilter);
   stateFilter?.addEventListener('change', applyFilter);
+  // 0.42: the Status card of the server links here with ?chip= or ?flag= to open the list already filtered.
+  const asked = new URLSearchParams(window.location.search);
+  const askedChip = chips.find(x => x.dataset.clientChip === asked.get('chip'));
+  if (askedChip) { chip = askedChip.dataset.clientChip; chips.forEach(x => x.setAttribute('aria-pressed', String(x === askedChip))); }
+  if (stateFilter && [...stateFilter.options].some(o => o.value && o.value === asked.get('flag'))) stateFilter.value = asked.get('flag');
   applyFilter();
 
   // Row menus: a fixed list, so the table's own scroll area never clips it; it flips up near the bottom edge.
@@ -1769,6 +1774,31 @@ const awgChart = {
     };
     box.addEventListener('change', mark);
     uplink?.addEventListener('input', mark);
+  }
+  // 0.42: the live speed in the Status card of a server, from the same counters as the traffic page.
+  for (const box of document.querySelectorAll('[data-live-rate]')) {
+    let before = null, at = 0, busy = false;
+    const show = (key, value) => { const cell = box.querySelector(`[data-rate-${key}]`); if (cell) cell.textContent = awgChart.rate(value, box); };
+    const poll = async () => {
+      if (busy || document.hidden) return;
+      busy = true;
+      try {
+        const reply = await fetch(box.dataset.url, {cache: 'no-store', credentials: 'same-origin'});
+        if (!reply.ok) return;
+        const value = await reply.json();
+        const now = performance.now();
+        if (before && now > at) {
+          const seconds = (now - at) / 1000;
+          show('rx', Math.max(0, Number(value.rx) - Number(before.rx)) / seconds);
+          show('tx', Math.max(0, Number(value.tx) - Number(before.tx)) / seconds);
+        }
+        before = value; at = now;
+        const live = document.getElementById('live-connected');
+        if (live && Number.isFinite(Number(value.connected))) live.textContent = String(value.connected);
+      } catch (_) { /* the last good value stays */ } finally { busy = false; }
+    };
+    poll();
+    window.setInterval(poll, 4000);
   }
   // On a narrow screen the maintenance group row scrolls: keep the open group in view.
   const groupRow = document.querySelector('.maint-tabs');

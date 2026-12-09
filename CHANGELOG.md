@@ -3,6 +3,17 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.42.0] — 2026-12-09
+
+- **A fuller Status card on the server page.** Besides the three counters it now shows:
+  - how long the server has been up and when it was started;
+  - the speed right now, from and to clients, updated every few seconds;
+  - the traffic of the last day as a small chart with the total (it opens Traffic and history);
+  - the clients by state — connected, seen within a day, off, expiring within 3 days, quota over 80% — each a link to the client list already filtered;
+  - **Needs attention**: up to three lines about clients that need a new configuration, are off because of the quota or the term, or are close to them; “All fine” when there is nothing.
+- **A second row under the cards:** the three most active clients of the last day, and the last three events of this server with a link to the whole log.
+- The client list opens filtered from links (`?chip=` and `?flag=`), and its “Flag” filter got “Quota more than 80% used”, “Off: quota used”, “Off: term ended” and “Connected within a day”.
+
 ## [0.41.0] — 2026-12-09
 
 - **The server mode is explained and can be changed.** Creating a server offers two cards instead of a list: **VPN: all internet through the server** (chosen by default) and **VPN network only** — with what each means. The names “Route all IPv4 through VPN” and “VPN subnet only” were easy to misread: a server made in the second mode gives a handshake and no internet through the tunnel.

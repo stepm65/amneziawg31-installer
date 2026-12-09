@@ -176,6 +176,17 @@ TEXT = {
         'confirm_delete': 'Удалить клиента? Действие нельзя отменить.', 'language': 'Язык интерфейса',
         'nav_overview': 'Обзор', 'nav_monitoring': 'Мониторинг',
         'top_subtitle': 'Подключение и состояние системы',
+        'status_now': 'Сейчас', 'status_rx': 'от клиентов', 'status_tx': 'к клиентам',
+        'status_title': 'Состояние', 'status_up': 'Работает {d}', 'status_since': 'запущен {when}', 'status_down': 'Сервер остановлен',
+    'status_up_unknown': 'Время запуска неизвестно', 'status_day': 'Трафик за сутки', 'status_no_history': 'График появится после первых замеров',
+    'status_c_online': 'подключены', 'status_c_recent': 'за сутки', 'status_c_disabled': 'отключены', 'status_c_expiring': 'истекают за 3 дня',
+    'status_c_quota_near': 'квота > 80%', 'status_attention': 'Требует внимания',
+    'status_i_stale': 'Новая конфигурация нужна клиентам: {n}', 'status_i_quota': 'Отключены по лимиту трафика: {n}',
+    'status_i_expiring': 'Срок истекает в ближайшие 3 дня: {n}', 'status_i_quota_near': 'Квота израсходована больше чем на 80%: {n}',
+    'status_i_expired': 'Отключены по сроку: {n}', 'status_more': 'и ещё: {n}', 'status_fine': 'Всё в порядке: клиентов, требующих внимания, нет',
+    'status_top': 'Самые активные за сутки', 'status_top_empty': 'За сутки трафика по клиентам ещё нет.',
+    'status_events': 'Последние события', 'status_events_all': 'Весь журнал', 'status_events_empty': 'Событий по этому серверу пока нет.',
+    'dur_dh': '{d} д {h} ч', 'dur_hm': '{h} ч {m} мин', 'dur_m': '{m} мин',
         'quick_stats': 'Сводка сервера', 'live_traffic': 'Трафик в реальном времени',
         'traffic_wait': 'Накопление измерений…', 'traffic_rx': 'Входящий', 'traffic_tx': 'Исходящий',
         'traffic_live': 'LIVE', 'connected': 'Подключено', 'total_clients': 'Всего клиентов',
@@ -249,6 +260,17 @@ TEXT = {
         'confirm_delete': 'Delete client? This cannot be undone.', 'language': 'Interface language',
         'nav_overview': 'Overview', 'nav_monitoring': 'Monitoring',
         'top_subtitle': 'Connection and system status',
+    'status_now': 'Now', 'status_rx': 'from clients', 'status_tx': 'to clients',
+    'status_title': 'Status', 'status_up': 'Up {d}', 'status_since': 'started {when}', 'status_down': 'The server is stopped',
+    'status_up_unknown': 'Start time unknown', 'status_day': 'Traffic in the last day', 'status_no_history': 'The chart appears after the first samples',
+    'status_c_online': 'connected', 'status_c_recent': 'in a day', 'status_c_disabled': 'off', 'status_c_expiring': 'expire in 3 days',
+    'status_c_quota_near': 'quota > 80%', 'status_attention': 'Needs attention',
+    'status_i_stale': 'Clients needing a new configuration: {n}', 'status_i_quota': 'Off because the quota is used: {n}',
+    'status_i_expiring': 'Term ends within 3 days: {n}', 'status_i_quota_near': 'More than 80% of the quota used: {n}',
+    'status_i_expired': 'Off because the term ended: {n}', 'status_more': 'and {n} more', 'status_fine': 'All fine: no clients need attention',
+    'status_top': 'Most active in the last day', 'status_top_empty': 'No client traffic in the last day yet.',
+    'status_events': 'Recent events', 'status_events_all': 'Whole log', 'status_events_empty': 'No events for this server yet.',
+    'dur_dh': '{d} d {h} h', 'dur_hm': '{h} h {m} min', 'dur_m': '{m} min',
         'quick_stats': 'Server summary', 'live_traffic': 'Live traffic',
         'traffic_wait': 'Collecting samples…', 'traffic_rx': 'Inbound', 'traffic_tx': 'Outbound',
         'traffic_live': 'LIVE', 'connected': 'Connected', 'total_clients': 'Total clients',
@@ -2204,6 +2226,129 @@ def client_export(request, name):
         raise HTTPException(status_code=404, detail=tr(lang_of(request), 'not_available')) from None
 
 
+def quota_near(c):
+    """An enabled client that has used more than 80% of its quota."""
+    limit = int(c.get('traffic_limit_bytes') or 0)
+    return bool(c.get('enabled')) and limit > 0 and int(c.get('used_bytes') or 0) >= limit * 0.8
+
+
+def uptime_text(seconds, t):
+    seconds = max(0, int(seconds))
+    days, rest = divmod(seconds, 86400)
+    hours, rest = divmod(rest, 3600)
+    minutes = rest // 60
+    if days: return t('dur_dh').format(d=days, h=hours)
+    if hours: return t('dur_hm').format(h=hours, m=minutes)
+    return t('dur_m').format(m=max(1, minutes))
+
+
+def sparkline(points, bucket, since, width=300, height=56):
+    """The last day of traffic as two SVG paths (received, sent); time on x, bytes per bin on y."""
+    bins = 86400 // bucket
+    rx, tx = [0] * bins, [0] * bins
+    for p in points:
+        n = (int(p.get('ts', 0)) - since) // bucket
+        if 0 <= n < bins: rx[n] += int(p.get('rx') or 0); tx[n] += int(p.get('tx') or 0)
+    top = max(rx + tx) or 1
+    def path(values, area=False):
+        step = width / (bins - 1)
+        coords = [(round(i * step, 1), round(height - 2 - (v / top) * (height - 6), 1)) for i, v in enumerate(values)]
+        line = 'M' + ' L'.join(f'{x},{y}' for x, y in coords)
+        return line + f' L{width},{height} L0,{height} Z' if area else line
+    return (f'<svg class="status-spark" viewBox="0 0 {width} {height}" preserveAspectRatio="none" aria-hidden="true">'
+            f'<path class="spark-area" d="{path(rx, True)}"/><path class="spark-rx" d="{path(rx)}"/><path class="spark-tx" d="{path(tx)}"/></svg>')
+
+
+def status_card(request, state, t, lang, clients, connected, total, friendly_size, overview):
+    """0.42: the Status card of a server page: up time, live speed, the last day of traffic, the clients by state
+    and what needs attention."""
+    iface = h(state['interface'])
+    running = bool(state['running'])
+    now = int(time.time())
+    started = (overview or {}).get('started')
+    if running and started:
+        stamp = time.strftime('%d.%m %H:%M UTC', time.gmtime(int(started)))
+        uptime = (f'<p class="status-uptime">{icon("clock",14)}<span>{h(t("status_up").format(d=uptime_text(now - int(started), t)))}'
+                  f' · <span class="muted">{h(t("status_since").format(when=stamp))}</span></span></p>')
+    else:
+        uptime = f'<p class="status-uptime">{icon("clock",14)}<span>{h(t("status_down" if not running else "status_up_unknown"))}</span></p>'
+    points = (overview or {}).get('points') or []
+    bucket = int((overview or {}).get('bucket') or 1800)
+    since = now - now % bucket - 86400 + bucket
+    day_rx = sum(int(p.get('rx') or 0) for p in points); day_tx = sum(int(p.get('tx') or 0) for p in points)
+    chart = (sparkline(points, bucket, since) if points else f'<p class="status-spark-empty">{h(t("status_no_history"))}</p>')
+    rate = (f'<div class="status-live" data-live-rate data-url="/servers/{iface}/api/traffic" data-unit-k="{h(t("unit_kbit"))}" '
+            f'data-unit-m="{h(t("unit_mbit"))}" data-unit-g="{h(t("unit_gbit"))}" data-unit-b="{h(t("unit_bit"))}">'
+            f'<span class="status-live-label">{h(t("status_now"))}</span>'
+            f'<span><i class="legend-rx"></i>{h(t("status_rx"))} <strong class="mono" data-rate-rx>—</strong></span>'
+            f'<span><i class="legend-tx"></i>{h(t("status_tx"))} <strong class="mono" data-rate-tx>—</strong></span></div>')
+    traffic = (f'<a class="status-traffic" href="/servers/{iface}/monitoring" aria-label="{h(t("server_monitor"))}">'
+               f'<div class="status-traffic-head"><span>{h(t("status_day"))}</span><strong>{h(friendly_size(day_rx + day_tx))}</strong></div>'
+               f'{chart}</a>')
+    hs = lambda c: int((c.get('stats') or {}).get('handshake') or 0)
+    soon = datetime.fromtimestamp(now + 3 * 86400, timezone.utc).isoformat()
+    counts = [
+        ('online', connected, f'chip=online'),
+        ('recent', sum(1 for c in clients if hs(c) and now - hs(c) <= 86400), 'flag=recent'),
+        ('disabled', sum(1 for c in clients if not c.get('enabled')), 'chip=disabled'),
+        ('expiring', sum(1 for c in clients if c.get('enabled') and c.get('expires_at') and c['expires_at'] <= soon), 'flag=expiring'),
+        ('quota_near', sum(1 for c in clients if quota_near(c)), 'flag=quota_near'),
+    ]
+    chips = ''.join(f'<a class="status-count{" is-zero" if not n else ""}" href="/servers/{iface}/clients?{q}"><strong>{n}</strong>'
+                    f'<span>{h(t("status_c_" + key))}</span></a>' for key, n, q in counts)
+    issues = [
+        ('stale', sum(1 for c in clients if c.get('config_stale')), 'flag=stale'),
+        ('quota', sum(1 for c in clients if c.get('disabled_reason') == 'quota'), 'flag=quota'),
+        ('expiring', counts[3][1], 'flag=expiring'),
+        ('quota_near', counts[4][1], 'flag=quota_near'),
+        ('expired', sum(1 for c in clients if c.get('disabled_reason') == 'expired'), 'flag=expired'),
+    ]
+    issues = [x for x in issues if x[1]]
+    attention = ''.join(f'<li><a href="/servers/{iface}/clients?{q}">{icon("alert",14)}<span>{h(t("status_i_" + key).format(n=n))}</span>'
+                        f'{icon("chevron-right",14)}</a></li>' for key, n, q in issues[:3])
+    if len(issues) > 3:
+        attention += f'<li class="status-more">{h(t("status_more").format(n=len(issues) - 3))}</li>'
+    attention = (f'<div class="status-attention"><h3>{h(t("status_attention"))}</h3><ul>{attention}</ul></div>' if issues else
+                 f'<p class="status-fine">{icon("check",15)}<span>{h(t("status_fine"))}</span></p>')
+    return f"""<section class="card server-home-card status-card"><div class="server-home-top">
+            <div><h2>{h(t('status_title'))}</h2>
+              <span class="pill pill-{'running' if running else 'stopped'}"><span class="dot"></span>{h(t('vpn_running' if running else 'vpn_stopped'))}</span></div>
+            <div class="server-state-actions"><a class="btn btn-secondary btn-small" href="/servers/{iface}/monitoring">{h(t('server_monitor'))}</a>
+             <form method="post" action="/server/{iface}/{'stop' if running else 'start'}" {'data-confirm="'+h(t('confirm_restart'))+'"' if running else ''}>{csrf(request)}
+             <button class="btn {'btn-danger' if running else 'btn-primary'} btn-small" type="submit">{h(t('server_stop' if running else 'server_start'))}</button></form></div></div>
+            {uptime}{rate if running else ''}{traffic}
+            <div class="server-home-numbers"><div><strong>{len(clients)}</strong><span>{h(t('total_clients'))}</span></div>
+              <div><strong id="live-connected">{connected}</strong><span>{h(t('connected'))}</span></div>
+              <div><strong>{h(friendly_size(total))}</strong><span>{h(t('total_transfer'))}</span></div></div>
+            <div class="status-counts">{chips}</div>
+            {attention}
+          </section>
+"""
+
+
+def overview_second_row(request, state, t, overview, friendly_size):
+    """0.42: under the two cards: the clients that used the most in the last day and the last events of this server."""
+    iface = state['interface']
+    top = (overview or {}).get('top') or []
+    rows = ''.join(f'<li><a href="/servers/{h(iface)}/clients/{quote(x["name"], safe="")}"><span class="status-rank">{n}</span>'
+                   f'<strong>{h(x["name"])}</strong><span class="mono">{h(friendly_size(x["rx"] + x["tx"]))}</span></a></li>'
+                   for n, x in enumerate(top, 1))
+    top_html = (f'<ol class="status-top">{rows}</ol>' if rows else f'<p class="muted micro">{h(t("status_top_empty"))}</p>')
+    try: found = ctl('audit-search', {'query': iface, 'page': '1'}).get('entries') or []
+    except (RuntimeError, AttributeError): found = []
+    mine = [e for e in found if re.match(rf'{re.escape(iface)}(?:[:/ ]|$)', str(e.get('target', '')))][:3]
+    events = ''.join(f'<li><span class="audit-time">{h(str(e.get("timestamp", ""))[5:16].replace("T", " "))}</span>'
+                     f'<span class="audit-event">{h(e.get("event", ""))}</span><span class="audit-target">{h(e.get("target", ""))}</span></li>'
+                     for e in mine)
+    events_html = (f'<ul class="status-events">{events}</ul>' if events else f'<p class="muted micro">{h(t("status_events_empty"))}</p>')
+    return f"""<div class="server-home-grid server-home-second">
+          <section class="card status-side-card"><div class="server-home-top"><h2>{icon('users',18)}{h(t('status_top'))}</h2>
+            <a class="quiet-link" href="/servers/{h(iface)}/clients">{h(t('clients'))}{icon('chevron-right',15)}</a></div>{top_html}</section>
+          <section class="card status-side-card"><div class="server-home-top"><h2>{icon('logs',18)}{h(t('status_events'))}</h2>
+            <a class="quiet-link" href="/maintenance?tab=audit&query={quote(iface)}">{h(t('status_events_all'))}{icon('chevron-right',15)}</a></div>{events_html}</section>
+        </div>"""
+
+
 def server_content(request: Request, section: str = 'overview'):
     if not logged(request):
         return RedirectResponse('/login')
@@ -2322,7 +2467,8 @@ def server_content(request: Request, section: str = 'overview'):
             ('owner_limit', str(c.get('disabled_reason') or '').startswith('owner_')),
             ('expired', c.get('disabled_reason') == 'expired'), ('quota', c.get('disabled_reason') == 'quota'),
             ('schedule', bool(c.get('schedule'))), ('routing', bool(c.get('routing'))), ('shared', bool(c.get('shared_at'))),
-            ('expiring', bool(c.get('expires_at')) and active and c['expires_at'] <= soon)))
+            ('expiring', bool(c.get('expires_at')) and active and c['expires_at'] <= soon),
+            ('recent', bool(hs) and now_ts - hs <= 86400), ('quota_near', quota_near(c))))
         flags = ' '.join(flag for flag, on in flag_on.items() if on)
         # Presence (is the tunnel up right now?) and access (is the client allowed?) are different questions.
         if hs:
@@ -2398,7 +2544,7 @@ def server_content(request: Request, section: str = 'overview'):
           <option value="*">{h(t('group_all'))}</option>{''.join(f'<option value="{h(g)}">{h(g)}</option>' for g in sorted(set(groups_all)) if g)}
           <option value="">{h(t('group_none'))}</option></select></label>
         <label class="table-filter"><span class="sr-only">{h(t('filter_state'))}</span><select id="client-state-filter" aria-label="{h(t('filter_state'))}">
-          {''.join(f'<option value="{key}">{h(t("filter_" + (key or "all")))}</option>' for key in ('', 'expiring', 'stale', 'sub', 'owner', 'schedule', 'routing', 'shared'))}
+          {''.join(f'<option value="{key}">{h(t("filter_" + (key or "all")))}</option>' for key in ('', 'expiring', 'stale', 'quota_near', 'quota', 'expired', 'recent', 'sub', 'owner', 'schedule', 'routing', 'shared'))}
           </select></label>
         <span class="table-count mono" id="client-count" data-total="{len(clients_all)}" aria-live="polite">{len(clients_all)} {h('клиентов' if lang=='ru' else 'peers')}</span>
         <a class="btn btn-secondary btn-small" href="/servers/{h(state['interface'])}/export/clients.csv" download title="{h(t('export_csv_hint'))}">{icon('download',15)}{h(t('export_csv'))}</a></div></div>
@@ -2678,24 +2824,17 @@ def server_content(request: Request, section: str = 'overview'):
                   f'<a href="/servers/{h(state["interface"])}/settings#rotation">{h(t("watch_what_now"))}</a></span></p>'
                   if (state.get('watch') or {}).get('state') == 'silent' else '')
         silent += split_notice(state, t)
+        try: overview = control(request, 'overview')
+        except RuntimeError: overview = {}
         section_html=silent+f'''<div class="server-home-grid">
-          <section class="card server-home-card"><div class="server-home-top">
-            <div><h2>{h('Состояние' if lang=='ru' else 'Status')}</h2>
-              <span class="pill pill-{state_pill}"><span class="dot"></span>{h(t('vpn_running' if running else 'vpn_stopped'))}</span></div>
-            <div class="server-state-actions"><a class="btn btn-secondary btn-small" href="/servers/{h(state['interface'])}/monitoring">{h(t('server_monitor'))}</a>
-             <form method="post" action="/server/{h(state['interface'])}/{'stop' if running else 'start'}" {'data-confirm="'+h(t('confirm_restart'))+'"' if running else ''}>{csrf(request)}
-             <button class="btn {'btn-danger' if running else 'btn-primary'} btn-small" type="submit">{h(t('server_stop' if running else 'server_start'))}</button></form></div></div>
-            <div class="server-home-numbers"><div><strong>{len(clients_all)}</strong><span>{h(t('total_clients'))}</span></div>
-              <div><strong>{connected_count}</strong><span>{h(t('connected'))}</span></div>
-              <div><strong>{h(friendly_size(total_rx+total_tx))}</strong><span>{h(t('total_transfer'))}</span></div></div>
-          </section>
+          {status_card(request, state, t, lang, clients_all, connected_count, total_rx + total_tx, friendly_size, overview)}
           <section class="card server-connection-card"><div class="server-home-top"><h2>{h('Подключение' if lang=='ru' else 'Connection')}</h2>
             <a class="quiet-link" href="/servers/{h(state['interface'])}/settings">{h(t('server_settings'))}{icon('chevron-right',15)}</a></div>
             <dl class="server-details">{details_html}</dl>
             <form method="post" action="/servers/{h(state['interface'])}/probe" class="probe-form">{csrf(request)}
             <small>{h(t('probe_hint'))}</small>
             <button class="btn btn-secondary btn-small" type="submit" data-busy-text="{h(t('probe_running'))}">{icon('activity',15)}{h(t('probe_button'))}</button></form>
-          </section></div>'''
+          </section></div>{overview_second_row(request, state, t, overview, friendly_size)}'''
     if section=='monitoring':
         section_html = '<div class="server-monitor-stack">' + head[head.index('<section class="card graph-card"'):head.rfind('</section></div>')+10] + history_html + '</div>'
     return page(section_titles[section], section_html, request)
@@ -5587,7 +5726,8 @@ TEXT['ru'].update({
     'group_all': 'Все группы', 'group_none': 'Без группы', 'filter_state': 'Признак',
     'filter_all': 'Любой признак', 'filter_online': 'Подключены сейчас', 'filter_never': 'Ни разу не подключались',
     'filter_stale': 'Нужна новая конфигурация', 'filter_expiring': 'Срок истекает за 3 дня', 'filter_expired': 'Отключены по сроку',
-    'filter_quota': 'Отключены по лимиту', 'filter_sub': 'Роутеры с подпиской', 'filter_owner': 'С владельцем в Telegram',
+    'filter_quota': 'Отключены по лимиту', 'filter_quota_near': 'Квота израсходована больше чем на 80%', 'filter_recent': 'Подключались за сутки',
+    'filter_sub': 'Роутеры с подпиской', 'filter_owner': 'С владельцем в Telegram',
     'bulk_group': 'Группа', 'bulk_group_title': 'Группа для отмеченных',
     'bulk_group_hint': 'Пустое поле убирает клиентов из группы.', 'bulk_done_group': 'Группа задана клиентам: {n}',
     'watch_title': 'Сигнал о блокировке',
@@ -5623,7 +5763,8 @@ TEXT['en'].update({
     'group_all': 'All groups', 'group_none': 'No group', 'filter_state': 'Flag',
     'filter_all': 'Any flag', 'filter_online': 'Connected now', 'filter_never': 'Never connected',
     'filter_stale': 'Need a new configuration', 'filter_expiring': 'Expire within 3 days', 'filter_expired': 'Off: term ended',
-    'filter_quota': 'Off: quota used', 'filter_sub': 'Routers with a subscription', 'filter_owner': 'With a Telegram owner',
+    'filter_quota': 'Off: quota used', 'filter_quota_near': 'Quota more than 80% used', 'filter_recent': 'Connected within a day',
+    'filter_sub': 'Routers with a subscription', 'filter_owner': 'With a Telegram owner',
     'bulk_group': 'Group', 'bulk_group_title': 'Group for the selected clients',
     'bulk_group_hint': 'An empty field takes the clients out of their group.', 'bulk_done_group': 'Group set for clients: {n}',
     'watch_title': 'Blocking signal',

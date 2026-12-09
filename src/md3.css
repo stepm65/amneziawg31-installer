@@ -2008,6 +2008,60 @@ button.is-busy svg {animation:awg-spin 1s linear infinite}
 .server-mode-box.is-changed > .info-line {border-color:rgba(243,165,30,.4);background:rgba(243,165,30,.07);color:#f3d9a8}
 .new-instance-form .mode-choice {margin-top:16px}
 
+/* 0.42: the Status card of a server: up time, live speed, the last day, the clients by state, what needs attention. */
+.status-card .server-home-top {margin-bottom:12px}
+.status-uptime {display:flex;align-items:center;gap:8px;margin:0 0 12px;font-size:13px;color:#cfd5dc}
+.status-uptime svg {color:var(--amber);flex:none}
+.status-uptime .muted {color:#8f99a4}
+.status-live {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 14px;margin:0 0 12px;font-size:12.5px;color:#9ea9b6}
+.status-live .status-live-label {grid-column:1/-1;font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:#8f99a4}
+.status-live span:not(.status-live-label) {white-space:nowrap;min-width:0}
+@media (max-width:520px){.status-live {grid-template-columns:minmax(0,1fr)}}
+.status-live span {display:inline-flex;align-items:center;gap:7px}
+.status-live i {display:inline-block;width:10px;height:3px;border-radius:2px}
+.status-live strong {color:#e9ecf0;font-size:13.5px}
+.status-traffic {display:block;padding:12px 14px 8px;border:1px solid #30363d;border-radius:12px;background:#171b20;color:inherit;text-decoration:none;transition:border-color .15s}
+.status-traffic:hover {border-color:#4a525c}
+.status-traffic-head {display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:6px;font-size:12px;color:#9ea9b6}
+.status-traffic-head strong {font-size:14px;color:#e9ecf0}
+.status-spark {display:block;width:100%;height:56px}
+.status-spark .spark-area {fill:rgba(243,165,30,.12);stroke:none}
+.status-spark .spark-rx {fill:none;stroke:#f3a51e;stroke-width:1.8;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.status-spark .spark-tx {fill:none;stroke:#94a9c2;stroke-width:1.5;vector-effect:non-scaling-stroke;stroke-linejoin:round}
+.status-spark-empty {margin:6px 0 10px;font-size:12px;color:#8f99a4}
+.status-card .server-home-numbers {margin-top:20px}
+.status-counts {display:flex;flex-wrap:wrap;gap:8px;margin-top:18px}
+.status-count {display:inline-flex;align-items:baseline;gap:6px;padding:6px 11px;border:1px solid #343a41;border-radius:999px;color:#b9c2cc;text-decoration:none;font-size:12px;transition:border-color .15s,background .15s}
+.status-count strong {color:#e9ecf0;font-size:13px}
+.status-count:hover {border-color:rgba(255,180,63,.55);background:rgba(255,180,63,.06)}
+.status-count.is-zero {opacity:.55}
+.status-attention {margin-top:16px}
+.status-attention h3 {margin:0 0 8px;font-size:12.5px;font-weight:600;color:#f3c06b}
+.status-attention ul {margin:0;padding:0;list-style:none;display:grid;gap:6px}
+.status-attention a {display:flex;align-items:center;gap:9px;padding:8px 11px;border:1px solid rgba(243,165,30,.32);border-radius:10px;background:rgba(243,165,30,.06);color:#f3d9a8;text-decoration:none;font-size:12.5px}
+.status-attention a span {flex:1}
+.status-attention a svg:first-child {color:#f3c06b;flex:none}
+.status-attention a:hover {border-color:rgba(243,165,30,.6)}
+.status-attention .status-more {font-size:12px;color:#9ea9b6;padding-left:4px}
+.status-fine {display:flex;align-items:center;gap:8px;margin:16px 0 0;padding:9px 12px;border:1px solid rgba(110,200,150,.3);border-radius:10px;background:rgba(110,200,150,.06);font-size:12.5px;color:#bfe6cf}
+.status-fine svg {color:#7fd6a4;flex:none}
+.server-home-second {margin-top:19px;grid-template-columns:repeat(2,minmax(0,1fr))}
+.status-side-card .server-home-top {margin-bottom:12px}
+.status-side-card h2 {display:flex;align-items:center;gap:8px}
+.status-top, .status-events {margin:0;padding:0;list-style:none;display:grid;gap:2px}
+.status-top a {display:flex;align-items:center;gap:12px;padding:9px 10px;border-radius:10px;color:inherit;text-decoration:none}
+.status-top a:hover {background:#1f242a}
+.status-top strong {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13.5px}
+.status-top .mono {font-size:12.5px;color:#cfd5dc}
+.status-rank {display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#252a31;color:#f3c06b;font-size:11.5px;font-weight:650;flex:none}
+.status-events li {display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:4px 12px;align-items:baseline;padding:8px 10px;border-top:1px solid #2a3037;font-size:12.5px}
+.status-events li:first-child {border-top:0}
+.status-events .audit-time {color:#8f99a4;font-variant-numeric:tabular-nums;white-space:nowrap}
+.status-events .audit-event {color:#f3c06b;white-space:nowrap}
+.status-events .audit-target {color:#cfd5dc;overflow-wrap:anywhere}
+@media (max-width:980px){.server-home-second {grid-template-columns:minmax(0,1fr)}}
+@media (max-width:640px){.status-events li {grid-template-columns:auto minmax(0,1fr)}.status-events .audit-target {grid-column:1/-1}}
+
 /* ==== light theme: generated by scripts/light-theme.py, do not edit below ==== */
 :root{--bg:#edf0f5;--sidebar:#edf1f8;--top:#eef1f6;--surface:#feffff;--raised:#f7faff;--floating:#eef4fd;--line:#dae0ea;--line-soft:#e3e8f0;--text:#101214;--muted:#565d67;--muted2:#6c7680;--amber:#f3a51e;--amber-ink:#7a510d;--amber-bright:#ffb737;--amber-bright-ink:#78530a;--amber-subtle:rgba(243,165,30,.11);--teal:#47c491;--teal-ink:#006c49;--red:#ee7a7a;--red-ink:#9e2b33;--blue:#93aac2;--blue-ink:#475d74;--shadow:0 10px 32px rgba(20,24,30,0.059)}
 body{background:var(--bg);color:var(--text)}
@@ -2864,5 +2918,38 @@ select:not([multiple]):not([size]):disabled{background-image:url("data:image/svg
 .server-mode-box{border:1px solid #d1d9e2;background:#f9fcff}
 .server-mode-box > .info-line{border:1px solid transparent}
 .server-mode-box.is-changed > .info-line{border-color:rgba(243,165,30,.4);background:rgba(243,165,30,.07);color:#6f5726}
+.status-uptime{color:#20242a}
+.status-uptime svg{color:var(--amber-ink,var(--amber))}
+.status-uptime .muted{color:#4e5761}
+.status-live{color:#3f4954}
+.status-live .status-live-label{color:#4e5761}
+.status-live strong{color:#121416}
+.status-traffic{border:1px solid #d1d9e2;background:#fdfeff;color:inherit}
+.status-traffic:hover{border-color:#b7c0cc}
+.status-traffic-head{color:#3f4954}
+.status-traffic-head strong{color:#121416}
+.status-spark .spark-area{fill:rgba(243,165,30,.12);stroke:none}
+.status-spark .spark-rx{fill:none;stroke:#f3a51e}
+.status-spark .spark-tx{fill:none;stroke:#94a9c2}
+.status-spark-empty{color:#4e5761}
+.status-count{border:1px solid #ced5de;color:#2c343c}
+.status-count strong{color:#121416}
+.status-count:hover{border-color:rgba(255,180,63,.55);background:rgba(255,180,63,.06)}
+.status-attention h3{color:#765410}
+.status-attention a{border:1px solid rgba(243,165,30,.32);background:rgba(243,165,30,.06);color:#6f5726}
+.status-attention a svg:first-child{color:#765410}
+.status-attention a:hover{border-color:rgba(243,165,30,.6)}
+.status-attention .status-more{color:#3f4954}
+.status-fine{border:1px solid rgba(110,200,150,.3);background:rgba(110,200,150,.06);color:#3f6450}
+.status-fine svg{color:#106c43}
+.status-top a{color:inherit}
+.status-top a:hover{background:#eef4fd}
+.status-top .mono{color:#20242a}
+.status-rank{background:#e7eef7;color:#765410}
+.status-events li{border-top:1px solid #d7dfe8}
+.status-events li:first-child{border-top:0}
+.status-events .audit-time{color:#4e5761}
+.status-events .audit-event{color:#765410}
+.status-events .audit-target{color:#20242a}
 :root{--bg:#eef0f3;--surface:#ffffff;--raised:#f6f7f9;--floating:#ffffff;--sidebar:#f6f7f9;--top:#ffffff;--panel:#ffffff;--panel-2:#f6f7f9;--chrome:#ffffff;--chrome-line:#dfe2e7;--line:#d6dae0;--line-soft:#e4e7eb;--stroke:#d6dae0;--text:#1b1f24;--muted:#535b66;--muted2:#5f6772;--md-sys-color-surface:#eef0f3;--md-sys-color-surface-container-low:#ffffff;--md-sys-color-surface-container:#f6f7f9;--md-sys-color-surface-container-high:#eceef2;--md-sys-color-surface-container-highest:#e3e6eb;--md-sys-color-on-surface:#1b1f24;--md-sys-color-on-surface-variant:#4c545f;--md-sys-color-outline:#7a828d;--md-sys-color-outline-variant:#d6dae0;--md-sys-color-primary-container:#ffe2b8;--md-sys-color-on-primary-container:#4a2e00;--shadow:0 1px 3px rgba(20,24,30,.08);--md-sys-elevation-1:0 1px 3px rgba(20,24,30,.10), 0 1px 2px rgba(20,24,30,.06);--md-sys-elevation-2:0 3px 8px rgba(20,24,30,.12), 0 2px 4px rgba(20,24,30,.06);color-scheme:light}
 /* ==== end of the generated light theme ==== */
