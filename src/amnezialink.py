@@ -20,7 +20,6 @@ import json
 import re
 import struct
 import zlib
-from typing import Mapping
 
 # Values expected in AmneziaWG 3.1 client [Interface] configuration.
 AWG_FIELDS = ('Jc', 'Jmin', 'Jmax', 'S1', 'S2', 'S3', 'S4',

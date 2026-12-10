@@ -757,7 +757,7 @@ fi
 unset WIZ_TG_TOKEN AWG31_TELEGRAM_TOKEN
 
 if [[ "$UI" == whiptail ]]; then
-    ui_progress 100 done
+    ui_progress 100 'done'
     ui_progress_stop
 fi
 

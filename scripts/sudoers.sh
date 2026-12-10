@@ -32,6 +32,7 @@ AWG31_BOT_SUDO_COMMANDS=(
   diagnostics backup-create backup-list backup-export-encrypted audit audit-list
 )
 
+# shellcheck disable=SC2120  # the manager path is optional; tests pass another one
 awg31_render_bot_sudoers() {
   local manager="${1:-/usr/local/sbin/awg31mgr}" line='' command
   for command in "${AWG31_BOT_SUDO_COMMANDS[@]}"; do
@@ -53,6 +54,7 @@ awg31_install_bot_sudoers() {
   visudo -cf "$target" >/dev/null
 }
 
+# shellcheck disable=SC2120  # the manager path is optional; tests pass another one
 awg31_render_sudoers() {
   local manager="${1:-/usr/local/sbin/awg31mgr}" line='' command
   for command in "${AWG31_SUDO_COMMANDS[@]}"; do

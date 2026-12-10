@@ -982,3 +982,19 @@ def test_installer_states_downgrade_guard_and_new_modes_are_present():
     uninstall = (ROOT / 'scripts/uninstall.sh').read_text()
     assert 'Type $word to continue' in uninstall and 'rm -rf /var/lib/awg31-panel' in uninstall
     assert uninstall.index('if ((PURGE)); then\n    say \'Deleting VPN data\'') > uninstall.index("say 'Removing program files'")
+
+
+def test_ci_lints_shell_and_python():
+    workflow = (ROOT / '.github/workflows/test.yml').read_text()
+    assert 'shellcheck -s bash -S warning install.sh scripts/*.sh scripts/awg31-menu' in workflow
+    assert 'python3 -m ruff check' in workflow and 'select = ["E9", "F"]' in (ROOT / 'ruff.toml').read_text()
+
+
+def test_no_function_is_defined_twice():
+    # A second definition silently replaces the first (0.42 found duration_text that way).
+    import ast
+    from collections import Counter
+    for name in ('src/web.py', 'src/awg31ctl', 'src/awg31mgr', 'src/awg31admin.py', 'src/awg31bot.py', 'src/awg31client.py'):
+        tree = ast.parse((ROOT / name).read_text())
+        seen = Counter(node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
+        assert not {k: v for k, v in seen.items() if v > 1}, name

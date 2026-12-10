@@ -943,7 +943,7 @@ def server_config(cfg, peers):
     # A failed limit must not keep the VPN from starting.
     shaping = shaping_commands(cfg, peers)
     lines.extend(f'PostUp = {command} || true' for command in shaping)
-    if any(f'type ifb' in command for command in shaping):
+    if any('type ifb' in command for command in shaping):
         lines.append(f'PostDown = ip link del {ifb_name()} || true')
     for p in peers:
         if p['enabled']:

@@ -32,15 +32,18 @@ if [[ -n "${AWG31_SMOKE_FROM:-}" ]]; then
     [[ "$(sha256sum "$CONF" | cut -d' ' -f1)" == "$conf_before" ]] || fail 'the update changed the VPN configuration'
     clients_now="$("$MGR" list <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; print(sorted((c["name"],c["public_key"]) for c in json.load(sys.stdin)["clients"]))')"
     [[ "$clients_now" == "$clients_before" ]] || fail 'clients changed during the update'
-    step "Rolling back to $AWG31_SMOKE_FROM"
-    awg31 rollback --yes || fail 'rollback to the previous release failed'
-    [[ "v$(awg31 version)" == "$AWG31_SMOKE_FROM" ]] || fail "rollback did not bring back $AWG31_SMOKE_FROM: $(awg31 version)"
-    panel 18080 || fail 'panel is down after the rollback'
-    runuser -u awgpanel -- sudo -n "$MGR" servers </dev/null >/dev/null || fail 'panel sudo permission broken after the rollback'
-    [[ "$(sha256sum "$CONF" | cut -d' ' -f1)" == "$conf_before" ]] || fail 'the rollback changed the VPN configuration'
-    step 'Updating again to the version under test'
-    bash "$ROOT/install.sh"
-    [[ "$(awg31 version)" == "$(cat "$ROOT/VERSION")" ]] || fail 'the second update did not install the new version'
+    # A rollback goes one update back; across many releases (AWG31_SMOKE_ROLLBACK=no) only the update is checked.
+    if [[ "${AWG31_SMOKE_ROLLBACK:-yes}" == yes ]]; then
+        step "Rolling back to $AWG31_SMOKE_FROM"
+        awg31 rollback --yes || fail 'rollback to the previous release failed'
+        [[ "v$(awg31 version)" == "$AWG31_SMOKE_FROM" ]] || fail "rollback did not bring back $AWG31_SMOKE_FROM: $(awg31 version)"
+        panel 18080 || fail 'panel is down after the rollback'
+        runuser -u awgpanel -- sudo -n "$MGR" servers </dev/null >/dev/null || fail 'panel sudo permission broken after the rollback'
+        [[ "$(sha256sum "$CONF" | cut -d' ' -f1)" == "$conf_before" ]] || fail 'the rollback changed the VPN configuration'
+        step 'Updating again to the version under test'
+        bash "$ROOT/install.sh"
+        [[ "$(awg31 version)" == "$(cat "$ROOT/VERSION")" ]] || fail 'the second update did not install the new version'
+    fi
     step 'Unattended installation (done through the update above)'
 else
     step 'Unattended installation'
@@ -150,7 +153,7 @@ probe awgpanel sudo list >/dev/null || fail 'sudo path does not work'
 runuser -u awgpanel -- /opt/awg31-panel/.venv/bin/python3 -c 'import sys; sys.path.insert(0,"/opt/awg31-panel"); import awg31client; sys.exit(awg31client.call("servers")[0])' \
     || fail 'no fallback to sudo while the helper is stopped'
 systemctl start awg31-helper.service
-for attempt in $(seq 1 25); do [[ -S /run/awg31/control.sock ]] && break; sleep 0.2; done
+for _ in $(seq 1 25); do [[ -S /run/awg31/control.sock ]] && break; sleep 0.2; done
 probe awgpanel helper-only servers | grep -q '^0 ' || fail 'helper did not come back'
 
 step 'Isolate clients, close private networks'
@@ -411,7 +414,7 @@ step 'Encrypted backup, restore from it'
 AWG31_BACKUP_PASSPHRASE='smoke test passphrase 2026' awg31 backup-encryption on
 sealed="$("$MGR" backup-create | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')"
 [[ "$sealed" == *.tar.gz.gpg ]] || fail "backup is not encrypted: $sealed"
-if ls /var/backups/awg31-panel/full/ | grep -qx "${sealed%.gpg}"; then fail 'a plain copy of the encrypted backup was left'; fi
+if [[ -e "/var/backups/awg31-panel/full/${sealed%.gpg}" ]]; then fail 'a plain copy of the encrypted backup was left'; fi
 if grep -aq 'manifest.json' "/var/backups/awg31-panel/full/$sealed"; then fail 'archive content is readable without the passphrase'; fi
 gpg --batch --quiet --pinentry-mode loopback --passphrase 'smoke test passphrase 2026' -d "/var/backups/awg31-panel/full/$sealed" | tar tz | grep -qx manifest.json \
   || fail 'stock gpg cannot open the backup'
@@ -420,7 +423,7 @@ key_before="$(grep '^PrivateKey' "$CONF")"
 echo '{"interface":"awg0","name":"smoke"}' | "$MGR" delete >/dev/null
 echo '{"interface":"awg0","name":"after-backup"}' | "$MGR" add >/dev/null
 python3 /usr/local/libexec/awg31/scripts/restore-backup.py --apply "$sealed"
-for attempt in $(seq 1 30); do panel 18081 2>/dev/null && break; sleep 1; done
+for _ in $(seq 1 30); do panel 18081 2>/dev/null && break; sleep 1; done
 panel 18081 || fail 'panel is down after the restore'
 awg show awg0 >/dev/null || fail 'awg0 is down after the restore'
 clients="$("$MGR" list <<<'{"interface":"awg0"}')"
@@ -439,7 +442,7 @@ opens(){ gpg --batch --quiet --pinentry-mode loopback --passphrase "$1" -d "/var
 opens 'smoke NEW passphrase 2027' || fail 'the archive does not open with the new passphrase'
 if opens 'smoke test passphrase 2026'; then fail 'the archive still opens with the old passphrase'; fi
 awg31 restore-check "$sealed"
-if ls /var/backups/awg31-panel/full/ /etc/awg31-panel/ | grep -q '\.new$'; then fail 'temporary files left after the passphrase change'; fi
+if compgen -G '/var/backups/awg31-panel/full/*.new' >/dev/null || compgen -G '/etc/awg31-panel/*.new' >/dev/null; then fail 'temporary files left after the passphrase change'; fi
 
 step 'Lasting changes from the panel ask for the panel password'
 cat >/tmp/awg31-panel-call.py <<'PY'
@@ -452,10 +455,11 @@ PY
 chmod 644 /tmp/awg31-panel-call.py
 panel_call(){ runuser -u awgpanel -- /opt/awg31-panel/.venv/bin/python3 /tmp/awg31-panel-call.py "$1" "$2"; }
 panel_password="$(cat /root/awg31-initial-password.txt)"
+# shellcheck disable=SC2089,SC2090  # each item is "operation json", split below
 for request in 'backup-encryption-set {"enabled": false}' 'backup-encryption-set {"off": true, "password": "wrong-password-0"}' \
                'backup-encryption-change {"passphrase": "smoke third passphrase 2028"}' 'telegram-disconnect {}' \
                'telegram-connect {"token": "123456789:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"}'; do
-    panel_call ${request%% *} "${request#* }" | grep -q 'Incorrect panel password' || fail "the panel ran without its password: $request"
+    panel_call "${request%% *}" "${request#* }" | grep -q 'Incorrect panel password' || fail "the panel ran without its password: $request"
 done
 [[ -f /etc/awg31-panel/backup-passphrase ]] || fail 'encryption was switched off without the panel password'
 # The same through sudo (the fallback path): SUDO_USER names the panel.
@@ -608,7 +612,7 @@ if [[ -n "$s3_url" ]] && rm -rf /tmp/awg31-s3gw && mkdir -p /tmp/awg31-s3gw/data
         "$s3_bin" --version || :
         nohup "$s3_bin" --access smokeaccess --secret smokesecret123 --port 127.0.0.1:19000 posix /tmp/awg31-s3gw/data >/tmp/awg31-s3gw.log 2>&1 &
         s3_pid=$!
-        for attempt in $(seq 1 30); do
+        for _ in $(seq 1 30); do
             curl --noproxy '*' -s -o /dev/null http://127.0.0.1:19000/ && s3_ok=1 && break
             sleep 1
         done
@@ -751,7 +755,7 @@ sleep 6
 [[ "$(owner_files)" == 0 ]] || fail 'the owner got a configuration without permission'
 echo '{"interface":"awg0","name":"tg-client","owner_export":true}' | "$MGR" client-policy >/dev/null
 tg_push "$(tg_press 'mc:awg0:tg-client' 777000111)"
-for attempt in $(seq 1 30); do [[ "$(owner_files)" -ge 1 ]] && break; sleep 1; done
+for _ in $(seq 1 30); do [[ "$(owner_files)" -ge 1 ]] && break; sleep 1; done
 [[ "$(owner_files)" -ge 1 ]] || fail 'the owner did not get the configuration after it was allowed'
 grep -q 'client_config_sent.*awg0/tg-client (owner 777000111)' /var/log/awg31-panel/audit.jsonl || fail 'owner download is not in the audit log'
 echo '{"interface":"awg0","name":"tg-client","telegram_id":"777000222"}' | "$MGR" client-policy | grep -q '"owner_export": 0' || fail 'export permission passed to a new owner'
@@ -763,7 +767,7 @@ tg_wait 100 'Failed sign-in attempts' || fail 'no notification about a failed si
 tg_wait 100 'filename=\\"awg31-[0-9TZ-]*-[0-9a-f]*.tar.gz.gpg\\"' || fail 'the encrypted backup was not sent to Telegram'
 # An invitation made in the panel turns the person who opens it into the owner.
 tg_push "$(tg_text "/start $INVITE" 888000111)"
-for attempt in $(seq 1 30); do "$MGR" list <<<'{"interface":"awg0"}' | grep -q '"telegram_id": "888000111"' && break; sleep 1; done
+for _ in $(seq 1 30); do "$MGR" list <<<'{"interface":"awg0"}' | grep -q '"telegram_id": "888000111"' && break; sleep 1; done
 "$MGR" list <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; c={x["name"]:x for x in json.load(sys.stdin)["clients"]}["team-03"]; assert c["telegram_id"]=="888000111" and c["owner_export"], c' \
   || fail 'the invitation did not make an owner'
 tg_wait 30 'Invitation used' || fail 'administrators were not told about the used invitation'
@@ -796,7 +800,7 @@ panel_call update-start '{"action":"rollback","target":"'"$latest"'","password":
   || fail 'a rollback started without the panel password'
 reply="$(PW="$panel_password" N="$latest" python3 -c 'import json,os; print(json.dumps({"action":"rollback","target":os.environ["N"],"password":os.environ["PW"]}))')"
 panel_call update-start "$reply" | grep -q '^0 ' || fail 'the panel could not start a rollback'
-for attempt in $(seq 1 90); do
+for _ in $(seq 1 90); do
     state="$(panel_call update-status '{}' 2>/dev/null | sed -nE 's/.*"status": "([a-z]+)".*/\1/p' | head -n1)"
     [[ "$state" == ok || "$state" == failed ]] && break
     sleep 2
@@ -886,14 +890,14 @@ https -D - -o /dev/null https://203.0.113.10:8443/login | tee /tmp/awg31-headers
 grep -qi '^strict-transport-security: max-age=31536000' /tmp/awg31-headers || fail 'HSTS header missing'
 grep -q 'allow 198.51.100.7;' /etc/nginx/conf.d/awg31-panel.conf || fail 'allow list missing in the site'
 grep -q 'deny all;' /etc/nginx/conf.d/awg31-panel.conf || fail 'deny all missing in the site'
-codes="$(for attempt in $(seq 1 14); do https -o /dev/null -w '%{http_code}\n' https://203.0.113.10:8443/login; done | sort | uniq -c)"
+codes="$(for _ in $(seq 1 14); do https -o /dev/null -w '%{http_code}\n' https://203.0.113.10:8443/login; done | sort | uniq -c)"
 echo "$codes"
 grep -q ' 429$' <<<"$codes" || fail 'sign-in requests are not rate limited'
 grep -q ' 200$' <<<"$codes" || fail 'every sign-in request was rejected'
 awg31 port 18083
 # `nginx reload` hands over to new workers asynchronously: allow it a moment.
 proxied=0
-for attempt in $(seq 1 10); do
+for _ in $(seq 1 10); do
     if https -f https://203.0.113.10:8443/health >/dev/null 2>&1; then proxied=1; break; fi
     sleep 1
 done

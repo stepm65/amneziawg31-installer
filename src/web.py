@@ -2247,7 +2247,7 @@ def stat(icon_name, label, value, *, mono=True, detail=''):
 
 def error_page(request, heading, exc, status_code=400):
     lang = lang_of(request)
-    response = page(heading, f'<section class="card message-card"><p class="error-message" role="alert">'
+    response = page(heading, '<section class="card message-card"><p class="error-message" role="alert">'
                 + h(controller_message(lang, exc)) + '</p>'
                 + f'<a class="btn btn-secondary" href="/">{icon("arrow",18)}{h(tr(lang,"back"))}</a></section>', request)
     response.status_code = status_code
@@ -2328,7 +2328,7 @@ def status_card(request, state, t, lang, clients, connected, total, friendly_siz
     hs = lambda c: int((c.get('stats') or {}).get('handshake') or 0)
     soon = datetime.fromtimestamp(now + 3 * 86400, timezone.utc).isoformat()
     counts = [
-        ('online', connected, f'chip=online'),
+        ('online', connected, 'chip=online'),
         ('recent', sum(1 for c in clients if hs(c) and now - hs(c) <= 86400), 'flag=recent'),
         ('disabled', sum(1 for c in clients if not c.get('enabled')), 'chip=disabled'),
         ('expiring', sum(1 for c in clients if c.get('enabled') and c.get('expires_at') and c['expires_at'] <= soon), 'flag=expiring'),
@@ -4580,7 +4580,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
       <div><h2>{h(section_title)}</h2><p>{h(t(info_key[tab]))}</p></div>
       </div>'''
     start=len(body)
-    real_tab,tab=tab,page_tab
+    tab=page_tab
     try:
         if tab in ('diagnostics','system'):
             diag=control(request,'diagnostics')
@@ -4890,7 +4890,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
 @app.post('/maintenance/backup')
 async def make_backup(request: Request):
     form=await request.form();require_csrf(request,form.get('csrf',''))
-    try: result=ctl('backup-create',{})
+    try: ctl('backup-create',{})
     except RuntimeError as exc: return error_page(request,tr(lang_of(request),'maintenance_error'),exc)
     return RedirectResponse('/maintenance?tab=backups',status_code=303)
 
@@ -5102,7 +5102,7 @@ async def verify_backup(request: Request):
     name=str(form.get('name',''))
     if not re.fullmatch(r'awg31-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.tar\.gz(?:\.gpg)?',name):
         raise HTTPException(400)
-    try: outcome=ctl('backup-check',{'name':name})
+    try: ctl('backup-check',{'name':name})
     except RuntimeError as exc: return error_page(request,tr(lang_of(request),'maintenance_error'),exc)
     return RedirectResponse(f'/maintenance?tab=restore&checked={quote(name)}',status_code=303)
 

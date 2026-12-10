@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.46.2] — 2026-12-10
+
+- **Linting in CI:** every shell script goes through shellcheck (warnings and errors) and the Python code through ruff (pyflakes: undefined names, unused imports and variables, repeated dictionary keys). The findings are fixed; among them the Telegram bot's access-request button had its Russian label replaced by another one with the same key. A test also refuses a function defined twice in one module (the way a helper was once silently replaced).
+- **Update from an old release in CI:** besides the update from the previous release, an installation of v0.32.0 is updated straight to the version under test, and every installation check then runs on it.
+
 ## [0.46.1] — 2026-12-10
 
 - **A more compact account button** in the header: a role icon (an orange shield for an administrator, a grey eye for a viewer) and the name with the role in small type under it; on a phone the icon and the name.

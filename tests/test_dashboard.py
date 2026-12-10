@@ -23,8 +23,8 @@ def test_overview_has_3xui_host_blocks_and_instance_charts(ui):
         assert f'data-kpi-line="{key}"' in html
     for key in ('wan','awg0','awg1'):
         assert f'data-plot="{key}"' in html
-        assert f'data-line="rx"' in html
-        assert f'data-line="tx"' in html
+        assert 'data-line="rx"' in html
+        assert 'data-line="tx"' in html
     for key in ('awg0','awg1'):
         assert f'data-awg-instance="{key}"' in html
         assert f'id="{key}-connected"' in html

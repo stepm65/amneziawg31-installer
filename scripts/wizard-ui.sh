@@ -1,3 +1,6 @@
+# shellcheck shell=bash
+# Texts are prose: typographic quotes (’) are text, not shell quotes; variables are used by setup-wizard.sh.
+# shellcheck disable=SC1112,SC2034
 # Texts and screens of the setup wizard. Sourced by setup-wizard.sh every time: the texts serve the
 # plain questions too; the screens (whiptail) are used when a terminal and whiptail are there.
 # 0.44: check the server -> ask (quick or every setting, in groups) -> summary -> install under one
@@ -450,7 +453,7 @@ wiz_tg_find() { printf '%s\n' "$1" | python3 "${WIZ_BOT:-$DIR/src/awg31bot.py}" 
 
 # The settings as lines for the summary (screens and plain questions alike).
 wiz_summary_text() {
-    local https pass addr fw=''
+    local https pass addr
     https="$(wiz_https_label long)"
     pass="$([[ -n "${WIZ_PASSWORD:-}" ]] && ui_t v_own || ui_t v_gen)"
     addr="${ENDPOINT_DOMAIN:-$ENDPOINT}"

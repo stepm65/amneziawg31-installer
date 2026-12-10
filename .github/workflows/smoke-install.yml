@@ -6,8 +6,18 @@ on:
   pull_request:
 jobs:
   smoke:
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: fresh
+            from: ''
+          # An installation many releases old is updated straight to this one, then every check runs on it.
+          - name: from-v0.32.0
+            from: v0.32.0
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
       - name: Machine
@@ -22,7 +32,7 @@ jobs:
       - name: Install, exercise and purge
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: sudo env CI=true GITHUB_TOKEN="$GITHUB_TOKEN" bash tests/smoke/check_install.sh
+        run: sudo env CI=true GITHUB_TOKEN="$GITHUB_TOKEN" AWG31_SMOKE_FROM="${{ matrix.from }}" AWG31_SMOKE_ROLLBACK=no bash tests/smoke/check_install.sh
       - name: Service logs on failure
         if: failure()
         run: |

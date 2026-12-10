@@ -105,7 +105,6 @@ def check_new(iface, data):
         raise ValueError('Interface or database already exists')
     # Restrict quantities until tested operationally on the target VPS.
     if len(interfaces()) >= 8: raise ValueError('Maximum 8 servers per VPS')
-    from importlib.machinery import SourceFileLoader
     ctl = load_source('awg31_validator', CTL)
     valid = ctl.validate_settings(data, initial=True)
     subnet = ipaddress.ip_network(valid['subnet'])

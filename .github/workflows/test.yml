@@ -3,6 +3,19 @@ on:
   push:
   pull_request:
 jobs:
+  lint:
+    # Mistakes, not style: shellcheck (warnings and errors) for every shell script, ruff (pyflakes) for Python.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: shellcheck
+        run: |
+          shellcheck --version | head -n 2
+          shellcheck -s bash -S warning install.sh scripts/*.sh scripts/awg31-menu tests/smoke/check_install.sh
+      - name: ruff
+        run: |
+          python3 -m pip install --user ruff==0.17.6
+          python3 -m ruff check
   test:
     runs-on: ubuntu-24.04
     strategy:
