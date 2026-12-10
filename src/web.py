@@ -162,7 +162,7 @@ TEXT = {
         'client_name': 'Имя латиницей (до 32 символов)', 'client_placeholder': 'Например, laptop',
         'settings_hint': 'Изменение параметров может прервать подключения. Затем скачайте новые конфигурации клиентов.',
         'public_endpoint': 'Публичный IPv4-адрес сервера', 'server_port': 'UDP-порт сервера',
-        'mtu_label': 'MTU (576–1420)', 'client_dns': 'DNS клиентов (IPv4)',
+        'mtu_label': 'MTU (576–1420)', 'client_dns': 'DNS клиентов (IPv4)', 'client_dns_hint': 'До трёх адресов через запятую, например 1.1.1.1, 8.8.8.8: клиент обращается к следующему, если первый не отвечает.',
         'save_restart': 'Сохранить и перезапустить VPN',
         'settings_note': 'Подсеть и режим маршрутизации не редактируются из веб-панели.',
         'back': 'На главную', 'download': 'Скачать .conf', 'qr': 'QR-код',
@@ -246,7 +246,7 @@ TEXT = {
         'client_name': 'Client name (Latin letters, max. 32)', 'client_placeholder': 'For example, laptop',
         'settings_hint': 'Changes may interrupt connections. Download updated client configurations afterwards.',
         'public_endpoint': 'Public IPv4 address of the server', 'server_port': 'Server UDP port',
-        'mtu_label': 'MTU (576–1420)', 'client_dns': 'Client DNS (IPv4)',
+        'mtu_label': 'MTU (576–1420)', 'client_dns': 'Client DNS (IPv4)', 'client_dns_hint': 'Up to three addresses separated by commas, e.g. 1.1.1.1, 8.8.8.8: a client asks the next one when the first does not answer.',
         'save_restart': 'Save and restart VPN',
         'settings_note': 'Subnet and routing mode cannot be changed in the web panel.',
         'back': 'Back to overview', 'download': 'Download .conf', 'qr': 'QR code',
@@ -1948,6 +1948,24 @@ TEXT['ru'].update({
     'tg_n_server':'Сервер, модуль ядра, панель', 'tg_n_clients':'Клиенты: срок и лимит', 'tg_n_security':'Входы в панель, пароль, выдача конфигураций',
     'tg_n_backups':'Резервные копии (зашифрованная копия приходит файлом)',
     'tg_d_off':'Не присылать', 'tg_d_daily':'Каждый день', 'tg_d_weekly':'По понедельникам', 'tg_save':'Сохранить настройки бота',
+    'backup_pick':'Выбрать копию', 'backup_pick_all':'Выбрать все', 'backup_picked':'Выбрано: {n}',
+    'backup_delete_picked':'Удалить выбранные', 'backup_bulk_confirm':'Удалить выбранные резервные копии без возможности восстановления?',
+    'backup_deleted_n':'Удалено резервных копий: {n}',
+    'remote_title':'Внешнее хранилище', 'remote_off_web':'Внешнее хранилище не настроено: копии хранятся только на этом сервере.',
+    'remote_need_encryption':'Сначала включите шифрование резервных копий выше: во внешнее хранилище уходят только зашифрованные копии.',
+    'remote_intro':'Каждая новая зашифрованная копия после создания отправляется в хранилище. Ключи доступа остаются на сервере: панель их не показывает.',
+    'remote_type':'Тип хранилища', 'remote_s3':'S3-совместимое', 'remote_s3_hint':'AWS S3, MinIO, Backblaze B2, Yandex Object Storage и другие.',
+    'remote_sftp':'SFTP', 'remote_sftp_hint':'Любой сервер с SSH: панель создаст для него свой SSH-ключ.',
+    'remote_endpoint':'Адрес (endpoint)', 'remote_region':'Регион', 'remote_bucket':'Бакет', 'remote_prefix':'Папка в бакете',
+    'remote_prefix_hint':'Необязательно; заканчивается на /, например awg31/.', 'remote_access':'Access key ID', 'remote_secret':'Secret access key',
+    'remote_secret_keep':'Сохранён; оставьте пустым, чтобы не менять.',
+    'remote_host':'Сервер (имя или IP)', 'remote_port':'SSH-порт', 'remote_user':'Пользователь', 'remote_path':'Папка на сервере',
+    'remote_path_hint':'Абсолютный путь, например /backups/awg31.',
+    'remote_key_hint':'Добавьте этот ключ в ~/.ssh/authorized_keys пользователя {user} на {host}, затем нажмите «Проверить»:',
+    'remote_save':'Сохранить и проверить', 'remote_test':'Проверить', 'remote_turn_off':'Отключить',
+    'remote_off_confirm':'Отключить внешнее хранилище? Уже отправленные копии останутся там.',
+    'remote_tested':'Хранилище сохранено и проверено: тестовый файл загружен. Новые копии будут отправляться туда.',
+    'remote_failed':'Настройки сохранены, но тестовая загрузка не прошла:', 'remote_turned_off':'Внешнее хранилище отключено.',
     'remote_on':'Каждая новая зашифрованная копия отправляется во внешнее хранилище:',
     'remote_off':'Внешнее хранилище не настроено. Настроить: sudo awg31 backup-remote s3 (или sftp)',
     'next_kernel_bad':'Установлено новое ядро {version}, но модуль AmneziaWG для него не собран: после перезагрузки VPN не запустится. До перезагрузки выполните на сервере: sudo awg31 update',
@@ -2027,6 +2045,24 @@ TEXT['en'].update({
     'tg_n_server':'Server, kernel module, panel', 'tg_n_clients':'Clients: expiry and quota', 'tg_n_security':'Panel sign-ins, password, configuration downloads',
     'tg_n_backups':'Backups (an encrypted backup arrives as a file)',
     'tg_d_off':'Do not send', 'tg_d_daily':'Every day', 'tg_d_weekly':'On Mondays', 'tg_save':'Save bot settings',
+    'backup_pick':'Select the backup', 'backup_pick_all':'Select all', 'backup_picked':'Selected: {n}',
+    'backup_delete_picked':'Delete selected', 'backup_bulk_confirm':'Permanently delete the selected backups?',
+    'backup_deleted_n':'Backups deleted: {n}',
+    'remote_title':'Remote storage', 'remote_off_web':'No remote storage is set up: backups stay on this server only.',
+    'remote_need_encryption':'Turn on backup encryption above first: only encrypted backups leave the server.',
+    'remote_intro':'Every new encrypted backup is uploaded to the storage after it is made. The access keys stay on the server: the panel does not show them.',
+    'remote_type':'Storage type', 'remote_s3':'S3-compatible', 'remote_s3_hint':'AWS S3, MinIO, Backblaze B2, Yandex Object Storage and others.',
+    'remote_sftp':'SFTP', 'remote_sftp_hint':'Any server with SSH: the panel makes its own SSH key for it.',
+    'remote_endpoint':'Endpoint', 'remote_region':'Region', 'remote_bucket':'Bucket', 'remote_prefix':'Folder in the bucket',
+    'remote_prefix_hint':'Optional; ends with /, e.g. awg31/.', 'remote_access':'Access key ID', 'remote_secret':'Secret access key',
+    'remote_secret_keep':'Saved; leave empty to keep it.',
+    'remote_host':'Server (name or IP)', 'remote_port':'SSH port', 'remote_user':'User', 'remote_path':'Folder on the server',
+    'remote_path_hint':'An absolute path, e.g. /backups/awg31.',
+    'remote_key_hint':'Add this key to ~/.ssh/authorized_keys of {user} on {host}, then press Test:',
+    'remote_save':'Save and test', 'remote_test':'Test', 'remote_turn_off':'Turn off',
+    'remote_off_confirm':'Turn off the remote storage? Backups already uploaded stay there.',
+    'remote_tested':'Storage saved and tested: a test file was uploaded. New backups go there.',
+    'remote_failed':'Settings saved, but the test upload failed:', 'remote_turned_off':'Remote storage is off.',
     'remote_on':'Every new encrypted backup is uploaded to the remote storage:',
     'remote_off':'No remote storage is set up. Set up: sudo awg31 backup-remote s3 (or sftp)',
     'next_kernel_bad':'A new kernel {version} is installed, but the AmneziaWG module is not built for it: after a reboot the VPN will not start. Before rebooting run on the server: sudo awg31 update',
@@ -2740,7 +2776,7 @@ def server_content(request: Request, section: str = 'overview'):
           {form_field('endpoint',state['endpoint'],t('public_endpoint'),field_id='create-endpoint')}
           {form_field('port','51821',t('server_port'),field_id='create-port')}
           {form_field('mtu','1280',t('mtu_label'),field_id='create-mtu')}
-          {form_field('dns',state['dns'],t('client_dns'),field_id='create-dns')}
+          {form_field('dns',state['dns'],t('client_dns'),t('client_dns_hint'),field_id='create-dns')}
           {uplink_field(_default_uplink() or state.get('uplink', ''), t, 'create-uplink')}</div>
           {mode_choice('full', t, 'create')}
           <div class="modal-footer"><button class="btn btn-primary" type="submit">{icon('plus',16)}{h(t('new_server'))}</button></div>
@@ -2752,7 +2788,7 @@ def server_content(request: Request, section: str = 'overview'):
         switch_field('use-domain', 'use_domain', 'dom', state, lang, order=('off', 'on')),
         form_field('port', state['port'], t('server_port')),
         form_field('mtu', state['mtu'], t('mtu_label')),
-        form_field('dns', state['dns'], t('client_dns')),
+        form_field('dns', state['dns'], t('client_dns'), t('client_dns_hint')),
         switch_field('client-to-client', 'client_to_client', 'c2c', state, lang),
         switch_field('host-access', 'host_access', 'host', state, lang),
         switch_field('mss-clamp', 'mss_clamp', 'mss', state, lang, order=('off', 'on')),
@@ -4589,7 +4625,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                 policy=policy_reply.get('policy') or {'frequency':'off','hour':3,'minute':0,'weekday':0,
                        'retention_days':30,'max_copies':20,'verify':'weekly'}
                 verify_card=backup_verify_card(request,t,policy_reply.get('verify') or {},bool(backups))
-                cards=''.join(f'''<article class="backup-item"><div class="backup-icon">{icon('archive',20)}</div>
+                cards=''.join(f'''<article class="backup-item"><label class="backup-pick"><input type="checkbox" name="name" value="{h(item['name'])}" form="backup-bulk" data-bulk-pick="backup-bulk" aria-label="{h(t('backup_pick'))}"></label><div class="backup-icon">{icon('archive',20)}</div>
                   <div class="backup-meta"><strong>{h(item['name'])}</strong><span>{h(backup_when(item))} · {h(human_size(item['size']))}</span></div>
                   <a class="btn btn-secondary btn-small" href="/maintenance/backup/{quote(item['name'],safe='')}">{icon('download',17)}{h(t('backup_download'))}</a>
                   <form class="inline" method="post" action="/maintenance/backup/delete" data-confirm="{h(t('backup_delete_confirm'))}">
@@ -4633,9 +4669,9 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                      <p class="info-line">{h(t('enc_restore_note'))}</p>
                    </section>
 
-                   <p class="info-line">{h(t('remote_on') + ' ' + str(remote.get('target','')) if remote.get('configured') else t('remote_off'))}</p>
+                   {remote_storage_panel(request,t,remote,enc_enabled)}
                   <!--part:schedule-->{verify_card}
-                  <!--part:copies--><div class="backup-list">{cards or '<p class="empty-state">'+h(t('maint_no_backups'))+'</p>'}</div>
+                  <!--part:copies-->{backup_bulk_bar(request,t,len(backups))}<div class="backup-list">{cards or '<p class="empty-state">'+h(t('maint_no_backups'))+'</p>'}</div>
                   <!--part:schedule--><section class="backup-policy-card"><div class="section-title"><h3>{icon('clock',20)}{h(t('backup_policy_title'))}</h3></div>
                    <p class="info-line">{h(t('backup_policy_note'))}</p>
                    <form method="post" action="/maintenance/backup/policy">{csrf(request)}
@@ -4855,15 +4891,118 @@ async def make_backup(request: Request):
     return RedirectResponse('/maintenance?tab=backups',status_code=303)
 
 
+def backup_bulk_bar(request, t, count):
+    """0.43: several backups deleted at once: tick them on the cards, then one button."""
+    if count < 2: return ''
+    deleted = request.query_params.get('deleted', '')
+    notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("backup_deleted_n").format(n=deleted))}</span></p>'
+              if deleted.isdigit() and int(deleted) > 1 else '')
+    return (f'{notice}<form method="post" action="/maintenance/backup/delete" id="backup-bulk" class="backup-bulk" data-bulk-form '
+            f'data-confirm="{h(t("backup_bulk_confirm"))}">{csrf(request)}'
+            f'<label class="check-field"><input type="checkbox" data-bulk-all="backup-bulk"><span>{h(t("backup_pick_all"))}</span></label>'
+            f'<span class="backup-bulk-count" data-bulk-count data-label="{h(t("backup_picked"))}">{h(t("backup_picked").format(n=0))}</span>'
+            f'<button class="btn btn-danger btn-small" type="submit" disabled data-bulk-submit>{icon("trash",15)}{h(t("backup_delete_picked"))}</button></form>')
+
+
+def remote_storage_panel(request, t, remote, encrypted):
+    """0.43: remote backup storage set up from the panel (it was "sudo awg31 backup-remote s3|sftp" only)."""
+    remote = remote or {}
+    configured = bool(remote.get('configured'))
+    kind = remote.get('type') or 's3'
+    state = request.query_params.get('remote', '')
+    notice = ''
+    if state == 'tested':
+        notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("remote_tested"))}</span></p>'
+    elif state == 'off':
+        notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("remote_turned_off"))}</span></p>'
+    elif state == 'failed':
+        notice = (f'<p class="bulk-notice is-warn" role="alert">{icon("alert",16)}<span>{h(t("remote_failed"))} '
+                  f'<span class="mono">{h(request.session.pop("remote_error", ""))}</span></span></p>')
+    status = (f'<div class="encryption-status encryption-enabled">{icon("upload",14)}<span>{h(t("remote_on"))} '
+              f'<span class="mono">{h(remote.get("target", ""))}</span></span></div>' if configured else
+              f'<div class="encryption-status remote-none">{icon("info",14)}<span>{h(t("remote_off_web"))}</span></div>')
+    if not encrypted:
+        return (f'<section class="backup-encryption-panel remote-panel" id="remote-storage"><h3>{icon("upload",18)}{h(t("remote_title"))}</h3>'
+                f'{notice}{status}<p class="info-line">{icon("info",14)}<span>{h(t("remote_need_encryption"))}</span></p></section>')
+    val = lambda key, default='': h(str(remote.get(key, default) if configured else default))
+    def field(name, label, value='', kind_='text', extra='', hint=''):
+        return (f'<label class="field"><span>{h(label)}</span><input type="{kind_}" name="{name}" value="{value}" autocomplete="off" '
+                f'spellcheck="false" {extra}>' + (f'<small>{h(hint)}</small>' if hint else '') + '</label>')
+    s3 = ('<div class="fields-grid" data-remote-kind="s3">'
+          + field('endpoint', t('remote_endpoint'), val('endpoint', 'https://s3.amazonaws.com'), extra='data-need-s3')
+          + field('region', t('remote_region'), val('region', 'us-east-1'))
+          + field('bucket', t('remote_bucket'), val('bucket'), extra='data-need-s3')
+          + field('prefix', t('remote_prefix'), val('prefix'), hint=t('remote_prefix_hint'))
+          + field('access_key', t('remote_access'), '', extra='' if configured and kind == 's3' else 'data-need-s3',
+                  hint=t('remote_secret_keep') if configured and kind == 's3' else '')
+          + field('secret_key', t('remote_secret'), '', 'password',
+                  'autocomplete="new-password"' + ('' if configured and kind == 's3' else ' data-need-s3'),
+                  t('remote_secret_keep') if configured and kind == 's3' else '')
+          + '</div>')
+    sftp = ('<div class="fields-grid" data-remote-kind="sftp">'
+            + field('host', t('remote_host'), val('host'), extra='data-need-sftp')
+            + field('port', t('remote_port'), val('port', '22'), 'number', 'min="1" max="65535"')
+            + field('user', t('remote_user'), val('user'), extra='data-need-sftp')
+            + field('path', t('remote_path'), val('path', '/'), hint=t('remote_path_hint'))
+            + '</div>')
+    key = ''
+    if configured and kind == 'sftp' and remote.get('public_key'):
+        key = (f'<div class="remote-key"><span>{h(t("remote_key_hint").format(user=remote.get("user", ""), host=remote.get("host", "")))}</span>'
+               f'<code class="mono" data-copy-source>{h(remote["public_key"])}</code></div>')
+    kinds = ''.join(f'<label class="mode-card"><input type="radio" name="type" value="{k}"{" checked" if kind == k else ""} data-remote-type>'
+                    f'<span class="mode-card-body"><strong>{icon("archive" if k == "s3" else "terminal",17)}<span>{h(t("remote_" + k))}</span></strong>'
+                    f'<small>{h(t("remote_" + k + "_hint"))}</small></span></label>' for k in ('s3', 'sftp'))
+    buttons = (f'<button class="btn btn-secondary" type="submit" formaction="/maintenance/backup/remote/off" formnovalidate '
+               f'data-confirm-submit="{h(t("remote_off_confirm"))}">{icon("x",15)}{h(t("remote_turn_off"))}</button>'
+               f'<button class="btn btn-secondary" type="submit" formaction="/maintenance/backup/remote/test" formnovalidate>'
+               f'{icon("activity",15)}{h(t("remote_test"))}</button>' if configured else '')
+    return (f'<section class="backup-encryption-panel remote-panel" id="remote-storage"><h3>{icon("upload",18)}{h(t("remote_title"))}</h3>'
+            f'{notice}{status}<p class="info-line">{h(t("remote_intro"))}</p>{key}'
+            f'<form method="post" action="/maintenance/backup/remote/save" class="remote-form" data-remote-form>{csrf(request)}'
+            f'<fieldset class="mode-choice"><legend>{h(t("remote_type"))}</legend>{kinds}</fieldset>{s3}{sftp}'
+            f'<div class="fields-grid"><label class="field"><span>{h(t("panel_password"))}</span>'
+            f'<input type="password" name="password" required autocomplete="current-password"></label></div>'
+            f'<div class="form-actions">{buttons}<button class="btn btn-primary" type="submit">{icon("check",16)}{h(t("remote_save"))}</button></div>'
+            f'</form></section>')
+
+
 @app.post('/maintenance/backup/delete')
 async def remove_backup(request: Request):
     form=await request.form();require_csrf(request,form.get('csrf',''))
-    name=str(form.get('name',''))
-    if not re.fullmatch(r'awg31-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.tar\.gz(?:\.gpg)?',name):
+    names=list(dict.fromkeys(str(x) for x in form.getlist('name')))
+    if not names or len(names)>100 or not all(re.fullmatch(r'awg31-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.tar\.gz(?:\.gpg)?',n) for n in names):
         raise HTTPException(400,detail='Invalid backup name')
-    try: ctl('backup-delete',{'name':name})
+    try: ctl('backup-delete',{'name':names[0]} if len(names)==1 else {'names':names})
     except RuntimeError as exc: return error_page(request,tr(lang_of(request),'maintenance_error'),exc)
-    return RedirectResponse('/maintenance?tab=backups',status_code=303)
+    return RedirectResponse(f'/maintenance?tab=backups&deleted={len(names)}',status_code=303)
+
+
+@app.post('/maintenance/backup/remote/{action}')
+async def backup_remote_change(request: Request, action: str):
+    """0.43: remote backup storage from the panel: save (and test at once), test, or turn off."""
+    form=await request.form();require_csrf(request,form.get('csrf',''))
+    if action not in ('save','test','off'): raise HTTPException(404)
+    back='/maintenance?tab=backup-encryption'
+    try:
+        if action=='off':
+            ctl('backup-remote-set',{'off':True,'password':str(form.get('password',''))})
+            return RedirectResponse(back+'&remote=off#remote-storage',status_code=303)
+        if action=='save':
+            kind=str(form.get('type',''))
+            if kind=='s3':
+                payload={'type':'s3',**{k:str(form.get(k,'')).strip()[:300] for k in ('endpoint','region','bucket','prefix','access_key')},
+                         'secret_key':str(form.get('secret_key',''))[:300]}
+                if not payload['secret_key'] or not payload['access_key']: payload['keep_secret']=True
+            elif kind=='sftp':
+                payload={'type':'sftp',**{k:str(form.get(k,'')).strip()[:300] for k in ('host','port','user','path')}}
+            else: raise HTTPException(422)
+            ctl('backup-remote-set',{**payload,'password':str(form.get('password',''))})
+    except RuntimeError as exc: return error_page(request,tr(lang_of(request),'maintenance_error'),exc)
+    try: ctl('backup-remote-test',{})
+    except RuntimeError as exc:
+        request.session['remote_error']=str(exc)[:300]
+        return RedirectResponse(back+'&remote=failed#remote-storage',status_code=303)
+    return RedirectResponse(back+'&remote=tested#remote-storage',status_code=303)
 
 
 @app.post('/maintenance/backup/policy')

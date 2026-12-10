@@ -4,10 +4,12 @@
 # the three installers can never drift apart again. Sourcing has no side effects.
 #
 # Every entry is one exact `awg31mgr <command>` pair: no wildcards, no arguments.
-# Root-only operations (init, sample-all, backup-run, password-reset, totp-reset,
-# backup-remote-set, backup-remote-test) are deliberately absent: they are started by
-# systemd or from a root shell. The panel can enable, remove or change backup
-# encryption (always with the panel password), but cannot read the passphrase.
+# Root-only operations (init, sample-all, backup-run, password-reset, totp-reset)
+# are deliberately absent: they are started by systemd or from a root shell.
+# Remote backup storage (backup-remote-set, backup-remote-test) is set up from the
+# panel too since 0.43, always with the panel password; the keys are never shown.
+# The panel can enable, remove or change backup encryption (always with the panel
+# password), but cannot read the passphrase.
 AWG31_SUDO_COMMANDS=(
   servers server-create server-start server-stop server-restart server-delete
   status list add download enable disable delete delete-batch settings
@@ -18,6 +20,7 @@ AWG31_SUDO_COMMANDS=(
   audit audit-list password-change session-revoke obfuscation-generate
   add-batch totp-enable totp-disable totp-recovery-new totp-recovery-use update-status update-start snapshot-delete snapshot-keep account-set account-delete session-save passkey-add passkey-delete passkey-used backup-verify db-status db-vacuum metrics metrics-set telegram-broadcast telegram-status telegram-connect telegram-disconnect telegram-set telegram-test
   backup-encryption backup-encryption-set backup-encryption-change backup-remote
+  backup-remote-set backup-remote-test
   audit-search logging-status logging-set logs-read handshake-debug support-report
 )
 

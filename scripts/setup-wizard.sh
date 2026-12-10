@@ -96,7 +96,7 @@ ask PORT 'UDP-порт AmneziaWG' '51820'
 ask MTU 'MTU туннеля (576…1420)' '1280'
 ask ENDPOINT 'Публичный IPv4 сервера, без порта (имя сервера — в следующем вопросе)' "$DEFAULT_IP"
 ask ENDPOINT_DOMAIN 'Домен для конфигураций клиентов вместо IP, например vpn.example.com (необязательно; Enter — IP)' ''
-ask DNS 'DNS клиентов (IPv4; без локального DNS по умолчанию)' '1.1.1.1'
+ask DNS 'DNS клиентов (IPv4, до трёх через запятую; без локального DNS по умолчанию)' '1.1.1.1'
 ask MODE 'Трафик клиента: full (весь IPv4 через VPN; рекомендуется) или split (только VPN-подсеть)' 'full'
 ask UPLINK 'Внешний интерфейс для выхода клиентов в интернет (NAT в режиме full)' "${DEFAULT_UPLINK:-eth0}"
 ask PANEL_PORT 'TCP-порт localhost для веб-панели' '8080'

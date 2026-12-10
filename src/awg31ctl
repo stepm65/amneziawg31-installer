@@ -174,11 +174,25 @@ def domain_check(cfg, seen=None):
     return '' if cfg['endpoint'] in addresses else 'mismatch'
 
 
+DNS_MAX = 3
+
+
 def valid_dns(raw):
-    val = str(raw).strip()
-    ip = ipaddress.ip_address(val)
-    if ip.version != 4: raise ValueError('DNS должен быть IPv4')
-    return val
+    """0.43: one to three IPv4 DNS servers, by comma or space; stored as "1.1.1.1, 8.8.8.8" (the form of the DNS line)."""
+    found = []
+    for part in re.split(r'[\s,;]+', str(raw).strip()):
+        if not part: continue
+        try: ip = ipaddress.ip_address(part)
+        except ValueError: raise ValueError(f'DNS: {part[:40]} — не IPv4-адрес') from None
+        if ip.version != 4: raise ValueError('DNS должен быть IPv4')
+        if str(ip) not in found: found.append(str(ip))
+    if not found: raise ValueError('Укажите DNS-сервер')
+    if len(found) > DNS_MAX: raise ValueError(f'DNS: не больше {DNS_MAX} серверов')
+    return ', '.join(found)
+
+
+def dns_list(cfg):
+    return [x.strip() for x in str(cfg.get('dns') or '').split(',') if x.strip()]
 
 
 def strict_int(raw, label):
@@ -782,7 +796,7 @@ def firewall_lines(cfg, net, peers):
     dns_rules = [f'-i {IFACE} -d {cfg["server_ip"]} -p {proto} --dport 53 -j ACCEPT' for proto in ('tcp', 'udp')]
     host_allow = [f'-i {IFACE} -p icmp --icmp-type echo-request -j ACCEPT',
                   f'-i {IFACE} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT']
-    dns_here = str(cfg.get('dns', '')) == str(cfg['server_ip'])
+    dns_here = str(cfg['server_ip']) in dns_list(cfg)
     if switch(cfg, 'host_access') == 'on':
         for rule in host_rules + dns_rules + host_allow: gone(rule, 'INPUT')
     else:
@@ -1705,7 +1719,7 @@ def routing_check(con):
             reason, tunnel = 'server', False          # awg-quick keeps the way to the server outside the tunnel
         elif address in ipaddress.ip_network(cfg['subnet']):
             reason = 'vpn_subnet'
-        elif text in [x.strip() for x in str(cfg.get('dns') or '').split(',')]:
+        elif text in dns_list(cfg):
             reason = 'dns'
         elif rule:
             for domain, sites in (info.get('domains') or {}).items():
@@ -3294,9 +3308,9 @@ def settings_update(con):
         if value not in ('on', 'off'):
             raise ValueError(f'{name}: expected on or off')
         switches[name] = value
-    dns = ipaddress.ip_address(new['dns'])
-    if (old_mode == 'full' and switches['private_access'] == 'off' and dns.is_private
-            and dns not in ipaddress.ip_network(old['subnet'])):
+    private = [ipaddress.ip_address(x) for x in dns_list(new)]
+    if (old_mode == 'full' and switches['private_access'] == 'off'
+            and any(dns.is_private and dns not in ipaddress.ip_network(old['subnet']) for dns in private)):
         raise ValueError('DNS клиентов находится в частной сети: оставьте доступ к частным сетям включённым или укажите публичный DNS')
     if switches['use_domain'] == 'on' and not new['endpoint_domain']:
         raise ValueError('Чтобы клиенты подключались по домену, укажите домен сервера')

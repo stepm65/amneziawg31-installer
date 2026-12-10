@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.43.0] — 2026-12-10
+
+- **Several DNS servers for clients.** The client DNS of a server takes up to three IPv4 addresses separated by commas, e.g. `1.1.1.1, 8.8.8.8`; every client configuration gets all of them (a `vpn://` link carries the first two as primary and secondary DNS: the AmneziaVPN format has two fields), and a client asks the next one when the first does not answer. The server's own address counts as its DNS when it is in the list; a private address anywhere in the list still needs private-network access. The installer accepts a list too.
+- **Several backups deleted at once:** tick them on the copy cards (or “Select all”) and press “Delete selected”; nothing is deleted if any of them is gone.
+- **Remote backup storage from the panel:** Maintenance → Backups → Encryption and off-site → **Remote storage** sets up S3-compatible storage or SFTP with the panel password, saves and uploads a test file at once, and can test or turn it off. The access keys stay on the server: the panel can replace them but never shows them; for SFTP it shows the public key to add on the storage server. `sudo awg31 backup-remote` keeps working.
+
 ## [0.42.1] — 2026-12-10
 
 - **Buttons on the right, as everywhere:** “Add a passkey” (Maintenance → Access → My sign-in) and “Connect the bot” (Telegram bot, before the bot is connected) sat at the left; the delete button of a passkey sits at the right of its row.

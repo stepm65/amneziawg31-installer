@@ -1800,6 +1800,39 @@ const awgChart = {
     poll();
     window.setInterval(poll, 4000);
   }
+  // 0.43: several backups deleted at once; the tick boxes sit on the cards and belong to the form by its id.
+  for (const form of document.querySelectorAll('form[data-bulk-form]')) {
+    const picks = [...document.querySelectorAll(`[data-bulk-pick="${form.id}"]`)];
+    const all = form.querySelector('[data-bulk-all]');
+    const submit = form.querySelector('[data-bulk-submit]');
+    const count = form.querySelector('[data-bulk-count]');
+    const update = () => {
+      const n = picks.filter(x => x.checked).length;
+      submit.disabled = !n;
+      if (count) count.textContent = count.dataset.label.replace('{n}', n);
+      if (all) { all.checked = n > 0 && n === picks.length; all.indeterminate = n > 0 && n < picks.length; }
+      for (const pick of picks) pick.closest('article')?.classList.toggle('is-picked', pick.checked);
+    };
+    for (const pick of picks) pick.addEventListener('change', update);
+    all?.addEventListener('change', () => { for (const pick of picks) pick.checked = all.checked; update(); });
+    update();
+  }
+  // 0.43: the remote storage form shows the fields of the chosen type and asks for those only.
+  for (const form of document.querySelectorAll('form[data-remote-form]')) {
+    const show = () => {
+      const kind = form.querySelector('[data-remote-type]:checked')?.value || 's3';
+      for (const group of form.querySelectorAll('[data-remote-kind]')) {
+        const on = group.dataset.remoteKind === kind;
+        group.hidden = !on;
+        for (const input of group.querySelectorAll('input')) {
+          input.disabled = !on;
+          input.required = on && input.hasAttribute(`data-need-${kind}`);
+        }
+      }
+    };
+    form.addEventListener('change', (event) => { if (event.target.matches('[data-remote-type]')) show(); });
+    show();
+  }
   // On a narrow screen the maintenance group row scrolls: keep the open group in view.
   const groupRow = document.querySelector('.maint-tabs');
   const openGroup = groupRow?.querySelector('.maint-nav-link.is-active');

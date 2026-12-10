@@ -662,7 +662,8 @@ def test_admin_sets_a_speed_limit_from_the_bot(env):
 def test_sudo_lists_keep_console_only_operations_out():
     script = f'. {ROOT}/scripts/sudoers.sh; printf "%s\\n" "${{AWG31_SUDO_COMMANDS[@]}}" "${{AWG31_BOT_SUDO_COMMANDS[@]}}"'
     allowed = set(subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True).stdout.split())
-    assert not allowed & {'totp-reset', 'password-reset', 'init', 'sample-all', 'backup-run', 'backup-remote-set'}
+    assert not allowed & {'totp-reset', 'password-reset', 'init', 'sample-all', 'backup-run'}
+    assert {'backup-remote-set', 'backup-remote-test'} <= allowed                         # 0.43: from the panel, with its password
     # These reach the panel, but ask for the panel password again (tests/test_password_guards.py).
     assert {'totp-enable', 'totp-disable', 'telegram-status', 'telegram-connect', 'telegram-disconnect', 'telegram-set', 'telegram-test',
             'add-batch', 'backup-encryption', 'backup-encryption-set', 'backup-encryption-change'} <= allowed
@@ -782,7 +783,8 @@ def test_remote_storage_needs_encryption_and_never_reports_its_keys(remote):
     file = tmp / 'etc' / 'backup-remote.json'
     assert file.stat().st_mode & 0o777 == 0o600
     status = admin.backup_remote_status()
-    assert status == {'configured': True, 'type': 's3', 'target': 's3://my-backups/vpn/ (http://127.0.0.1:1)'}
+    assert status == {'configured': True, 'type': 's3', 'target': 's3://my-backups/vpn/ (http://127.0.0.1:1)',
+                      'endpoint': 'http://127.0.0.1:1', 'region': 'us-east-1', 'bucket': 'my-backups', 'prefix': 'vpn/'}
     assert 'very-secret' not in json.dumps(status) and 'AKIAEXAMPLE' not in json.dumps(status)
     admin.backup_remote_set({'off': True})
     assert not file.exists() and admin.backup_remote_status() == {'configured': False}
@@ -950,7 +952,7 @@ def test_bot_warns_once_about_a_kernel_without_the_module_and_about_failed_uploa
 
 def test_backups_page_shows_the_remote_storage_and_the_kernel_warning(ui):
     app, client, calls = ui
-    assert 'sudo awg31 backup-remote s3' in client.get('/maintenance?tab=backup-encryption').text
+    assert 'id="remote-storage"' in client.get('/maintenance?tab=backup-encryption').text    # 0.43: set up in the panel
     original = app.ctl
 
     def fake(op, data=None):

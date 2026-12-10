@@ -298,14 +298,19 @@ def save_backup_policy(data, *, apply=True):
 
 
 def delete_backup(data):
-    name = str(data.get('name', ''))
-    if not VALID_BACKUP.fullmatch(name): raise ValueError('Invalid backup name')
+    """One archive ({name}) or several at once ({names}, 0.43). Every name is checked before anything is deleted."""
+    names = data.get('names') if isinstance(data.get('names'), list) else [data.get('name', '')]
+    names = list(dict.fromkeys(str(x) for x in names))
+    if not names or len(names) > 100: raise ValueError('Choose 1 to 100 backups')
     directory = backup_dir()
-    archive = directory / name
-    if not archive.is_file() or archive.is_symlink(): raise ValueError('Backup not found')
-    archive.unlink()
-    audit({'event':'backup_deleted', 'target': name})
-    return {'ok': True, 'deleted': name}
+    for name in names:
+        if not VALID_BACKUP.fullmatch(name): raise ValueError('Invalid backup name')
+        archive = directory / name
+        if not archive.is_file() or archive.is_symlink(): raise ValueError(f'Backup not found: {name}')
+    for name in names:
+        (directory / name).unlink()
+        audit({'event':'backup_deleted', 'target': name})
+    return {'ok': True, 'deleted': names[0] if len(names) == 1 else names, 'count': len(names)}
 
 
 def prune_backups(*, now=None):
@@ -1347,13 +1352,20 @@ def _remote_target(remote):
 
 
 def backup_remote_status():
+    """What the panel shows and fills its form with (0.43); never the S3 secret key or the SSH private key."""
     remote=_remote()
     if not remote: return {'configured':False}
-    return {'configured':True,'type':remote['type'],'target':_remote_target(remote)}      # never the keys
+    shown={k:remote[k] for k in ('endpoint','region','bucket','prefix','host','port','user','path') if k in remote}
+    result={'configured':True,'type':remote['type'],'target':_remote_target(remote),**shown}
+    public=remote_file().with_name('backup-remote.key.pub')
+    if remote['type']=='sftp' and public.is_file(): result['public_key']=public.read_text().strip()[:600]
+    return result
 
 
 def backup_remote_set(data):
-    """Root console only. S3 keys and the SFTP private key never leave the server."""
+    """From the root console, or from the panel with the panel password (0.43). S3 keys and the SFTP private key
+    never leave the server: the panel can replace the S3 secret but not read it."""
+    require_panel_password(data)
     file=remote_file()
     if data.get('off') is True:
         file.unlink(missing_ok=True)
@@ -1366,6 +1378,13 @@ def backup_remote_set(data):
         value=str(data.get(name,default if default is not None else '')).strip()
         if not re.fullmatch(pattern,value): raise ValueError(f'Invalid value: {name}')
         return value
+    if kind=='s3' and data.get('keep_secret') is True:
+        # An edit from the panel without retyping the keys: the empty ones stay as saved (the panel never sees them).
+        before=_remote() or {}
+        for name in ('access_key','secret_key'):
+            if not str(data.get(name,'')).strip():
+                if before.get('type')!='s3' or not before.get(name): raise ValueError(f'Invalid value: {name}')
+                data={**data,name:before[name]}
     if kind=='s3':
         remote={'type':'s3','endpoint':field('endpoint',r'https?://[A-Za-z0-9.-]{1,253}(?::[0-9]{1,5})?').rstrip('/'),
                 'region':field('region',r'[a-z0-9-]{1,40}','us-east-1'),'bucket':field('bucket',r'[a-z0-9][a-z0-9.-]{1,62}'),
@@ -1450,7 +1469,7 @@ def upload_backup(name):
 
 
 def backup_remote_test():
-    """Root console only: prove that the storage accepts a file, without sending a backup."""
+    """Prove that the storage accepts a file, without sending a backup (root console or panel)."""
     remote=_remote()
     if not remote: raise ValueError('Remote storage is not configured')
     name='awg31-connection-test.txt'
