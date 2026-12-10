@@ -85,6 +85,50 @@ proxy_import_location() {
     }
 EOF
 }
+# 0.47: a backup file uploaded from a computer (up to 20 MiB) for a restore.
+proxy_upload_location() {
+    cat <<EOF
+    location = /maintenance/backup/upload {
+        client_max_body_size 24m;
+        proxy_pass http://127.0.0.1:${1};
+        proxy_http_version 1.1;
+        proxy_set_header Host \$host;
+        proxy_set_header X-Real-IP \$remote_addr;
+        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_read_timeout 120s;
+    }
+EOF
+}
+# An older site gets the upload location next to the others (with a backup, if nginx -t accepts it).
+proxy_add_upload() {
+    local conf="${AWG31_NGINX_SITE:-/etc/nginx/conf.d/awg31-panel.conf}" port backup
+    [[ -f "$conf" ]] || return 0
+    grep '^# AWG31 managed virtual host' "$conf" >/dev/null || return 0
+    grep 'location = /maintenance/backup/upload' "$conf" >/dev/null && return 0
+    port="$(sed -nE 's#^[[:space:]]*proxy_pass http://127\.0\.0\.1:([0-9]+);.*#\1#p' "$conf" | head -n1)"
+    [[ "$port" =~ ^[0-9]+$ ]] || { proxy_log 'Cannot find the panel port in the Nginx site; upload location not added'; return 0; }
+    backup="$conf.awg31-before-upload"
+    cp -p -- "$conf" "$backup"
+    if python3 - "$conf" "$(proxy_upload_location "$port")" <<'PY' && { [[ -n "${AWG31_NGINX_SITE:-}" ]] || nginx -t >/dev/null 2>&1; }
+import sys
+path, block = sys.argv[1], sys.argv[2]
+text = open(path).read()
+marker = '    location /sub/ {' if '    location /sub/ {' in text else '    location / {'
+if marker not in text:
+    sys.exit(1)
+text = text.replace(marker, block + '\n\n' + marker, 1)
+open(path, 'w').write(text)
+PY
+    then
+        [[ -n "${AWG31_NGINX_SITE:-}" ]] || systemctl reload nginx 2>/dev/null || :
+        rm -f -- "$backup"
+        proxy_log 'Nginx: added the location for backups uploaded from a computer'
+    else
+        cp -p -- "$backup" "$conf"; rm -f -- "$backup"
+        proxy_log 'Nginx: could not add the backup upload location; the site is unchanged'
+    fi
+}
 # An older site gets the import location before the subscription one (with a backup, if nginx -t accepts it).
 proxy_add_import() {
     local conf="${AWG31_NGINX_SITE:-/etc/nginx/conf.d/awg31-panel.conf}" port backup
@@ -221,6 +265,8 @@ ${access}
 
 $(proxy_import_location "$panel_port")
 
+$(proxy_upload_location "$panel_port")
+
 $(proxy_subscription_location "$panel_port")
 
     location / {
@@ -347,7 +393,7 @@ proxy_interactive() {
 proxy_main() {
     local mode host https_port panel_port cert key cert_dir conf occupied site_created=0 generated=0 changed_ipv6_vendor=0
     local selinux_changed=0 acme_created=0
-    if [[ "${1:-}" == --add-subscription ]]; then proxy_add_subscription; proxy_add_import; proxy_raise_timeout; return 0; fi
+    if [[ "${1:-}" == --add-subscription ]]; then proxy_add_subscription; proxy_add_import; proxy_add_upload; proxy_raise_timeout; return 0; fi
     if [[ "${1:-}" == --interactive ]]; then proxy_interactive; elif [[ $# -ne 0 ]]; then proxy_die 'Usage: sudo bash scripts/setup-nginx.sh [--interactive]'; fi
     mode="${AWG31_PROXY_MODE:-none}"
     case "$mode" in none|self-signed|existing|letsencrypt) ;; *) proxy_die 'Invalid Nginx mode';; esac

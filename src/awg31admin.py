@@ -27,7 +27,7 @@ VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_adde
                'server_settings_changed', 'profile_imported', 'backup_created',
                'backup_downloaded', 'backup_deleted', 'backup_policy_changed', 'backup_pruned',
                'backup_failed', 'client_config_sent', 'totp_enabled', 'totp_disabled',
-               'telegram_changed', 'backup_encryption_changed', 'backup_uploaded', 'backup_upload_failed',
+               'telegram_changed', 'backup_encryption_changed', 'backup_uploaded', 'backup_upload_failed', 'backup_imported',
                'backup_remote_changed', 'logging_changed', 'debug_changed', 'support_report',
                'client_rekeyed', 'client_invite_created', 'client_invite_used', 'totp_recovery_used',
                'totp_recovery_new', 'clients_exported', 'panel_update_started', 'panel_updated',
@@ -311,6 +311,37 @@ def delete_backup(data):
         (directory / name).unlink()
         audit({'event':'backup_deleted', 'target': name})
     return {'ok': True, 'deleted': names[0] if len(names) == 1 else names, 'count': len(names)}
+
+
+def import_backup(data):
+    """0.47: an archive brought from a computer (downloaded from this or another server) joins the copies.
+    The caller checks it with restore-backup.py --check and removes it again when it is not usable."""
+    try:
+        blob = base64.b64decode(str(data.get('content', '')), validate=True)
+    except ValueError:
+        raise ValueError('Invalid backup file') from None
+    if not blob or len(blob) > BACKUP_LIMIT: raise ValueError('The file is empty or larger than 20 MiB')
+    encrypted = not blob.startswith(b'\x1f\x8b')                       # gzip, or an OpenPGP packet (gpg)
+    if encrypted and not blob[0] & 0x80: raise ValueError('Not a backup archive (.tar.gz or .tar.gz.gpg)')
+    original = Path(str(data.get('name', ''))[:200]).name
+    if VALID_BACKUP.fullmatch(original) and original.endswith('.gpg') == encrypted:
+        name = original
+    else:
+        name = f"awg31-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}-{secrets.token_hex(5)}.tar.gz{'.gpg' if encrypted else ''}"
+    directory = backup_dir()
+    directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+    target = directory / name
+    if target.exists() or target.is_symlink():
+        if target.is_file() and not target.is_symlink() and target.read_bytes() == blob:
+            return {'ok': True, 'name': name, 'encrypted': encrypted, 'existed': True, 'renamed': False}
+        raise ValueError('A different backup with this name is already on the server')
+    temp = directory / f'.{name}.upload'
+    temp.unlink(missing_ok=True)
+    fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, 'wb') as handle:
+        handle.write(blob)
+    os.replace(temp, target)
+    return {'ok': True, 'name': name, 'encrypted': encrypted, 'existed': False, 'renamed': name != original}
 
 
 def prune_backups(*, now=None):

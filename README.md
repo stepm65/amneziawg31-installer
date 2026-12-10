@@ -19,7 +19,7 @@ Version **0.36.1** · MIT licence · not affiliated with the AmneziaVPN develope
 - **I1–I5 packets:** a Generate button for each field and ready-made templates for `I1` (random bytes, DNS query, STUN binding request, QUIC-shaped packet). Enabling them with empty fields creates `I1` automatically.
 - **Extra [Interface] lines** for clients on a router, in a container or on a Linux gateway: `PostUp`, `PostDown`, `Table` and the like go into the `.conf`, its QR code and the bot, but not into the `vpn://` link. Ready-made templates and applying them to several clients at once.
 - **Monitoring:** host CPU, RAM, swap, disk and uplink traffic, per-server traffic charts, 30 days of history collected by a systemd timer.
-- **Backups:** full archives with checksums, download, schedule (daily or weekly), retention, restore with a safety snapshot, scheduled checks (the remote copy too); optional passphrase encryption (OpenPGP), after which the bot delivers every new backup to Telegram.
+- **Backups:** full archives with checksums, download, schedule (daily or weekly), retention, restore with a safety snapshot (also from a backup file uploaded from your computer, e.g. one taken on another server), scheduled checks (the remote copy too); optional passphrase encryption (OpenPGP), after which the bot delivers every new backup to Telegram.
 - **Monitoring:** token-protected Prometheus metrics — servers, clients, traffic, backups.
 - **Two-factor sign-in:** TOTP codes from any authenticator app in addition to the password, and 10 one-time recovery codes for a lost phone.
 - **Passkeys:** sign in with the device's fingerprint, face or PIN, without a password or code; a passkey does not work on a fake site.

@@ -530,7 +530,14 @@ TEXT['ru'].update({
     'maint_refresh':'Проверить ещё раз',
     'maint_backup_count':'Доступные архивы',
     'maint_no_backups':'Резервных копий пока нет',
-    'restore_empty_hint':'Создайте копию в разделе «Копии» — восстановить её можно будет здесь.', 'restore_go_copies':'К копиям',
+    'restore_empty_hint':'Создайте копию в разделе «Копии» или загрузите файл копии с компьютера.', 'restore_go_copies':'К копиям',
+    'backup_upload_title':'Копия с компьютера',
+    'backup_upload_hint':'Файл awg31-….tar.gz или .tar.gz.gpg, скачанный с этого или другого сервера, до 20 МиБ. Его проверят и добавят в список; восстановление — отдельным шагом.',
+    'backup_upload_drop':'Перетащите файл копии сюда или нажмите, чтобы выбрать',
+    'backup_upload_button':'Загрузить и проверить', 'backup_upload_busy':'Загружаем и проверяем…',
+    'backup_uploaded_ok':'Копия загружена и проверена', 'backup_upload_error':'Копию не удалось загрузить',
+    'backup_upload_big':'Файл больше 20 МиБ — это не резервная копия панели.',
+    'backup_upload_note':'Восстановление вернёт серверы, клиентов и пароль панели из копии.',
     'restore_encrypted':'Зашифрована', 'restore_verified':'Проверена',
     'maint_backups_hint':'Архив содержит конфигурации, базы и приватные ключи. Скачивайте его только в доверенном окружении.',
     'maint_restore_hint':'Выберите сохранённый архив. Перед восстановлением содержимое проверяется, а текущее состояние сохраняется в аварийной копии.',
@@ -594,7 +601,14 @@ TEXT['en'].update({
     'maint_refresh':'Run checks again',
     'maint_backup_count':'Available archives',
     'maint_no_backups':'No backups yet',
-    'restore_empty_hint':'Make one under Copies; it can then be restored here.', 'restore_go_copies':'Go to copies',
+    'restore_empty_hint':'Make one under Copies, or upload a backup file from your computer.', 'restore_go_copies':'Go to copies',
+    'backup_upload_title':'Backup from your computer',
+    'backup_upload_hint':'An awg31-….tar.gz or .tar.gz.gpg file downloaded from this or another server, up to 20 MiB. It is checked and added to the list; restoring is a separate step.',
+    'backup_upload_drop':'Drop the backup file here or click to choose it',
+    'backup_upload_button':'Upload and check', 'backup_upload_busy':'Uploading and checking…',
+    'backup_uploaded_ok':'Backup uploaded and checked', 'backup_upload_error':'The backup could not be uploaded',
+    'backup_upload_big':'The file is larger than 20 MiB: it is not a panel backup.',
+    'backup_upload_note':'A restore brings back the servers, the clients and the panel password of the backup.',
     'restore_encrypted':'Encrypted', 'restore_verified':'Verified',
     'maint_backups_hint':'Archives contain configuration, databases and private keys. Download only to a trusted environment.',
     'maint_restore_hint':'Select an existing backup. Its contents are verified and a safety snapshot is created before restoration.',
@@ -655,7 +669,22 @@ KNOWN_ERRORS = {
         'Клиент отключён': 'Client is disabled',
         'Сервер не инициализирован': 'Server is not initialized',
         'Неподдерживаемая команда': 'Unsupported command',
-    }
+    },
+    # 0.47: an uploaded backup file (the controller answers in English).
+    'ru': {
+        'Invalid backup file': 'Файл копии повреждён',
+        'The file is empty or larger than 20 MiB': 'Файл пустой или больше 20 МиБ',
+        'Not a backup archive (.tar.gz or .tar.gz.gpg)': 'Это не архив резервной копии (.tar.gz или .tar.gz.gpg)',
+        'A different backup with this name is already on the server': 'На сервере уже есть другая копия с таким именем',
+        'Cannot decrypt the backup: wrong passphrase or damaged file':
+            'Копию не удалось расшифровать: она зашифрована другой парольной фразой или повреждена. Задайте ту же фразу в «Шифрование и вынос» и загрузите снова.',
+        'This backup is encrypted. Enter its passphrase first: sudo awg31 backup-encryption on':
+            'Копия зашифрована. Сначала задайте её парольную фразу в «Шифрование и вынос» (или sudo awg31 backup-encryption on).',
+        'Unsupported backup format': 'Неизвестный формат копии',
+        'Invalid backup archive': 'Архив копии повреждён',
+        'Backup manifest does not match files': 'Состав копии не совпадает с её описанием',
+        'Backup checksum mismatch': 'Контрольные суммы копии не совпадают: файл повреждён',
+    },
 }
 
 ICONS = {
@@ -804,7 +833,7 @@ def ctl(command, data=None):
 
 def _ctl_call(command, data=None):
     timeout = 200 if command in ('telegram-connect', 'backup-verify', 'client-routing', 'routes-refresh', 'geo-refresh') else 120 if command == 'db-vacuum' else \
-        90 if command in ('server-create','backup-create','backup-export','backup-restore','backup-check') else 35
+        90 if command in ('server-create','backup-create','backup-export','backup-restore','backup-check','backup-import') else 35
     who = ACTOR.get()
     if who and isinstance(data, dict) and command not in READ_ONLY_OPS:
         data = {**data, '_actor': who}                 # the audit log names the account
@@ -2245,11 +2274,11 @@ def stat(icon_name, label, value, *, mono=True, detail=''):
             + '</div></div>')
 
 
-def error_page(request, heading, exc, status_code=400):
+def error_page(request, heading, exc, status_code=400, back='/'):
     lang = lang_of(request)
     response = page(heading, '<section class="card message-card"><p class="error-message" role="alert">'
                 + h(controller_message(lang, exc)) + '</p>'
-                + f'<a class="btn btn-secondary" href="/">{icon("arrow",18)}{h(tr(lang,"back"))}</a></section>', request)
+                + f'<a class="btn btn-secondary" href="{h(back)}">{icon("arrow",18)}{h(tr(lang,"back"))}</a></section>', request)
     response.status_code = status_code
     return response
 
@@ -5056,6 +5085,21 @@ def backup_when(item):
     return f'{found[1]}-{found[2]}-{found[3]} {found[4]}:{found[5]} UTC' if found else (stamp + ' UTC' if stamp else '')
 
 
+def backup_upload_panel(request, t):
+    """0.47: a backup file from the computer joins the copies (checked first), ready to restore."""
+    return f'''<section class="maint-form-panel backup-upload" id="backup-upload">
+      <h3>{icon('upload',19)}{h(t('backup_upload_title'))}</h3>
+      <p class="info-line">{h(t('backup_upload_hint'))}</p>
+      <form method="post" action="/maintenance/backup/upload" enctype="multipart/form-data" class="backup-upload-form">{csrf(request)}
+        <label class="profile-drop file-drop" data-file-drop>
+          <input type="file" name="file" required data-file-input accept=".gz,.gpg,application/gzip,application/pgp-encrypted,application/octet-stream">
+          {icon('upload',24)}<strong data-file-label data-many="{{n}}">{h(t('backup_upload_drop'))}</strong>
+          <small>awg31-YYYYMMDDTHHMMSSZ-….tar.gz[.gpg]</small></label>
+        <div class="backup-upload-footer"><p class="info-line">{icon('info',14)}<span>{h(t('backup_upload_note'))}</span></p>
+          <button class="btn btn-primary" type="submit" data-busy-text="{h(t('backup_upload_busy'))}">{icon('upload',16)}{h(t('backup_upload_button'))}</button></div>
+      </form></section>'''
+
+
 def restore_panel(request, t, lang, backups):
     """0.39.1: the archives as a list to pick from, the check and the restore side by side."""
     word = 'ВОССТАНОВИТЬ' if lang == 'ru' else 'RESTORE'
@@ -5063,11 +5107,13 @@ def restore_panel(request, t, lang, backups):
     if not backups:
         return (warning + f'<section class="maint-form-panel restore-panel"><div class="restore-empty">{icon("archive",28)}'
                 f'<strong>{h(t("maint_no_backups"))}</strong><p>{h(t("restore_empty_hint"))}</p>'
-                f'<a class="btn btn-secondary" href="/maintenance?tab=backups">{icon("plus",16)}{h(t("restore_go_copies"))}</a></div></section>')
+                f'<a class="btn btn-secondary" href="/maintenance?tab=backups">{icon("plus",16)}{h(t("restore_go_copies"))}</a></div></section>'
+                + backup_upload_panel(request, t))
     checked = request.query_params.get('checked', '')
     notice = ''
     if checked and any(item['name'] == checked for item in backups):
-        notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("backup_check_good"))}: '
+        said = t('backup_uploaded_ok') if request.query_params.get('uploaded') == '1' else t('backup_check_good')
+        notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(said)}: '
                   f'<span class="mono">{h(checked)}</span></span></p>')
     chosen = checked if notice else backups[0]['name']
     items = ''
@@ -5093,7 +5139,33 @@ def restore_panel(request, t, lang, backups):
             <button class="btn btn-secondary" type="submit" formaction="/maintenance/backup/check" formnovalidate>{icon('check',16)}{h(t('backup_check'))}</button>
             <button class="btn btn-danger" type="submit" data-restore-submit data-confirm-submit="{h(t('restore_warn'))}">{icon('restart',16)}{h(t('backup_restore'))}</button>
           </div></div>
-      </form></section>''')
+      </form></section>''' + backup_upload_panel(request, t))
+
+
+BACKUP_UPLOAD_LIMIT = 20 * 1024 * 1024
+
+
+@app.post('/maintenance/backup/upload')
+async def upload_backup(request: Request):
+    require_admin(request)
+    lang = lang_of(request); t = lambda key: tr(lang, key)
+    form = await request.form(max_files=1, max_fields=8, max_part_size=BACKUP_UPLOAD_LIMIT + 1024 * 1024)
+    require_csrf(request, form.get('csrf', ''))
+    item = form.get('file')
+    if not hasattr(item, 'read'): raise HTTPException(422)
+    data = await item.read(BACKUP_UPLOAD_LIMIT + 1)
+    if not data: raise HTTPException(422)
+    back = '/maintenance?tab=restore'
+    if len(data) > BACKUP_UPLOAD_LIMIT:
+        return error_page(request, t('backup_upload_error'), RuntimeError(t('backup_upload_big')), back=back)
+    try:
+        result = ctl('backup-import', {'name': str(getattr(item, 'filename', '') or '')[:200],
+                                       'content': base64.b64encode(data).decode()})
+    except RuntimeError as exc:
+        # "Not a usable backup: ERROR: <why>" from the check: the reason in the panel's language.
+        reason = re.sub(r'^Not a usable backup:\s*(?:ERROR:\s*)?', '', str(exc)).strip()
+        return error_page(request, t('backup_upload_error'), RuntimeError(reason), back=back)
+    return RedirectResponse(f'/maintenance?tab=restore&checked={quote(result["name"])}&uploaded=1', status_code=303)
 
 
 @app.post('/maintenance/backup/check')

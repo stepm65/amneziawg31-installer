@@ -436,6 +436,19 @@ echo 'a wrong passphrase 123456' >/etc/awg31-panel/backup-passphrase
 if awg31 restore-check "$sealed" 2>/dev/null; then fail 'a wrong passphrase opened the backup'; fi
 mv -f /root/passphrase.keep /etc/awg31-panel/backup-passphrase
 
+step 'A backup file uploaded from a computer joins the copies (0.47)'
+cp "/var/backups/awg31-panel/full/$sealed" /root/awg31-upload-test.bin
+python3 -c 'import base64,json; print(json.dumps({"name": "from my laptop.tar.gz.gpg", "content": base64.b64encode(open("/root/awg31-upload-test.bin","rb").read()).decode()}))' \
+  | "$MGR" backup-import > /tmp/awg31-import.json || fail 'the uploaded backup was refused'
+imported="$(python3 -c 'import json; print(json.load(open("/tmp/awg31-import.json"))["name"])')"
+[[ "$imported" == awg31-*.tar.gz.gpg && "$imported" != "$sealed" ]] || fail "unexpected name of the uploaded backup: $imported"
+[[ "${imported:6:11}" == "${sealed:6:11}" ]] || fail 'the uploaded backup is not named by its creation time'
+awg31 restore-check "$imported"
+if printf '{"name":"junk.tar.gz","content":"%s"}' "$(printf 'not a backup at all' | base64)" | "$MGR" backup-import >/dev/null 2>&1; then
+    fail 'a file that is not a backup was accepted'
+fi
+rm -f -- "/var/backups/awg31-panel/full/$imported" /root/awg31-upload-test.bin /tmp/awg31-import.json
+
 step 'New backup passphrase re-encrypts the existing archives'
 AWG31_BACKUP_PASSPHRASE='smoke NEW passphrase 2027' awg31 backup-encryption change
 opens(){ gpg --batch --quiet --pinentry-mode loopback --passphrase "$1" -d "/var/backups/awg31-panel/full/$sealed" 2>/dev/null | tar tz 2>/dev/null | grep -qx manifest.json; }

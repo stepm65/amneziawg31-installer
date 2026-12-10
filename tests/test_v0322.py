@@ -54,7 +54,7 @@ def test_the_panel_location_waits_240_seconds_and_old_sites_get_it(tmp_path):
     path.write_text(hand)
     nginx('proxy_raise_timeout', env={'AWG31_NGINX_SITE': str(path)})
     assert path.read_text() == hand and not list(tmp_path.glob('*.awg31-before-timeout'))
-    assert 'proxy_add_import; proxy_raise_timeout; return 0' in (ROOT / 'scripts/setup-nginx.sh').read_text()
+    assert 'proxy_add_import; proxy_add_upload; proxy_raise_timeout; return 0' in (ROOT / 'scripts/setup-nginx.sh').read_text()
 
 
 # ------------------------------------------------------------------ 0.32.3: the domain check and the server address
