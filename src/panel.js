@@ -1742,6 +1742,23 @@ const awgChart = {
       if (event.dataTransfer && event.dataTransfer.files.length) { input.files = event.dataTransfer.files; named(); }
     });
   }
+  // 0.47.1: a running restore: wait until the panel has restarted (its start time changes), then show the result.
+  const waiting = document.querySelector('[data-restore-wait]');
+  if (waiting) {
+    const began = Date.now();
+    const poll = async () => {
+      try {
+        const answer = await fetch('/health', { cache: 'no-store', credentials: 'same-origin' });
+        if (answer.ok) {
+          const state = await answer.json();
+          if (state.started && state.started !== waiting.dataset.started) { window.location.replace(waiting.dataset.done); return; }
+        }
+      } catch (error) { /* the panel is restarting */ }
+      if (Date.now() - began > 90000) { const slow = waiting.querySelector('[data-restore-slow]'); if (slow) slow.hidden = false; return; }
+      setTimeout(poll, 1500);
+    };
+    setTimeout(poll, 1500);
+  }
   // Restore goes only after the word is typed as asked.
   for (const form of document.querySelectorAll('form[data-restore-form]')) {
     const word = form.querySelector('[data-restore-word]');

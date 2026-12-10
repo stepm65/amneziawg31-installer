@@ -105,3 +105,37 @@ def test_nginx_takes_the_upload_and_old_sites_get_it(tmp_path):
     assert old.read_text().count('location = /maintenance/backup/upload {') == 1              # added once
     assert old.read_text().index('backup/upload') < old.read_text().index('location /sub/ {')
     assert 'proxy_add_upload' in proxy.read_text().split('--add-subscription ]]; then')[1].split('\n')[0]
+
+
+def test_a_restore_waits_for_the_restart_and_shows_the_result(ui):
+    app, client, calls = ui
+    health = client.get('/health').json()
+    assert health['ok'] is True and health['started'] == app.PROCESS_STARTED
+    unit = 'awg31-restore-0123456789'
+    waiting = client.get(f'/maintenance?tab=restore&restoring={unit}').text
+    assert 'data-restore-wait' in waiting and f'data-started="{app.PROCESS_STARTED}"' in waiting
+    assert f'data-done="/maintenance?tab=restore&amp;restored={unit}"' in waiting and 'Идёт восстановление' in waiting
+    assert 'data-restore-wait' not in client.get('/maintenance?tab=restore&restoring=awg31-restore-x').text   # not a job name
+    original = app.ctl
+    answers = {}
+
+    def fake(op, data=None):
+        if op == 'backup-restore-status':
+            calls.append((op, data)); return answers['now']
+        return original(op, data)
+    app.ctl = fake
+    answers['now'] = {'ok': True, 'restored': 'awg31-20261210T071415Z-14d48db9b8.tar.gz', 'interfaces': ['awg0'],
+                      'pre_restore_backup': 'awg31-20261210T083609Z-706e269b2c.tar.gz'}
+    done = client.get(f'/maintenance?tab=restore&restored={unit}').text
+    assert ('backup-restore-status', {'unit': unit}) in calls
+    assert 'Восстановлено из копии awg31-20261210T071415Z-14d48db9b8.tar.gz (awg0)' in done and 'awg31-20261210T083609Z-706e269b2c.tar.gz' in done
+    answers['now'] = {'ok': False, 'error': 'Backup checksum mismatch'}
+    assert 'Восстановление не удалось, прежнее состояние возвращено: Backup checksum mismatch' in client.get(f'/maintenance?tab=restore&restored={unit}').text
+    app.ctl = original
+    page = client.get('/maintenance?tab=restore').text
+    assert 'пароль и учётные записи панели останутся текущими' in page                       # the restore keeps auth.json
+    manager = (ROOT / 'src/awg31mgr').read_text()
+    assert "'backup-restore-status'" in manager and "['journalctl','-u',unit,'-o','cat'" in manager
+    assert 'backup-restore-status' in (ROOT / 'scripts/sudoers.sh').read_text()
+    js = (ROOT / 'src/panel.js').read_text()
+    assert "querySelector('[data-restore-wait]')" in js and 'state.started !== waiting.dataset.started' in js

@@ -37,7 +37,7 @@ ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop
          'backup-encryption-change','backup-remote','backup-remote-set','backup-remote-test',
          'audit-search','logging-status','logging-set','logs-read','handshake-debug','support-report',
          'owners','owner-set','owner-delete','owner-device-add','clients-import','snapshot-delete','snapshot-keep','account-set','account-delete','session-save','passkey-add','passkey-delete','passkey-used',
-         'backup-verify','backup-import','db-status','db-vacuum','metrics','metrics-set','telegram-broadcast','routes-refresh','geo-status','geo-refresh'}
+         'backup-verify','backup-import','backup-restore-status','db-status','db-vacuum','metrics','metrics-set','telegram-broadcast','routes-refresh','geo-status','geo-refresh'}
 # Ops that may give a client an owner, and ops that must know which owners are blocked.
 OWNER_OPS = {'add', 'client-policy', 'client-batch'}
 BLOCK_AWARE = {'enable', 'client-batch'}
@@ -509,6 +509,22 @@ def main():
     if op=='backup-delete': return admin.delete_backup(data)
     if op=='backup-list': return admin.list_backups()
     if op=='backup-export': return admin.export_backup(data)
+    if op=='backup-restore-status':
+        # 0.47.1: the restore job prints one JSON line on success and "ERROR: ..." on failure.
+        unit=str(data.get('unit',''))
+        if not re.fullmatch(r'awg31-restore-[0-9a-f]{10}',unit): raise ValueError('Invalid restore job')
+        cp=subprocess.run(['journalctl','-u',unit,'-o','cat','--no-pager','-n','50'],capture_output=True,text=True,timeout=20,check=False)
+        for line in reversed(cp.stdout.splitlines()):
+            line=line.strip()
+            if line.startswith('{'):
+                try: found=json.loads(line)
+                except ValueError: continue
+                if found.get('ok'):
+                    return {'ok':True,'restored':str(found.get('restored',''))[:80],'interfaces':[str(x)[:8] for x in found.get('interfaces',[])][:8],
+                            'pre_restore_backup':str(found.get('pre_restore_backup',''))[:80]}
+            if line.startswith('ERROR:'):
+                return {'ok':False,'error':line[6:].strip()[:300]}
+        return {'ok':False}
     if op=='backup-import':
         # 0.47: an uploaded archive stays only when the restore script accepts it.
         result=admin.import_backup(data)

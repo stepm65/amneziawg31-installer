@@ -16,7 +16,7 @@ AWG31_SUDO_COMMANDS=(
   client-network client-extra client-rekey client-batch client-invite client-move sub-token sub-fetch rotate rotate-schedule mask-apply probe watch-set client-policy history sessions client-history once-link once-fetch client-routing routes-refresh geo-status geo-refresh share-set routing-check routing-templates routing-batch routing-services overview host-history diagnostics
   profile-export profile-import profile-preview profile-apply profile-undo profile-undo-info owners owner-set owner-delete owner-device-add clients-import
   backup-create backup-list backup-export backup-delete backup-policy
-  backup-policy-set backup-check backup-import backup-restore
+  backup-policy-set backup-check backup-import backup-restore backup-restore-status
   audit audit-list password-change session-revoke obfuscation-generate
   add-batch totp-enable totp-disable totp-recovery-new totp-recovery-use update-status update-start snapshot-delete snapshot-keep account-set account-delete session-save passkey-add passkey-delete passkey-used backup-verify db-status db-vacuum metrics metrics-set telegram-broadcast telegram-status telegram-connect telegram-disconnect telegram-set telegram-test
   backup-encryption backup-encryption-set backup-encryption-change backup-remote

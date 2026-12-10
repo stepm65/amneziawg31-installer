@@ -125,7 +125,7 @@ def test_backup_selection_delete_schedule_and_csrf(ui):
     assert ('backup-policy-set',{k:v for k,v in policy_data.items() if k!='csrf'}) in calls
     assert c.post('/maintenance/restore',data={'csrf':token(restore),'name':archive,'confirmation':'BAD'}).status_code==400
     restored=c.post('/maintenance/restore',data={'csrf':token(restore),'name':archive,'confirmation':'ВОССТАНОВИТЬ'},follow_redirects=False)
-    assert restored.status_code==202
+    assert restored.status_code==303 and restored.headers['location']=='/maintenance?tab=restore&restoring=awg31-restore-123'
     assert ('backup-restore',{'name':archive}) in calls
     verified=c.post('/maintenance/backup/check',data={'csrf':token(restore),'name':archive})
     assert verified.status_code==200 and 'Целостность архива' in verified.text and 'Проверена' in verified.text

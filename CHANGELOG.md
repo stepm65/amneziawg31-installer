@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.47.1] — 2026-12-10
+
+- **A restore shows how it went.** After “Restore” the Restore tab says the restore is running and waits for the panel to restart by itself; then it shows which backup was restored, which servers, and the emergency copy the previous state went to (or why it failed and that the previous state is back). The old page only pointed to the systemd journal, and refreshing it could send the form again.
+- Fixed the note on the upload card: a restore keeps the current panel password and accounts (0.47.0 said the password came from the backup).
+
 ## [0.47.0] — 2026-12-10
 
 - **Upload a backup file from your computer.** Maintenance → Backups → Restore has a new “Backup from your computer” card: drop an `awg31-….tar.gz` or `.tar.gz.gpg` downloaded from this or another server (up to 20 MiB), and it is checked by the same restore script before it joins the list, ready to restore. A file renamed on the way gets its name back from the archive's creation time; an encrypted copy needs the same passphrase under Encryption and off-site; anything that is not a usable backup is refused and removed. The Nginx site takes the upload (sites made by older versions get the location on update).

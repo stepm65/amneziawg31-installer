@@ -537,7 +537,12 @@ TEXT['ru'].update({
     'backup_upload_button':'Загрузить и проверить', 'backup_upload_busy':'Загружаем и проверяем…',
     'backup_uploaded_ok':'Копия загружена и проверена', 'backup_upload_error':'Копию не удалось загрузить',
     'backup_upload_big':'Файл больше 20 МиБ — это не резервная копия панели.',
-    'backup_upload_note':'Восстановление вернёт серверы, клиентов и пароль панели из копии.',
+    'backup_upload_note':'Восстановление вернёт серверы и клиентов из копии; пароль и учётные записи панели останутся текущими.',
+    'restore_running':'Идёт восстановление: VPN и панель перезапускаются. Страница обновится сама.',
+    'restore_slow':'Панель не перезапустилась за 90 секунд.', 'restore_see':'Показать результат',
+    'restore_done':'Восстановлено из копии {name} ({servers}). Прежнее состояние сохранено в копии {safe} — её можно восстановить так же.',
+    'restore_failed':'Восстановление не удалось, прежнее состояние возвращено: {error}',
+    'restore_unknown':'Результат восстановления не найден в журнале.',
     'restore_encrypted':'Зашифрована', 'restore_verified':'Проверена',
     'maint_backups_hint':'Архив содержит конфигурации, базы и приватные ключи. Скачивайте его только в доверенном окружении.',
     'maint_restore_hint':'Выберите сохранённый архив. Перед восстановлением содержимое проверяется, а текущее состояние сохраняется в аварийной копии.',
@@ -608,7 +613,12 @@ TEXT['en'].update({
     'backup_upload_button':'Upload and check', 'backup_upload_busy':'Uploading and checking…',
     'backup_uploaded_ok':'Backup uploaded and checked', 'backup_upload_error':'The backup could not be uploaded',
     'backup_upload_big':'The file is larger than 20 MiB: it is not a panel backup.',
-    'backup_upload_note':'A restore brings back the servers, the clients and the panel password of the backup.',
+    'backup_upload_note':'A restore brings back the servers and the clients of the backup; the panel password and accounts stay as they are.',
+    'restore_running':'Restoring: the VPN and the panel restart. This page refreshes by itself.',
+    'restore_slow':'The panel did not restart within 90 seconds.', 'restore_see':'Show the result',
+    'restore_done':'Restored from backup {name} ({servers}). The previous state is saved in backup {safe}, which can be restored the same way.',
+    'restore_failed':'The restore failed and the previous state is back: {error}',
+    'restore_unknown':'The result of the restore is not in the journal.',
     'restore_encrypted':'Encrypted', 'restore_verified':'Verified',
     'maint_backups_hint':'Archives contain configuration, databases and private keys. Download only to a trusted environment.',
     'maint_restore_hint':'Select an existing backup. Its contents are verified and a safety snapshot is created before restoration.',
@@ -1845,9 +1855,13 @@ def login_form(request, error='', next_path='/'):
         </form>{passkey_login}</section>''', request)
 
 
+PROCESS_STARTED = f'{time.time():.3f}'
+
+
 @app.get('/health')
 def health():
-    return {'ok': True, 'service': 'awg31-panel'}
+    # "started" changes when the panel restarts: the restore page waits for that (0.47.1).
+    return {'ok': True, 'service': 'awg31-panel', 'started': PROCESS_STARTED}
 
 
 @app.get('/login')
@@ -5100,10 +5114,38 @@ def backup_upload_panel(request, t):
       </form></section>'''
 
 
+RESTORE_UNIT = re.compile(r'^awg31-restore-[0-9a-f]{10}$')
+
+
+def restore_progress(request, t):
+    """0.47.1: while a restore runs the tab waits for the panel to restart; then it shows what happened."""
+    running = request.query_params.get('restoring', '')
+    if RESTORE_UNIT.fullmatch(running):
+        return (f'<div class="restore-progress" role="status" data-restore-wait data-started="{PROCESS_STARTED}" '
+                f'data-done="/maintenance?tab=restore&amp;restored={running}">'
+                f'<span class="restore-spinner" aria-hidden="true"></span><p data-restore-text>{h(t("restore_running"))}</p>'
+                f'<p class="restore-slow" data-restore-slow hidden>{h(t("restore_slow"))} '
+                f'<a href="/maintenance?tab=restore&amp;restored={running}">{h(t("restore_see"))}</a></p></div>')
+    done = request.query_params.get('restored', '')
+    if not RESTORE_UNIT.fullmatch(done):
+        return ''
+    try:
+        state = ctl('backup-restore-status', {'unit': done})
+    except RuntimeError:
+        state = {}
+    if state.get('ok'):
+        text = t('restore_done').format(name=state.get('restored', ''), servers=', '.join(state.get('interfaces') or []),
+                                        safe=state.get('pre_restore_backup', ''))
+        return f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(text)}</span></p>'
+    if state.get('error'):
+        return f'<div class="maint-warning is-error" role="alert">{icon("alert",20)}<p>{h(t("restore_failed").format(error=state["error"]))}</p></div>'
+    return f'<p class="bulk-notice" role="status">{icon("info",16)}<span>{h(t("restore_unknown"))}</span></p>'
+
+
 def restore_panel(request, t, lang, backups):
     """0.39.1: the archives as a list to pick from, the check and the restore side by side."""
     word = 'ВОССТАНОВИТЬ' if lang == 'ru' else 'RESTORE'
-    warning = f'<div class="maint-warning">{icon("alert",20)}<p>{h(t("maint_restore_warning_short"))}</p></div>'
+    warning = restore_progress(request, t) + f'<div class="maint-warning">{icon("alert",20)}<p>{h(t("maint_restore_warning_short"))}</p></div>'
     if not backups:
         return (warning + f'<section class="maint-form-panel restore-panel"><div class="restore-empty">{icon("archive",28)}'
                 f'<strong>{h(t("maint_no_backups"))}</strong><p>{h(t("restore_empty_hint"))}</p>'
@@ -5193,16 +5235,9 @@ async def restore_backup(request: Request):
         ctl('backup-check',{'name':name})
         result=ctl('backup-restore',{'name':name})
     except RuntimeError as exc:
-        return error_page(request,tr(lang,'maintenance_error'),exc)
-    response = page(tr(lang,'maint_restore'), f'''<section class="card message-card">
-       <div class="section-overline">AWG / RESTORE</div>
-       <h2>{icon('check',22)} {h(tr(lang,'maint_restore'))}</h2>
-       <p>{h(tr(lang,'restore_sent'))}</p>
-       <code class="mono">{h(result['scheduled'])}</code>
-       <p><a class="btn btn-secondary" href="/maintenance?tab=restore">{h(tr(lang,'back'))}</a></p>
-       </section>''', request)
-    response.status_code = 202
-    return response
+        return error_page(request,tr(lang,'maintenance_error'),exc,back='/maintenance?tab=restore')
+    # 0.47.1: back to the tab (a refresh cannot send the form again), which waits for the restart.
+    return RedirectResponse(f"/maintenance?tab=restore&restoring={quote(str(result.get('scheduled','')))}",status_code=303)
 
 
 @app.get('/maintenance/backup/{name}')
