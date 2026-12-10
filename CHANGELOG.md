@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.46.0] — 2026-12-10
+
+- **An interrupted installation goes on.** From Install until the end the wizard keeps its answers (`/var/lib/awg31-install`, root only). After a failure or after the reboot Secure Boot needs for the key enrolment, the same command offers to continue with them and shows the summary first; steps already done are not repeated (the VPN keeps its keys and clients, the administrator password stays). Before a VPN exists you may start over; `--uninstall --purge` deletes the kept answers too.
+- **Answers file:** every installation saves `/root/awg31-answers.env` (no password, no bot token; this server's address and interface commented out). `install.sh --answers FILE` installs the same way without questions on another server; the file is read as data and checked line by line.
+- **Dry run:** `install.sh --dry-run` (with or without `--answers`) checks the server, asks or reads everything, shows the summary and the answers, and changes nothing.
+
 ## [0.45.0] — 2026-12-10
 
 - **Let's Encrypt for the panel.** HTTPS can now use a free trusted certificate: in the wizard (HTTPS for the panel → Let's Encrypt; preselected when a domain is given), with `sudo awg31 nginx` (option 3) or unattended with `AWG31_NGINX_CHOICE=3`. certbot checks the domain over HTTP on port 80 (a small Nginx site answers the check and sends everything else to HTTPS), the certificate renews by itself and Nginx reloads after each renewal. The wizard warns when the domain does not point to the server and refuses an IP address or a busy port 80.

@@ -145,6 +145,17 @@ declare -A T_ru=(
   [q_pass]='Пароль администратора: введите свой (минимум 12 символов) или нажмите Enter — будет создан случайный.'
   [q_pass_input]='Пароль администратора веб-панели: ' [q_pass_repeat]='Повторите пароль: '
   [q_confirm]='Подтверждаете установку? [y/N]'
+  [res_title]='Прерванная установка'
+  [res_text]='Найдена установка, прерванная %s. Продолжить с теми же ответами? Перед продолжением будет сводка.'
+  [res_text_vpn]='VPN awg0 уже создан этой установкой: его настройки не меняются, клиенты и ключи сохраняются.'
+  [res_no_restart]='VPN awg0 уже создан этой установкой, поэтому начать заново нельзя. Начать с нуля (удалив VPN): bash install.sh --uninstall --purge'
+  [btn_continue]='Продолжить' [btn_restart]='Начать заново' [btn_done]='Готово'
+  [sum_resume]='Продолжение установки, прерванной %s' [sum_resume_vpn]='VPN awg0 уже создан — его параметры не меняются'
+  [sum_dry]='Пробный запуск: ничего не будет установлено или изменено'
+  [dry_done]='Пробный запуск закончен: на сервере ничего не изменено. Ответы для такой же установки без вопросов:'
+  [answers_saved]='Ответы мастера (без пароля и токена): %s. Такая же установка на другом сервере: install.sh --answers %s'
+  [q_resume]='Найдена установка, прерванная %s. Продолжить с теми же ответами? [Y/n]'
+  [s_resume]='Продолжение установки'
   [prepare_failed]='Модуль AmneziaWG 3.1 не готов. Если Secure Boot попросил зарегистрировать ключ (MOK): перезагрузите сервер, в консоли провайдера выберите «Enroll MOK», введите придуманный пароль и запустите ту же команду установки ещё раз.'
   [q_nginx]='Вариант 0/1/2' [q_bad_choice]='Нужно выбрать 0, 1 или 2'
   [q_firewall]='Включён %s. Открыть в нём UDP-порт VPN? [Y/n]'
@@ -285,6 +296,17 @@ declare -A T_en=(
   [q_pass]='Administrator password: type your own (12 characters or more) or press Enter for a random one.'
   [q_pass_input]='Web panel administrator password: ' [q_pass_repeat]='Repeat the password: '
   [q_confirm]='Go ahead with the installation? [y/N]'
+  [res_title]='Interrupted installation'
+  [res_text]='An installation interrupted %s was found. Continue with the same answers? A summary comes before anything goes on.'
+  [res_text_vpn]='The awg0 VPN was already created by it: its settings stay, clients and keys are kept.'
+  [res_no_restart]='The awg0 VPN was already created by this installation, so it cannot start over. To start from scratch (deleting the VPN): bash install.sh --uninstall --purge'
+  [btn_continue]='Continue' [btn_restart]='Start over' [btn_done]='Done'
+  [sum_resume]='Continuing the installation interrupted %s' [sum_resume_vpn]='the awg0 VPN is already created: its settings do not change'
+  [sum_dry]='Dry run: nothing will be installed or changed'
+  [dry_done]='Dry run finished: nothing was changed on the server. The answers for the same installation without questions:'
+  [answers_saved]='Wizard answers (without the password and the token): %s. The same installation on another server: install.sh --answers %s'
+  [q_resume]='An installation interrupted %s was found. Continue with the same answers? [Y/n]'
+  [s_resume]='Continuing the installation'
   [prepare_failed]='The AmneziaWG 3.1 module is not ready. If Secure Boot asked to enrol the key (MOK): reboot the server, choose “Enroll MOK” in the provider console, type the password you made up and run the same installation command again.'
   [q_nginx]='Option 0/1/2' [q_bad_choice]='Choose 0, 1 or 2'
   [q_firewall]='%s is active. Open the VPN UDP port in it? [Y/n]'
@@ -432,6 +454,12 @@ wiz_summary_text() {
     https="$(wiz_https_label long)"
     pass="$([[ -n "${WIZ_PASSWORD:-}" ]] && ui_t v_own || ui_t v_gen)"
     addr="${ENDPOINT_DOMAIN:-$ENDPOINT}"
+    if [[ "${DRY_RUN:-0}" == 1 ]]; then printf '%s\n\n' "$(ui_t sum_dry)"; fi
+    if [[ "${RESUME:-0}" == 1 ]]; then
+        printf '%s' "$(ui_f sum_resume "$WIZ_RESUME_WHEN")"
+        if [[ "${RESUME_VPN:-0}" == 1 ]]; then printf ': %s' "$(ui_t sum_resume_vpn)"; fi
+        printf '\n\n'
+    fi
     printf '%s\n' "$(ui_t sum_settings)"
     printf '  • %s\n' "$(ui_f sum_vpn "$PORT" "$SUBNET")" "$(ui_f sum_addr "$addr")" "$(ui_f sum_dns "$DNS")" \
         "$(ui_f sum_mode "$([[ "$MODE" == full ]] && ui_t mode_full_short || ui_t mode_split_short)" "$UPLINK" "$MTU")" \
@@ -447,6 +475,74 @@ wiz_summary_text() {
     if [[ -n "${WIZ_TG_TOKEN:-}" ]]; then printf '  • %s\n' "$(ui_t sum_c_tg)"; fi
     printf '  • %s\n' "$(ui_f sum_c_log "$WIZ_LOG")"
 }
+
+# ---------------------------------------------------------------- answers (0.46)
+# The answers as an AWG31_* file for `install.sh --answers`: no password, no bot token. Values that
+# belong to this server (its address, interface, domain) are commented out or marked.
+wiz_q() { local v="$1"; [[ "$v" != *"'"* ]] || v="${v//\'/}"; printf "'%s'" "$v"; }
+wiz_answers_text() {
+    local choice=0
+    case "$NGINX_MODE" in self-signed) choice=1 ;; existing) choice=2 ;; letsencrypt) choice=3 ;; esac
+    cat <<EOF
+# AmneziaWG 3.1 Console — answers of the setup wizard ($(date -u '+%Y-%m-%d %H:%M UTC'))
+# The same installation without questions: bash install.sh --answers FILE  (try first: --dry-run)
+# No password and no bot token here: a password is generated (or AWG31_PASSWORD_FILE), the bot token is yours to add.
+AWG31_LANG=$(wiz_q "$WIZ_LANG")
+AWG31_SUBNET=$(wiz_q "$SUBNET")
+AWG31_PORT=$(wiz_q "$PORT")
+AWG31_MTU=$(wiz_q "$MTU")
+AWG31_DNS=$(wiz_q "$DNS")
+AWG31_MODE=$(wiz_q "$MODE")
+AWG31_PANEL_PORT=$(wiz_q "$PANEL_PORT")
+AWG31_FIRST_CLIENT=$(wiz_q "${FIRST_CLIENT:-skip}")
+AWG31_ADMIN_NAME=$(wiz_q "$ADMIN_NAME")
+AWG31_OPEN_FIREWALL=$(wiz_q "${AWG31_OPEN_FIREWALL:-yes}")
+AWG31_NGINX_CHOICE=$(wiz_q "$choice")
+EOF
+    echo "# This server's own values: detected on another server, or change them."
+    echo "# AWG31_ENDPOINT=$(wiz_q "$ENDPOINT")"
+    echo "# AWG31_UPLINK=$(wiz_q "$UPLINK")"
+    if [[ -n "${ENDPOINT_DOMAIN:-}" ]]; then echo "AWG31_ENDPOINT_DOMAIN=$(wiz_q "$ENDPOINT_DOMAIN")"; fi
+    if [[ "$NGINX_MODE" != none ]]; then
+        echo "AWG31_NGINX_HOST=$(wiz_q "$NGINX_HOST")"
+        echo "AWG31_NGINX_HTTPS_PORT=$(wiz_q "$NGINX_HTTPS_PORT")"
+        if [[ -n "${NGINX_ALLOW:-}" ]]; then echo "AWG31_NGINX_ALLOW=$(wiz_q "$NGINX_ALLOW")"; fi
+        if [[ "$NGINX_MODE" == existing ]]; then
+            echo "AWG31_NGINX_CERT=$(wiz_q "$NGINX_CERT")"
+            echo "AWG31_NGINX_KEY=$(wiz_q "$NGINX_KEY")"
+        fi
+    fi
+    local admins="${WIZ_TG_ADMINS:-${AWG31_TELEGRAM_ADMINS:-}}"
+    if [[ -n "$admins" ]]; then
+        echo "# AWG31_TELEGRAM_TOKEN='...'   (add the token to connect the bot)"
+        echo "AWG31_TELEGRAM_ADMINS=$(wiz_q "$admins")"
+    fi
+}
+# The interrupted-installation state: every answer (the password and the token too), root only,
+# deleted when the installation finishes. RESUME_DIR/done lists the steps that must not run twice.
+RESUME_DIR="${AWG31_RESUME_DIR:-/var/lib/awg31-install}"
+WIZ_RESUME_VARS=(WIZ_LANG SUBNET PORT MTU ENDPOINT ENDPOINT_DOMAIN DNS MODE UPLINK PANEL_PORT FIRST_CLIENT ADMIN_NAME
+                 NGINX_MODE NGINX_HOST NGINX_HTTPS_PORT NGINX_CERT NGINX_KEY NGINX_ALLOW NGINX_SELINUX_ACK
+                 AWG31_OPEN_FIREWALL WIZ_PASSWORD WIZ_TG_TOKEN WIZ_TG_ADMINS WIZ_TG_NAME)
+wiz_resume_save() {
+    local name
+    (umask 077; install -d -m 700 "$RESUME_DIR"
+     { printf 'WIZ_RESUME_WHEN=%q\n' "$(date '+%Y-%m-%d %H:%M')"
+       for name in "${WIZ_RESUME_VARS[@]}"; do printf '%s=%q\n' "$name" "${!name:-}"; done; } > "$RESUME_DIR/answers.sh.new"
+     mv -f "$RESUME_DIR/answers.sh.new" "$RESUME_DIR/answers.sh"; : >> "$RESUME_DIR/done")
+}
+wiz_resume_load() {
+    # Written by wiz_resume_save, root only: plain NAME=value lines, nothing else is taken.
+    local line
+    while IFS= read -r line; do
+        [[ "$line" =~ ^(WIZ_RESUME_WHEN|WIZ_[A-Z_]+|SUBNET|PORT|MTU|ENDPOINT|ENDPOINT_DOMAIN|DNS|MODE|UPLINK|PANEL_PORT|FIRST_CLIENT|ADMIN_NAME|NGINX_[A-Z_]+|AWG31_OPEN_FIREWALL)= ]] || continue
+        eval "$line"
+    done < "$RESUME_DIR/answers.sh"
+}
+wiz_resume_found() { [[ -f "$RESUME_DIR/answers.sh" ]]; }
+wiz_done() { [[ -f "$RESUME_DIR/done" ]] && grep -qx "$1" "$RESUME_DIR/done"; }
+wiz_mark() { (umask 077; install -d -m 700 "$RESUME_DIR"; echo "$1" >> "$RESUME_DIR/done"); }
+wiz_resume_clear() { rm -rf -- "$RESUME_DIR"; }
 
 # ---------------------------------------------------------------- whiptail wrappers
 # whiptail draws on the terminal and writes the answer to stderr: swap them.
@@ -483,6 +579,15 @@ ui_syscheck() {
         exit 1
     fi
     wt --title "$(ui_t check_title)" --msgbox "$text" "$height" "$width" || exit 1
+}
+
+# An interrupted installation: 0 = continue with its answers, 1 = start over.
+ui_resume() {
+    local text
+    text="$(ui_f res_text "$WIZ_RESUME_WHEN")"
+    if wiz_done vpn; then text+=$'\n\n'"$(ui_t res_text_vpn)"; fi
+    whiptail --backtitle "$(ui_t backtitle)" --title "$(ui_t res_title)" --yes-button "$(ui_t btn_continue)" \
+        --no-button "$(ui_t btn_restart)" --yesno "$text" 14 76 3>&1 1>&2 2>&3
 }
 
 # Quick or every setting. Returns "quick" or "full".
@@ -716,7 +821,10 @@ ui_summary() {
     local text height width
     text="$(wiz_summary_text)"
     read -r height width < <(wiz_box_size "$text" 7)
-    whiptail --backtitle "$(ui_t backtitle)" --title "$(ui_t sum_title)" --yes-button "$(ui_t btn_install)" --no-button "$(ui_t btn_edit)" \
+    local yes=btn_install no=btn_edit
+    if [[ "${DRY_RUN:-0}" == 1 ]]; then yes=btn_done; fi
+    if [[ "${RESUME_VPN:-0}" == 1 ]]; then yes=btn_continue no=btn_cancel; fi
+    whiptail --backtitle "$(ui_t backtitle)" --title "$(ui_t sum_title)" --yes-button "$(ui_t "$yes")" --no-button "$(ui_t "$no")" \
         --yesno "$text" "$height" "$width" 3>&1 1>&2 2>&3
 }
 

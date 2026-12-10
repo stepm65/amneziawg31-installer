@@ -98,6 +98,17 @@ Prefer to read the code first? Clone the repository and run `sudo bash install.s
 
 For automation, set `AWG31_UNATTENDED=1`: no questions are asked and defaults are used unless a variable overrides them.
 
+**Answers file.** Every installation saves its answers to `/root/awg31-answers.env` (no password, no bot token; this server's address and interface are commented out). Copy it to another server for the same installation without questions, trying it first with `--dry-run`:
+
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/install.sh) --answers awg31-answers.env --dry-run
+bash <(curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/install.sh) --answers awg31-answers.env
+```
+
+The file holds `AWG31_NAME='value'` lines from the table below and is read as data, never run: an unknown name or a `$`, quote or backslash in a value stops the installer.
+
+**Dry run.** `--dry-run` checks the server and asks every question (or reads `--answers`), shows the summary and the answers it would install with, and changes nothing — no packages, no files.
+
 ```bash
 curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/install.sh | \
   sudo env AWG31_UNATTENDED=1 AWG31_ENDPOINT=203.0.113.10 AWG31_ENDPOINT_DOMAIN=vpn.example.com AWG31_PORT=51820 bash
@@ -449,7 +460,9 @@ If a server shows a warning that `H1–H4` are `1, 2, 3, 4`, press **Generate pa
 
 ### Interrupted installation
 
-If the installer stopped after the VPN was created but before the panel started, it will not overwrite the existing server. If nothing was created yet (the failure came before the VPN step), simply run the installer again. If the VPN exists and the stop happened after the administrator password step, finish the setup from a clone of the repository. To throw the half-made setup away and start over, run the installer with `--uninstall --purge`.
+Since 0.46 the wizard keeps its answers (in `/var/lib/awg31-install`, root only, the password and the bot token included) from the moment you press Install until the installation finishes. Run the **same command** again after a failure or after the reboot Secure Boot needs for the key enrolment (MOK): the wizard offers to continue with the same answers and shows the summary first. Steps already done are not repeated: a VPN created by the interrupted run keeps its keys and clients, the administrator password stays. While no VPN exists yet you may also start over. To throw a half-made setup away, run the installer with `--uninstall --purge` (it also deletes the kept answers).
+
+Installations interrupted by versions before 0.46 (no kept answers): if the VPN exists and the stop happened after the administrator password step, finish the setup from a clone of the repository.
 
 ```bash
 git clone https://github.com/stepm65/amneziawg31-installer.git

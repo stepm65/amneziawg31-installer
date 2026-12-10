@@ -7,6 +7,8 @@
 #   bash <(curl -Ls .../install.sh) --upgrade     update panel + controller only
 #   bash <(curl -Ls .../install.sh) --doctor      read-only diagnostics
 #   bash <(curl -Ls .../install.sh) --uninstall [--purge]
+#   bash <(curl -Ls .../install.sh) --answers FILE  install without questions from a wizard answers file
+#   bash <(curl -Ls .../install.sh) --dry-run     check and ask everything, change nothing
 #
 # Unattended installation (no questions): set AWG31_UNATTENDED=1 and, when the
 # defaults do not fit, AWG31_SUBNET, AWG31_PORT, AWG31_MTU, AWG31_ENDPOINT,
@@ -33,6 +35,9 @@ AmneziaWG 3.1 Console installer
   ... --doctor                       read-only diagnostics
   ... --uninstall [--purge]          remove the console (and, with --purge, all VPN data)
   ... --allow-downgrade              let --upgrade install an older version
+  ... --answers FILE                 install without questions from an answers file
+                                     (the wizard saves one to /root/awg31-answers.env)
+  ... --dry-run                      check the server and ask (or read the answers), change nothing
   AWG31_UNATTENDED=1 ...             install without questions (see the README)
 EOF
 }
@@ -42,8 +47,15 @@ TARGET="${AWG31_VERSION:-}"
 UNATTENDED="${AWG31_UNATTENDED:-0}"
 ALLOW_DOWNGRADE=0
 PURGE=0
-for arg in "$@"; do
+ANSWERS=''
+DRY_RUN="${AWG31_DRY_RUN:-0}"
+args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do
+    arg="${args[i]}"
     case "$arg" in
+        --answers) i=$((i + 1)); ANSWERS="${args[i]:-}"; [[ -n "$ANSWERS" ]] || { usage >&2; die '--answers needs a file'; } ;;
+        --answers=*) ANSWERS="${arg#--answers=}" ;;
+        --dry-run) DRY_RUN=1 ;;
         --install) MODE=install ;;
         --upgrade|--update) MODE=upgrade ;;
         --doctor) MODE=doctor ;;
@@ -56,9 +68,41 @@ for arg in "$@"; do
         *) usage >&2; die "Unknown argument: $arg" ;;
     esac
 done
+
+# An answers file: AWG31_* lines as the wizard writes them (and the unattended variables in the README).
+# It is read as data, never run: only known names, one value per line.
+read_answers() {
+    local line key value n=0
+    [[ -f "$1" && -r "$1" ]] || die "Cannot read the answers file: $1"
+    while IFS= read -r line || [[ -n "$line" ]]; do
+        n=$((n + 1)); line="${line%$'\r'}"
+        [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
+        [[ "$line" =~ ^(export[[:space:]]+)?(AWG31_[A-Z_]+)=(.*)$ ]] || die "Answers file, line $n: expected AWG31_NAME=value"
+        key="${BASH_REMATCH[2]}" value="${BASH_REMATCH[3]}"
+        case "$key" in
+            AWG31_LANG|AWG31_SUBNET|AWG31_RANDOM_SUBNET|AWG31_PORT|AWG31_MTU|AWG31_ENDPOINT|AWG31_ENDPOINT_DOMAIN|AWG31_DNS|\
+            AWG31_MODE|AWG31_UPLINK|AWG31_PANEL_PORT|AWG31_FIRST_CLIENT|AWG31_ADMIN_NAME|AWG31_PASSWORD_FILE|\
+            AWG31_OPEN_FIREWALL|AWG31_NGINX_CHOICE|AWG31_NGINX_HOST|AWG31_NGINX_HTTPS_PORT|AWG31_NGINX_CERT|\
+            AWG31_NGINX_KEY|AWG31_NGINX_ALLOW|AWG31_TELEGRAM_TOKEN|AWG31_TELEGRAM_ADMINS|AWG31_TELEGRAM_LANG|\
+            AWG31_TELEGRAM_NOTIFY|AWG31_VERSION) ;;
+            *) die "Answers file, line $n: unknown setting $key" ;;
+        esac
+        if [[ "$value" =~ ^\'(.*)\'[[:space:]]*$ || "$value" =~ ^\"(.*)\"[[:space:]]*$ ]]; then value="${BASH_REMATCH[1]}"; fi
+        [[ "$value" != *[\'\"\`\$\\]* ]] || die "Answers file, line $n: quotes, \$, \` and backslashes are not allowed in values"
+        printf -v "$key" '%s' "$value"
+        export "${key?}"
+    done < "$1"
+}
+if [[ -n "$ANSWERS" ]]; then
+    read_answers "$ANSWERS"
+    UNATTENDED=1
+    TARGET="${TARGET:-${AWG31_VERSION:-}}"
+fi
+export AWG31_UNATTENDED="$UNATTENDED" AWG31_DRY_RUN="$DRY_RUN"
 if [[ -n "$TARGET" && "$TARGET" != dev-latest && ! "$TARGET" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
     die "Invalid version '$TARGET': use a release tag such as v0.9.6, or dev-latest"
 fi
+if [[ "$DRY_RUN" == 1 && "$MODE" != install ]]; then die '--dry-run is for a new installation only'; fi
 
 if [[ ${EUID} -ne 0 ]]; then
     cat >&2 <<EOF
@@ -242,6 +286,9 @@ if [[ -f /var/lib/awg31-panel/state.sqlite3 || -e /etc/amnezia/amneziawg/awg0.co
     vpn_data=1
 fi
 
+if [[ "$DRY_RUN" == 1 && ( $panel_installed -eq 1 || $vpn_data -eq 1 ) ]]; then
+    die "$(L 'Пробный запуск — только для новой установки, а здесь консоль уже есть (или её данные)' 'A dry run is for a new installation only: the console (or its data) is already here')"
+fi
 if [[ "$MODE" == install && $panel_installed -eq 1 ]]; then
     say 'AmneziaWG 3.1 Console is already installed here: switching to update mode'
     MODE=upgrade
@@ -262,6 +309,11 @@ if [[ "$MODE" == upgrade ]]; then
     exit 0
 fi
 
+# 0.46: the wizard keeps its answers until it finishes; with them an interrupted installation goes on.
+if [[ $vpn_data -eq 1 && -f /var/lib/awg31-install/answers.sh ]] && grep -q 'scripts/prepare-awg31.sh' "$PROJECT/scripts/setup-wizard.sh"; then
+    say "$(L 'Найдена прерванная установка с сохранёнными ответами: продолжаем её' 'An interrupted installation with saved answers was found: continuing it')"
+    vpn_data=0
+fi
 if [[ $vpn_data -eq 1 ]]; then
     cat >&2 <<EOF
 [AWG31 ERROR] VPN data exists here, but the panel is not installed (an interrupted
@@ -277,6 +329,9 @@ fi
 # The wizard checks the server and asks everything first; the kernel module and tools are built
 # (scripts/prepare-awg31.sh) only after the person confirms the summary, as the first install step.
 # Releases before 0.44 expect them ready before their wizard starts.
+if [[ "$DRY_RUN" == 1 ]] && ! grep -q 'AWG31_DRY_RUN' "$PROJECT/scripts/setup-wizard.sh"; then
+    die "$(L 'Эта версия не поддерживает пробный запуск (нужна 0.46 или новее)' 'This version has no dry run (0.46 or newer is needed)')"
+fi
 if ! grep -q 'scripts/prepare-awg31.sh' "$PROJECT/scripts/setup-wizard.sh"; then
     say 'Preparing the AmneziaWG 3.1 kernel module and tools (no PPA, no Docker)'
     bash "$PROJECT/scripts/prepare-awg31.sh" <"$TTY" ||
@@ -288,4 +343,5 @@ else
     say "$(L 'Запускаем мастер установки VPN и веб-панели' 'Starting the interactive VPN and web panel setup')"
 fi
 AWG31_UNATTENDED="$UNATTENDED" bash "$PROJECT/scripts/setup-wizard.sh" <"$TTY"
+if [[ "$DRY_RUN" == 1 ]]; then exit 0; fi
 install_menu

@@ -330,3 +330,78 @@ def test_panel_allow_rewrites_the_site(tmp_path):
         text = site.read_text()
         assert re.findall(r'^    allow ([0-9./]+);$', text, re.M) == expect
         assert ('    deny all;' in text) == bool(expect) and '        allow all;' in text      # /sub/ stays open
+
+
+def test_resume_answers_round_trip_root_only(tmp_path):
+    state = tmp_path / 'state'
+    script = '\n'.join([
+        f'AWG31_RESUME_DIR="{state}"; RESUME_DIR="{state}"',
+        "WIZ_LANG=en WIZ_PASSWORD=\"it's a \\$secret pass\" WIZ_TG_TOKEN='123:abc' WIZ_TG_ADMINS=42 WIZ_TG_NAME=bot",
+        "DNS='1.1.1.1, 1.0.0.1' NGINX_ALLOW='198.51.100.9' NGINX_SELINUX_ACK=no",
+        'wiz_resume_save', 'wiz_mark vpn',
+        "WIZ_PASSWORD='' DNS='' PORT=1 WIZ_TG_TOKEN=''",
+        'wiz_resume_load',
+        'echo "pw=[$WIZ_PASSWORD] dns=[$DNS] port=[$PORT] tg=[$WIZ_TG_TOKEN] when=[${WIZ_RESUME_WHEN:+set}]"',
+        'wiz_done vpn && echo vpn-done', 'wiz_done user || echo user-not',
+        'wiz_resume_clear; wiz_resume_found || echo cleared', ''])
+    probe = tmp_path / 'perm'
+    out, _ = run(tmp_path, script.replace('wiz_resume_clear;', f'stat -c %a "{state}" "{state}/answers.sh" > "{probe}"; wiz_resume_clear;'))
+    assert out.returncode == 0, out.stderr
+    assert "pw=[it's a $secret pass] dns=[1.1.1.1, 1.0.0.1] port=[51820] tg=[123:abc] when=[set]" in out.stdout
+    assert 'vpn-done' in out.stdout and 'user-not' in out.stdout and 'cleared' in out.stdout
+    assert probe.read_text().split() == ['700', '600']
+
+
+def test_resume_screen_and_summary_modes(tmp_path):
+    script = '\n'.join([
+        f'RESUME_DIR="{tmp_path}/s"', 'wiz_mark vpn',
+        "WIZ_RESUME_WHEN='2026-12-10 10:00' RESUME=1 RESUME_VPN=1",
+        'ui_resume && echo continue',
+        'ui_summary; echo "rc=$?"',
+        'RESUME=0 RESUME_VPN=0 DRY_RUN=1', 'ui_summary', ''])
+    out, calls = run(tmp_path, script, ['', '', ''])
+    assert 'continue' in out.stdout
+    assert '--yes-button Продолжить --no-button Начать заново' in calls and 'VPN awg0 уже создан этой установкой' in calls
+    assert 'Продолжение установки, прерванной 2026-12-10 10:00: VPN awg0 уже создан' in calls
+    assert '--yes-button Продолжить --no-button Отмена' in calls                    # no "Change" once the VPN exists
+    assert '--yes-button Готово --no-button Изменить' in calls and 'Пробный запуск: ничего не будет установлено' in calls
+
+
+def test_answers_file_round_trip_through_install_sh(tmp_path):
+    answers = tmp_path / 'answers.env'
+    script = '\n'.join([
+        "WIZ_LANG=en NGINX_MODE=letsencrypt NGINX_HOST=vpn.example.org NGINX_ALLOW='198.51.100.9' ENDPOINT_DOMAIN=vpn.example.org",
+        "DNS='1.1.1.1, 1.0.0.1' FIRST_CLIENT='' WIZ_TG_ADMINS=42 WIZ_PASSWORD=never-written WIZ_TG_TOKEN=never-written-either",
+        f'wiz_answers_text > "{answers}"', ''])
+    out, _ = run(tmp_path, script)
+    assert out.returncode == 0, out.stderr
+    text = answers.read_text()
+    assert 'never-written' not in text and "# AWG31_ENDPOINT='203.0.113.5'" in text and "# AWG31_UPLINK='eth0'" in text
+    reader = f'''die(){{ echo "DIE: $*"; exit 1; }}
+eval "$(sed -n '/^read_answers() {{/,/^}}/p' "{ROOT}/install.sh")"
+read_answers "$1"; env | grep ^AWG31_ | sort'''
+    parsed = subprocess.run(['bash', '-c', reader, 'x', str(answers)], capture_output=True, text=True, env={'PATH': os.environ['PATH']})
+    assert parsed.returncode == 0, parsed.stdout + parsed.stderr
+    for line in ('AWG31_DNS=1.1.1.1, 1.0.0.1', 'AWG31_FIRST_CLIENT=skip', 'AWG31_NGINX_CHOICE=3', 'AWG31_NGINX_HOST=vpn.example.org',
+                 'AWG31_NGINX_ALLOW=198.51.100.9', 'AWG31_LANG=en', 'AWG31_TELEGRAM_ADMINS=42', 'AWG31_PORT=51820'):
+        assert line in parsed.stdout, line
+    for bad, why in (('AWG31_PORT=$(id)', 'not allowed'), ('AWG31_EVIL=1', 'unknown setting'), ('rm -rf /', 'expected AWG31_NAME')):
+        answers.write_text(bad + '\n')
+        result = subprocess.run(['bash', '-c', reader, 'x', str(answers)], capture_output=True, text=True)
+        assert result.returncode == 1 and why in result.stdout, bad
+
+
+def test_dry_run_and_resume_wiring():
+    install = (ROOT / 'install.sh').read_text()
+    assert '--answers) i=$((i + 1)); ANSWERS="${args[i]:-}"' in install and '--dry-run) DRY_RUN=1' in install
+    assert install.index('read_answers "$ANSWERS"') < install.index('# The language comes first')     # the answers set the language
+    assert 'if [[ "$DRY_RUN" == 1 ]]; then exit 0; fi\ninstall_menu' in install
+    assert '-f /var/lib/awg31-install/answers.sh' in install                                         # an interrupted run goes on
+    wizard = (ROOT / 'scripts/setup-wizard.sh').read_text()
+    dry = wizard.index('if [[ "$DRY_RUN" == 1 ]]; then\n    [[ "$UI" != whiptail ]]')
+    assert dry < wizard.index('\nwiz_resume_save\n') < wizard.index('bash "$DIR/scripts/prepare-awg31.sh"')
+    assert '[[ "$UNATTENDED" != 1 && "${AWG31_UI:-auto}" != text' in wizard and '&& "$DRY_RUN" != 1 ]]; then' in wizard  # no newt in a dry run
+    assert 'if wiz_done vpn; then' in wizard and 'wiz_mark vpn' in wizard and 'wiz_mark user' in wizard
+    assert '[[ "$RESUME_VPN" == 1 ]] || validate_values' in wizard
+    assert wizard.index('ANSWERS_FILE=/root/awg31-answers.env') < wizard.index('wiz_resume_clear\n', wizard.index('ANSWERS_FILE'))
+    assert 'rm -rf /var/lib/awg31-install' in (ROOT / 'scripts/uninstall.sh').read_text()

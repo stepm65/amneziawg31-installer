@@ -25,6 +25,8 @@ L() { if [[ "$WIZ_LANG" == en ]]; then printf '%s' "$2"; else printf '%s' "$1"; 
 # step PERCENT KEY: a progress bar step with whiptail, a heading otherwise.
 step() { if [[ "$UI" == whiptail ]]; then ui_progress "$1" "$2"; else say "$(ui_t "s_$2")"; fi; }
 UNATTENDED="${AWG31_UNATTENDED:-0}"
+# 0.46: a dry run asks and checks everything, shows the summary and the answers, and changes nothing.
+DRY_RUN="${AWG31_DRY_RUN:-0}"
 # Interactive: ask, Enter keeps the value shown. Unattended: AWG31_<NAME> or the default.
 ask() {
     local key="$1" text="$2" default="$3" preset="AWG31_$1" answer
@@ -52,13 +54,11 @@ confirm() {
 source "$DIR/scripts/os-support.sh"
 awg31_detect_os
 case "$(uname -m)" in x86_64|aarch64) ;; *) die "$(L 'Поддерживаются x86_64 и aarch64' 'Supported CPUs: x86_64 and aarch64')";; esac
-[[ -e /etc/amnezia/amneziawg/awg0.conf || -e /var/lib/awg31-panel/state.sqlite3 ]] && die "$(L 'Найдены существующие настройки awg0, перезапись запрещена' 'Existing awg0 settings found; they are not overwritten')"
-if ip link show awg0 >/dev/null 2>&1; then die "$(L 'Интерфейс awg0 уже существует' 'Interface awg0 already exists')"; fi
 AWG31_OS_PRETTY="$(. /etc/os-release 2>/dev/null; printf '%s' "${PRETTY_NAME:-}")"
 
 # Screens (whiptail) when someone is at a terminal; plain questions with AWG31_UI=text or without whiptail.
 if [[ "$UNATTENDED" != 1 && "${AWG31_UI:-auto}" != text && -t 0 && -t 1 && "${TERM:-dumb}" != dumb ]]; then
-    if ! command -v whiptail >/dev/null 2>&1 && [[ "$AWG31_OS_FAMILY" == rpm ]]; then
+    if ! command -v whiptail >/dev/null 2>&1 && [[ "$AWG31_OS_FAMILY" == rpm && "$DRY_RUN" != 1 ]]; then
         dnf -q -y install newt >/dev/null 2>&1 || :          # whiptail lives in newt on Rocky
     fi
     if command -v whiptail >/dev/null 2>&1; then UI=whiptail; fi
@@ -75,6 +75,27 @@ case "${AWG31_LANG:-}" in
         fi ;;
 esac
 export AWG31_LANG="$WIZ_LANG"
+
+# An interrupted installation (a failure, or the reboot Secure Boot needs) left its answers behind:
+# continue with them, or start over while no VPN was created yet.
+RESUME=0 RESUME_VPN=0 WIZ_RESUME_WHEN=''
+if [[ "$DRY_RUN" != 1 ]] && wiz_resume_found; then
+    WIZ_RESUME_WHEN="$(wiz_resume_load; printf '%s' "$WIZ_RESUME_WHEN")"
+    if [[ "$UNATTENDED" == 1 ]]; then RESUME=1
+    elif [[ "$UI" == whiptail ]]; then ui_resume && RESUME=1
+    else confirm "$(ui_f q_resume "$WIZ_RESUME_WHEN")" yes_default && RESUME=1
+    fi
+    if [[ "$RESUME" == 0 ]]; then
+        ! wiz_done vpn || die "$(ui_t res_no_restart)"
+        wiz_resume_clear
+    elif wiz_done vpn; then
+        RESUME_VPN=1
+    fi
+fi
+if [[ "$RESUME_VPN" != 1 ]]; then
+    [[ -e /etc/amnezia/amneziawg/awg0.conf || -e /var/lib/awg31-panel/state.sqlite3 ]] && die "$(L 'Найдены существующие настройки awg0, перезапись запрещена' 'Existing awg0 settings found; they are not overwritten')"
+    if ip link show awg0 >/dev/null 2>&1; then die "$(L 'Интерфейс awg0 уже существует' 'Interface awg0 already exists')"; fi
+fi
 
 DEFAULT_UPLINK="$(ip -4 route show default | awk '/default/ {print $5; exit}')"
 source "$DIR/scripts/public-ip.sh"
@@ -117,6 +138,11 @@ MTU=1280 ENDPOINT="$DEFAULT_IP" ENDPOINT_DOMAIN="${AWG31_ENDPOINT_DOMAIN:-}" MOD
 PANEL_PORT=8080 FIRST_CLIENT=test-client ADMIN_NAME="${AWG31_ADMIN_NAME:-admin}"
 NGINX_MODE=none NGINX_HOST='' NGINX_HTTPS_PORT=443 NGINX_CERT='' NGINX_KEY='' NGINX_ALLOW="${AWG31_NGINX_ALLOW:-}"
 WIZ_PASSWORD='' WIZ_TG_TOKEN='' WIZ_TG_ADMINS='' WIZ_TG_NAME='' AWG31_OPEN_FIREWALL="${AWG31_OPEN_FIREWALL:-yes}"
+if [[ "$RESUME" == 1 ]]; then
+    lang_now="$WIZ_LANG"
+    wiz_resume_load                  # the answers of the interrupted installation replace the defaults
+    WIZ_LANG="$lang_now"
+fi
 
 # Plain ASCII digits only. Python's int() also accepts '8_080', '+8080' and
 # full-width digits, which would pass validation and then break systemd/curl
@@ -372,9 +398,21 @@ extra_questions() {
 }
 
 # ---- the questions, the summary, the confirmation
-if [[ "$UI" == whiptail ]]; then
-    path="$(ui_path)" || { echo "$(ui_t q_cancelled)"; exit 1; }
-    [[ "$path" != quick ]] || ui_quick
+if [[ "$RESUME_VPN" == 1 ]]; then
+    # The VPN exists: its settings are what they are, the checks of a new one do not apply.
+    if [[ "$UI" == whiptail ]]; then
+        ui_summary || { echo "$(ui_t q_cancelled)"; exit 1; }
+    else
+        say "$(ui_t sum_title)"
+        wiz_summary_text
+        [[ "$UNATTENDED" == 1 ]] || confirm "$(ui_t q_confirm)" || die "$(ui_t q_cancelled)"
+    fi
+elif [[ "$UI" == whiptail ]]; then
+    if [[ "$RESUME" == 1 ]]; then path=saved
+    else
+        path="$(ui_path)" || { echo "$(ui_t q_cancelled)"; exit 1; }
+        [[ "$path" != quick ]] || ui_quick
+    fi
     while :; do
         if [[ "$path" == full ]]; then
             ui_configure                                   # returns once the settings pass the checks
@@ -387,17 +425,20 @@ if [[ "$UI" == whiptail ]]; then
         path=full
     done
 elif [[ "$UNATTENDED" == 1 ]]; then
-    text_questions full
+    [[ "$RESUME" == 1 ]] || text_questions full
     problem="$(wizard_problem)" || die "$problem"
     PORT=$((10#$PORT)); MTU=$((10#$MTU)); PANEL_PORT=$((10#$PANEL_PORT)); NGINX_HTTPS_PORT=$((10#$NGINX_HTTPS_PORT))
     extra_questions || die "$(ui_t q_cancelled)"
     say "$(ui_t sum_title)"
     wiz_summary_text
 else
-    path=full
-    confirm "$(ui_t q_quick)" yes_default && path=quick
+    path=full asked=0
+    if [[ "$RESUME" == 1 ]]; then asked=1
+    else confirm "$(ui_t q_quick)" yes_default && path=quick
+    fi
     while :; do
-        text_questions "$path"
+        if [[ "$asked" == 0 ]]; then text_questions "$path"; fi
+        asked=0
         if ! problem="$(wizard_problem)"; then
             say "$(ui_t q_fix)"; printf '%s\n' "$problem"; path=full; continue
         fi
@@ -405,15 +446,25 @@ else
         if extra_questions; then
             say "$(ui_t sum_title)"
             wiz_summary_text
+            if [[ "$DRY_RUN" == 1 ]]; then break; fi
             confirm "$(ui_t q_confirm)" && break
         fi
         confirm "$(ui_t q_edit)" yes_default || die "$(ui_t q_cancelled)"
         path=full
     done
 fi
+# A dry run ends here: the answers it would install with, and nothing changed.
+if [[ "$DRY_RUN" == 1 ]]; then
+    [[ "$UI" != whiptail ]] || clear 2>/dev/null || :
+    say "$(ui_t dry_done)"
+    wiz_answers_text
+    exit 0
+fi
+# From here on an interruption can be continued: the answers are kept until the installation finishes.
+wiz_resume_save
 export AWG31_OPEN_FIREWALL
 # The checks ran in subshells: give the chosen values to the steps below (the controller's init reads them).
-validate_values >/dev/null
+[[ "$RESUME_VPN" == 1 ]] || validate_values >/dev/null
 
 # ---- the installation: everything below changes the server
 if [[ "$UI" == whiptail && "${WIZ_SECURE_BOOT:-}" == enabled && "${WIZ_MODULE_BUILT:-0}" != 1 ]]; then
@@ -492,18 +543,25 @@ step 62 net   # rp_filter, redirects, SYN cookies
 awg31_network_sysctl
 
 step 66 vpn
-# Fresh random S/H/Jc values for the primary server, exactly like servers
-# created later from the panel. Never ship the static WireGuard-like defaults.
-python3 - <<'PY' | AWG31_GENERATE_PARAMS=1 /usr/local/sbin/awg31ctl init
+if wiz_done vpn; then
+    # Created by the interrupted run: never again (keys, clients and the database stay).
+    awg show awg0 >/dev/null 2>&1 || systemctl start awg-quick@awg0.service || :
+    awg show awg0 >/dev/null || die "$(L 'awg0 не отвечает после запуска' 'awg0 does not answer after the start')"
+else
+    # Fresh random S/H/Jc values for the primary server, exactly like servers
+    # created later from the panel. Never ship the static WireGuard-like defaults.
+    python3 - <<'PY' | AWG31_GENERATE_PARAMS=1 /usr/local/sbin/awg31ctl init
 import json,os
 print(json.dumps({k:os.environ[f'AWG31_{k.upper()}'] for k in ('subnet','port','mtu','endpoint','endpoint_domain','dns','mode','uplink')}))
 PY
-# If awg-quick cannot accept a 3.1 parameter, the controller stops here.
-awg show awg0 >/dev/null || die "$(L 'awg0 не отвечает после запуска' 'awg0 does not answer after the start')"
+    # If awg-quick cannot accept a 3.1 parameter, the controller stops here.
+    awg show awg0 >/dev/null || die "$(L 'awg0 не отвечает после запуска' 'awg0 does not answer after the start')"
 
-if [[ -n "$FIRST_CLIENT" ]]; then
-    printf '%s\n' "$FIRST_CLIENT" | python3 -c 'import json,sys; print(json.dumps({"name":sys.stdin.read().strip()}))' | /usr/local/sbin/awg31ctl add >/dev/null
-    say "$(L 'Создан первый клиент' 'First client created'): $FIRST_CLIENT"
+    if [[ -n "$FIRST_CLIENT" ]]; then
+        printf '%s\n' "$FIRST_CLIENT" | python3 -c 'import json,sys; print(json.dumps({"name":sys.stdin.read().strip()}))' | /usr/local/sbin/awg31ctl add >/dev/null
+        say "$(L 'Создан первый клиент' 'First client created'): $FIRST_CLIENT"
+    fi
+    wiz_mark vpn
 fi
 
 step 74 user
@@ -524,7 +582,10 @@ generate_password() {
     (umask 077; printf '%s\n' "$PANEL_PASSWORD" > "$PASSWORD_FILE")
     chmod 600 "$PASSWORD_FILE"
 }
-if [[ "$UNATTENDED" == 1 ]]; then
+if wiz_done user && [[ -f /etc/awg31-panel/auth.json ]]; then
+    # Set by the interrupted run: kept, and a generated password is still in its file.
+    if [[ -f /root/awg31-initial-password.txt ]]; then PASSWORD_FILE=/root/awg31-initial-password.txt; fi
+elif [[ "$UNATTENDED" == 1 ]]; then
     if [[ -n "${AWG31_PASSWORD_FILE:-}" ]]; then
         [[ -r "$AWG31_PASSWORD_FILE" ]] || die "$(L 'AWG31_PASSWORD_FILE не читается' 'AWG31_PASSWORD_FILE is not readable'): $AWG31_PASSWORD_FILE"
         IFS= read -r PANEL_PASSWORD < "$AWG31_PASSWORD_FILE" || :
@@ -537,6 +598,7 @@ else
     if [[ -n "$WIZ_PASSWORD" ]]; then PANEL_PASSWORD="$WIZ_PASSWORD"; else generate_password; fi
 fi
 unset WIZ_PASSWORD
+if ! wiz_done user; then
 # Password travels over stdin, not argv or environment.
 printf '%s' "$PANEL_PASSWORD" | AWG31_ADMIN_NAME="$ADMIN_NAME" python3 -c '
 import hashlib,json,os,secrets,sys
@@ -546,6 +608,8 @@ cred={"name":os.environ["AWG31_ADMIN_NAME"], "salt":salt.hex(), "password_hash":
 with open("/etc/awg31-panel/auth.json","w") as f: json.dump(cred,f)
 '
 unset PANEL_PASSWORD
+wiz_mark user
+fi
 echo "$(L 'Забытый пароль можно сбросить из консоли сервера' 'A forgotten password is reset from the server console'): sudo awg31 reset-password"
 chown root:awgpanel /etc/awg31-panel/auth.json
 chmod 640 /etc/awg31-panel/auth.json
@@ -649,7 +713,9 @@ fi
 # A proxy failure leaves the functional AWG server intact and can be retried
 # separately using `sudo awg31 nginx`.
 NGINX_RESULT=skipped
-if [[ "$NGINX_MODE" != none ]]; then
+if [[ "$NGINX_MODE" != none ]] && wiz_done nginx; then
+    NGINX_RESULT=ready                                   # set up by the interrupted run
+elif [[ "$NGINX_MODE" != none ]]; then
     step 92 nginx
     if AWG31_PROXY_MODE="$NGINX_MODE" \
        AWG31_PROXY_HOST="$NGINX_HOST" \
@@ -662,6 +728,7 @@ if [[ "$NGINX_MODE" != none ]]; then
        AWG31_PROXY_SKIP_FIREWALL_PROMPT=yes \
        bash "$DIR/scripts/setup-nginx.sh"; then
         NGINX_RESULT=ready
+        wiz_mark nginx
     else
         NGINX_RESULT=failed
         echo "[AWG31 WARNING] $(L 'VPN + панель работают, но настройка Nginx не завершена. Повтор: sudo awg31 nginx' 'VPN and panel work, but the Nginx setup did not finish. Retry: sudo awg31 nginx')" >&2
@@ -674,11 +741,14 @@ if [[ -n "$WIZ_TG_TOKEN" ]]; then
     AWG31_TELEGRAM_TOKEN="$WIZ_TG_TOKEN" AWG31_TELEGRAM_ADMINS="$WIZ_TG_ADMINS"
     AWG31_TELEGRAM_LANG="${AWG31_TELEGRAM_LANG:-$WIZ_LANG}"
 fi
-if [[ -n "${AWG31_TELEGRAM_TOKEN:-}" && -n "${AWG31_TELEGRAM_ADMINS:-}" ]]; then
+if wiz_done telegram; then
+    TELEGRAM_RESULT=ready
+elif [[ -n "${AWG31_TELEGRAM_TOKEN:-}" && -n "${AWG31_TELEGRAM_ADMINS:-}" ]]; then
     step 95 telegram
     if AWG31_TELEGRAM_TOKEN="$AWG31_TELEGRAM_TOKEN" AWG31_TELEGRAM_ADMINS="$AWG31_TELEGRAM_ADMINS" \
        AWG31_TELEGRAM_LANG="${AWG31_TELEGRAM_LANG:-}" bash /usr/local/libexec/awg31/scripts/setup-telegram.sh </dev/null; then
         TELEGRAM_RESULT=ready
+        wiz_mark telegram
     else
         TELEGRAM_RESULT=failed
         echo "[AWG31 WARNING] $(L 'VPN и панель работают, но Telegram-бот не подключён. Повтор: sudo awg31 telegram' 'VPN and panel work, but the Telegram bot is not connected. Retry: sudo awg31 telegram')" >&2
@@ -693,6 +763,10 @@ fi
 
 # ---- the result: a final screen, a summary file without the password, the first client's QR code
 SUMMARY_FILE=/root/awg31-install-summary.txt
+# The answers for the same installation elsewhere (no secrets); the resume state (with them) is deleted.
+ANSWERS_FILE=/root/awg31-answers.env
+(umask 077; wiz_answers_text > "$ANSWERS_FILE") || :
+wiz_resume_clear
 final_head() { echo "AmneziaWG 3.1 Console $(cat "$DIR/VERSION" 2>/dev/null || :)"; }
 final_lines() {
     local address="${ENDPOINT_DOMAIN:-$ENDPOINT}"
@@ -770,6 +844,7 @@ else
     echo "$LINE"
 fi
 echo "$(ui_f summary_file "$SUMMARY_FILE")"
+[[ ! -f "$ANSWERS_FILE" ]] || echo "$(ui_f answers_saved "$ANSWERS_FILE" "$(basename "$ANSWERS_FILE")")"
 
 # The first client's QR code (a vpn:// link for AmneziaVPN), when someone is there to scan it.
 if [[ -n "$FIRST_CLIENT" && "$UNATTENDED" != 1 && -t 1 ]]; then
