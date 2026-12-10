@@ -3,6 +3,10 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.47.2] — 2026-12-10
+
+- **Fixed: the update page could stop following an update** and stay at “Running…” until reloaded by hand. One status request sent while the panel restarted could hang (a proxy holds it), and the page waited for it forever. Each request now gives up after 8 seconds and the page asks again; the restore page waits the same way.
+
 ## [0.47.1] — 2026-12-10
 
 - **A restore shows how it went.** After “Restore” the Restore tab says the restore is running and waits for the panel to restart by itself; then it shows which backup was restored, which servers, and the emergency copy the previous state went to (or why it failed and that the previous state is back). The old page only pointed to the systemd journal, and refreshing it could send the form again.

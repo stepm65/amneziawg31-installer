@@ -1245,7 +1245,13 @@ const awgChart = {
   if (!active) return;
   const tick = async () => {
     try {
-      const reply = await fetch('/api/update-status', { headers: { Accept: 'application/json' }, cache: 'no-store', credentials: 'same-origin' });
+      // 0.47.2: a request that hangs while the panel restarts (a proxy may hold it for minutes) is given up after 8 s.
+      const stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(), 8000);
+      let reply;
+      try {
+        reply = await fetch('/api/update-status', { headers: { Accept: 'application/json' }, cache: 'no-store', credentials: 'same-origin', signal: stop.signal });
+      } finally { clearTimeout(timer); }
       if (reply.status === 401) { window.location.reload(); return; }
       if (!reply.ok) throw new Error(String(reply.status));
       const data = await reply.json();
@@ -1748,7 +1754,11 @@ const awgChart = {
     const began = Date.now();
     const poll = async () => {
       try {
-        const answer = await fetch('/health', { cache: 'no-store', credentials: 'same-origin' });
+        const stop = new AbortController();
+        const timer = setTimeout(() => stop.abort(), 8000);
+        let answer;
+        try { answer = await fetch('/health', { cache: 'no-store', credentials: 'same-origin', signal: stop.signal }); }
+        finally { clearTimeout(timer); }
         if (answer.ok) {
           const state = await answer.json();
           if (state.started && state.started !== waiting.dataset.started) { window.location.replace(waiting.dataset.done); return; }

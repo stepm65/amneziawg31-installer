@@ -139,3 +139,12 @@ def test_a_restore_waits_for_the_restart_and_shows_the_result(ui):
     assert 'backup-restore-status' in (ROOT / 'scripts/sudoers.sh').read_text()
     js = (ROOT / 'src/panel.js').read_text()
     assert "querySelector('[data-restore-wait]')" in js and 'state.started !== waiting.dataset.started' in js
+
+
+def test_progress_polls_give_up_a_hung_request():
+    # 0.47.2: a status request held open while the panel restarted stopped the update page for good.
+    js = (ROOT / 'src/panel.js').read_text()
+    update = js.split("const box = document.getElementById('update-progress');")[1].split('})();')[0]
+    restore = js.split("const waiting = document.querySelector('[data-restore-wait]');")[1].split('// Restore goes only')[0]
+    for part in (update, restore):
+        assert 'new AbortController()' in part and 'setTimeout(() => stop.abort(), 8000)' in part and 'signal: stop.signal' in part
