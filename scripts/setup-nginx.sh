@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Optional HTTPS reverse proxy for the local-only AWG31 web panel.
 # Can also be run after initial installation: sudo bash scripts/setup-nginx.sh --interactive
+# Modes: self-signed, existing (your PEM files), letsencrypt (0.45: a free trusted certificate for a
+# domain, issued and renewed by certbot through an HTTP check on port 80).
 set -Eeuo pipefail
 umask 077
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -247,6 +249,53 @@ proxy_self_signed_cert() {
     chmod 644 "$cert"
     proxy_validate_certificate "$cert" "$key"
 }
+# Port 80 for Let's Encrypt: the HTTP check of the domain (and of every renewal); everything else goes to HTTPS.
+proxy_render_acme() {
+    local domain="$1" https_port="$2" target
+    target="https://${domain}"; [[ "$https_port" == 443 ]] || target+=":${https_port}"
+    cat <<EOF
+# AWG31 managed: the Let's Encrypt HTTP check for ${domain} (issue and renewal), other requests go to HTTPS.
+server {
+    listen 80;
+    server_name ${domain};
+    server_tokens off;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root ${ACME_WEBROOT};
+        default_type text/plain;
+    }
+
+    location / {
+        return 301 ${target}\$request_uri;
+    }
+}
+EOF
+}
+ACME_WEBROOT=/var/www/awg31-acme
+ACME_CONF=/etc/nginx/conf.d/awg31-acme.conf
+# Let's Encrypt issues certificates for names, not for addresses.
+proxy_is_ipv4() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
+proxy_install_certbot() {
+    command -v certbot >/dev/null 2>&1 && return 0
+    proxy_log "Installing certbot (the Let's Encrypt client)"
+    if [[ "$AWG31_OS_FAMILY" == deb ]]; then
+        DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::ForceIPv4=true install -y --no-install-recommends certbot
+    else
+        rpm -q epel-release >/dev/null 2>&1 || dnf -y install epel-release
+        dnf -y install certbot
+    fi
+    command -v certbot >/dev/null 2>&1 || proxy_die 'certbot is not available'
+}
+# Renewals: the packaged timer runs `certbot renew`; the deploy hook reloads Nginx with the new certificate.
+proxy_enable_renewal() {
+    local timer
+    for timer in certbot.timer certbot-renew.timer snap.certbot.renew.timer; do
+        if systemctl list-unit-files "$timer" --no-legend 2>/dev/null | grep -q "^$timer"; then
+            systemctl enable --now "$timer" >/dev/null 2>&1 && { proxy_log "Renewal: $timer"; return 0; }
+        fi
+    done
+    proxy_log 'WARNING: no certbot renewal timer found; add `certbot renew` to cron'
+}
 proxy_firewall_offer() {
     local port="$1" answer
     if command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
@@ -269,12 +318,13 @@ proxy_firewall_offer() {
 }
 proxy_interactive() {
     local answer
-    proxy_ask answer 'Reverse proxy: 0 = no Nginx, 1 = self-signed TLS, 2 = existing certificate/key' '0'
+    proxy_ask answer "Reverse proxy: 0 = no Nginx, 1 = self-signed TLS, 2 = existing certificate/key, 3 = Let's Encrypt (a domain, TCP/80 open)" '0'
     case "$answer" in
         0) AWG31_PROXY_MODE=none ;;
         1) AWG31_PROXY_MODE=self-signed ;;
         2) AWG31_PROXY_MODE=existing ;;
-        *) proxy_die 'Enter 0, 1 or 2' ;;
+        3) AWG31_PROXY_MODE=letsencrypt ;;
+        *) proxy_die 'Enter 0, 1, 2 or 3' ;;
     esac
     if [[ "$AWG31_PROXY_MODE" != none ]]; then
         proxy_ask AWG31_PROXY_HOST 'Domain or IPv4 for Nginx HTTPS (without https://)' 'vpn.example.net'
@@ -296,11 +346,11 @@ proxy_interactive() {
 }
 proxy_main() {
     local mode host https_port panel_port cert key cert_dir conf occupied site_created=0 generated=0 changed_ipv6_vendor=0
-    local selinux_changed=0
+    local selinux_changed=0 acme_created=0
     if [[ "${1:-}" == --add-subscription ]]; then proxy_add_subscription; proxy_add_import; proxy_raise_timeout; return 0; fi
     if [[ "${1:-}" == --interactive ]]; then proxy_interactive; elif [[ $# -ne 0 ]]; then proxy_die 'Usage: sudo bash scripts/setup-nginx.sh [--interactive]'; fi
     mode="${AWG31_PROXY_MODE:-none}"
-    case "$mode" in none|self-signed|existing) ;; *) proxy_die 'Invalid Nginx mode';; esac
+    case "$mode" in none|self-signed|existing|letsencrypt) ;; *) proxy_die 'Invalid Nginx mode';; esac
     if [[ "$mode" == none ]]; then proxy_log 'No reverse proxy selected: panel remains bound to 127.0.0.1'; return 0; fi
     [[ $EUID -eq 0 ]] || proxy_die 'Run as root'
     awg31_detect_os
@@ -312,6 +362,9 @@ proxy_main() {
     proxy_validate_port "$panel_port"
     [[ "$https_port" != "$panel_port" ]] || proxy_die 'HTTPS port must differ from panel localhost port'
     proxy_validate_allow "${AWG31_PROXY_ALLOW:-}"
+    if [[ "$mode" == letsencrypt ]] && proxy_is_ipv4 "$host"; then
+        proxy_die "Let's Encrypt issues certificates for a domain, not for an IP address: $host"
+    fi
     # Use standard TLS certificate directories to retain SELinux labels on Rocky.
     if [[ "$AWG31_OS_FAMILY" == rpm ]]; then
         cert_dir=/etc/pki/tls
@@ -343,6 +396,13 @@ proxy_main() {
     if [[ -n "$occupied" ]] && ! grep -q 'nginx' <<<"$occupied"; then
         proxy_die "TCP/$https_port is occupied by another service; Nginx config not installed"
     fi
+    if [[ "$mode" == letsencrypt ]]; then
+        [[ ! -e "$ACME_CONF" ]] || proxy_die "Nginx config already exists: $ACME_CONF (no overwrite)"
+        occupied="$(ss -H -ltnp 'sport = :80' 2>/dev/null || :)"
+        if [[ -n "$occupied" ]] && ! grep -q 'nginx' <<<"$occupied"; then
+            proxy_die "TCP/80 is occupied by another service: Let's Encrypt cannot check the domain"
+        fi
+    fi
     if [[ "$(getenforce 2>/dev/null || :)" == Enforcing ]]; then
         # SELinux does not ordinarily allow Nginx to bind arbitrary TCP ports.
         # Require the default port rather than changing security policy implicitly.
@@ -356,8 +416,9 @@ proxy_main() {
     proxy_cleanup_on_error() {
         local exit_code=$?
         if ((exit_code != 0)); then
-            if ((site_created)); then
+            if ((site_created || acme_created)); then
                 rm -f -- "$conf"
+                if ((acme_created)); then rm -f -- "$ACME_CONF"; fi
                 if systemctl is-active --quiet nginx 2>/dev/null; then nginx -t && systemctl reload nginx || :; fi
             fi
             if ((generated)); then rm -f -- "$cert" "$key"; fi
@@ -405,6 +466,25 @@ proxy_main() {
     grep -Eq '^[[:space:]]*include[[:space:]]+/etc/nginx/conf\.d/\*\.conf[[:space:]]*;' /etc/nginx/nginx.conf ||
         proxy_die 'nginx.conf does not include conf.d/*.conf; refusing to edit existing nginx.conf'
     nginx -t || proxy_die 'Nginx configuration invalid before changes'
+    if [[ "$mode" == letsencrypt ]]; then
+        proxy_install_certbot
+        install -d -m 755 "$ACME_WEBROOT"
+        if command -v restorecon >/dev/null 2>&1; then restorecon -R "$ACME_WEBROOT" || :; fi
+        proxy_render_acme "$host" "$https_port" >"$ACME_CONF"
+        chmod 644 "$ACME_CONF"
+        acme_created=1
+        nginx -t
+        systemctl enable nginx >/dev/null
+        if systemctl is-active --quiet nginx; then systemctl reload nginx; else systemctl start nginx; fi
+        proxy_log "Requesting a Let's Encrypt certificate for $host (HTTP check on port 80)"
+        certbot certonly --webroot -w "$ACME_WEBROOT" -d "$host" --non-interactive --agree-tos \
+            --register-unsafely-without-email --keep-until-expiring --deploy-hook 'systemctl reload nginx' ||
+            proxy_die "Let's Encrypt did not issue the certificate: $host must point to this server and TCP/80 must be open from the internet (provider and server firewalls)"
+        cert="/etc/letsencrypt/live/$host/fullchain.pem"
+        key="/etc/letsencrypt/live/$host/privkey.pem"
+        proxy_validate_certificate "$cert" "$key"
+        proxy_enable_renewal
+    fi
     if [[ "$mode" == self-signed ]]; then
         [[ ! -e "$cert" && ! -e "$key" ]] || proxy_die 'Self-signed files already exist; not overwriting them'
         generated=1  # remove partial key/cert on OpenSSL failure

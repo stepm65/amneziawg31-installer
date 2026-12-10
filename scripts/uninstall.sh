@@ -74,8 +74,8 @@ systemctl reset-failed 'awg31-*' >/dev/null 2>&1 || :
 rm -f /etc/sudoers.d/awg31-panel /etc/sudoers.d/awg31-bot /etc/logrotate.d/awg31-panel /etc/sysctl.d/96-awg31-ipv4.conf /etc/sysctl.d/96-awg31-network.conf
 rm -f /usr/local/sbin/awg31ctl /usr/local/sbin/awg31mgr /usr/local/sbin/awg31admin.py /usr/local/sbin/awg31helper /usr/local/bin/awg31
 rm -rf /opt/awg31-panel /usr/local/libexec/awg31
-if [[ -f /etc/nginx/conf.d/awg31-panel.conf ]]; then
-    rm -f /etc/nginx/conf.d/awg31-panel.conf
+if [[ -f /etc/nginx/conf.d/awg31-panel.conf || -f /etc/nginx/conf.d/awg31-acme.conf ]]; then
+    rm -f /etc/nginx/conf.d/awg31-panel.conf /etc/nginx/conf.d/awg31-acme.conf
     if command -v nginx >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; then
         systemctl reload nginx >/dev/null 2>&1 || :
     fi

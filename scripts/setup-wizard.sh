@@ -115,8 +115,8 @@ SUBNET='10.77.10.0/24'
 if [[ "$UNATTENDED" == 1 ]]; then PORT=51820 DNS=1.1.1.1; else PORT="$(wiz_random_port)" DNS='1.1.1.1, 1.0.0.1'; fi
 MTU=1280 ENDPOINT="$DEFAULT_IP" ENDPOINT_DOMAIN="${AWG31_ENDPOINT_DOMAIN:-}" MODE=full UPLINK="${DEFAULT_UPLINK:-eth0}"
 PANEL_PORT=8080 FIRST_CLIENT=test-client ADMIN_NAME="${AWG31_ADMIN_NAME:-admin}"
-NGINX_MODE=none NGINX_HOST='' NGINX_HTTPS_PORT=443 NGINX_CERT='' NGINX_KEY=''
-WIZ_PASSWORD='' AWG31_OPEN_FIREWALL="${AWG31_OPEN_FIREWALL:-yes}"
+NGINX_MODE=none NGINX_HOST='' NGINX_HTTPS_PORT=443 NGINX_CERT='' NGINX_KEY='' NGINX_ALLOW="${AWG31_NGINX_ALLOW:-}"
+WIZ_PASSWORD='' WIZ_TG_TOKEN='' WIZ_TG_ADMINS='' WIZ_TG_NAME='' AWG31_OPEN_FIREWALL="${AWG31_OPEN_FIREWALL:-yes}"
 
 # Plain ASCII digits only. Python's int() also accepts '8_080', '+8080' and
 # full-width digits, which would pass validation and then break systemd/curl
@@ -140,25 +140,69 @@ text_password() {
 }
 text_https() {
     local current=0
-    case "$NGINX_MODE" in self-signed) current=1 ;; existing) current=2 ;; esac
+    case "$NGINX_MODE" in self-signed) current=1 ;; existing) current=2 ;; letsencrypt) current=3 ;; esac
     say "$(ui_t q_https)"
     while :; do
-        ask NGINX_CHOICE "$(ui_t q_nginx)" "$current"
+        ask NGINX_CHOICE "$(ui_t q_nginx3)" "$current"
         case "$NGINX_CHOICE" in
             0) NGINX_MODE=none ;;
             1) NGINX_MODE=self-signed ;;
             2) NGINX_MODE=existing ;;
-            *) [[ "$UNATTENDED" != 1 ]] || die "$(ui_t q_bad_choice)"; echo "$(ui_t q_bad_choice)"; continue ;;
+            3) NGINX_MODE=letsencrypt ;;
+            *) [[ "$UNATTENDED" != 1 ]] || die "$(ui_t q_bad_choice3)"; echo "$(ui_t q_bad_choice3)"; continue ;;
         esac
         break
     done
     [[ "$NGINX_MODE" != none ]] || return 0
-    ask NGINX_HOST "$(ui_t q_https_host)" "${NGINX_HOST:-${ENDPOINT_DOMAIN:-$ENDPOINT}}"
+    if [[ "$NGINX_MODE" == letsencrypt ]]; then
+        while :; do
+            ask NGINX_HOST "$(ui_t q_https_host)" "${NGINX_HOST:-${ENDPOINT_DOMAIN:-}}"
+            ! wiz_is_ipv4 "$NGINX_HOST" && [[ -n "$NGINX_HOST" ]] && break
+            [[ "$UNATTENDED" != 1 ]] || die "$(ui_t le_ip)"
+            echo "$(ui_t le_ip)"; NGINX_HOST=''
+        done
+    else
+        ask NGINX_HOST "$(ui_t q_https_host)" "${NGINX_HOST:-${ENDPOINT_DOMAIN:-$ENDPOINT}}"
+    fi
     ask NGINX_HTTPS_PORT "$(ui_t q_https_port)" "$NGINX_HTTPS_PORT"
     if [[ "$NGINX_MODE" == existing ]]; then
         ask NGINX_CERT "$(ui_t q_cert)" "${NGINX_CERT:-/etc/letsencrypt/live/vpn.example.net/fullchain.pem}"
         ask NGINX_KEY "$(ui_t q_key)" "${NGINX_KEY:-/etc/letsencrypt/live/vpn.example.net/privkey.pem}"
     fi
+    local allow
+    while :; do
+        ask NGINX_ALLOW "$(ui_t q_allow)" "${NGINX_ALLOW:-all}"
+        if [[ "$NGINX_ALLOW" == all ]]; then NGINX_ALLOW=''; break; fi
+        if allow="$(wiz_valid_allow "$NGINX_ALLOW")"; then NGINX_ALLOW="$allow"; break; fi
+        [[ "$UNATTENDED" != 1 ]] || die "$(ui_t allow_bad)"
+        echo "$(ui_t allow_bad)"
+    done
+}
+# The Telegram bot in plain questions: the token (hidden) checked with Telegram, the IDs found by /start.
+text_telegram() {
+    local token name ids found
+    confirm "$(ui_t q_tg)" || { WIZ_TG_TOKEN='' WIZ_TG_ADMINS='' WIZ_TG_NAME=''; return 0; }
+    while :; do
+        IFS= read -r -s -p "$(ui_t q_tg_token)" token; echo
+        token="${token// /}"
+        if ! wiz_valid_token "$token"; then echo "$(ui_t tg_bad_token)"; continue; fi
+        echo "$(ui_t tg_checking)"
+        if name="$(wiz_tg_check "$token")" && [[ -n "$name" ]]; then break; fi
+        echo "$(ui_t tg_failed)"; return 0
+    done
+    while :; do
+        read -r -p "$(ui_f tg_ids "$name" | cut -d. -f1). $(ui_t q_tg_ids): " ids
+        ids="${ids// /}"
+        if [[ -z "$ids" ]]; then
+            echo "$(ui_f tg_wait "$name")"
+            if ! found="$(wiz_tg_find "$token")" || [[ -z "$found" ]]; then echo "$(ui_t tg_none)"; continue; fi
+            confirm "$(ui_f q_tg_found "${found#*$'\t'}" "${found%%$'\t'*}")" || continue
+            ids="${found%%$'\t'*}"
+        fi
+        [[ "$ids" =~ ^[0-9]{3,15}(,[0-9]{3,15}){0,9}$ ]] && break
+        echo "$(ui_t tg_bad_ids)"
+    done
+    WIZ_TG_TOKEN="$token" WIZ_TG_ADMINS="$ids" WIZ_TG_NAME="$name"
 }
 text_questions() {  # quick | full
     local address
@@ -184,6 +228,7 @@ text_questions() {  # quick | full
     ADMIN_NAME="${ADMIN_NAME,,}"
     [[ "$UNATTENDED" == 1 ]] || text_password
     text_https
+    if [[ "$UNATTENDED" != 1 && "$1" == full ]]; then text_telegram; fi
     if [[ "$UNATTENDED" != 1 && -n "$WIZ_FIREWALL" ]]; then
         if confirm "$(ui_f q_firewall "$WIZ_FIREWALL")" yes_default; then AWG31_OPEN_FIREWALL=yes; else AWG31_OPEN_FIREWALL=no; fi
     fi
@@ -224,9 +269,10 @@ print('Параметры проверены: ',json.dumps(setting,ensure_ascii=
 PY
 }
 # A domain that does not lead to this server is a warning, not an error: the A record may come later.
+# domain_warning [panel]: "panel" words it for the Let's Encrypt domain of the panel.
 domain_warning() {
     [[ -n "${ENDPOINT_DOMAIN:-}" ]] || return 0
-    AWG31_ENDPOINT="$ENDPOINT" AWG31_ENDPOINT_DOMAIN="$ENDPOINT_DOMAIN" python3 - "$DIR/src" <<'PY' || :
+    AWG31_FOR="${1:-clients}" AWG31_ENDPOINT="$ENDPOINT" AWG31_ENDPOINT_DOMAIN="$ENDPOINT_DOMAIN" python3 - "$DIR/src" <<'PY' || :
 import importlib.util,os,pathlib,sys
 from importlib.machinery import SourceFileLoader
 loader=SourceFileLoader('awg31ctl_dns',str(pathlib.Path(sys.argv[1])/'awg31ctl'))
@@ -234,7 +280,10 @@ m=importlib.util.module_from_spec(importlib.util.spec_from_loader('awg31ctl_dns'
 endpoint,domain=os.environ['AWG31_ENDPOINT'],os.environ['AWG31_ENDPOINT_DOMAIN'].lower()
 en=os.environ.get('AWG31_LANG')=='en'
 state=m.domain_check({'endpoint':endpoint,'endpoint_domain':domain,'use_domain':'on'})
-if state=='unresolved':
+if os.environ['AWG31_FOR']=='panel' and state in ('unresolved','mismatch'):
+    print(f'The domain {domain} does not point to {endpoint} now: Let’s Encrypt will not issue a certificate until its A record does. The VPN and the panel are installed anyway; HTTPS can be retried with sudo awg31 nginx.' if en else
+          f'Домен {domain} сейчас не указывает на {endpoint}: Let’s Encrypt не выдаст сертификат, пока A-запись не ведёт на сервер. VPN и панель установятся в любом случае; HTTPS можно повторить: sudo awg31 nginx.')
+elif state=='unresolved':
     print(f'The domain {domain} is not in DNS now: clients cannot connect until it has an A record for {endpoint}.' if en else
           f'Домен {domain} сейчас не находится в DNS: клиенты не подключатся, пока у него нет A-записи на {endpoint}.')
 elif state=='mismatch':
@@ -253,6 +302,13 @@ check_nginx() {
     fi
     if [[ "$(getenforce 2>/dev/null || :)" == Enforcing && "$AWG31_OS_FAMILY" == rpm ]]; then
         [[ "$NGINX_HTTPS_PORT" == 443 ]] || die "$(L 'Для Rocky с SELinux Enforcing пока поддерживается HTTPS-порт 443' 'On Rocky with SELinux Enforcing only HTTPS port 443 is supported for now')"
+    fi
+    proxy_validate_allow "$NGINX_ALLOW"
+    if [[ "$NGINX_MODE" == letsencrypt ]]; then
+        ! proxy_is_ipv4 "$NGINX_HOST" || die "$(ui_t le_ip)"
+        local occupied
+        occupied="$(ss -H -ltnp 'sport = :80' 2>/dev/null || :)"
+        if [[ -n "$occupied" ]] && ! grep -q nginx <<<"$occupied"; then die "$(ui_t le_port80)"; fi
     fi
 }
 wizard_check() {
@@ -283,6 +339,17 @@ extra_questions() {
         else
             say "$(L 'ВНИМАНИЕ' 'WARNING'): $warning"
             [[ "$UNATTENDED" == 1 ]] || confirm "$(ui_t q_continue)" || return 1
+        fi
+    fi
+    if [[ "$NGINX_MODE" == letsencrypt && "$NGINX_HOST" != "${ENDPOINT_DOMAIN:-}" ]]; then
+        warning="$(ENDPOINT_DOMAIN="$NGINX_HOST" domain_warning panel)"
+        if [[ -n "$warning" ]]; then
+            if [[ "$UI" == whiptail ]]; then
+                ui_yesno "$(ui_t le_dns_title)" "$warning"$'\n\n'"$(ui_t q_continue_ui)" || return 1
+            else
+                say "$(L 'ВНИМАНИЕ' 'WARNING'): $warning"
+                [[ "$UNATTENDED" == 1 ]] || confirm "$(ui_t q_continue)" || return 1
+            fi
         fi
     fi
     NGINX_SELINUX_ACK=no
@@ -547,6 +614,37 @@ done
 systemctl daemon-reload
 systemctl enable --now awg31-sampler.timer awg31-kernel-check.timer
 
+# An active host firewall silently drops the VPN port (and the HTTPS ports) unless they are opened.
+# Asked with the questions; done before Nginx, because Let's Encrypt checks the domain on TCP/80.
+FIREWALL_NOTE="$(L "Откройте UDP $PORT в firewall провайдера и сервера." "Open UDP $PORT in the provider and server firewalls.")"
+open_ports() {
+    local tool="$1" ports done_ok=1 rule
+    ports="$(wiz_fw_ports)"
+    if [[ "${AWG31_OPEN_FIREWALL:-yes}" == no ]]; then
+        FIREWALL_NOTE="$(L "ВНИМАНИЕ: $tool активен, $ports в нём НЕ открыты — VPN не заработает, пока вы их не откроете." "WARNING: $tool is active and $ports are NOT open in it: the VPN does not work until you open them.")"
+        return 0
+    fi
+    for rule in "$PORT/udp" $([[ "$NGINX_MODE" == none ]] || echo "$NGINX_HTTPS_PORT/tcp") $([[ "$NGINX_MODE" != letsencrypt ]] || echo 80/tcp); do
+        if [[ "$tool" == ufw ]]; then
+            ufw allow "$rule" >/dev/null || done_ok=0
+        else
+            firewall-cmd --permanent --add-port="$rule" >/dev/null || done_ok=0
+        fi
+    done
+    if [[ "$tool" == firewalld ]]; then firewall-cmd --reload >/dev/null || done_ok=0; fi
+    if ((done_ok)); then
+        FIREWALL_NOTE="$(L "$ports открыты в $tool. Проверьте также firewall провайдера." "$ports are open in $tool. Check the provider firewall too.")"
+    else
+        FIREWALL_NOTE="$(L "ВНИМАНИЕ: не удалось открыть $ports в $tool — откройте их вручную." "WARNING: cannot open $ports in $tool; open them by hand.")"
+    fi
+}
+step 90 firewall
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+    open_ports ufw
+elif command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
+    open_ports firewalld
+fi
+
 # Nginx is optional, installed last and never changes VPN or panel bindings.
 # A proxy failure leaves the functional AWG server intact and can be retried
 # separately using `sudo awg31 nginx`.
@@ -560,8 +658,8 @@ if [[ "$NGINX_MODE" != none ]]; then
        AWG31_PROXY_CERT="$NGINX_CERT" \
        AWG31_PROXY_KEY="$NGINX_KEY" \
        AWG31_PROXY_SELINUX_ACK="${NGINX_SELINUX_ACK:-no}" \
-       AWG31_PROXY_ALLOW="${AWG31_NGINX_ALLOW:-}" \
-       AWG31_PROXY_SKIP_FIREWALL_PROMPT="$([[ "$UNATTENDED" == 1 || "$UI" == whiptail ]] && echo yes || echo no)" \
+       AWG31_PROXY_ALLOW="$NGINX_ALLOW" \
+       AWG31_PROXY_SKIP_FIREWALL_PROMPT=yes \
        bash "$DIR/scripts/setup-nginx.sh"; then
         NGINX_RESULT=ready
     else
@@ -569,39 +667,24 @@ if [[ "$NGINX_MODE" != none ]]; then
         echo "[AWG31 WARNING] $(L 'VPN + панель работают, но настройка Nginx не завершена. Повтор: sudo awg31 nginx' 'VPN and panel work, but the Nginx setup did not finish. Retry: sudo awg31 nginx')" >&2
     fi
 fi
-# The Telegram bot is optional: unattended installs enable it with two variables,
-# everybody else runs `sudo awg31 telegram` whenever they want it.
+# The Telegram bot is optional: chosen in the wizard, or two variables for unattended installs;
+# `sudo awg31 telegram` connects it at any time. The token travels in the environment of that one script.
 TELEGRAM_RESULT=skipped
+if [[ -n "$WIZ_TG_TOKEN" ]]; then
+    AWG31_TELEGRAM_TOKEN="$WIZ_TG_TOKEN" AWG31_TELEGRAM_ADMINS="$WIZ_TG_ADMINS"
+    AWG31_TELEGRAM_LANG="${AWG31_TELEGRAM_LANG:-$WIZ_LANG}"
+fi
 if [[ -n "${AWG31_TELEGRAM_TOKEN:-}" && -n "${AWG31_TELEGRAM_ADMINS:-}" ]]; then
     step 95 telegram
-    if bash /usr/local/libexec/awg31/scripts/setup-telegram.sh; then
+    if AWG31_TELEGRAM_TOKEN="$AWG31_TELEGRAM_TOKEN" AWG31_TELEGRAM_ADMINS="$AWG31_TELEGRAM_ADMINS" \
+       AWG31_TELEGRAM_LANG="${AWG31_TELEGRAM_LANG:-}" bash /usr/local/libexec/awg31/scripts/setup-telegram.sh </dev/null; then
         TELEGRAM_RESULT=ready
     else
         TELEGRAM_RESULT=failed
         echo "[AWG31 WARNING] $(L 'VPN и панель работают, но Telegram-бот не подключён. Повтор: sudo awg31 telegram' 'VPN and panel work, but the Telegram bot is not connected. Retry: sudo awg31 telegram')" >&2
     fi
 fi
-# An active host firewall silently drops the VPN port unless it is opened (asked with the questions).
-FIREWALL_NOTE="$(L "Откройте UDP $PORT в firewall провайдера и сервера." "Open UDP $PORT in the provider and server firewalls.")"
-open_vpn_port() {
-    local tool="$1"
-    if [[ "${AWG31_OPEN_FIREWALL:-yes}" == no ]]; then
-        FIREWALL_NOTE="$(L "ВНИМАНИЕ: $tool активен, UDP $PORT в нём НЕ открыт — VPN не заработает, пока вы не откроете порт." "WARNING: $tool is active and UDP $PORT is NOT open in it: the VPN does not work until you open the port.")"
-        return 0
-    fi
-    if [[ "$tool" == ufw ]]; then
-        ufw allow "$PORT/udp" >/dev/null
-    else
-        firewall-cmd --permanent --add-port="$PORT/udp" >/dev/null && firewall-cmd --reload >/dev/null
-    fi && FIREWALL_NOTE="$(L "UDP $PORT открыт в $tool. Проверьте также firewall провайдера." "UDP $PORT is open in $tool. Check the provider firewall too.")" ||
-        FIREWALL_NOTE="$(L "ВНИМАНИЕ: не удалось открыть UDP $PORT в $tool — откройте порт вручную." "WARNING: cannot open UDP $PORT in $tool; open the port by hand.")"
-}
-step 97 firewall
-if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
-    open_vpn_port ufw
-elif command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
-    open_vpn_port firewalld
-fi
+unset WIZ_TG_TOKEN AWG31_TELEGRAM_TOKEN
 
 if [[ "$UI" == whiptail ]]; then
     ui_progress 100 done
@@ -625,7 +708,7 @@ final_lines() {
     esac
     echo "$(ui_f fin_login "$ADMIN_NAME")"
     case "$TELEGRAM_RESULT" in
-        ready)   echo "$(L 'Telegram: бот подключён (sudo awg31 telegram status)' 'Telegram: the bot is connected (sudo awg31 telegram status)')" ;;
+        ready)   echo "$(L 'Telegram: бот подключён' 'Telegram: the bot is connected')${WIZ_TG_NAME:+ (@$WIZ_TG_NAME)}, $(L 'отправьте ему /menu' 'send it /menu')" ;;
         failed)  echo "$(L 'Telegram: бот НЕ подключён (повтор: sudo awg31 telegram)' 'Telegram: the bot is NOT connected (retry: sudo awg31 telegram)')" ;;
         skipped) echo "$(L 'Telegram: управление и уведомления через бота — sudo awg31 telegram' 'Telegram: management and notifications through a bot: sudo awg31 telegram')" ;;
     esac

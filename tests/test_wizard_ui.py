@@ -53,7 +53,7 @@ def test_grouped_settings_change_values_and_check_before_the_summary(tmp_path):
     answers = ['connect', 'port', '51999', 'back',
                'network', 'dns', 'custom', '9.9.9.10', 'subnet', 'random', 'mode', 'split', 'back',
                'panel', 'password', 'admin', 'own', 'short', 'longpassword123', 'longpassword124', 'longpassword123', 'longpassword123',
-               'https', 'self-signed', 'vpn.example.com', '8443', 'back',
+               'https', 'self-signed', 'vpn.example.com', '8443', 'list', '203.0.113.7, 198.51.100.0/24', 'back',
                'install', 'install']
     script = ('wizard_check() { [[ -f "$FAKE_LOG.ok" ]] || { touch "$FAKE_LOG.ok"; echo "[ERROR] UDP-порт VPN уже занят"; return 1; }; }\n'
               'ui_configure\n' + show(['PORT', 'DNS', 'SUBNET', 'MODE', 'WIZ_PASSWORD', 'NGINX_MODE', 'NGINX_HOST', 'NGINX_HTTPS_PORT']))
@@ -69,6 +69,7 @@ def test_grouped_settings_change_values_and_check_before_the_summary(tmp_path):
     assert 'Сеть: 10.55.66.0/24 · только сеть VPN' in main[-1]
     assert 'Панель: admin · HTTPS Nginx + самоподписанный сертификат' in main[-1]
     assert '← Назад' in calls
+    assert 'HTTPS для панели: Nginx + самоподписанный сертификат · только 203.0.113.7, 198.51.100.0/24' in calls
 
 
 def test_cancel_asks_and_leaves(tmp_path):
@@ -80,7 +81,8 @@ def test_english_and_firewall_item(tmp_path):
     script = 'wizard_check() { :; }\nui_language\nWIZ_FIREWALL=ufw\nui_configure\n' + show(['WIZ_LANG', 'AWG31_OPEN_FIREWALL'])
     out, calls = run(tmp_path, script, ['en', 'extra', 'firewall', '!', 'back', 'install'])
     assert 'WIZ_LANG=en AWG31_OPEN_FIREWALL=no' in out.stdout
-    assert 'Installation settings' in calls and 'Open the port in ufw: yes' in calls and 'Open the port in ufw: no' in calls
+    assert 'Installation settings' in calls and 'Open the ports in ufw: yes' in calls and 'Open the ports in ufw: no' in calls
+    assert 'Open UDP 51820 in it?' in calls
     assert '▶ Next: summary' in calls
 
 
@@ -123,7 +125,7 @@ def test_summary_lists_values_and_changes(tmp_path):
     assert out.stdout.split() == ['install', 'change']
     for text in ('VPN: awg0, UDP 51820, подсеть 10.77.10.0/24', 'Клиенты подключаются к: vpn.example.com',
                  'Панель: 127.0.0.1:8080, вход admin, пароль будет создан', 'модуль ядра и утилиты AmneziaWG 3.1 из исходников',
-                 'UDP-порт 51820 в ufw', 'Nginx с HTTPS на порту 443', 'журнал установки:',
+                 'UDP 51820, TCP 443 в ufw', 'Nginx с HTTPS на порту 443', 'журнал установки:',
                  '--yes-button Установить --no-button Изменить'):
         assert text in calls, text
 
@@ -176,7 +178,7 @@ def test_the_wizard_picks_screens_only_with_a_terminal():
     wizard = (ROOT / 'scripts/setup-wizard.sh').read_text()
     assert '"$UNATTENDED" != 1 && "${AWG31_UI:-auto}" != text && -t 0 && -t 1' in wizard
     assert 'dnf -q -y install newt' in wizard and 'source "$DIR/scripts/wizard-ui.sh"' in wizard
-    assert 'AWG31_PROXY_SKIP_FIREWALL_PROMPT="$([[ "$UNATTENDED" == 1 || "$UI" == whiptail ]]' in wizard
+    assert 'AWG31_PROXY_SKIP_FIREWALL_PROMPT=yes' in wizard            # the wizard opens the ports itself
     for key in ('prepare', 'deps', 'module', 'files', 'venv', 'net', 'vpn', 'user', 'panel', 'timers', 'nginx', 'telegram', 'firewall'):
         assert re.search(rf'step \d+ {key}\b', wizard), key
     ui = (ROOT / 'scripts/wizard-ui.sh').read_text()
@@ -213,7 +215,7 @@ def test_text_questions_still_work_unattended(tmp_path):
 def test_domain_item_and_https_default(tmp_path):
     script = 'wizard_check() { :; }\nui_configure\n' + show(['ENDPOINT_DOMAIN', 'NGINX_HOST'])
     out, calls = run(tmp_path, script, ['connect', 'domain', 'VPN.Example.org', 'back',
-                                        'panel', 'https', 'self-signed', 'vpn.example.org', '443', 'back', 'install'])
+                                        'panel', 'https', 'self-signed', 'vpn.example.org', '443', 'all', 'back', 'install'])
     assert 'ENDPOINT_DOMAIN=vpn.example.org NGINX_HOST=vpn.example.org' in out.stdout
     assert 'Домен в конфигурациях: нет' in calls and 'Домен в конфигурациях: vpn.example.org' in calls
     assert '--inputbox Необязательно. Доменное имя сервера' in calls
@@ -267,3 +269,64 @@ def test_terminal_qr():
     wizard = (ROOT / 'scripts/setup-wizard.sh').read_text()
     assert '/opt/awg31-panel/.venv/bin/python "$DIR/scripts/terminal-qr.py" "$columns"' in wizard
     assert '"$UNATTENDED" != 1 && -t 1' in wizard
+
+
+def test_lets_encrypt_needs_a_domain_and_offers_it(tmp_path):
+    script = 'ENDPOINT_DOMAIN=vpn.example.org\nSSH_CLIENT="198.51.100.9 50000 22"\nui_https_screen\n' + \
+        show(['NGINX_MODE', 'NGINX_HOST', 'NGINX_HTTPS_PORT', 'NGINX_ALLOW']) + '\nwiz_fw_ports'
+    out, calls = run(tmp_path, script, ['letsencrypt', '203.0.113.5', 'VPN.example.org', '443', 'list', 'not-an-ip', '198.51.100.9'])
+    assert 'NGINX_MODE=letsencrypt NGINX_HOST=vpn.example.org NGINX_HTTPS_PORT=443 NGINX_ALLOW=198.51.100.9' in out.stdout
+    assert 'UDP 51820, TCP 443, TCP 80' in out.stdout
+    assert 'letsencrypt Nginx + Let’s Encrypt (trusted' not in calls      # Russian by default
+    assert 'letsencrypt Nginx + Let’s Encrypt (доверенный, бесплатный; нужен домен) ON' in calls   # a domain preselects it
+    assert 'Let’s Encrypt выдаёт сертификат только на домен' in calls       # the IP was refused
+    assert 'Ваш адрес сейчас: 198.51.100.9' in calls and 'Нужны IPv4-адреса или подсети' in calls
+
+
+def test_telegram_screen_checks_the_token_and_finds_the_admin(tmp_path):
+    token = '123456789:' + 'A' * 35
+    script = '\n'.join([
+        'wiz_tg_check() { [[ "$1" == 123456789:A* ]] && echo my_vpn_bot; }',
+        "wiz_tg_find() { printf '42424242\\tAnna @anna\\n'; }",
+        'ui_telegram_screen',
+        show(['WIZ_TG_ADMINS', 'WIZ_TG_NAME']),
+        'echo "token-ok=$([[ $WIZ_TG_TOKEN == 123456789:A* ]] && echo yes)"',
+        "NGINX_MODE=none WIZ_FIREWALL=''",
+        'wiz_summary_text', ''])
+    out, calls = run(tmp_path, script, ['on', 'not a token', token, '', ''])
+    assert out.returncode == 0, out.stderr
+    assert 'WIZ_TG_ADMINS=42424242 WIZ_TG_NAME=my_vpn_bot' in out.stdout and 'token-ok=yes' in out.stdout
+    assert 'Telegram: @my_vpn_bot, администраторы 42424242' in out.stdout and 'служба awg31-bot' in out.stdout
+    assert 'Это не похоже на токен Telegram' in calls and 'Боту написал: Anna @anna (ID 42424242). Это вы?' in calls
+    assert token not in calls and '--passwordbox' in calls                 # the token is never on a command line
+
+
+def test_lets_encrypt_in_the_proxy_script():
+    proxy = (ROOT / 'scripts/setup-nginx.sh').read_text()
+    assert 'certbot certonly --webroot -w "$ACME_WEBROOT" -d "$host" --non-interactive --agree-tos' in proxy
+    assert "--deploy-hook 'systemctl reload nginx'" in proxy and 'proxy_enable_renewal' in proxy
+    assert proxy.index('proxy_render_acme "$host"') < proxy.index('certbot certonly') < proxy.index('proxy_render_config "$host"')
+    out = subprocess.run(['bash', '-c', f'source "{ROOT}/scripts/setup-nginx.sh"; proxy_render_acme vpn.example.org 8443'],
+                         capture_output=True, text=True)
+    assert 'listen 80;' in out.stdout and 'server_name vpn.example.org;' in out.stdout
+    assert 'root /var/www/awg31-acme;' in out.stdout and 'return 301 https://vpn.example.org:8443$request_uri;' in out.stdout
+    menu = (ROOT / 'scripts/awg31-menu').read_text()
+    assert 'panel-allow)' in menu and "re.fullmatch(r'    (allow [0-9./]+|deny all);', l)" in menu
+    wizard = (ROOT / 'scripts/setup-wizard.sh').read_text()
+    assert wizard.index('step 90 firewall') < wizard.index('step 92 nginx')          # port 80 open before the check
+    assert 'AWG31_PROXY_ALLOW="$NGINX_ALLOW"' in wizard and '3) NGINX_MODE=letsencrypt' in wizard
+    assert 'AWG31_TELEGRAM_TOKEN="$WIZ_TG_TOKEN"' in wizard and 'unset WIZ_TG_TOKEN AWG31_TELEGRAM_TOKEN' in wizard
+
+
+def test_panel_allow_rewrites_the_site(tmp_path):
+    site = tmp_path / 'site.conf'
+    site.write_text(subprocess.run(['bash', '-c', f'source "{ROOT}/scripts/setup-nginx.sh"; '
+                                   'proxy_render_config vpn.example.org 443 8080 /a/c /a/k 1.2.3.4'],
+                                   capture_output=True, text=True).stdout)
+    menu = (ROOT / 'scripts/awg31-menu').read_text()
+    rewrite = menu.split('python3 - "$site" "$list" <<\'PY\'\n')[1].split('\nPY\n')[0]
+    for wanted, expect in (('5.6.7.0/24,8.8.8.8', ['127.0.0.1', '5.6.7.0/24', '8.8.8.8']), ('', [])):
+        subprocess.run([sys.executable, '-c', rewrite, str(site), wanted], check=True)
+        text = site.read_text()
+        assert re.findall(r'^    allow ([0-9./]+);$', text, re.M) == expect
+        assert ('    deny all;' in text) == bool(expect) and '        allow all;' in text      # /sub/ stays open

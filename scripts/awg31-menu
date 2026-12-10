@@ -10,6 +10,42 @@ case "${1:-menu}" in
     [[ -f /usr/local/libexec/awg31/scripts/setup-nginx.sh ]] || { echo 'Nginx wizard is not installed' >&2; exit 1; }
     bash /usr/local/libexec/awg31/scripts/setup-nginx.sh --interactive
     ;;
+  panel-allow)
+    # Who may open the panel through Nginx: everyone, or a list of IPv4 addresses/CIDRs.
+    site=/etc/nginx/conf.d/awg31-panel.conf
+    [[ -f "$site" ]] || { echo 'Nginx is not set up for the panel (sudo awg31 nginx)' >&2; exit 1; }
+    if [[ $# -lt 2 ]]; then
+      current="$(sed -nE 's/^    allow ([0-9./]+);$/\1/p' "$site" | grep -vx '127.0.0.1' | paste -sd, - || :)"
+      echo "The panel opens for: ${current:-everyone}"
+      echo 'Change: sudo awg31 panel-allow 203.0.113.7,198.51.100.0/24   or   sudo awg31 panel-allow all'
+      exit 0
+    fi
+    list="$2"; [[ "$list" != all ]] || list=''
+    python3 - "$list" <<'PY' || exit 2
+import ipaddress, re, sys
+for item in filter(None, re.split(r'[,\s]+', sys.argv[1])):
+    try:
+        if ipaddress.ip_network(item, strict=False).version != 4: raise ValueError
+    except ValueError:
+        sys.exit(f'Not an IPv4 address or CIDR: {item[:40]}')
+PY
+    cp -p -- "$site" "$site.awg31-old"
+    python3 - "$site" "$list" <<'PY'
+import re, sys
+path, wanted = sys.argv[1], [x for x in re.split(r'[,\s]+', sys.argv[2]) if x]
+lines = [l for l in open(path).read().split('\n') if not re.fullmatch(r'    (allow [0-9./]+|deny all);', l)]
+block = ['    allow 127.0.0.1;'] + [f'    allow {x};' for x in wanted] + ['    deny all;'] if wanted else []
+at = lines.index('    location = /login {')
+open(path, 'w').write('\n'.join(lines[:at] + block + lines[at:]))
+PY
+    if nginx -t >/dev/null 2>&1; then
+      systemctl reload nginx; rm -f -- "$site.awg31-old"
+      echo "The panel now opens for: ${list:-everyone} (subscription links for routers keep working from anywhere)"
+    else
+      mv -f -- "$site.awg31-old" "$site"
+      echo 'Nginx rejected the change; nothing was changed' >&2; exit 1
+    fi
+    ;;
   telegram)
     shift
     [[ -f /usr/local/libexec/awg31/scripts/setup-telegram.sh ]] || { echo 'Telegram bot files are not installed; run: sudo awg31 update' >&2; exit 1; }
@@ -364,7 +400,8 @@ AmneziaWG 3.1 local management
   sudo awg31 uninstall       Remove the console (add --purge to delete VPN data too)
   sudo awg31 restart-panel   Restart web panel only
   sudo awg31 logs            View panel logs
-  sudo awg31 nginx           Configure optional Nginx HTTPS (safe for existing VPN)
+  sudo awg31 nginx           Configure optional Nginx HTTPS: self-signed, your certificate or Let's Encrypt
+  sudo awg31 panel-allow [LIST|all]  Who may open the panel through Nginx (IPv4/CIDR list, or everyone)
   sudo awg31 telegram        Connect the Telegram bot (also: telegram status | test | off)
 
   Panel listens on 127.0.0.1. HTTPS is optional; use sudo awg31 nginx to configure it.

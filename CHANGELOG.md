@@ -3,6 +3,14 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.45.0] — 2026-12-10
+
+- **Let's Encrypt for the panel.** HTTPS can now use a free trusted certificate: in the wizard (HTTPS for the panel → Let's Encrypt; preselected when a domain is given), with `sudo awg31 nginx` (option 3) or unattended with `AWG31_NGINX_CHOICE=3`. certbot checks the domain over HTTP on port 80 (a small Nginx site answers the check and sends everything else to HTTPS), the certificate renews by itself and Nginx reloads after each renewal. The wizard warns when the domain does not point to the server and refuses an IP address or a busy port 80.
+- **Who may open the panel.** The wizard asks whether the panel opens for everyone or only for listed IPv4 addresses and subnets (it offers the address of your SSH session). Later: `sudo awg31 panel-allow 203.0.113.7,198.51.100.0/24` or `sudo awg31 panel-allow all`; subscription links for routers keep working from anywhere.
+- **Telegram bot in the wizard** (More → Telegram bot, or a question in the text mode): the token is checked with Telegram right away, and your ID is found when you send the bot /start; the bot speaks the language of the installation.
+- **Ports in the host firewall:** with an active ufw or firewalld the wizard opens the VPN UDP port and, with HTTPS, the HTTPS port (and port 80 for Let's Encrypt) — before Nginx is set up, so the domain check can pass.
+- The summary and the server check take the whole terminal width when the text is long.
+
 ## [0.44.0] — 2026-12-10
 
 - **A new setup wizard.** It checks the server first, asks next, shows a summary and only then changes anything:

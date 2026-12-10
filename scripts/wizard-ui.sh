@@ -42,7 +42,7 @@ declare -A T_ru=(
   [g_connect]='Подключение' [g_network]='Сеть' [g_panel]='Панель' [g_extra]='Дополнительно' [i_back]='← Назад'
   [i_subnet]='Подсеть VPN' [i_port]='UDP-порт VPN' [i_endpoint]='Адрес сервера для клиентов' [i_dns]='DNS для клиентов'
   [i_mode]='Режим' [i_uplink]='Внешний интерфейс' [i_mtu]='MTU туннеля' [i_panel]='Порт веб-панели'
-  [i_client]='Первый клиент' [i_https]='HTTPS для панели' [i_password]='Пароль панели' [i_firewall]='Открыть порт в %s'
+  [i_client]='Первый клиент' [i_https]='HTTPS для панели' [i_password]='Пароль панели' [i_firewall]='Открыть порты в %s'
   [i_login]='Имя для входа в панель' [i_access]='Вход в панель' [v_pass]='пароль'
   [login_text]='Имя учётной записи администратора, которое вводится при входе в веб-панель: 2–32 символа a–z, 0–9, точка, _ и -, начинается с буквы. Позже его можно сменить в «Обслуживание → Доступ → Учётные записи».'
   [login_bad]='Имя: 2–32 символа a–z, 0–9, точка, _ и -, начинается с буквы.'
@@ -66,13 +66,30 @@ declare -A T_ru=(
   [client_text]='Имя первого клиента: латиница, цифры, - и _. Пусто — не создавать. Его QR-код мастер покажет в конце.'
   [https_text]='Панель всегда слушает только localhost. HTTPS через Nginx можно включить и позже: sudo awg31 nginx.'
   [https_none]='Без HTTPS (доступ через SSH-туннель)' [https_self]='Nginx + самоподписанный сертификат' [https_own]='Nginx + свой сертификат (PEM)'
+  [https_le]='Nginx + Let’s Encrypt (доверенный, бесплатный; нужен домен)' [https_le_short]='Let’s Encrypt'
+  [https_le_host]='Домен панели. Let’s Encrypt проверит его по HTTP: домен должен указывать на этот сервер, а TCP-порт 80 — быть открыт из интернета (и у провайдера). Сертификат продлевается сам.'
+  [le_ip]='Let’s Encrypt выдаёт сертификат только на домен: укажите домен, а не IP.'
+  [le_port80]='TCP-порт 80 занят другой программой: Let’s Encrypt не сможет проверить домен.'
+  [le_dns_title]='Проверьте домен для Let’s Encrypt'
+  [i_allow]='Кому открыта панель' [allow_text]='Кто может открыть панель через Nginx. Остальные получат ошибку 403. Ссылки подписки для роутеров работают отовсюду. Позже: sudo awg31 panel-allow.'
+  [allow_all]='Всем (вход по паролю)' [allow_list]='Только с этих адресов…' [allow_input]='IPv4-адреса или подсети через запятую, например 203.0.113.7, 198.51.100.0/24%s'
+  [allow_yours]='. Ваш адрес сейчас: %s' [allow_bad]='Нужны IPv4-адреса или подсети (CIDR) через запятую.' [v_allow_all]='всем' [v_allow_n]='только %s'
+  [i_telegram]='Telegram-бот' [tg_text]='Бот управляет клиентами и серверами из Telegram и присылает уведомления. Входящий порт ему не нужен. Можно подключить и позже: sudo awg31 telegram.'
+  [tg_off]='Не подключать' [tg_on]='Подключить…'
+  [tg_token]='В Telegram откройте @BotFather, отправьте /newbot и вставьте сюда токен бота (ввод скрыт).'
+  [tg_bad_token]='Это не похоже на токен Telegram (123456789:AA…).' [tg_checking]='Проверяем токен в Telegram…'
+  [tg_failed]='Telegram не принял токен, или api.telegram.org недоступен с этого сервера.'
+  [tg_ids]='Бот @%s найден. Ваш числовой Telegram ID (несколько — через запятую). Оставьте пустым — мастер определит его сам.'
+  [tg_wait]='Откройте в Telegram @%s и отправьте ему /start. Жду до двух минут…' [tg_found]='Боту написал: %s (ID %s). Это вы?'
+  [tg_none]='Сообщение не пришло за две минуты. Попробуйте ещё раз или впишите ID вручную.' [tg_bad_ids]='ID: числа через запятую, не больше 10.'
+  [v_tg]='@%s, администраторы %s'
   [https_host]='Домен или IPv4 для HTTPS (без схемы и порта)' [https_port]='Публичный TCP-порт HTTPS'
   [https_cert]='Путь к сертификату PEM (fullchain)' [https_key]='Путь к приватному ключу PEM'
   [pass_text]='Пароль администратора веб-панели.' [pass_gen]='Сгенерировать (покажу в конце один раз, копия — в файле для root)' [pass_own]='Задать свой…'
   [pass_input]='Пароль, не короче 12 символов' [pass_repeat]='Повторите пароль'
   [pass_short]='Пароль должен быть от 12 до 256 символов.' [pass_mismatch]='Пароли не совпадают.'
   [v_none]='нет' [v_gen]='будет создан' [v_own]='свой' [v_yes]='да' [v_no]='нет'
-  [fw_text]='Включён %s. Открыть в нём UDP-порт VPN? Без этого клиенты не подключатся.'
+  [fw_text]='Включён %s. Открыть в нём %s? Без этого клиенты не подключатся (и панель не откроется по HTTPS).'
   [error_title]='Проверьте параметры'
   [cancel_text]='Выйти без установки?'
   [selinux_text]='SELinux в режиме Enforcing: Nginx нужно разрешение httpd_can_network_connect. Включить его (SELinux остаётся включённым)?'
@@ -86,7 +103,8 @@ declare -A T_ru=(
   [sum_c_module]='модуль ядра и утилиты AmneziaWG 3.1 из исходников (github.com)' [sum_c_module_ready]='модуль AmneziaWG 3.1 уже собран — только проверка'
   [sum_c_services]='службы awg-quick@awg0, awg31-panel, awg31-helper и таймеры замеров'
   [sum_c_sysctl]='пересылка IPv4 и сетевые настройки ядра (/etc/sysctl.d)'
-  [sum_c_fw]='UDP-порт %s в %s' [sum_c_nginx]='Nginx с HTTPS на порту %s'
+  [sum_c_fw]='%s в %s' [sum_c_nginx]='Nginx с HTTPS на порту %s'
+  [sum_c_le]='сертификат Let’s Encrypt для %s, продлевается сам' [sum_tg]='Telegram: %s' [sum_c_tg]='служба awg31-bot (Telegram-бот, только исходящие соединения)'
   [sum_c_log]='журнал установки: %s'
   [btn_install]='Установить' [btn_edit]='Изменить' [btn_ok]='ОК' [btn_cancel]='Отмена' [btn_yes]='Да' [btn_no]='Нет'
   [gauge_title]='Установка · журнал %s'
@@ -117,7 +135,11 @@ declare -A T_ru=(
   [q_uplink]='Внешний интерфейс для выхода клиентов в интернет' [q_panel]='TCP-порт localhost для веб-панели'
   [q_client]='Имя первого клиента (skip — не создавать)' [q_login]='Имя для входа в веб-панель (a–z, 0–9, точка, _ и -, с буквы)'
   [q_random_subnet]='Случайная VPN-подсеть 10.x.y.0/24 вместо 10.77.10.0/24? [y/N]'
-  [q_https]='HTTPS для панели: 0 — без Nginx, 1 — Nginx + самоподписанный сертификат, 2 — Nginx + свой сертификат PEM'
+  [q_https]='HTTPS для панели: 0 — без Nginx, 1 — Nginx + самоподписанный сертификат, 2 — Nginx + свой сертификат PEM, 3 — Nginx + Let’s Encrypt (нужен домен и открытый порт 80)'
+  [q_nginx3]='Вариант 0/1/2/3' [q_bad_choice3]='Нужно выбрать 0, 1, 2 или 3'
+  [q_allow]='Кому открыть панель: all — всем, или IPv4-адреса/подсети через запятую' [q_tg]='Подключить Telegram-бота сейчас? [y/N]'
+  [q_tg_token]='Токен бота от @BotFather (ввод скрыт): ' [q_tg_ids]='Ваш числовой Telegram ID (Enter — определить автоматически)'
+  [q_tg_found]='Боту написал: %s (ID %s). Это вы? [y/N]'
   [q_https_host]='Домен или IPv4 для HTTPS Nginx (без схемы и порта)' [q_https_port]='Публичный HTTPS TCP-порт'
   [q_cert]='Абсолютный путь к PEM сертификату (fullchain)' [q_key]='Абсолютный путь к PEM приватному ключу'
   [q_pass]='Пароль администратора: введите свой (минимум 12 символов) или нажмите Enter — будет создан случайный.'
@@ -160,7 +182,7 @@ declare -A T_en=(
   [g_connect]='Connection' [g_network]='Network' [g_panel]='Panel' [g_extra]='More' [i_back]='← Back'
   [i_subnet]='VPN subnet' [i_port]='VPN UDP port' [i_endpoint]='Server address for clients' [i_dns]='DNS for clients'
   [i_mode]='Mode' [i_uplink]='Uplink interface' [i_mtu]='Tunnel MTU' [i_panel]='Web panel port'
-  [i_client]='First client' [i_https]='HTTPS for the panel' [i_password]='Panel password' [i_firewall]='Open the port in %s'
+  [i_client]='First client' [i_https]='HTTPS for the panel' [i_password]='Panel password' [i_firewall]='Open the ports in %s'
   [i_login]='Panel sign-in name' [i_access]='Panel sign-in' [v_pass]='password'
   [login_text]='The administrator account name you type when signing in to the web panel: 2–32 characters a–z, 0–9, dot, _ and -, starting with a letter. You can change it later under Maintenance → Access → Accounts.'
   [login_bad]='The name: 2–32 characters a–z, 0–9, dot, _ and -, starting with a letter.'
@@ -184,13 +206,30 @@ declare -A T_en=(
   [client_text]='Name of the first client: Latin letters, digits, - and _. Empty: none. The wizard shows its QR code at the end.'
   [https_text]='The panel always listens on localhost only. HTTPS through Nginx can also be set up later: sudo awg31 nginx.'
   [https_none]='No HTTPS (access through an SSH tunnel)' [https_self]='Nginx + self-signed certificate' [https_own]='Nginx + your certificate (PEM)'
+  [https_le]='Nginx + Let’s Encrypt (trusted, free; needs a domain)' [https_le_short]='Let’s Encrypt'
+  [https_le_host]='The panel domain. Let’s Encrypt checks it over HTTP: the domain must point to this server and TCP port 80 must be open from the internet (at the provider too). The certificate renews itself.'
+  [le_ip]='Let’s Encrypt issues certificates for a domain only: enter a domain, not an IP.'
+  [le_port80]='TCP port 80 is taken by another program: Let’s Encrypt cannot check the domain.'
+  [le_dns_title]='Check the domain for Let’s Encrypt'
+  [i_allow]='Who may open the panel' [allow_text]='Who may open the panel through Nginx. Others get error 403. Subscription links for routers work from anywhere. Later: sudo awg31 panel-allow.'
+  [allow_all]='Everyone (password sign-in)' [allow_list]='Only these addresses…' [allow_input]='IPv4 addresses or subnets separated by commas, e.g. 203.0.113.7, 198.51.100.0/24%s'
+  [allow_yours]='. Your address now: %s' [allow_bad]='IPv4 addresses or subnets (CIDR) separated by commas are needed.' [v_allow_all]='everyone' [v_allow_n]='only %s'
+  [i_telegram]='Telegram bot' [tg_text]='The bot manages clients and servers from Telegram and sends notifications. It needs no inbound port. It can also be connected later: sudo awg31 telegram.'
+  [tg_off]='Do not connect' [tg_on]='Connect…'
+  [tg_token]='In Telegram open @BotFather, send /newbot and paste the bot token here (hidden).'
+  [tg_bad_token]='This does not look like a Telegram token (123456789:AA…).' [tg_checking]='Checking the token with Telegram…'
+  [tg_failed]='Telegram did not accept the token, or api.telegram.org cannot be reached from this server.'
+  [tg_ids]='Bot @%s found. Your numeric Telegram ID (several separated by commas). Leave it empty and the wizard finds it.'
+  [tg_wait]='Open @%s in Telegram and send it /start. Waiting up to two minutes…' [tg_found]='The bot got a message from %s (ID %s). Is this you?'
+  [tg_none]='No message came within two minutes. Try again or type the ID.' [tg_bad_ids]='IDs: numbers separated by commas, 10 at most.'
+  [v_tg]='@%s, administrators %s'
   [https_host]='Domain or IPv4 for HTTPS (no scheme, no port)' [https_port]='Public HTTPS TCP port'
   [https_cert]='Path to the PEM certificate (fullchain)' [https_key]='Path to the PEM private key'
   [pass_text]='Password of the web panel administrator.' [pass_gen]='Generate (shown once at the end, a copy in a file for root)' [pass_own]='Set my own…'
   [pass_input]='Password, at least 12 characters' [pass_repeat]='Repeat the password'
   [pass_short]='The password must be 12 to 256 characters long.' [pass_mismatch]='The passwords do not match.'
   [v_none]='none' [v_gen]='generated' [v_own]='own' [v_yes]='yes' [v_no]='no'
-  [fw_text]='%s is active. Open the VPN UDP port in it? Without that clients cannot connect.'
+  [fw_text]='%s is active. Open %s in it? Without that clients cannot connect (and the panel does not open over HTTPS).'
   [error_title]='Check the settings'
   [cancel_text]='Leave without installing?'
   [selinux_text]='SELinux is Enforcing: Nginx needs the httpd_can_network_connect permission. Turn it on (SELinux stays on)?'
@@ -204,7 +243,8 @@ declare -A T_en=(
   [sum_c_module]='the AmneziaWG 3.1 kernel module and tools from source (github.com)' [sum_c_module_ready]='the AmneziaWG 3.1 module is already built: checked only'
   [sum_c_services]='services awg-quick@awg0, awg31-panel, awg31-helper, sampling timers'
   [sum_c_sysctl]='IPv4 forwarding and kernel network settings (/etc/sysctl.d)'
-  [sum_c_fw]='UDP port %s in %s' [sum_c_nginx]='Nginx with HTTPS on port %s'
+  [sum_c_fw]='%s in %s' [sum_c_nginx]='Nginx with HTTPS on port %s'
+  [sum_c_le]='a Let’s Encrypt certificate for %s, renewed by itself' [sum_tg]='Telegram: %s' [sum_c_tg]='the awg31-bot service (Telegram bot, outgoing connections only)'
   [sum_c_log]='installation log: %s'
   [btn_install]='Install' [btn_edit]='Change' [btn_ok]='OK' [btn_cancel]='Cancel' [btn_yes]='Yes' [btn_no]='No'
   [gauge_title]='Installing · log %s'
@@ -235,7 +275,11 @@ declare -A T_en=(
   [q_uplink]='Uplink interface for clients to reach the internet' [q_panel]='Localhost TCP port of the web panel'
   [q_client]='First client name (skip: none)' [q_login]='Web panel sign-in name (a–z, 0–9, dot, _ and -, starting with a letter)'
   [q_random_subnet]='A random VPN subnet 10.x.y.0/24 instead of 10.77.10.0/24? [y/N]'
-  [q_https]='HTTPS for the panel: 0 — no Nginx, 1 — Nginx + self-signed certificate, 2 — Nginx + your PEM certificate'
+  [q_https]='HTTPS for the panel: 0 — no Nginx, 1 — Nginx + self-signed certificate, 2 — Nginx + your PEM certificate, 3 — Nginx + Let’s Encrypt (a domain and port 80 open)'
+  [q_nginx3]='Option 0/1/2/3' [q_bad_choice3]='Choose 0, 1, 2 or 3'
+  [q_allow]='Who may open the panel: all — everyone, or IPv4 addresses/subnets separated by commas' [q_tg]='Connect the Telegram bot now? [y/N]'
+  [q_tg_token]='Bot token from @BotFather (hidden): ' [q_tg_ids]='Your numeric Telegram ID (Enter: find it automatically)'
+  [q_tg_found]='The bot got a message from %s (ID %s). Is this you? [y/N]'
   [q_https_host]='Domain or IPv4 for Nginx HTTPS (no scheme, no port)' [q_https_port]='Public HTTPS TCP port'
   [q_cert]='Absolute path to the PEM certificate (fullchain)' [q_key]='Absolute path to the PEM private key'
   [q_pass]='Administrator password: type your own (12 characters or more) or press Enter for a random one.'
@@ -340,23 +384,67 @@ wiz_dns_value() {
     esac
 }
 wiz_is_ipv4() { [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; }
+# The HTTPS choice in words; "long" adds the address and who may open the panel.
+wiz_https_label() {
+    local label n
+    case "$NGINX_MODE" in
+        none) ui_t v_none; return ;;
+        letsencrypt) label="$(ui_t https_le_short)" ;;
+        self-signed) label="$(ui_t https_self)" ;;
+        *) label="$(ui_t https_own)" ;;
+    esac
+    [[ "${1:-}" == long ]] || { printf '%s' "$label"; return; }
+    if [[ -n "${NGINX_ALLOW:-}" ]]; then n="$(ui_f v_allow_n "${NGINX_ALLOW//,/, }")"; else n="$(ui_t v_allow_all)"; fi
+    printf '%s · %s:%s · %s' "$label" "$NGINX_HOST" "$NGINX_HTTPS_PORT" "$n"
+}
+# The ports the wizard opens in an active ufw/firewalld.
+wiz_fw_ports() {
+    local ports="UDP $PORT"
+    if [[ "$NGINX_MODE" != none ]]; then ports+=", TCP $NGINX_HTTPS_PORT"; fi
+    if [[ "$NGINX_MODE" == letsencrypt && "$NGINX_HTTPS_PORT" != 80 ]]; then ports+=", TCP 80"; fi
+    printf '%s' "$ports"
+}
+# The address the person connected from (a sensible entry for the allow list).
+wiz_ssh_ip() {
+    local ip="${SSH_CLIENT:-}"; ip="${ip%% *}"
+    [[ -n "$ip" ]] || ip="$(who -m 2>/dev/null | sed -nE 's/.*\(([0-9]+(\.[0-9]+){3})\).*/\1/p' | head -n1)"
+    wiz_is_ipv4 "$ip" && printf '%s' "$ip"
+    return 0
+}
+wiz_valid_allow() {
+    python3 - "$1" <<'PY' 2>/dev/null
+import ipaddress, re, sys
+items = [x for x in re.split(r'[,\s]+', sys.argv[1]) if x]
+if not items: sys.exit(1)
+for item in items:
+    if ipaddress.ip_network(item, strict=False).version != 4: sys.exit(1)
+print(','.join(items))
+PY
+}
+wiz_valid_token() { [[ "$1" =~ ^[0-9]{5,14}:[A-Za-z0-9_-]{30,60}$ ]]; }
+# The token goes to the bot helper over stdin: never on a command line.
+wiz_tg_check() { printf '%s\n' "$1" | python3 "${WIZ_BOT:-$DIR/src/awg31bot.py}" check-token 2>/dev/null; }
+wiz_tg_find() { printf '%s\n' "$1" | python3 "${WIZ_BOT:-$DIR/src/awg31bot.py}" find-admin 2>/dev/null; }
 
 # The settings as lines for the summary (screens and plain questions alike).
 wiz_summary_text() {
     local https pass addr fw=''
-    case "$NGINX_MODE" in none) https="$(ui_t v_none)";; self-signed) https="$(ui_t https_self) · $NGINX_HOST:$NGINX_HTTPS_PORT";; *) https="$(ui_t https_own) · $NGINX_HOST:$NGINX_HTTPS_PORT";; esac
+    https="$(wiz_https_label long)"
     pass="$([[ -n "${WIZ_PASSWORD:-}" ]] && ui_t v_own || ui_t v_gen)"
     addr="${ENDPOINT_DOMAIN:-$ENDPOINT}"
     printf '%s\n' "$(ui_t sum_settings)"
     printf '  • %s\n' "$(ui_f sum_vpn "$PORT" "$SUBNET")" "$(ui_f sum_addr "$addr")" "$(ui_f sum_dns "$DNS")" \
         "$(ui_f sum_mode "$([[ "$MODE" == full ]] && ui_t mode_full_short || ui_t mode_split_short)" "$UPLINK" "$MTU")" \
         "$(ui_f sum_panel "$PANEL_PORT" "$ADMIN_NAME" "$pass")" "$(ui_f sum_https "$https")" \
-        "$(ui_f sum_client "${FIRST_CLIENT:-$(ui_t v_none)}")"
+        "$(ui_f sum_client "${FIRST_CLIENT:-$(ui_t v_none)}")" \
+        "$(ui_f sum_tg "$([[ -n "${WIZ_TG_TOKEN:-}" ]] && ui_f v_tg "$WIZ_TG_NAME" "${WIZ_TG_ADMINS//,/, }" || ui_t v_none)")"
     printf '\n%s\n' "$(ui_t sum_changes)"
     printf '  • %s\n' "$(ui_t sum_c_pkgs)" "$([[ "${WIZ_MODULE_BUILT:-0}" == 1 ]] && ui_t sum_c_module_ready || ui_t sum_c_module)" \
         "$(ui_t sum_c_services)" "$(ui_t sum_c_sysctl)"
-    if [[ -n "${WIZ_FIREWALL:-}" && "${AWG31_OPEN_FIREWALL:-yes}" != no ]]; then printf '  • %s\n' "$(ui_f sum_c_fw "$PORT" "$WIZ_FIREWALL")"; fi
+    if [[ -n "${WIZ_FIREWALL:-}" && "${AWG31_OPEN_FIREWALL:-yes}" != no ]]; then printf '  • %s\n' "$(ui_f sum_c_fw "$(wiz_fw_ports)" "$WIZ_FIREWALL")"; fi
     if [[ "$NGINX_MODE" != none ]]; then printf '  • %s\n' "$(ui_f sum_c_nginx "$NGINX_HTTPS_PORT")"; fi
+    if [[ "$NGINX_MODE" == letsencrypt ]]; then printf '  • %s\n' "$(ui_f sum_c_le "$NGINX_HOST")"; fi
+    if [[ -n "${WIZ_TG_TOKEN:-}" ]]; then printf '  • %s\n' "$(ui_t sum_c_tg)"; fi
     printf '  • %s\n' "$(ui_f sum_c_log "$WIZ_LOG")"
 }
 
@@ -386,12 +474,15 @@ ui_language() {
 # The check: what the wizard found. ✗ stops here.
 ui_syscheck() {
     local text
+    local height width
     text="$(ui_t check_text)"$'\n\n'"$(wiz_check_lines)"
+    [[ "$WIZ_BLOCKED" != 1 ]] || text+=$'\n\n'"$(ui_t check_blocked)"
+    read -r height width < <(wiz_box_size "$text" 7)
     if [[ "$WIZ_BLOCKED" == 1 ]]; then
-        wt --title "$(ui_t check_title)" --msgbox "$text"$'\n\n'"$(ui_t check_blocked)" 22 78 || :
+        wt --title "$(ui_t check_title)" --msgbox "$text" "$height" "$width" || :
         exit 1
     fi
-    wt --title "$(ui_t check_title)" --msgbox "$text" 22 78 || exit 1
+    wt --title "$(ui_t check_title)" --msgbox "$text" "$height" "$width" || exit 1
 }
 
 # Quick or every setting. Returns "quick" or "full".
@@ -438,17 +529,73 @@ ui_password_screen() {
 }
 
 ui_https_screen() {
-    local choice value
-    choice="$(ui_choice "$(ui_t i_https)" "$(ui_t https_text)" "$NGINX_MODE" \
-              none "$(ui_t https_none)" self-signed "$(ui_t https_self)" existing "$(ui_t https_own)")" || return 0
+    local choice value current="$NGINX_MODE"
+    # A domain for clients makes Let's Encrypt the natural choice.
+    [[ "$current" != none || -z "${ENDPOINT_DOMAIN:-}" ]] || current=letsencrypt
+    choice="$(ui_choice "$(ui_t i_https)" "$(ui_t https_text)" "$current" \
+              none "$(ui_t https_none)" letsencrypt "$(ui_t https_le)" self-signed "$(ui_t https_self)" existing "$(ui_t https_own)")" || return 0
     NGINX_MODE="$choice"
     [[ "$NGINX_MODE" == none ]] && return 0
-    value="$(ui_input "$(ui_t i_https)" "$(ui_t https_host)" "${NGINX_HOST:-${ENDPOINT_DOMAIN:-$ENDPOINT}}")" && NGINX_HOST="$value"
+    while :; do
+        if [[ "$NGINX_MODE" == letsencrypt ]]; then
+            value="$(ui_input "$(ui_t i_https)" "$(ui_t https_le_host)" "${NGINX_HOST:-${ENDPOINT_DOMAIN:-}}")" || return 0
+            if wiz_is_ipv4 "$value" || [[ -z "$value" ]]; then ui_msg "$(ui_t error_title)" "$(ui_t le_ip)"; continue; fi
+        else
+            value="$(ui_input "$(ui_t i_https)" "$(ui_t https_host)" "${NGINX_HOST:-${ENDPOINT_DOMAIN:-$ENDPOINT}}")" || return 0
+        fi
+        NGINX_HOST="${value,,}"; break
+    done
     value="$(ui_input "$(ui_t i_https)" "$(ui_t https_port)" "$NGINX_HTTPS_PORT")" && NGINX_HTTPS_PORT="$value"
     if [[ "$NGINX_MODE" == existing ]]; then
         value="$(ui_input "$(ui_t i_https)" "$(ui_t https_cert)" "${NGINX_CERT:-/etc/letsencrypt/live/${NGINX_HOST}/fullchain.pem}")" && NGINX_CERT="$value"
         value="$(ui_input "$(ui_t i_https)" "$(ui_t https_key)" "${NGINX_KEY:-/etc/letsencrypt/live/${NGINX_HOST}/privkey.pem}")" && NGINX_KEY="$value"
     fi
+    ui_allow_screen
+}
+
+# Who may open the panel through Nginx: everyone, or a list (the address of this SSH session offered).
+ui_allow_screen() {
+    local choice value yours hint=''
+    choice="$(ui_choice "$(ui_t i_allow)" "$(ui_t allow_text)" "$([[ -n "${NGINX_ALLOW:-}" ]] && echo list || echo all)" \
+              all "$(ui_t allow_all)" list "$(ui_t allow_list)")" || return 0
+    if [[ "$choice" == all ]]; then NGINX_ALLOW=''; return 0; fi
+    yours="$(wiz_ssh_ip)"
+    [[ -z "$yours" ]] || hint="$(ui_f allow_yours "$yours")"
+    while :; do
+        value="$(ui_input "$(ui_t i_allow)" "$(ui_f allow_input "$hint")" "${NGINX_ALLOW:-$yours}")" || return 0
+        if value="$(wiz_valid_allow "$value")"; then NGINX_ALLOW="$value"; return 0; fi
+        ui_msg "$(ui_t error_title)" "$(ui_t allow_bad)"
+    done
+}
+
+# The Telegram bot: a token checked with Telegram and the administrators' IDs, found by a /start if needed.
+ui_telegram_screen() {
+    local choice token name ids found
+    choice="$(ui_choice "$(ui_t i_telegram)" "$(ui_t tg_text)" "$([[ -n "${WIZ_TG_TOKEN:-}" ]] && echo on || echo off)" \
+              off "$(ui_t tg_off)" on "$(ui_t tg_on)")" || return 0
+    if [[ "$choice" == off ]]; then WIZ_TG_TOKEN='' WIZ_TG_ADMINS='' WIZ_TG_NAME=''; return 0; fi
+    while :; do
+        token="$(ui_password "$(ui_t i_telegram)" "$(ui_t tg_token)")" || return 0
+        token="${token// /}"
+        if ! wiz_valid_token "$token"; then ui_msg "$(ui_t error_title)" "$(ui_t tg_bad_token)"; continue; fi
+        whiptail --backtitle "$(ui_t backtitle)" --title "$(ui_t i_telegram)" --infobox "$(ui_t tg_checking)" 8 60 || :
+        if name="$(wiz_tg_check "$token")" && [[ -n "$name" ]]; then break; fi
+        ui_msg "$(ui_t error_title)" "$(ui_t tg_failed)"
+    done
+    while :; do
+        ids="$(ui_input "$(ui_t i_telegram)" "$(ui_f tg_ids "$name")" "${WIZ_TG_ADMINS:-}")" || return 0
+        ids="${ids// /}"
+        if [[ -z "$ids" ]]; then
+            whiptail --backtitle "$(ui_t backtitle)" --title "$(ui_t i_telegram)" --infobox "$(ui_f tg_wait "$name")" 8 70 || :
+            if ! found="$(wiz_tg_find "$token")" || [[ -z "$found" ]]; then ui_msg "$(ui_t error_title)" "$(ui_t tg_none)"; continue; fi
+            # Anybody can write to a bot: the owner confirms that this is their account.
+            ui_yesno "$(ui_t i_telegram)" "$(ui_f tg_found "${found#*$'\t'}" "${found%%$'\t'*}")" || continue
+            ids="${found%%$'\t'*}"
+        fi
+        if [[ "$ids" =~ ^[0-9]{3,15}(,[0-9]{3,15}){0,9}$ ]]; then break; fi
+        ui_msg "$(ui_t error_title)" "$(ui_t tg_bad_ids)"
+    done
+    WIZ_TG_TOKEN="$token" WIZ_TG_ADMINS="$ids" WIZ_TG_NAME="$name"
 }
 
 # One setting by its tag (the items of the group menus).
@@ -488,7 +635,8 @@ ui_item() {
         https) ui_https_screen ;;
         password) ui_password_screen ;;
         firewall)
-            if ui_yesno "$WIZ_FIREWALL" "$(ui_f fw_text "$WIZ_FIREWALL")"; then AWG31_OPEN_FIREWALL=yes; else AWG31_OPEN_FIREWALL=no; fi ;;
+            if ui_yesno "$WIZ_FIREWALL" "$(ui_f fw_text "$WIZ_FIREWALL" "$(wiz_fw_ports)")"; then AWG31_OPEN_FIREWALL=yes; else AWG31_OPEN_FIREWALL=no; fi ;;
+        telegram) ui_telegram_screen ;;
     esac
     return 0
 }
@@ -496,7 +644,10 @@ ui_item() {
 # The items of one group, as menu lines.
 ui_group_items() {
     local https
-    case "$NGINX_MODE" in none) https="$(ui_t v_none)";; self-signed) https="$(ui_t https_self)";; *) https="$(ui_t https_own)";; esac
+    https="$(wiz_https_label)"
+    if [[ "$NGINX_MODE" != none ]]; then
+        https+=" · $([[ -n "${NGINX_ALLOW:-}" ]] && ui_f v_allow_n "${NGINX_ALLOW//,/, }" || ui_t v_allow_all)"
+    fi
     case "$1" in
         connect) printf '%s\n' endpoint "$(ui_t i_endpoint): $ENDPOINT" domain "$(ui_t i_domain): ${ENDPOINT_DOMAIN:-$(ui_t v_none)}" \
                                 port "$(ui_t i_port): $PORT" ;;
@@ -505,7 +656,8 @@ ui_group_items() {
                                 uplink "$(ui_t i_uplink): $UPLINK" mtu "$(ui_t i_mtu): $MTU" ;;
         panel) printf '%s\n' password "$(ui_t i_access): $ADMIN_NAME · $(ui_t v_pass) $([[ -n "$WIZ_PASSWORD" ]] && ui_t v_own || ui_t v_gen)" \
                               https "$(ui_t i_https): $https" panel "$(ui_t i_panel): $PANEL_PORT" ;;
-        extra) printf '%s\n' client "$(ui_t i_client): ${FIRST_CLIENT:-$(ui_t v_none)}"
+        extra) printf '%s\n' client "$(ui_t i_client): ${FIRST_CLIENT:-$(ui_t v_none)}" \
+                              telegram "$(ui_t i_telegram): $([[ -n "${WIZ_TG_TOKEN:-}" ]] && echo "@$WIZ_TG_NAME" || ui_t v_none)"
                if [[ -n "$WIZ_FIREWALL" ]]; then
                    printf '%s\n' firewall "$(ui_f i_firewall "$WIZ_FIREWALL"): $([[ "$AWG31_OPEN_FIREWALL" == no ]] && ui_t v_no || ui_t v_yes)"
                fi ;;
@@ -527,11 +679,11 @@ ui_group() {
 ui_configure() {
     local choice items https
     while :; do
-        case "$NGINX_MODE" in none) https="$(ui_t v_none)";; self-signed) https="$(ui_t https_self)";; *) https="$(ui_t https_own)";; esac
+        https="$(wiz_https_label)"
         items=(connect "$(ui_t g_connect): ${ENDPOINT_DOMAIN:-$ENDPOINT} · UDP $PORT"
                network "$(ui_t g_network): $SUBNET · $([[ "$MODE" == full ]] && ui_t mode_full_short || ui_t mode_split_short)"
                panel "$(ui_t g_panel): $ADMIN_NAME · HTTPS $https"
-               extra "$(ui_t g_extra): $(ui_t i_client) ${FIRST_CLIENT:-$(ui_t v_none)}"
+               extra "$(ui_t g_extra): $(ui_t i_client) ${FIRST_CLIENT:-$(ui_t v_none)}$([[ -z "${WIZ_TG_TOKEN:-}" ]] || echo " · Telegram @$WIZ_TG_NAME")"
                install "$(ui_t i_install)" cancel "$(ui_t i_cancel)")
         choice="$(wt --title "$(ui_t menu_title)" --default-item "${choice:-install}" --notags --menu "$(ui_t menu_text)" 18 78 6 "${items[@]}")" || choice=cancel
         case "$choice" in
@@ -546,20 +698,32 @@ ui_configure() {
     done
 }
 
+# Box size for a long text: as wide as the terminal allows (up to 100), as tall as the text needs.
+# Prints "HEIGHT WIDTH"; EXTRA is the room for the buttons and the frame.
+wiz_box_size() {
+    local text="$1" extra="$2" rows cols width height
+    read -r rows cols < <(stty size <"$WIZ_TTY" 2>/dev/null || echo 24 80)
+    [[ "$rows" =~ ^[0-9]+$ && "$cols" =~ ^[0-9]+$ ]] || { rows=24; cols=80; }
+    width=$(( cols - 4 < 100 ? cols - 4 : 100 )); (( width >= 60 )) || width=60
+    # Lines after wrapping, counted in characters (fold counts bytes, and Cyrillic takes two).
+    height=$(( $(printf '%s\n' "$text" | python3 -c 'import sys,textwrap; w=int(sys.argv[1]); print(sum(max(1,len(textwrap.wrap(l,w))) for l in sys.stdin.read().splitlines()))' $((width - 4))) + extra ))
+    (( height <= rows - 2 )) || height=$(( rows - 2 ))
+    printf '%s %s\n' "$height" "$width"
+}
+
 # The summary: Install returns 0, Change returns 1.
 ui_summary() {
+    local text height width
+    text="$(wiz_summary_text)"
+    read -r height width < <(wiz_box_size "$text" 7)
     whiptail --backtitle "$(ui_t backtitle)" --title "$(ui_t sum_title)" --yes-button "$(ui_t btn_install)" --no-button "$(ui_t btn_edit)" \
-        --yesno "$(wiz_summary_text)" 24 78 3>&1 1>&2 2>&3
+        --yesno "$text" "$height" "$width" 3>&1 1>&2 2>&3
 }
 
 # The last screen. The text (with a generated password) comes from a root-only file: never a command line.
 ui_final() {
-    local file="$1" rows cols height width
-    read -r rows cols < <(stty size <"$WIZ_TTY" 2>/dev/null || echo 24 80)
-    [[ "$rows" =~ ^[0-9]+$ && "$cols" =~ ^[0-9]+$ ]] || { rows=24; cols=80; }
-    width=$(( cols - 4 < 100 ? cols - 4 : 100 )); (( width >= 60 )) || width=60
-    height=$(( $(fold -s -w $((width - 6)) "$file" | wc -l) + 6 ))
-    (( height <= rows - 2 )) || height=$(( rows - 2 ))
+    local file="$1" height width
+    read -r height width < <(wiz_box_size "$(cat "$file")" 6)
     whiptail --backtitle "$(ui_t backtitle)" --ok-button "$(ui_t btn_ok)" --title "$(ui_t fin_title)" --textbox "$file" "$height" "$width" \
         >"$WIZ_TTY" 2>&1 <"$WIZ_TTY" || :
     clear 2>/dev/null || :

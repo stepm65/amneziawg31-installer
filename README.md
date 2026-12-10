@@ -26,7 +26,7 @@ Version **0.36.1** · MIT licence · not affiliated with the AmneziaVPN develope
 - **Several accounts:** administrators and viewers (read only, no keys or configurations), the account name in the audit log, and a list of active sessions where any of them can be ended.
 - **Security by layout:** the panel runs as an unprivileged user on `127.0.0.1`; root actions go through one narrow `sudo` allowlist, served by a local root helper so pages stay fast with hundreds of clients; strict CSP, CSRF tokens, scrypt password hash, audit log.
 - **Telegram bot (optional):** clients, configurations with QR codes, server start and stop, backups and notifications, through its own narrower `sudo` allowlist.
-- **Optional Nginx** reverse proxy with a self-signed or your own certificate.
+- **Optional Nginx** reverse proxy with a free **Let's Encrypt** certificate (renewed by itself), a self-signed or your own certificate, and an optional list of addresses allowed to open the panel.
 - **Router subscriptions:** a permanent HTTPS link from which a router or container fetches its current `.conf` by itself (with `ETag` and a 304 answer when nothing changed), plus a ready script for MikroTik, OpenWrt, Docker and Linux.
 - **When the port gets blocked:** masking profiles (port plus a QUIC, STUN, DTLS or DNS shaped `I1`), a new port, obfuscation and server key in one press or on a schedule, and a 15-second incoming packet check in the panel and the bot.
 - **Owners:** one person, several devices on any server, with shared traffic (in all or a month), a shared term and a device maximum; the owner adds a device in the Telegram bot by themselves when allowed.
@@ -70,7 +70,7 @@ Without a root shell the same installer runs as `curl -Ls https://raw.githubuser
 The installer first asks for the language (Russian or English); everything after it speaks that language, the module build included. Then the wizard shows screens (whiptail) in the terminal:
 
 1. **Server check**: system, kernel and headers, Secure Boot, memory, disk, access to github.com, public address (or NAT), firewall, Docker, other VPNs. ✓ is fine, ⚠ is a warning, ✗ stops the installation until it is fixed. The check changes nothing.
-2. **Quick installation** (server address — IPv4 or a domain, panel sign-in name and password, HTTPS) or **every setting** in groups: Connection (address, domain, UDP port), Network (subnet, DNS, mode, uplink, MTU), Panel (sign-in, HTTPS, port), More (first client, firewall port). DNS comes as ready pairs (Cloudflare, Google, Quad9, AdGuard) or your own list of up to three; the modes are those of the panel: “VPN: all internet through the server” and “VPN network only”. The UDP port defaults to a random free one.
+2. **Quick installation** (server address — IPv4 or a domain, panel sign-in name and password, HTTPS) or **every setting** in groups: Connection (address, domain, UDP port), Network (subnet, DNS, mode, uplink, MTU), Panel (sign-in, HTTPS, port), More (first client, Telegram bot, firewall ports). HTTPS can be **Let's Encrypt** (a free trusted certificate for a domain, renewed by itself; TCP port 80 must be open from the internet), and the panel can be opened to everyone or only to listed addresses (your current SSH address is offered). The Telegram bot is connected right there: the wizard checks the token with Telegram and finds your ID when you send the bot /start. DNS comes as ready pairs (Cloudflare, Google, Quad9, AdGuard) or your own list of up to three; the modes are those of the panel: “VPN: all internet through the server” and “VPN network only”. The UDP port defaults to a random free one.
 3. **Summary**: every value and what changes on the server (packages, module build, services, sysctl, firewall port, Nginx, log). “Change” goes back to the settings; the wizard checks ports, subnet overlaps with routes and certificates beforehand.
 4. Only **Install** changes anything: the AmneziaWG 3.1 module build (2–5 minutes) and everything else run under one progress bar, with the full output in `/var/log/awg31-install.log`; on an error the wizard shows its last lines. With Secure Boot on, the build runs without the bar, as mokutil asks you to make up a password for the key enrolment.
 5. **Result**: panel address, SSH tunnel command, sign-in name and the generated password, shown once on the screen, with a copy in `/root/awg31-initial-password.txt` (root only). A summary without the password is saved to `/root/awg31-install-summary.txt`. The first client's QR code (`.conf`, scanned by AmneziaVPN and AmneziaWG) is printed in the terminal when the window is wide enough (about 90 columns).
@@ -119,7 +119,8 @@ curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/in
 | `AWG31_FIRST_CLIENT` | `test-client` (`skip` for none) |
 | `AWG31_PASSWORD_FILE` | none: a password is generated into `/root/awg31-initial-password.txt` |
 | `AWG31_OPEN_FIREWALL` | `yes`: open the UDP port in an active ufw/firewalld |
-| `AWG31_NGINX_CHOICE` | `0` (no Nginx); `1`/`2` also need `AWG31_NGINX_HOST`, and `2` needs `AWG31_NGINX_CERT`, `AWG31_NGINX_KEY` |
+| `AWG31_NGINX_CHOICE` | `0` (no Nginx); `1` self-signed, `2` your certificate, `3` Let's Encrypt; `1`–`3` also need `AWG31_NGINX_HOST` (a domain for `3`), and `2` needs `AWG31_NGINX_CERT`, `AWG31_NGINX_KEY` |
+| `AWG31_NGINX_ALLOW` | empty: everyone; or IPv4 addresses/CIDRs, comma-separated, allowed to open the panel |
 | `AWG31_TELEGRAM_TOKEN`, `AWG31_TELEGRAM_ADMINS` | none: no bot (see [Telegram bot](#telegram-bot)) |
 | `AWG31_LANG` | `ru`; `en` for English messages |
 
@@ -361,7 +362,8 @@ sudo awg31 backup-encryption on|off|status|change   encrypt backups with a passp
 sudo awg31 backup-remote s3|sftp|test|status|off    upload every new backup to S3 or SFTP
 sudo awg31 port N           change the local TCP port of the panel
 sudo awg31 uninstall        remove the console; --purge also deletes VPN data
-sudo awg31 nginx            configure the Nginx HTTPS proxy
+sudo awg31 nginx            configure the Nginx HTTPS proxy (self-signed, your certificate or Let's Encrypt)
+sudo awg31 panel-allow [LIST|all]   who may open the panel through Nginx
 sudo awg31 telegram         connect the Telegram bot (status | test | off)
 sudo awg31 restart-panel    restart the web panel only
 sudo awg31 logs             panel logs

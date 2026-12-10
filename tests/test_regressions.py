@@ -973,7 +973,7 @@ def test_installer_states_downgrade_guard_and_new_modes_are_present():
     assert '--allow-downgrade' in script and 'sort -V' in script
     assert 'install -o root -g root -m 755 "$PROJECT/install.sh" /usr/local/libexec/awg31/install.sh' in script
     wizard = (ROOT / 'scripts/setup-wizard.sh').read_text()
-    assert 'ufw allow "$PORT/udp"' in wizard and 'firewall-cmd --permanent --add-port="$PORT/udp"' in wizard
+    assert 'for rule in "$PORT/udp"' in wizard and 'ufw allow "$rule"' in wizard and 'firewall-cmd --permanent --add-port="$rule"' in wizard
     upgrade = (ROOT / 'scripts/upgrade-core.sh').read_text()
     assert 'pip" install --disable-pip-version-check --quiet --upgrade -r "$APP/requirements.txt"' in upgrade
     assert 'linux-headers-$flavour' in (ROOT / 'scripts/os-support.sh').read_text()
