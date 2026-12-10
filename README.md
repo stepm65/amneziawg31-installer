@@ -67,18 +67,15 @@ bash <(curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/
 
 Without a root shell the same installer runs as `curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/install.sh | sudo bash` (add `-s -- v0.9.6` for a version).
 
-The installer builds the kernel module and tools, then starts the wizard. In a terminal it shows screens (whiptail): a language choice (Russian or English), a welcome with the detected system, interface and address, then **one screen with all the settings** — arrows pick an item, Enter opens it, and the defaults suit most servers. The subnet (standard, random or your own), DNS (Cloudflare, Google, Quad9, AdGuard or your own), traffic mode, uplink interface and HTTPS option are chosen from lists. Nothing changes until you press **Install**: the wizard then checks every value (ports, subnet overlaps with routes, certificates) and shows what is wrong without leaving the screen. A progress bar follows, with the full output in `/var/log/awg31-install.log`; on an error the wizard shows its last lines.
+The installer first asks for the language (Russian or English); everything after it speaks that language, the module build included. Then the wizard shows screens (whiptail) in the terminal:
 
-Without whiptail (on Rocky Linux it is installed from the `newt` package by itself), without a terminal or with `AWG31_UI=text`, the wizard asks the same questions as plain text; every question has a default, so Enter is enough:
+1. **Server check**: system, kernel and headers, Secure Boot, memory, disk, access to github.com, public address (or NAT), firewall, Docker, other VPNs. ✓ is fine, ⚠ is a warning, ✗ stops the installation until it is fixed. The check changes nothing.
+2. **Quick installation** (server address — IPv4 or a domain, panel sign-in name and password, HTTPS) or **every setting** in groups: Connection (address, domain, UDP port), Network (subnet, DNS, mode, uplink, MTU), Panel (sign-in, HTTPS, port), More (first client, firewall port). DNS comes as ready pairs (Cloudflare, Google, Quad9, AdGuard) or your own list of up to three; the modes are those of the panel: “VPN: all internet through the server” and “VPN network only”. The UDP port defaults to a random free one.
+3. **Summary**: every value and what changes on the server (packages, module build, services, sysctl, firewall port, Nginx, log). “Change” goes back to the settings; the wizard checks ports, subnet overlaps with routes and certificates beforehand.
+4. Only **Install** changes anything: the AmneziaWG 3.1 module build (2–5 minutes) and everything else run under one progress bar, with the full output in `/var/log/awg31-install.log`; on an error the wizard shows its last lines. With Secure Boot on, the build runs without the bar, as mokutil asks you to make up a password for the key enrolment.
+5. **Result**: panel address, SSH tunnel command, sign-in name and the generated password, shown once on the screen, with a copy in `/root/awg31-initial-password.txt` (root only). A summary without the password is saved to `/root/awg31-install-summary.txt`. The first client's QR code (`.conf`, scanned by AmneziaVPN and AmneziaWG) is printed in the terminal when the window is wide enough (about 90 columns).
 
-1. VPN subnet (`/24`…`/29`, default `10.77.10.0/24`), UDP port, MTU.
-2. Public IPv4 of the server, an optional **domain** for client configurations instead of the IP (a new IP then needs only a new A record; the wizard warns when the domain does not point to the server), DNS for clients.
-3. Traffic mode: **full** (all client IPv4 through the VPN, NAT on the server) or **split** (VPN subnet only).
-4. Local TCP port of the panel and the name of the first client.
-5. Reverse proxy: none, Nginx with a self-signed certificate, or Nginx with your certificate.
-6. Administrator password: type your own (twice, at least 12 characters) or press Enter and a random one is generated and shown once at the end.
-
-A generated password is written to `/root/awg31-initial-password.txt` (readable by root only), not printed. If ufw or firewalld is active, the wizard offers to open the VPN port in it.
+Without whiptail (on Rocky Linux it is installed from the `newt` package by itself), without a terminal or with `AWG31_UI=text`, the wizard asks the same questions as plain text, offering the quick installation first; every question has a default, so Enter is enough. Unattended installation (`AWG31_UNATTENDED=1`) works as before, with port 51820 and subnet `10.77.10.0/24` by default; `AWG31_LANG=ru|en` sets the language.
 
 After installation, run `sudo awg31` to see the management commands: status, update, backups, password reset, panel port, Nginx setup, uninstall and more.
 
@@ -124,6 +121,7 @@ curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/in
 | `AWG31_OPEN_FIREWALL` | `yes`: open the UDP port in an active ufw/firewalld |
 | `AWG31_NGINX_CHOICE` | `0` (no Nginx); `1`/`2` also need `AWG31_NGINX_HOST`, and `2` needs `AWG31_NGINX_CERT`, `AWG31_NGINX_KEY` |
 | `AWG31_TELEGRAM_TOKEN`, `AWG31_TELEGRAM_ADMINS` | none: no bot (see [Telegram bot](#telegram-bot)) |
+| `AWG31_LANG` | `ru`; `en` for English messages |
 
 ## The panel
 

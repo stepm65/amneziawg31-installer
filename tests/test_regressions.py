@@ -125,7 +125,8 @@ def test_installer_number_check(value, ok):
 
 def test_installer_asks_for_the_password_twice():
     script = (ROOT / 'scripts/setup-wizard.sh').read_text()
-    assert 'Повторите пароль' in script and 'Пароли не совпадают' in script
+    ui = (ROOT / 'scripts/wizard-ui.sh').read_text()
+    assert 'Повторите пароль' in script and 'Пароли не совпадают' in ui
     assert 'reset-password' in script
 
 

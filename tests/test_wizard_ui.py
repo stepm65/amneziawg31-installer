@@ -1,6 +1,9 @@
-"""0.22: the setup wizard's whiptail screens, driven by a stand-in whiptail."""
+"""The setup wizard's whiptail screens (0.22, regrouped in 0.44), driven by a stand-in whiptail."""
+import json
 import os
+import re
 import subprocess
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -8,7 +11,7 @@ FAKE = r'''#!/bin/bash
 printf '%s\n' "$*" >>"$FAKE_LOG"
 case " $* " in
   *" --gauge "*) cat >"$FAKE_GAUGE"; exit 0 ;;
-  *" --msgbox "*) exit 0 ;;
+  *" --msgbox "*|*" --textbox "*) exit 0 ;;
 esac
 line="$(head -n1 "$FAKE_ANSWERS")"; sed -i 1d "$FAKE_ANSWERS"
 code=0
@@ -44,22 +47,28 @@ def show(names):
     return 'echo "' + ' '.join(f'{n}=${n}' for n in names) + '"'
 
 
-def test_settings_menu_changes_values_and_checks_before_install(tmp_path):
-    answers = ['port', '51999', 'dns', 'custom', '9.9.9.10', 'subnet', 'random', 'mode', 'split',
-               'password', 'admin', 'own', 'short', 'longpassword123', 'longpassword124', 'longpassword123', 'longpassword123',
-               'https', 'self-signed', 'vpn.example.com', '8443',
+
+
+def test_grouped_settings_change_values_and_check_before_the_summary(tmp_path):
+    answers = ['connect', 'port', '51999', 'back',
+               'network', 'dns', 'custom', '9.9.9.10', 'subnet', 'random', 'mode', 'split', 'back',
+               'panel', 'password', 'admin', 'own', 'short', 'longpassword123', 'longpassword124', 'longpassword123', 'longpassword123',
+               'https', 'self-signed', 'vpn.example.com', '8443', 'back',
                'install', 'install']
-    script = '''tries=0
-wizard_check() { tries=$((tries+1)); [[ -f "$FAKE_LOG.ok" ]] || { touch "$FAKE_LOG.ok"; echo "[ERROR] UDP-порт VPN уже занят"; return 1; }; }
-ui_configure
-''' + show(['PORT', 'DNS', 'SUBNET', 'MODE', 'WIZ_PASSWORD', 'NGINX_MODE', 'NGINX_HOST', 'NGINX_HTTPS_PORT'])
+    script = ('wizard_check() { [[ -f "$FAKE_LOG.ok" ]] || { touch "$FAKE_LOG.ok"; echo "[ERROR] UDP-порт VPN уже занят"; return 1; }; }\n'
+              'ui_configure\n' + show(['PORT', 'DNS', 'SUBNET', 'MODE', 'WIZ_PASSWORD', 'NGINX_MODE', 'NGINX_HOST', 'NGINX_HTTPS_PORT']))
     out, calls = run(tmp_path, script, answers)
     assert out.returncode == 0, out.stderr
     assert ('PORT=51999 DNS=9.9.9.10 SUBNET=10.55.66.0/24 MODE=split WIZ_PASSWORD=longpassword123 NGINX_MODE=self-signed '
             'NGINX_HOST=vpn.example.com NGINX_HTTPS_PORT=8443') in out.stdout
-    assert 'UDP-порт VPN уже занят' in calls                     # the first Install showed what was wrong
+    assert 'UDP-порт VPN уже занят' in calls                     # the first "Next" showed what was wrong
     assert 'Пароль должен быть от 12 до 256 символов' in calls and 'Пароли не совпадают' in calls
     assert '--passwordbox' in calls and 'longpassword' not in calls  # never on a command line
+    main = [line for line in calls.splitlines() if '--title Параметры установки' in line]
+    assert main and 'Подключение: 203.0.113.5 · UDP 51820' in main[0] and '▶ Дальше: сводка' in main[0]
+    assert 'Сеть: 10.55.66.0/24 · только сеть VPN' in main[-1]
+    assert 'Панель: admin · HTTPS Nginx + самоподписанный сертификат' in main[-1]
+    assert '← Назад' in calls
 
 
 def test_cancel_asks_and_leaves(tmp_path):
@@ -69,26 +78,92 @@ def test_cancel_asks_and_leaves(tmp_path):
 
 def test_english_and_firewall_item(tmp_path):
     script = 'wizard_check() { :; }\nui_language\nWIZ_FIREWALL=ufw\nui_configure\n' + show(['WIZ_LANG', 'AWG31_OPEN_FIREWALL'])
-    out, calls = run(tmp_path, script, ['en', 'firewall', '!', 'install'])
+    out, calls = run(tmp_path, script, ['en', 'extra', 'firewall', '!', 'back', 'install'])
     assert 'WIZ_LANG=en AWG31_OPEN_FIREWALL=no' in out.stdout
-    assert 'Installation settings' in calls and 'Open the port in ufw: yes' in calls and '▶ Install' in calls
+    assert 'Installation settings' in calls and 'Open the port in ufw: yes' in calls and 'Open the port in ufw: no' in calls
+    assert '▶ Next: summary' in calls
+
+
+def test_quick_path_takes_an_address_or_a_domain(tmp_path):
+    script = 'path="$(ui_path)"\necho "path=$path"\nui_quick\n' + show(['ENDPOINT', 'ENDPOINT_DOMAIN', 'ADMIN_NAME', 'NGINX_MODE'])
+    out, calls = run(tmp_path, script, ['quick', 'VPN.Example.net', 'owner', 'gen', 'none'])
+    assert 'path=quick' in out.stdout
+    assert 'ENDPOINT=203.0.113.5 ENDPOINT_DOMAIN=vpn.example.net ADMIN_NAME=owner NGINX_MODE=none' in out.stdout
+    assert 'Быстрая установка (рекомендуется)' in calls and 'Все параметры' in calls
+    out, _ = run(tmp_path, 'ENDPOINT_DOMAIN=old.example.net\nui_quick\n' + show(['ENDPOINT', 'ENDPOINT_DOMAIN']),
+                 ['198.51.100.7', 'admin', 'gen', 'none'])
+    assert 'ENDPOINT=198.51.100.7 ENDPOINT_DOMAIN=' in out.stdout
+
+
+def test_server_check_marks_and_stops(tmp_path):
+    script = '\n'.join([
+        'awg31_secure_boot() { echo enabled; }',
+        'wiz_reachable() { return 1; }',
+        "DEFAULT_UPLINK=eth0 DEFAULT_IP='' WIZ_FIREWALL=ufw AWG31_OS_PRETTY='Ubuntu 24.04 LTS'",
+        'wiz_syscheck',
+        'wiz_check_lines',
+        'echo "blocked=$WIZ_BLOCKED sb=$WIZ_SECURE_BOOT"',
+        'ui_syscheck',
+        'echo reached', ''])
+    out, calls = run(tmp_path, script)
+    assert '✓ Система: Ubuntu 24.04 LTS' in out.stdout and '⚠ Secure Boot включён' in out.stdout
+    assert '⚠ Публичный IPv4 не определён' in out.stdout and '✓ Файрвол ufw включён' in out.stdout
+    if '✗ github.com недоступен' in out.stdout:       # asked only while the module or the tools are missing
+        assert 'blocked=1 sb=enabled' in out.stdout
+        assert out.returncode == 1 and 'reached' not in out.stdout             # ✗ stops on the check screen
+        assert 'исправьте пункты, отмеченные ✗' in calls
+
+
+def test_summary_lists_values_and_changes(tmp_path):
+    script = '\n'.join([
+        "WIZ_FIREWALL=ufw NGINX_MODE=self-signed NGINX_HOST=vpn.example.com ENDPOINT_DOMAIN=vpn.example.com WIZ_PASSWORD=''",
+        'if ui_summary; then echo install; else echo change; fi',
+        'if ui_summary; then echo install; else echo change; fi', ''])
+    out, calls = run(tmp_path, script, ['', '!'])
+    assert out.stdout.split() == ['install', 'change']
+    for text in ('VPN: awg0, UDP 51820, подсеть 10.77.10.0/24', 'Клиенты подключаются к: vpn.example.com',
+                 'Панель: 127.0.0.1:8080, вход admin, пароль будет создан', 'модуль ядра и утилиты AmneziaWG 3.1 из исходников',
+                 'UDP-порт 51820 в ufw', 'Nginx с HTTPS на порту 443', 'журнал установки:',
+                 '--yes-button Установить --no-button Изменить'):
+        assert text in calls, text
+
+
+def test_dns_presets_and_random_port(tmp_path):
+    script = '\n'.join([
+        "DNS='1.1.1.1, 1.0.0.1'",
+        'ui_item dns',
+        'echo "DNS=$DNS"',
+        'port="$(wiz_random_port)"; (( port >= 20000 && port < 60000 )) && echo port-ok', ''])
+    out, calls = run(tmp_path, script, ['quad9'])
+    assert 'DNS=9.9.9.9, 149.112.112.112' in out.stdout and 'port-ok' in out.stdout
+    assert 'cf Cloudflare  1.1.1.1, 1.0.0.1 ON' in calls and 'quad9 Quad9  9.9.9.9, 149.112.112.112 OFF' in calls
+
+
+def test_final_screen_reads_a_file(tmp_path):
+    secret = tmp_path / 'final.txt'
+    secret.write_text('Пароль — показан один раз\n    s3cret-value\n')
+    out, calls = run(tmp_path, f'ui_final "{secret}"')
+    assert out.returncode == 0 and f'--textbox {secret}' in calls and 's3cret-value' not in calls
 
 
 def test_progress_bar_and_log(tmp_path):
-    script = '''ui_progress_start
-echo "apt output that only the log sees"
-ui_progress 40 venv
-ui_progress 100 done
-ui_progress_stop
-echo "back on the terminal"
-'''
-    out, _ = run(tmp_path, script)
+    script = '\n'.join([
+        'ui_progress_start prepare',
+        'echo "apt output that only the log sees"',
+        'ui_progress 3 prepare',
+        'ui_progress 40 venv',
+        'ui_progress 100 done',
+        'ui_progress_stop',
+        'echo "back on the terminal"', ''])
+    out, calls = run(tmp_path, script)
     assert out.returncode == 0, out.stderr
     assert out.stdout.strip() == 'back on the terminal'
     log = (tmp_path / 'install.log').read_text()
     assert 'apt output that only the log sees' in log and '=== Python-окружение панели ===' in log
     gauge = (tmp_path / 'gauge').read_text()
+    assert 'XXX\n3\nСборка модуля AmneziaWG 3.1 (2–5 минут)\nXXX' in gauge
     assert 'XXX\n40\nPython-окружение панели\nXXX' in gauge and 'XXX\n100\nГотово\nXXX' in gauge
+    assert '--gauge Сборка модуля AmneziaWG 3.1' in calls
     assert oct((tmp_path / 'install.log').stat().st_mode)[-3:] == '600'
 
 
@@ -102,14 +177,32 @@ def test_the_wizard_picks_screens_only_with_a_terminal():
     assert '"$UNATTENDED" != 1 && "${AWG31_UI:-auto}" != text && -t 0 && -t 1' in wizard
     assert 'dnf -q -y install newt' in wizard and 'source "$DIR/scripts/wizard-ui.sh"' in wizard
     assert 'AWG31_PROXY_SKIP_FIREWALL_PROMPT="$([[ "$UNATTENDED" == 1 || "$UI" == whiptail ]]' in wizard
-    for key in ('deps', 'module', 'files', 'venv', 'net', 'vpn', 'user', 'panel', 'timers', 'nginx', 'telegram', 'firewall'):
-        assert f' {key} ' in wizard, key
+    for key in ('prepare', 'deps', 'module', 'files', 'venv', 'net', 'vpn', 'user', 'panel', 'timers', 'nginx', 'telegram', 'firewall'):
+        assert re.search(rf'step \d+ {key}\b', wizard), key
     ui = (ROOT / 'scripts/wizard-ui.sh').read_text()
     ru = ui.split('declare -A T_ru=(')[1].split('\n)')[0]
     en = ui.split('declare -A T_en=(')[1].split('\n)')[0]
-    import re
-    keys = lambda block: set(re.findall(r'\[([a-z_]+)\]=', block))
-    assert keys(ru) == keys(en)
+    keys = lambda block: re.findall(r'\[([a-z_0-9]+)\]=', block)
+    assert set(keys(ru)) == set(keys(en)) and len(keys(ru)) == len(set(keys(ru)))
+    used = set(re.findall(r'ui_[tf] "?([a-z][a-z_0-9]+)\b(?!\$)', ui + wizard)) - {'g_', 's_'}
+    assert used <= set(keys(ru)), used - set(keys(ru))                      # every text the scripts ask for exists
+
+
+def test_nothing_changes_before_the_summary():
+    wizard = (ROOT / 'scripts/setup-wizard.sh').read_text()
+    prepare = wizard.index('bash "$DIR/scripts/prepare-awg31.sh"')
+    assert wizard.index('if ui_summary; then break; fi') < prepare and wizard.index('confirm "$(ui_t q_confirm)"') < prepare
+    assert wizard.index('wiz_syscheck\n') < wizard.index('ui_path') < prepare
+    assert prepare < wizard.index('awg31_install_packages')
+    assert 'step 3 prepare' in wizard and '"${WIZ_SECURE_BOOT:-}" == enabled' in wizard    # mokutil needs the terminal
+    install = (ROOT / 'install.sh').read_text()
+    builds = install.index('if ! grep -q \'scripts/prepare-awg31.sh\' "$PROJECT/scripts/setup-wizard.sh"; then')
+    assert builds < install.index('bash "$PROJECT/scripts/prepare-awg31.sh"') < install.index('bash "$PROJECT/scripts/setup-wizard.sh"')
+    assert install.index('export AWG31_LANG') < install.index('download_project "$TARGET"')
+    # Unattended installations keep the documented defaults; people get a random UDP port.
+    assert 'if [[ "$UNATTENDED" == 1 ]]; then PORT=51820 DNS=1.1.1.1; else PORT="$(wiz_random_port)"' in wizard
+    prepare_script = (ROOT / 'scripts/prepare-awg31.sh').read_text()
+    assert 'Enroll MOK' in prepare_script.split("== ru ]]; then\n            cat >&2 <<'MSG'")[1].split('MSG')[0]
 
 
 def test_text_questions_still_work_unattended(tmp_path):
@@ -119,7 +212,8 @@ def test_text_questions_still_work_unattended(tmp_path):
 
 def test_domain_item_and_https_default(tmp_path):
     script = 'wizard_check() { :; }\nui_configure\n' + show(['ENDPOINT_DOMAIN', 'NGINX_HOST'])
-    out, calls = run(tmp_path, script, ['domain', 'VPN.Example.org', 'https', 'self-signed', 'vpn.example.org', '443', 'install'])
+    out, calls = run(tmp_path, script, ['connect', 'domain', 'VPN.Example.org', 'back',
+                                        'panel', 'https', 'self-signed', 'vpn.example.org', '443', 'back', 'install'])
     assert 'ENDPOINT_DOMAIN=vpn.example.org NGINX_HOST=vpn.example.org' in out.stdout
     assert 'Домен в конфигурациях: нет' in calls and 'Домен в конфигурациях: vpn.example.org' in calls
     assert '--inputbox Необязательно. Доменное имя сервера' in calls
@@ -129,20 +223,47 @@ def test_domain_item_and_https_default(tmp_path):
 def test_wizard_passes_the_domain_on():
     wizard = (ROOT / 'scripts/setup-wizard.sh').read_text()
     assert wizard.count("'endpoint','endpoint_domain','dns','mode','uplink'") == 2      # checked and given to init
-    assert "ask ENDPOINT_DOMAIN" in wizard and 'domain_warning' in wizard and 'Домен:    $ENDPOINT_DOMAIN' in wizard
+    assert 'ask ENDPOINT_DOMAIN' in wizard and 'domain_warning' in wizard and 'ui_f sum_addr "$address"' in wizard
 
 
 def test_sign_in_name_on_the_password_screen(tmp_path):
     script = 'wizard_check() { :; }\nui_configure\n' + show(['ADMIN_NAME', 'WIZ_PASSWORD'])
-    out, calls = run(tmp_path, script, ['password', 'Bad Name', 'Owner', 'gen', 'install'])
+    out, calls = run(tmp_path, script, ['panel', 'password', 'Bad Name', 'Owner', 'gen', 'back', 'install'])
     assert 'ADMIN_NAME=owner WIZ_PASSWORD=' in out.stdout
-    assert 'Вход в панель: admin · пароль сгенерировать' in calls and 'Вход в панель: owner · пароль сгенерировать' in calls
+    assert 'Вход в панель: admin · пароль будет создан' in calls and 'Вход в панель: owner · пароль будет создан' in calls
     assert 'Имя: 2–32 символа' in calls                                  # the bad name was refused
 
 
 def test_wizard_stores_and_checks_the_name():
     wizard = (ROOT / 'scripts/setup-wizard.sh').read_text()
-    assert "ask ADMIN_NAME 'Имя для входа в веб-панель" in wizard and 'ADMIN_NAME="${AWG31_ADMIN_NAME:-admin}"' in wizard
+    assert 'ask ADMIN_NAME "$(ui_t q_login)"' in wizard and 'ADMIN_NAME="${AWG31_ADMIN_NAME:-admin}"' in wizard
     assert '"name":os.environ["AWG31_ADMIN_NAME"]' in wizard and 'AWG31_ADMIN_NAME="$ADMIN_NAME"' in wizard
     assert "re.fullmatch(r'[a-z][a-z0-9_.-]{1,31}',os.environ['AWG31_ADMIN_NAME'])" in wizard
-    assert 'Вход:     $ADMIN_NAME + пароль' in wizard
+    assert 'ui_f fin_login "$ADMIN_NAME"' in wizard
+
+
+def test_the_password_is_shown_once_from_a_root_only_file():
+    wizard = (ROOT / 'scripts/setup-wizard.sh').read_text()
+    final = wizard.split('# The generated password is shown once')[1].split('\nelse\n    say')[0]
+    assert 'mktemp /root/.awg31-final.' in final and 'ui_final "$FINAL_TEXT"' in final and 'rm -f -- "$FINAL_TEXT"' in final
+    assert 'IFS= read -r shown < "$PASSWORD_FILE"' in final and 'unset shown' in final
+    assert not re.search(r'echo[^\n]*\$(PANEL_PASSWORD|shown)', wizard)
+    assert 'SUMMARY_FILE=/root/awg31-install-summary.txt' in wizard
+    summary = wizard.split('final_lines() {')[1].split('\n}\n')[0]
+    assert 'PASSWORD' not in summary and 'shown' not in summary                  # the summary file has no password
+
+
+def test_terminal_qr():
+    pytest = __import__('pytest')
+    pytest.importorskip('qrcode')
+    conf = '[Interface]\nPrivateKey = ' + 'A' * 43 + '=\nAddress = 10.77.10.2/32\n\n[Peer]\nEndpoint = 203.0.113.5:51820\n'
+    data = json.dumps({'name': 'phone', 'config': conf})
+    script = str(ROOT / 'scripts/terminal-qr.py')
+    wide = subprocess.run([sys.executable, script, '200'], input=data, capture_output=True, text=True)
+    assert wide.returncode == 0, wide.stderr
+    assert '█' in wide.stdout and len(max(wide.stdout.splitlines(), key=len)) < 80
+    narrow = subprocess.run([sys.executable, script, '20'], input=data, capture_output=True, text=True)
+    assert narrow.returncode == 3 and narrow.stdout.strip().isdigit()
+    wizard = (ROOT / 'scripts/setup-wizard.sh').read_text()
+    assert '/opt/awg31-panel/.venv/bin/python "$DIR/scripts/terminal-qr.py" "$columns"' in wizard
+    assert '"$UNATTENDED" != 1 && -t 1' in wizard

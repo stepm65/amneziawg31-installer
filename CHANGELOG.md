@@ -3,6 +3,18 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.44.0] — 2026-12-10
+
+- **A new setup wizard.** It checks the server first, asks next, shows a summary and only then changes anything:
+  - **Server check** with ✓/⚠/✗: system, kernel headers, Secure Boot (warned about early: a reboot through the provider console will be needed), memory, disk, github.com, public address or NAT, firewall, Docker, other VPNs. ✗ stops before any change.
+  - **Quick installation** — server address (IPv4 or a domain), panel sign-in and HTTPS — or **every setting** in four groups: Connection, Network, Panel, More.
+  - **Summary** of every value and of what changes on the server, with Install and Change.
+  - The AmneziaWG 3.1 module is built **after** Install, as the first step under the progress bar; cancelling before it changes nothing on the server.
+  - **Result screen:** panel address, SSH tunnel command, sign-in, and the generated password shown once (a copy stays in `/root/awg31-initial-password.txt`); a summary without the password goes to `/root/awg31-install-summary.txt`; the first client's QR code is printed in the terminal.
+- **One language for everything:** the installer asks for it first, and the installer, the module build, the wizard and the plain-text questions all speak it (`AWG31_LANG=ru|en`).
+- **As in the panel:** the modes are “VPN: all internet through the server” and “VPN network only”; DNS is chosen from pairs (Cloudflare, Google, Quad9, AdGuard) or a list of up to three; the VPN port defaults to a random free UDP port. Unattended installations keep port 51820 and the documented defaults.
+- The plain-text wizard asks every question, the password included, before the installation starts.
+
 ## [0.43.0] — 2026-12-10
 
 - **Several DNS servers for clients.** The client DNS of a server takes up to three IPv4 addresses separated by commas, e.g. `1.1.1.1, 8.8.8.8`; every client configuration gets all of them (a `vpn://` link carries the first two as primary and secondary DNS: the AmneziaVPN format has two fields), and a client asks the next one when the first does not answer. The server's own address counts as its DNS when it is in the list; a private address anywhere in the list still needs private-network access. The installer accepts a list too.

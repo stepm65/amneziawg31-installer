@@ -1,124 +1,370 @@
-# Screens of the setup wizard (whiptail). Sourced by setup-wizard.sh when a terminal is there;
-# without whiptail, without a terminal or with AWG31_UI=text the wizard asks plain questions.
-# Everything is chosen before the installation starts: then a progress bar runs and the
-# command output goes to $WIZ_LOG, shown only when something fails.
+# Texts and screens of the setup wizard. Sourced by setup-wizard.sh every time: the texts serve the
+# plain questions too; the screens (whiptail) are used when a terminal and whiptail are there.
+# 0.44: check the server -> ask (quick or every setting, in groups) -> summary -> install under one
+# progress bar (the kernel module build included) -> a final screen. Nothing changes before "Install".
 
 WIZ_LANG="${AWG31_LANG:-ru}"
 WIZ_LOG="${AWG31_INSTALL_LOG:-/var/log/awg31-install.log}"
 WIZ_TTY="${AWG31_TTY:-/dev/tty}"
 WIZ_GAUGE_PID=''
 WIZ_GAUGE_FIFO=''
+WIZ_CHECKS=()          # "ok|text", "warn|text", "fail|text" from wiz_syscheck
+WIZ_BLOCKED=0
 
 # ---------------------------------------------------------------- texts
 declare -A T_ru=(
   [backtitle]='AmneziaWG 3.1 Console — установка'
   [lang_title]='Язык / Language' [lang_text]='Язык мастера установки'
   [welcome_title]='Добро пожаловать'
-  [welcome]='Мастер поставит VPN AmneziaWG 3.1 (модуль ядра, без Docker) и веб-панель.\n\nСистема: %s\nВнешний интерфейс: %s\nПубличный адрес: %s\n\nСначала вы выберете параметры — ничего не меняется, пока не нажмёте «Установить».\nСтрелки — выбор, Enter — открыть, Esc — назад.'
-  [menu_title]='Параметры установки' [menu_text]='Выберите пункт, чтобы изменить. Значения по умолчанию подходят почти всем.'
+  [check_title]='Проверка сервера'
+  [check_text]='Мастер поставит VPN AmneziaWG 3.1 (модуль ядра, без Docker) и веб-панель. Сначала — что он увидел на этом сервере; ничего не меняется, пока вы не нажмёте «Установить».'
+  [check_blocked]='Установка на этом сервере невозможна — исправьте пункты, отмеченные ✗, и запустите команду ещё раз.'
+  [chk_os]='Система: %s' [chk_arch]='Процессор: %s'
+  [chk_kernel_built]='Ядро %s: модуль AmneziaWG 3.1 уже собран' [chk_kernel_headers]='Ядро %s: заголовки есть, модуль будет собран (2–5 минут)'
+  [chk_kernel_noheaders]='Ядро %s: заголовки будут установлены, затем модуль соберётся (2–5 минут)'
+  [chk_sb_on]='Secure Boot включён: после сборки модуля понадобится зарегистрировать ключ (MOK) и перезагрузиться через консоль провайдера'
+  [chk_sb_off]='Secure Boot: выключен' [chk_sb_unknown]='Secure Boot: состояние неизвестно'
+  [chk_mem]='Память: %s МиБ' [chk_mem_low]='Память: %s МиБ — сборка модуля может идти долго; при ошибке добавьте swap'
+  [chk_disk]='Свободно на диске: %s ГиБ' [chk_disk_low]='Свободно на диске: %s ГиБ — нужно хотя бы 1 ГиБ'
+  [chk_github]='github.com доступен (исходники модуля и утилит)' [chk_github_fail]='github.com недоступен — модуль и утилиты AmneziaWG не скачать'
+  [chk_ip]='Публичный адрес: %s (интерфейс %s)' [chk_ip_nat]='Адрес сервера %s, на интерфейсе %s частный %s: сервер за NAT — пробросьте к нему UDP-порт VPN'
+  [chk_ip_none]='Публичный IPv4 не определён: укажите адрес сервера для клиентов вручную'
+  [chk_route_none]='Нет маршрута по умолчанию: клиентам не выйти в интернет'
+  [chk_fw]='Файрвол %s включён: мастер предложит открыть в нём UDP-порт VPN' [chk_fw_none]='Файрвол на сервере не включён: проверьте файрвол провайдера'
+  [chk_docker]='Найден Docker: правила VPN добавляются в начало цепочек, Docker им не мешает'
+  [chk_other_vpn]='Найдены другие VPN-интерфейсы: %s — следите, чтобы подсети и порты не пересекались'
+  [path_title]='Как устанавливать'
+  [path_text]='Быстрая установка спросит только адрес сервера, вход в панель и HTTPS — остальное по умолчанию. Всё можно поменять и на экране сводки, и позже в панели.'
+  [path_quick]='Быстрая установка (рекомендуется)' [path_full]='Все параметры'
+  [quick_addr]='Адрес сервера для клиентов'
+  [quick_addr_text]='Публичный IPv4 сервера или его домен (например vpn.example.com). Домен попадёт в конфигурации клиентов вместо IP, и при смене IP достаточно поправить A-запись.'
+  [menu_title]='Параметры установки' [menu_text]='Выберите группу. Значения по умолчанию подходят почти всем.' [group_text]='Выберите параметр, чтобы изменить его.'
+  [g_connect]='Подключение' [g_network]='Сеть' [g_panel]='Панель' [g_extra]='Дополнительно' [i_back]='← Назад'
   [i_subnet]='Подсеть VPN' [i_port]='UDP-порт VPN' [i_endpoint]='Адрес сервера для клиентов' [i_dns]='DNS для клиентов'
-  [i_mode]='Какой трафик через VPN' [i_uplink]='Внешний интерфейс' [i_mtu]='MTU туннеля' [i_panel]='Порт веб-панели'
+  [i_mode]='Режим' [i_uplink]='Внешний интерфейс' [i_mtu]='MTU туннеля' [i_panel]='Порт веб-панели'
   [i_client]='Первый клиент' [i_https]='HTTPS для панели' [i_password]='Пароль панели' [i_firewall]='Открыть порт в %s'
   [i_login]='Имя для входа в панель' [i_access]='Вход в панель' [v_pass]='пароль'
   [login_text]='Имя учётной записи администратора, которое вводится при входе в веб-панель: 2–32 символа a–z, 0–9, точка, _ и -, начинается с буквы. Позже его можно сменить в «Обслуживание → Доступ → Учётные записи».'
   [login_bad]='Имя: 2–32 символа a–z, 0–9, точка, _ и -, начинается с буквы.'
-  [i_install]='▶ Установить' [i_cancel]='Отмена'
+  [i_install]='▶ Дальше: сводка' [i_cancel]='Отмена'
   [subnet_text]='Подсеть, из которой клиенты получают адреса.'
   [subnet_default]='Стандартная 10.77.10.0/24' [subnet_random]='Случайная 10.x.y.0/24 (своя на каждом сервере)' [subnet_custom]='Своя…'
   [subnet_input]='Подсеть в формате CIDR, от /24 до /29, например 10.20.30.0/24'
-  [port_text]='UDP-порт, на котором сервер ждёт клиентов (1–65535). Его нужно будет открыть в файрволе провайдера.'
+  [port_text]='UDP-порт, на котором сервер ждёт клиентов (1–65535). Мастер предлагает случайный свободный: стандартный 51820 проще заметить и заблокировать. Его нужно открыть в файрволе провайдера.'
   [port_random]='случайный'
-  [endpoint_text]='Публичный IPv4-адрес сервера. Имя сервера укажите ниже, в поле домена: тогда в конфигурации попадёт оно, а этот адрес останется для проверки.'
+  [endpoint_text]='Публичный IPv4-адрес сервера. Имя сервера укажите отдельно, в поле домена: тогда в конфигурации попадёт оно, а этот адрес останется для проверки.'
   [i_domain]='Домен в конфигурациях'
   [domain_text]='Необязательно. Доменное имя сервера, например vpn.example.com: оно попадёт в конфигурации клиентов вместо IP, и при смене IP достаточно поправить A-запись. Пусто — в конфигурациях IP.'
   [domain_warn_title]='Проверьте домен'
-  [dns_text]='DNS-сервер, который получат клиенты.' [dns_custom]='Свой…' [dns_input]='IPv4-адреса DNS-серверов, до трёх через запятую'
-  [mode_text]='Что отправлять через VPN.' [mode_full]='Весь IPv4-трафик клиента (рекомендуется)' [mode_split]='Только VPN-подсеть'
+  [dns_text]='DNS-серверы, которые получат клиенты: основной и запасной.' [dns_custom]='Свой список…' [dns_input]='IPv4-адреса DNS-серверов, до трёх через запятую'
+  [mode_text]='Что пойдёт через VPN.'
+  [mode_full]='VPN: весь интернет через сервер (рекомендуется)' [mode_split]='Только сеть VPN: связь между клиентами, интернет напрямую'
+  [mode_full_short]='весь интернет через сервер' [mode_split_short]='только сеть VPN'
   [uplink_text]='Интерфейс, через который клиенты выходят в интернет (NAT).'
   [mtu_text]='MTU туннеля, 576–1420. 1280 подходит почти всегда.'
   [panel_text]='TCP-порт, на котором веб-панель слушает только 127.0.0.1.'
-  [client_text]='Имя первого клиента: латиница, цифры, - и _. Пусто — не создавать.'
+  [client_text]='Имя первого клиента: латиница, цифры, - и _. Пусто — не создавать. Его QR-код мастер покажет в конце.'
   [https_text]='Панель всегда слушает только localhost. HTTPS через Nginx можно включить и позже: sudo awg31 nginx.'
   [https_none]='Без HTTPS (доступ через SSH-туннель)' [https_self]='Nginx + самоподписанный сертификат' [https_own]='Nginx + свой сертификат (PEM)'
   [https_host]='Домен или IPv4 для HTTPS (без схемы и порта)' [https_port]='Публичный TCP-порт HTTPS'
   [https_cert]='Путь к сертификату PEM (fullchain)' [https_key]='Путь к приватному ключу PEM'
-  [pass_text]='Пароль администратора веб-панели.' [pass_gen]='Сгенерировать (сохранится в файл, виден только root)' [pass_own]='Задать свой…'
+  [pass_text]='Пароль администратора веб-панели.' [pass_gen]='Сгенерировать (покажу в конце один раз, копия — в файле для root)' [pass_own]='Задать свой…'
   [pass_input]='Пароль, не короче 12 символов' [pass_repeat]='Повторите пароль'
   [pass_short]='Пароль должен быть от 12 до 256 символов.' [pass_mismatch]='Пароли не совпадают.'
-  [v_none]='нет' [v_gen]='сгенерировать' [v_own]='свой' [v_yes]='да' [v_no]='нет'
+  [v_none]='нет' [v_gen]='будет создан' [v_own]='свой' [v_yes]='да' [v_no]='нет'
   [fw_text]='Включён %s. Открыть в нём UDP-порт VPN? Без этого клиенты не подключатся.'
   [error_title]='Проверьте параметры'
   [cancel_text]='Выйти без установки?'
   [selinux_text]='SELinux в режиме Enforcing: Nginx нужно разрешение httpd_can_network_connect. Включить его (SELinux остаётся включённым)?'
-  [firewalld_text]='Работает firewalld. Для режима «весь трафик» может понадобиться отдельная настройка его политики и NAT. Продолжить?'
+  [firewalld_text]='Работает firewalld. Для режима «весь интернет через сервер» может понадобиться отдельная настройка его политики и NAT. Продолжить?'
+  [sum_title]='Проверьте перед установкой'
+  [sum_settings]='Параметры' [sum_changes]='Что изменится на сервере'
+  [sum_vpn]='VPN: awg0, UDP %s, подсеть %s' [sum_addr]='Клиенты подключаются к: %s' [sum_dns]='DNS клиентов: %s'
+  [sum_mode]='Режим: %s, внешний интерфейс %s, MTU %s' [sum_panel]='Панель: 127.0.0.1:%s, вход %s, пароль %s' [sum_https]='HTTPS: %s'
+  [sum_client]='Первый клиент: %s'
+  [sum_c_pkgs]='пакеты для сборки: dkms, заголовки ядра, компилятор, Python'
+  [sum_c_module]='модуль ядра и утилиты AmneziaWG 3.1 из исходников (github.com)' [sum_c_module_ready]='модуль AmneziaWG 3.1 уже собран — только проверка'
+  [sum_c_services]='службы awg-quick@awg0, awg31-panel, awg31-helper и таймеры замеров'
+  [sum_c_sysctl]='пересылка IPv4 и сетевые настройки ядра (/etc/sysctl.d)'
+  [sum_c_fw]='UDP-порт %s в %s' [sum_c_nginx]='Nginx с HTTPS на порту %s'
+  [sum_c_log]='журнал установки: %s'
+  [btn_install]='Установить' [btn_edit]='Изменить' [btn_ok]='ОК' [btn_cancel]='Отмена' [btn_yes]='Да' [btn_no]='Нет'
   [gauge_title]='Установка · журнал %s'
   [done_title]='Готово'
   [failed]='Установка остановилась. Последние строки журнала %s:'
+  [s_prepare]='Сборка модуля AmneziaWG 3.1 (2–5 минут)'
   [s_deps]='Установка пакетов' [s_module]='Проверка модуля AmneziaWG 3.1' [s_files]='Копирование программы'
   [s_venv]='Python-окружение панели' [s_net]='Сетевые настройки ядра' [s_vpn]='Запуск VPN awg0'
   [s_user]='Пользователь и пароль панели' [s_panel]='Запуск веб-панели' [s_timers]='Службы и расписания'
   [s_nginx]='Nginx и HTTPS' [s_telegram]='Telegram-бот' [s_firewall]='Файрвол' [s_done]='Готово'
+  [sb_visible]='Secure Boot включён: сборка модуля идёт без полосы прогресса — утилита mokutil может попросить придумать пароль для регистрации ключа.'
+  [fin_title]='Установка завершена'
+  [fin_panel]='Панель: http://127.0.0.1:%s — открывается только с самого сервера' [fin_tunnel]='С вашего компьютера: ssh -L %s:127.0.0.1:%s root@%s, затем http://localhost:%s'
+  [fin_https]='HTTPS: https://%s:%s' [fin_login]='Вход: %s'
+  [fin_pass_gen]='Пароль панели (показан один раз — запишите его) для входа' [fin_pass_file]='Копия пароля: %s (только root) — удалите файл, когда запишете.'
+  [fin_pass_own]='Пароль: заданный вами'
+  [fin_client]='Первый клиент %s: его QR-код для приложения — в терминале после этого окна.'
+  [fin_menu]='Меню на сервере: sudo awg31'
+  [qr_title]='QR-код клиента %s: в приложении AmneziaVPN или AmneziaWG выберите «Добавить» → «Сканировать QR-код»'
+  [qr_small]='QR-код клиента %s не поместился: ему нужно %s колонок, в окне терминала %s. Он есть в панели, на странице клиента.'
+  [qr_panel]='QR-код клиента %s — в панели, на странице клиента.'
+  [summary_file]='Сводка без пароля сохранена: %s'
+  [q_quick]='Быстрая установка: только адрес сервера, вход в панель и HTTPS? [Y/n]'
+  [q_subnet]='VPN-подсеть (CIDR, /24…/29)' [q_port]='UDP-порт AmneziaWG' [q_mtu]='MTU туннеля (576…1420)'
+  [q_endpoint]='Публичный IPv4 сервера, без порта' [q_domain]='Домен для конфигураций клиентов вместо IP (необязательно; Enter — IP)'
+  [q_addr]='Адрес сервера для клиентов: IPv4 или домен'
+  [q_dns]='DNS клиентов (IPv4, до трёх через запятую)' [q_mode]='Режим: full — весь интернет через сервер (рекомендуется), split — только сеть VPN'
+  [q_uplink]='Внешний интерфейс для выхода клиентов в интернет' [q_panel]='TCP-порт localhost для веб-панели'
+  [q_client]='Имя первого клиента (skip — не создавать)' [q_login]='Имя для входа в веб-панель (a–z, 0–9, точка, _ и -, с буквы)'
+  [q_random_subnet]='Случайная VPN-подсеть 10.x.y.0/24 вместо 10.77.10.0/24? [y/N]'
+  [q_https]='HTTPS для панели: 0 — без Nginx, 1 — Nginx + самоподписанный сертификат, 2 — Nginx + свой сертификат PEM'
+  [q_https_host]='Домен или IPv4 для HTTPS Nginx (без схемы и порта)' [q_https_port]='Публичный HTTPS TCP-порт'
+  [q_cert]='Абсолютный путь к PEM сертификату (fullchain)' [q_key]='Абсолютный путь к PEM приватному ключу'
+  [q_pass]='Пароль администратора: введите свой (минимум 12 символов) или нажмите Enter — будет создан случайный.'
+  [q_pass_input]='Пароль администратора веб-панели: ' [q_pass_repeat]='Повторите пароль: '
+  [q_confirm]='Подтверждаете установку? [y/N]'
+  [prepare_failed]='Модуль AmneziaWG 3.1 не готов. Если Secure Boot попросил зарегистрировать ключ (MOK): перезагрузите сервер, в консоли провайдера выберите «Enroll MOK», введите придуманный пароль и запустите ту же команду установки ещё раз.'
+  [q_nginx]='Вариант 0/1/2' [q_bad_choice]='Нужно выбрать 0, 1 или 2'
+  [q_firewall]='Включён %s. Открыть в нём UDP-порт VPN? [Y/n]'
+  [q_fix]='Исправьте параметры:' [q_continue]='Всё равно продолжить? [y/N]' [q_continue_ui]='Всё равно продолжить?'
+  [q_edit]='Изменить параметры? (n — выйти без установки) [Y/n]'
+  [q_cancelled]='Установка отменена'
 )
 declare -A T_en=(
   [backtitle]='AmneziaWG 3.1 Console — setup'
   [lang_title]='Язык / Language' [lang_text]='Language of the setup wizard'
   [welcome_title]='Welcome'
-  [welcome]='The wizard installs the AmneziaWG 3.1 VPN (kernel module, no Docker) and the web panel.\n\nSystem: %s\nUplink interface: %s\nPublic address: %s\n\nFirst you choose the settings; nothing changes until you press Install.\nArrows choose, Enter opens, Esc goes back.'
-  [menu_title]='Installation settings' [menu_text]='Pick an item to change it. The defaults suit most servers.'
+  [check_title]='Server check'
+  [check_text]='The wizard installs the AmneziaWG 3.1 VPN (kernel module, no Docker) and the web panel. First, what it found on this server; nothing changes until you press Install.'
+  [check_blocked]='The installation cannot go on this server: fix the items marked ✗ and run the command again.'
+  [chk_os]='System: %s' [chk_arch]='CPU: %s'
+  [chk_kernel_built]='Kernel %s: the AmneziaWG 3.1 module is already built' [chk_kernel_headers]='Kernel %s: headers present, the module will be built (2–5 minutes)'
+  [chk_kernel_noheaders]='Kernel %s: headers will be installed, then the module is built (2–5 minutes)'
+  [chk_sb_on]='Secure Boot is on: after the build the module key (MOK) must be enrolled with a reboot through the provider console'
+  [chk_sb_off]='Secure Boot: off' [chk_sb_unknown]='Secure Boot: state unknown'
+  [chk_mem]='Memory: %s MiB' [chk_mem_low]='Memory: %s MiB: the module build may be slow; add swap if it fails'
+  [chk_disk]='Free disk space: %s GiB' [chk_disk_low]='Free disk space: %s GiB; at least 1 GiB is needed'
+  [chk_github]='github.com is reachable (module and tools sources)' [chk_github_fail]='github.com is not reachable: the AmneziaWG module and tools cannot be downloaded'
+  [chk_ip]='Public address: %s (interface %s)' [chk_ip_nat]='Server address %s, interface %s has the private %s: the server is behind NAT; forward the VPN UDP port to it'
+  [chk_ip_none]='No public IPv4 found: enter the server address for clients yourself'
+  [chk_route_none]='No default route: clients cannot reach the internet'
+  [chk_fw]='Firewall %s is on: the wizard offers to open the VPN UDP port in it' [chk_fw_none]='No firewall is on on the server: check the provider firewall'
+  [chk_docker]='Docker found: the VPN rules go first in the chains, Docker does not get in the way'
+  [chk_other_vpn]='Other VPN interfaces found: %s; keep subnets and ports apart'
+  [path_title]='How to install'
+  [path_text]='The quick installation asks only for the server address, the panel sign-in and HTTPS; the rest takes the defaults. Everything can be changed on the summary screen and later in the panel.'
+  [path_quick]='Quick installation (recommended)' [path_full]='Every setting'
+  [quick_addr]='Server address for clients'
+  [quick_addr_text]='The public IPv4 of the server or its domain (e.g. vpn.example.com). A domain goes into client configurations instead of the IP, so a new IP needs only a new A record.'
+  [menu_title]='Installation settings' [menu_text]='Pick a group. The defaults suit most servers.' [group_text]='Pick a setting to change it.'
+  [g_connect]='Connection' [g_network]='Network' [g_panel]='Panel' [g_extra]='More' [i_back]='← Back'
   [i_subnet]='VPN subnet' [i_port]='VPN UDP port' [i_endpoint]='Server address for clients' [i_dns]='DNS for clients'
-  [i_mode]='Traffic through the VPN' [i_uplink]='Uplink interface' [i_mtu]='Tunnel MTU' [i_panel]='Web panel port'
+  [i_mode]='Mode' [i_uplink]='Uplink interface' [i_mtu]='Tunnel MTU' [i_panel]='Web panel port'
   [i_client]='First client' [i_https]='HTTPS for the panel' [i_password]='Panel password' [i_firewall]='Open the port in %s'
   [i_login]='Panel sign-in name' [i_access]='Panel sign-in' [v_pass]='password'
   [login_text]='The administrator account name you type when signing in to the web panel: 2–32 characters a–z, 0–9, dot, _ and -, starting with a letter. You can change it later under Maintenance → Access → Accounts.'
   [login_bad]='The name: 2–32 characters a–z, 0–9, dot, _ and -, starting with a letter.'
-  [i_install]='▶ Install' [i_cancel]='Cancel'
+  [i_install]='▶ Next: summary' [i_cancel]='Cancel'
   [subnet_text]='The subnet clients get their addresses from.'
   [subnet_default]='Standard 10.77.10.0/24' [subnet_random]='Random 10.x.y.0/24 (its own on every server)' [subnet_custom]='Custom…'
   [subnet_input]='Subnet in CIDR notation, /24 to /29, e.g. 10.20.30.0/24'
-  [port_text]='UDP port the server listens on (1–65535). Open it in the provider firewall too.'
+  [port_text]='UDP port the server listens on (1–65535). The wizard offers a random free one: the standard 51820 is easier to spot and block. Open it in the provider firewall too.'
   [port_random]='random'
-  [endpoint_text]='Public IPv4 address of the server. Put the server’s name below, in the domain field: the configurations then get the name, and this address is kept for the check.'
+  [endpoint_text]='Public IPv4 address of the server. Put the server’s name separately, in the domain field: the configurations then get the name, and this address is kept for the check.'
   [i_domain]='Domain in configurations'
   [domain_text]='Optional. The server domain name, e.g. vpn.example.com: client configurations get it instead of the IP, so a new IP needs only a new A record. Empty: the IP.'
   [domain_warn_title]='Check the domain'
-  [dns_text]='DNS server the clients get.' [dns_custom]='Custom…' [dns_input]='IPv4 addresses of DNS servers, up to three separated by commas'
-  [mode_text]='What goes through the VPN.' [mode_full]='All IPv4 traffic of the client (recommended)' [mode_split]='The VPN subnet only'
+  [dns_text]='DNS servers the clients get: a primary and a spare.' [dns_custom]='Own list…' [dns_input]='IPv4 addresses of DNS servers, up to three separated by commas'
+  [mode_text]='What goes through the VPN.'
+  [mode_full]='VPN: all internet through the server (recommended)' [mode_split]='VPN network only: between clients, internet goes direct'
+  [mode_full_short]='all internet through the server' [mode_split_short]='VPN network only'
   [uplink_text]='Interface the clients reach the internet through (NAT).'
   [mtu_text]='Tunnel MTU, 576–1420. 1280 fits nearly always.'
   [panel_text]='TCP port the web panel listens on, on 127.0.0.1 only.'
-  [client_text]='Name of the first client: Latin letters, digits, - and _. Empty: none.'
+  [client_text]='Name of the first client: Latin letters, digits, - and _. Empty: none. The wizard shows its QR code at the end.'
   [https_text]='The panel always listens on localhost only. HTTPS through Nginx can also be set up later: sudo awg31 nginx.'
   [https_none]='No HTTPS (access through an SSH tunnel)' [https_self]='Nginx + self-signed certificate' [https_own]='Nginx + your certificate (PEM)'
   [https_host]='Domain or IPv4 for HTTPS (no scheme, no port)' [https_port]='Public HTTPS TCP port'
   [https_cert]='Path to the PEM certificate (fullchain)' [https_key]='Path to the PEM private key'
-  [pass_text]='Password of the web panel administrator.' [pass_gen]='Generate (saved to a file only root can read)' [pass_own]='Set my own…'
+  [pass_text]='Password of the web panel administrator.' [pass_gen]='Generate (shown once at the end, a copy in a file for root)' [pass_own]='Set my own…'
   [pass_input]='Password, at least 12 characters' [pass_repeat]='Repeat the password'
   [pass_short]='The password must be 12 to 256 characters long.' [pass_mismatch]='The passwords do not match.'
-  [v_none]='none' [v_gen]='generate' [v_own]='own' [v_yes]='yes' [v_no]='no'
+  [v_none]='none' [v_gen]='generated' [v_own]='own' [v_yes]='yes' [v_no]='no'
   [fw_text]='%s is active. Open the VPN UDP port in it? Without that clients cannot connect.'
   [error_title]='Check the settings'
   [cancel_text]='Leave without installing?'
   [selinux_text]='SELinux is Enforcing: Nginx needs the httpd_can_network_connect permission. Turn it on (SELinux stays on)?'
-  [firewalld_text]='firewalld is running. For the full tunnel its policy and NAT may need separate setup. Continue?'
+  [firewalld_text]='firewalld is running. For “all internet through the server” its policy and NAT may need separate setup. Continue?'
+  [sum_title]='Check before installing'
+  [sum_settings]='Settings' [sum_changes]='What changes on the server'
+  [sum_vpn]='VPN: awg0, UDP %s, subnet %s' [sum_addr]='Clients connect to: %s' [sum_dns]='Client DNS: %s'
+  [sum_mode]='Mode: %s, uplink %s, MTU %s' [sum_panel]='Panel: 127.0.0.1:%s, sign-in %s, password %s' [sum_https]='HTTPS: %s'
+  [sum_client]='First client: %s'
+  [sum_c_pkgs]='build packages: dkms, kernel headers, compiler, Python'
+  [sum_c_module]='the AmneziaWG 3.1 kernel module and tools from source (github.com)' [sum_c_module_ready]='the AmneziaWG 3.1 module is already built: checked only'
+  [sum_c_services]='services awg-quick@awg0, awg31-panel, awg31-helper, sampling timers'
+  [sum_c_sysctl]='IPv4 forwarding and kernel network settings (/etc/sysctl.d)'
+  [sum_c_fw]='UDP port %s in %s' [sum_c_nginx]='Nginx with HTTPS on port %s'
+  [sum_c_log]='installation log: %s'
+  [btn_install]='Install' [btn_edit]='Change' [btn_ok]='OK' [btn_cancel]='Cancel' [btn_yes]='Yes' [btn_no]='No'
   [gauge_title]='Installing · log %s'
   [done_title]='Done'
   [failed]='The installation stopped. Last lines of %s:'
+  [s_prepare]='Building the AmneziaWG 3.1 module (2–5 minutes)'
   [s_deps]='Installing packages' [s_module]='Checking the AmneziaWG 3.1 module' [s_files]='Copying the program'
   [s_venv]='Python environment of the panel' [s_net]='Kernel network settings' [s_vpn]='Starting the awg0 VPN'
   [s_user]='Panel user and password' [s_panel]='Starting the web panel' [s_timers]='Services and schedules'
   [s_nginx]='Nginx and HTTPS' [s_telegram]='Telegram bot' [s_firewall]='Firewall' [s_done]='Done'
+  [sb_visible]='Secure Boot is on: the module build runs without the progress bar, as mokutil may ask you to make up a password for the key enrolment.'
+  [fin_title]='Installation finished'
+  [fin_panel]='Panel: http://127.0.0.1:%s (from the server itself only)' [fin_tunnel]='From your computer: ssh -L %s:127.0.0.1:%s root@%s, then http://localhost:%s'
+  [fin_https]='HTTPS: https://%s:%s' [fin_login]='Sign-in: %s'
+  [fin_pass_gen]='Panel password (shown once: write it down) for' [fin_pass_file]='A copy of the password: %s (root only); delete the file once written down.'
+  [fin_pass_own]='Password: the one you set'
+  [fin_client]='First client %s: its QR code for the app follows in the terminal after this window.'
+  [fin_menu]='Menu on the server: sudo awg31'
+  [qr_title]='QR code of client %s: in the AmneziaVPN or AmneziaWG app choose Add → Scan QR code'
+  [qr_small]='The QR code of client %s does not fit: it needs %s columns, the terminal has %s. The panel has it on the client page.'
+  [qr_panel]='The QR code of client %s is in the panel, on the client page.'
+  [summary_file]='Summary without the password saved: %s'
+  [q_quick]='Quick installation: only the server address, the panel sign-in and HTTPS? [Y/n]'
+  [q_subnet]='VPN subnet (CIDR, /24…/29)' [q_port]='AmneziaWG UDP port' [q_mtu]='Tunnel MTU (576…1420)'
+  [q_endpoint]='Public IPv4 of the server, without a port' [q_domain]='Domain for client configurations instead of the IP (optional; Enter: the IP)'
+  [q_addr]='Server address for clients: IPv4 or a domain'
+  [q_dns]='Client DNS (IPv4, up to three separated by commas)' [q_mode]='Mode: full — all internet through the server (recommended), split — VPN network only'
+  [q_uplink]='Uplink interface for clients to reach the internet' [q_panel]='Localhost TCP port of the web panel'
+  [q_client]='First client name (skip: none)' [q_login]='Web panel sign-in name (a–z, 0–9, dot, _ and -, starting with a letter)'
+  [q_random_subnet]='A random VPN subnet 10.x.y.0/24 instead of 10.77.10.0/24? [y/N]'
+  [q_https]='HTTPS for the panel: 0 — no Nginx, 1 — Nginx + self-signed certificate, 2 — Nginx + your PEM certificate'
+  [q_https_host]='Domain or IPv4 for Nginx HTTPS (no scheme, no port)' [q_https_port]='Public HTTPS TCP port'
+  [q_cert]='Absolute path to the PEM certificate (fullchain)' [q_key]='Absolute path to the PEM private key'
+  [q_pass]='Administrator password: type your own (12 characters or more) or press Enter for a random one.'
+  [q_pass_input]='Web panel administrator password: ' [q_pass_repeat]='Repeat the password: '
+  [q_confirm]='Go ahead with the installation? [y/N]'
+  [prepare_failed]='The AmneziaWG 3.1 module is not ready. If Secure Boot asked to enrol the key (MOK): reboot the server, choose “Enroll MOK” in the provider console, type the password you made up and run the same installation command again.'
+  [q_nginx]='Option 0/1/2' [q_bad_choice]='Choose 0, 1 or 2'
+  [q_firewall]='%s is active. Open the VPN UDP port in it? [Y/n]'
+  [q_fix]='Fix the settings:' [q_continue]='Continue anyway? [y/N]' [q_continue_ui]='Continue anyway?'
+  [q_edit]='Change the settings? (n: leave without installing) [Y/n]'
+  [q_cancelled]='Installation cancelled'
 )
 
 ui_t() {
     local key="$1"
     if [[ "$WIZ_LANG" == en ]]; then printf '%s' "${T_en[$key]:-$key}"; else printf '%s' "${T_ru[$key]:-$key}"; fi
 }
+# ui_f KEY ARGS...: a text with values put in.
+ui_f() {
+    local format; format="$(ui_t "$1")"; shift
+    # shellcheck disable=SC2059
+    printf "$format" "$@"
+}
+
+# ---------------------------------------------------------------- the server check (no changes)
+wiz_check() { WIZ_CHECKS+=("$1|$2"); [[ "$1" != fail ]] || WIZ_BLOCKED=1; }
+wiz_syscheck() {
+    WIZ_CHECKS=(); WIZ_BLOCKED=0
+    local kernel mem disk addr built=0 other
+    wiz_check ok "$(ui_f chk_os "${AWG31_OS_PRETTY:-${AWG31_DISTRO:-Linux} ${AWG31_OS_VERSION:-}}")"
+    wiz_check ok "$(ui_f chk_arch "$(uname -m)")"
+    kernel="$(uname -r)"
+    if [[ "$(cat /sys/module/amneziawg/version 2>/dev/null || :)" == 3.1.* ]] ||
+       dkms status -m amneziawg -v 1.0.0 2>/dev/null | grep -F "$kernel" | grep -q installed; then
+        built=1; wiz_check ok "$(ui_f chk_kernel_built "$kernel")"
+    elif [[ -d "/lib/modules/$kernel/build" ]]; then wiz_check ok "$(ui_f chk_kernel_headers "$kernel")"
+    else wiz_check ok "$(ui_f chk_kernel_noheaders "$kernel")"; fi
+    WIZ_MODULE_BUILT=$built
+    case "$(awg31_secure_boot 2>/dev/null || echo unknown)" in
+        enabled) WIZ_SECURE_BOOT=enabled; wiz_check warn "$(ui_t chk_sb_on)" ;;
+        disabled) WIZ_SECURE_BOOT=disabled; wiz_check ok "$(ui_t chk_sb_off)" ;;
+        *) WIZ_SECURE_BOOT=unknown; wiz_check ok "$(ui_t chk_sb_unknown)" ;;
+    esac
+    mem="$(awk '/^MemTotal:/ {print int($2/1024)}' /proc/meminfo 2>/dev/null || echo 0)"
+    if [[ "$mem" -ge 900 ]]; then wiz_check ok "$(ui_f chk_mem "$mem")"; else wiz_check warn "$(ui_f chk_mem_low "$mem")"; fi
+    disk="$(df -Pk / 2>/dev/null | awk 'NR==2 {printf "%.1f", $4/1048576}')"
+    if awk -v d="${disk:-0}" 'BEGIN {exit !(d >= 1)}'; then wiz_check ok "$(ui_f chk_disk "$disk")"
+    else wiz_check fail "$(ui_f chk_disk_low "${disk:-0}")"; fi
+    if [[ "$built" == 0 ]] || ! command -v awg >/dev/null 2>&1; then
+        if wiz_reachable https://github.com; then wiz_check ok "$(ui_t chk_github)"; else wiz_check fail "$(ui_t chk_github_fail)"; fi
+    fi
+    if [[ -z "${DEFAULT_UPLINK:-}" ]]; then wiz_check warn "$(ui_t chk_route_none)"
+    elif [[ -z "${DEFAULT_IP:-}" ]]; then wiz_check warn "$(ui_t chk_ip_none)"
+    else
+        addr="$(ip -4 -o addr show dev "$DEFAULT_UPLINK" scope global 2>/dev/null | awk 'NR==1 {split($4,a,"/"); print a[1]}')"
+        if [[ -n "$addr" && "$addr" != "$DEFAULT_IP" ]] && wiz_private "$addr"; then
+            wiz_check warn "$(ui_f chk_ip_nat "$DEFAULT_IP" "$DEFAULT_UPLINK" "$addr")"
+        else
+            wiz_check ok "$(ui_f chk_ip "$DEFAULT_IP" "$DEFAULT_UPLINK")"
+        fi
+    fi
+    if [[ -n "${WIZ_FIREWALL:-}" ]]; then wiz_check ok "$(ui_f chk_fw "$WIZ_FIREWALL")"; else wiz_check ok "$(ui_t chk_fw_none)"; fi
+    if command -v docker >/dev/null 2>&1 || ip link show docker0 >/dev/null 2>&1; then wiz_check ok "$(ui_t chk_docker)"; fi
+    other="$(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | sed 's/@.*//' | grep -E '^(wg[0-9]*|awg[0-9]+|tun[0-9]+|amn[0-9]*)$' | paste -sd, - || :)"
+    if [[ -n "$other" ]]; then wiz_check warn "$(ui_f chk_other_vpn "${other//,/, }")"; fi
+}
+wiz_private() { python3 -c 'import ipaddress,sys; sys.exit(0 if ipaddress.ip_address(sys.argv[1]).is_private else 1)' "$1" 2>/dev/null; }
+wiz_reachable() {
+    if command -v curl >/dev/null 2>&1; then curl -s -o /dev/null --connect-timeout 6 --max-time 10 "$1"; return; fi
+    python3 -c 'import sys,urllib.request; urllib.request.urlopen(sys.argv[1], timeout=10)' "$1" >/dev/null 2>&1
+}
+# The lines of the check with a mark each.
+wiz_check_lines() {
+    local item mark
+    for item in "${WIZ_CHECKS[@]}"; do
+        case "${item%%|*}" in ok) mark='✓' ;; warn) mark='⚠' ;; *) mark='✗' ;; esac
+        printf '%s %s\n' "$mark" "${item#*|}"
+    done
+}
+
+# A free random UDP port for the VPN, away from the common ones.
+wiz_random_port() {
+    local port n
+    for n in $(seq 1 40); do
+        port=$(( 20000 + RANDOM % 40000 ))
+        ss -H -lun "sport = :$port" 2>/dev/null | grep -q . || { printf '%s\n' "$port"; return; }
+    done
+    printf '51820\n'
+}
+
+# DNS pairs offered by the wizard; the tag is what the list shows as chosen.
+wiz_dns_tag() {
+    case "$1" in
+        '1.1.1.1, 1.0.0.1') echo cf ;; '8.8.8.8, 8.8.4.4') echo google ;; '9.9.9.9, 149.112.112.112') echo quad9 ;;
+        '94.140.14.14, 94.140.15.15') echo adguard ;; *) echo custom ;;
+    esac
+}
+wiz_dns_value() {
+    case "$1" in
+        cf) echo '1.1.1.1, 1.0.0.1' ;; google) echo '8.8.8.8, 8.8.4.4' ;; quad9) echo '9.9.9.9, 149.112.112.112' ;;
+        adguard) echo '94.140.14.14, 94.140.15.15' ;;
+    esac
+}
+wiz_is_ipv4() { [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; }
+
+# The settings as lines for the summary (screens and plain questions alike).
+wiz_summary_text() {
+    local https pass addr fw=''
+    case "$NGINX_MODE" in none) https="$(ui_t v_none)";; self-signed) https="$(ui_t https_self) · $NGINX_HOST:$NGINX_HTTPS_PORT";; *) https="$(ui_t https_own) · $NGINX_HOST:$NGINX_HTTPS_PORT";; esac
+    pass="$([[ -n "${WIZ_PASSWORD:-}" ]] && ui_t v_own || ui_t v_gen)"
+    addr="${ENDPOINT_DOMAIN:-$ENDPOINT}"
+    printf '%s\n' "$(ui_t sum_settings)"
+    printf '  • %s\n' "$(ui_f sum_vpn "$PORT" "$SUBNET")" "$(ui_f sum_addr "$addr")" "$(ui_f sum_dns "$DNS")" \
+        "$(ui_f sum_mode "$([[ "$MODE" == full ]] && ui_t mode_full_short || ui_t mode_split_short)" "$UPLINK" "$MTU")" \
+        "$(ui_f sum_panel "$PANEL_PORT" "$ADMIN_NAME" "$pass")" "$(ui_f sum_https "$https")" \
+        "$(ui_f sum_client "${FIRST_CLIENT:-$(ui_t v_none)}")"
+    printf '\n%s\n' "$(ui_t sum_changes)"
+    printf '  • %s\n' "$(ui_t sum_c_pkgs)" "$([[ "${WIZ_MODULE_BUILT:-0}" == 1 ]] && ui_t sum_c_module_ready || ui_t sum_c_module)" \
+        "$(ui_t sum_c_services)" "$(ui_t sum_c_sysctl)"
+    if [[ -n "${WIZ_FIREWALL:-}" && "${AWG31_OPEN_FIREWALL:-yes}" != no ]]; then printf '  • %s\n' "$(ui_f sum_c_fw "$PORT" "$WIZ_FIREWALL")"; fi
+    if [[ "$NGINX_MODE" != none ]]; then printf '  • %s\n' "$(ui_f sum_c_nginx "$NGINX_HTTPS_PORT")"; fi
+    printf '  • %s\n' "$(ui_f sum_c_log "$WIZ_LOG")"
+}
 
 # ---------------------------------------------------------------- whiptail wrappers
 # whiptail draws on the terminal and writes the answer to stderr: swap them.
-wt() { whiptail --backtitle "$(ui_t backtitle)" "$@" 3>&1 1>&2 2>&3; }
+wt() { whiptail --backtitle "$(ui_t backtitle)" --ok-button "$(ui_t btn_ok)" --cancel-button "$(ui_t btn_cancel)" "$@" 3>&1 1>&2 2>&3; }
 ui_msg() { wt --title "$1" --msgbox "$2" 20 76 || :; }
-ui_yesno() { whiptail --backtitle "$(ui_t backtitle)" --title "$1" --yesno "$2" 12 76 3>&1 1>&2 2>&3; }
+ui_yesno() { whiptail --backtitle "$(ui_t backtitle)" --yes-button "$(ui_t btn_yes)" --no-button "$(ui_t btn_no)" --title "$1" --yesno "$2" 12 76 3>&1 1>&2 2>&3; }
 ui_input() { wt --title "$1" --inputbox "$2" 11 76 "$3"; }
 ui_password() { wt --title "$1" --passwordbox "$2" 10 76; }
 # ui_choice TITLE TEXT CURRENT TAG LABEL TAG LABEL...: a radio list, CURRENT preselected.
@@ -137,11 +383,34 @@ ui_language() {
     WIZ_LANG="$choice"
 }
 
-ui_welcome() {
+# The check: what the wizard found. ✗ stops here.
+ui_syscheck() {
     local text
-    # shellcheck disable=SC2059
-    printf -v text "$(ui_t welcome)" "${AWG31_OS_PRETTY:-Linux}" "${DEFAULT_UPLINK:-?}" "${DEFAULT_IP:-?}"
-    wt --title "$(ui_t welcome_title)" --msgbox "$text" 18 76 || exit 1
+    text="$(ui_t check_text)"$'\n\n'"$(wiz_check_lines)"
+    if [[ "$WIZ_BLOCKED" == 1 ]]; then
+        wt --title "$(ui_t check_title)" --msgbox "$text"$'\n\n'"$(ui_t check_blocked)" 22 78 || :
+        exit 1
+    fi
+    wt --title "$(ui_t check_title)" --msgbox "$text" 22 78 || exit 1
+}
+
+# Quick or every setting. Returns "quick" or "full".
+ui_path() {
+    wt --title "$(ui_t path_title)" --notags --menu "$(ui_t path_text)" 14 76 2 quick "$(ui_t path_quick)" full "$(ui_t path_full)" || exit 1
+}
+
+# The address for clients: an IPv4 goes to ENDPOINT, a name to ENDPOINT_DOMAIN.
+ui_address() {
+    local value
+    value="$(ui_input "$(ui_t quick_addr)" "$(ui_t quick_addr_text)" "${ENDPOINT_DOMAIN:-$ENDPOINT}")" || return 0
+    value="${value// /}"
+    if wiz_is_ipv4 "$value"; then ENDPOINT="$value"; ENDPOINT_DOMAIN=''; elif [[ -n "$value" ]]; then ENDPOINT_DOMAIN="${value,,}"; fi
+}
+
+ui_quick() {
+    ui_address
+    ui_password_screen
+    ui_https_screen
 }
 
 ui_uplinks() {
@@ -182,78 +451,131 @@ ui_https_screen() {
     fi
 }
 
-# The settings menu. Returns once the administrator presses Install; exits on Cancel.
-ui_configure() {
-    local choice value items label
+# One setting by its tag (the items of the group menus).
+ui_item() {
+    local value
+    case "$1" in
+        subnet)
+            value="$(ui_choice "$(ui_t i_subnet)" "$(ui_t subnet_text)" default \
+                     default "$(ui_t subnet_default)" random "$(ui_t subnet_random)" custom "$(ui_t subnet_custom)")" || return 0
+            case "$value" in
+                default) SUBNET='10.77.10.0/24' ;;
+                random) SUBNET="$(awg31_random_subnet)" ;;
+                custom) value="$(ui_input "$(ui_t i_subnet)" "$(ui_t subnet_input)" "$SUBNET")" && SUBNET="$value" ;;
+            esac ;;
+        port) value="$(ui_input "$(ui_t i_port)" "$(ui_t port_text)" "$PORT")" && PORT="$value" ;;
+        endpoint) value="$(ui_input "$(ui_t i_endpoint)" "$(ui_t endpoint_text)" "$ENDPOINT")" && ENDPOINT="$value" ;;
+        domain) value="$(ui_input "$(ui_t i_domain)" "$(ui_t domain_text)" "$ENDPOINT_DOMAIN")" && ENDPOINT_DOMAIN="${value,,}" ;;
+        dns)
+            value="$(ui_choice "$(ui_t i_dns)" "$(ui_t dns_text)" "$(wiz_dns_tag "$DNS")" \
+                     cf 'Cloudflare  1.1.1.1, 1.0.0.1' google 'Google  8.8.8.8, 8.8.4.4' quad9 'Quad9  9.9.9.9, 149.112.112.112' \
+                     adguard 'AdGuard  94.140.14.14, 94.140.15.15' custom "$(ui_t dns_custom)")" || return 0
+            if [[ "$value" == custom ]]; then value="$(ui_input "$(ui_t i_dns)" "$(ui_t dns_input)" "$DNS")" || return 0
+            else value="$(wiz_dns_value "$value")"; fi
+            DNS="$value" ;;
+        mode) value="$(ui_choice "$(ui_t i_mode)" "$(ui_t mode_text)" "$MODE" full "$(ui_t mode_full)" split "$(ui_t mode_split)")" && MODE="$value" ;;
+        uplink)
+            local links=() name
+            while read -r name; do [[ -n "$name" ]] && links+=("$name" "$name"); done < <(ui_uplinks)
+            if [[ ${#links[@]} -gt 0 ]]; then
+                value="$(ui_choice "$(ui_t i_uplink)" "$(ui_t uplink_text)" "$UPLINK" "${links[@]}")" && UPLINK="$value"
+            else
+                value="$(ui_input "$(ui_t i_uplink)" "$(ui_t uplink_text)" "$UPLINK")" && UPLINK="$value"
+            fi ;;
+        mtu) value="$(ui_input "$(ui_t i_mtu)" "$(ui_t mtu_text)" "$MTU")" && MTU="$value" ;;
+        panel) value="$(ui_input "$(ui_t i_panel)" "$(ui_t panel_text)" "$PANEL_PORT")" && PANEL_PORT="$value" ;;
+        client) value="$(ui_input "$(ui_t i_client)" "$(ui_t client_text)" "$FIRST_CLIENT")" && FIRST_CLIENT="$value" ;;
+        https) ui_https_screen ;;
+        password) ui_password_screen ;;
+        firewall)
+            if ui_yesno "$WIZ_FIREWALL" "$(ui_f fw_text "$WIZ_FIREWALL")"; then AWG31_OPEN_FIREWALL=yes; else AWG31_OPEN_FIREWALL=no; fi ;;
+    esac
+    return 0
+}
+
+# The items of one group, as menu lines.
+ui_group_items() {
+    local https
+    case "$NGINX_MODE" in none) https="$(ui_t v_none)";; self-signed) https="$(ui_t https_self)";; *) https="$(ui_t https_own)";; esac
+    case "$1" in
+        connect) printf '%s\n' endpoint "$(ui_t i_endpoint): $ENDPOINT" domain "$(ui_t i_domain): ${ENDPOINT_DOMAIN:-$(ui_t v_none)}" \
+                                port "$(ui_t i_port): $PORT" ;;
+        network) printf '%s\n' subnet "$(ui_t i_subnet): $SUBNET" dns "$(ui_t i_dns): $DNS" \
+                                mode "$(ui_t i_mode): $([[ "$MODE" == full ]] && ui_t mode_full_short || ui_t mode_split_short)" \
+                                uplink "$(ui_t i_uplink): $UPLINK" mtu "$(ui_t i_mtu): $MTU" ;;
+        panel) printf '%s\n' password "$(ui_t i_access): $ADMIN_NAME · $(ui_t v_pass) $([[ -n "$WIZ_PASSWORD" ]] && ui_t v_own || ui_t v_gen)" \
+                              https "$(ui_t i_https): $https" panel "$(ui_t i_panel): $PANEL_PORT" ;;
+        extra) printf '%s\n' client "$(ui_t i_client): ${FIRST_CLIENT:-$(ui_t v_none)}"
+               if [[ -n "$WIZ_FIREWALL" ]]; then
+                   printf '%s\n' firewall "$(ui_f i_firewall "$WIZ_FIREWALL"): $([[ "$AWG31_OPEN_FIREWALL" == no ]] && ui_t v_no || ui_t v_yes)"
+               fi ;;
+    esac
+}
+
+ui_group() {
+    local group="$1" choice='' items=()
     while :; do
-        case "$NGINX_MODE" in none) label="$(ui_t v_none)";; self-signed) label="$(ui_t https_self)";; *) label="$(ui_t https_own)";; esac
-        items=(subnet "$(ui_t i_subnet): $SUBNET" port "$(ui_t i_port): $PORT" endpoint "$(ui_t i_endpoint): $ENDPOINT"
-               domain "$(ui_t i_domain): ${ENDPOINT_DOMAIN:-$(ui_t v_none)}"
-               dns "$(ui_t i_dns): $DNS" mode "$(ui_t i_mode): $([[ "$MODE" == full ]] && ui_t mode_full || ui_t mode_split)"
-               uplink "$(ui_t i_uplink): $UPLINK" mtu "$(ui_t i_mtu): $MTU" panel "$(ui_t i_panel): $PANEL_PORT"
-               client "$(ui_t i_client): ${FIRST_CLIENT:-$(ui_t v_none)}" https "$(ui_t i_https): $label"
-               password "$(ui_t i_access): $ADMIN_NAME · $(ui_t v_pass) $([[ -n "$WIZ_PASSWORD" ]] && ui_t v_own || ui_t v_gen)")
-        if [[ -n "$WIZ_FIREWALL" ]]; then
-            # shellcheck disable=SC2059
-            items+=(firewall "$(printf "$(ui_t i_firewall)" "$WIZ_FIREWALL"): $([[ "$AWG31_OPEN_FIREWALL" == no ]] && ui_t v_no || ui_t v_yes)")
-        fi
-        items+=(install "$(ui_t i_install)" cancel "$(ui_t i_cancel)")
-        choice="$(wt --title "$(ui_t menu_title)" --default-item "${choice:-install}" --notags --menu "$(ui_t menu_text)" 24 78 15 "${items[@]}")" || choice=cancel
+        mapfile -t items < <(ui_group_items "$group")
+        items+=(back "$(ui_t i_back)")
+        choice="$(wt --title "$(ui_t "g_$group")" --default-item "${choice:-${items[0]}}" --notags --menu "$(ui_t group_text)" 18 78 8 "${items[@]}")" || return 0
+        [[ "$choice" == back ]] && return 0
+        ui_item "$choice"
+    done
+}
+
+# The settings in four groups. Returns once "Next: summary" passes the checks; exits on Cancel.
+ui_configure() {
+    local choice items https
+    while :; do
+        case "$NGINX_MODE" in none) https="$(ui_t v_none)";; self-signed) https="$(ui_t https_self)";; *) https="$(ui_t https_own)";; esac
+        items=(connect "$(ui_t g_connect): ${ENDPOINT_DOMAIN:-$ENDPOINT} · UDP $PORT"
+               network "$(ui_t g_network): $SUBNET · $([[ "$MODE" == full ]] && ui_t mode_full_short || ui_t mode_split_short)"
+               panel "$(ui_t g_panel): $ADMIN_NAME · HTTPS $https"
+               extra "$(ui_t g_extra): $(ui_t i_client) ${FIRST_CLIENT:-$(ui_t v_none)}"
+               install "$(ui_t i_install)" cancel "$(ui_t i_cancel)")
+        choice="$(wt --title "$(ui_t menu_title)" --default-item "${choice:-install}" --notags --menu "$(ui_t menu_text)" 18 78 6 "${items[@]}")" || choice=cancel
         case "$choice" in
-            subnet)
-                value="$(ui_choice "$(ui_t i_subnet)" "$(ui_t subnet_text)" default \
-                         default "$(ui_t subnet_default)" random "$(ui_t subnet_random)" custom "$(ui_t subnet_custom)")" || continue
-                case "$value" in
-                    default) SUBNET='10.77.10.0/24' ;;
-                    random) SUBNET="$(awg31_random_subnet)" ;;
-                    custom) value="$(ui_input "$(ui_t i_subnet)" "$(ui_t subnet_input)" "$SUBNET")" && SUBNET="$value" ;;
-                esac ;;
-            port) value="$(ui_input "$(ui_t i_port)" "$(ui_t port_text)" "$PORT")" && PORT="$value" ;;
-            endpoint) value="$(ui_input "$(ui_t i_endpoint)" "$(ui_t endpoint_text)" "$ENDPOINT")" && ENDPOINT="$value" ;;
-            domain) value="$(ui_input "$(ui_t i_domain)" "$(ui_t domain_text)" "$ENDPOINT_DOMAIN")" && ENDPOINT_DOMAIN="${value,,}" ;;
-            dns)
-                value="$(ui_choice "$(ui_t i_dns)" "$(ui_t dns_text)" "$DNS" 1.1.1.1 'Cloudflare  1.1.1.1' 8.8.8.8 'Google  8.8.8.8' \
-                         9.9.9.9 'Quad9  9.9.9.9' 94.140.14.14 'AdGuard  94.140.14.14' custom "$(ui_t dns_custom)")" || continue
-                if [[ "$value" == custom ]]; then value="$(ui_input "$(ui_t i_dns)" "$(ui_t dns_input)" "$DNS")" || continue; fi
-                DNS="$value" ;;
-            mode) value="$(ui_choice "$(ui_t i_mode)" "$(ui_t mode_text)" "$MODE" full "$(ui_t mode_full)" split "$(ui_t mode_split)")" && MODE="$value" ;;
-            uplink)
-                local links=() name
-                while read -r name; do [[ -n "$name" ]] && links+=("$name" "$name"); done < <(ui_uplinks)
-                if [[ ${#links[@]} -gt 0 ]]; then
-                    value="$(ui_choice "$(ui_t i_uplink)" "$(ui_t uplink_text)" "$UPLINK" "${links[@]}")" && UPLINK="$value"
-                else
-                    value="$(ui_input "$(ui_t i_uplink)" "$(ui_t uplink_text)" "$UPLINK")" && UPLINK="$value"
-                fi ;;
-            mtu) value="$(ui_input "$(ui_t i_mtu)" "$(ui_t mtu_text)" "$MTU")" && MTU="$value" ;;
-            panel) value="$(ui_input "$(ui_t i_panel)" "$(ui_t panel_text)" "$PANEL_PORT")" && PANEL_PORT="$value" ;;
-            client) value="$(ui_input "$(ui_t i_client)" "$(ui_t client_text)" "$FIRST_CLIENT")" && FIRST_CLIENT="$value" ;;
-            https) ui_https_screen ;;
-            password) ui_password_screen ;;
-            firewall)
-                # shellcheck disable=SC2059
-                if ui_yesno "$WIZ_FIREWALL" "$(printf "$(ui_t fw_text)" "$WIZ_FIREWALL")"; then AWG31_OPEN_FIREWALL=yes; else AWG31_OPEN_FIREWALL=no; fi ;;
+            connect|network|panel|extra) ui_group "$choice" ;;
             install)
                 local problem
                 if problem="$(wizard_check 2>&1)"; then return 0; fi
                 ui_msg "$(ui_t error_title)" "$(printf '%s\n' "$problem" | grep -Ev '^Параметры проверены|installation failed at line' | tail -n 3)" ;;
             cancel|'')
-                if ui_yesno "$(ui_t i_cancel)" "$(ui_t cancel_text)"; then echo 'Установка отменена'; exit 1; fi ;;
+                if ui_yesno "$(ui_t i_cancel)" "$(ui_t cancel_text)"; then echo "$(ui_t q_cancelled)"; exit 1; fi ;;
         esac
     done
+}
+
+# The summary: Install returns 0, Change returns 1.
+ui_summary() {
+    whiptail --backtitle "$(ui_t backtitle)" --title "$(ui_t sum_title)" --yes-button "$(ui_t btn_install)" --no-button "$(ui_t btn_edit)" \
+        --yesno "$(wiz_summary_text)" 24 78 3>&1 1>&2 2>&3
+}
+
+# The last screen. The text (with a generated password) comes from a root-only file: never a command line.
+ui_final() {
+    local file="$1" rows cols height width
+    read -r rows cols < <(stty size <"$WIZ_TTY" 2>/dev/null || echo 24 80)
+    [[ "$rows" =~ ^[0-9]+$ && "$cols" =~ ^[0-9]+$ ]] || { rows=24; cols=80; }
+    width=$(( cols - 4 < 100 ? cols - 4 : 100 )); (( width >= 60 )) || width=60
+    height=$(( $(fold -s -w $((width - 6)) "$file" | wc -l) + 6 ))
+    (( height <= rows - 2 )) || height=$(( rows - 2 ))
+    whiptail --backtitle "$(ui_t backtitle)" --ok-button "$(ui_t btn_ok)" --title "$(ui_t fin_title)" --textbox "$file" "$height" "$width" \
+        >"$WIZ_TTY" 2>&1 <"$WIZ_TTY" || :
+    clear 2>/dev/null || :
 }
 
 # ---------------------------------------------------------------- progress
 ui_progress_start() {
     install -d -m 700 "$(dirname "$WIZ_LOG")"
-    : >"$WIZ_LOG"; chmod 600 "$WIZ_LOG"
+    [[ -e "$WIZ_LOG" ]] || : >"$WIZ_LOG"
+    chmod 600 "$WIZ_LOG"
     WIZ_GAUGE_FIFO="$(mktemp -u /tmp/awg31-gauge.XXXXXX)"
     mkfifo -m 600 "$WIZ_GAUGE_FIFO"
     # The bar reads its updates from the FIFO and draws on the terminal we started on.
     local title
-    # shellcheck disable=SC2059
-    printf -v title "$(ui_t gauge_title)" "$WIZ_LOG"
-    whiptail --backtitle "$(ui_t backtitle)" --title "$title" --gauge "$(ui_t s_deps)" 8 76 0 \
+    title="$(ui_f gauge_title "$WIZ_LOG")"
+    whiptail --backtitle "$(ui_t backtitle)" --title "$title" --gauge "$(ui_t "s_${1:-deps}")" 8 76 0 \
         <"$WIZ_GAUGE_FIFO" >"$WIZ_TTY" 2>&1 &
     WIZ_GAUGE_PID=$!
     exec 7>"$WIZ_GAUGE_FIFO"
@@ -266,7 +588,6 @@ ui_progress() {
     local text; text="$(ui_t "s_$2")"
     echo "=== $text ==="
     if [[ -n "$WIZ_GAUGE_PID" ]]; then
-        # shellcheck disable=SC2059
         printf 'XXX\n%s\n%s\nXXX\n' "$1" "$text" >&7 2>/dev/null || :
     fi
 }
@@ -283,7 +604,6 @@ ui_progress_stop() {
 
 ui_failed() {
     ui_progress_stop
-    # shellcheck disable=SC2059
-    printf "\n$(ui_t failed)\n" "$WIZ_LOG" >&2
+    printf '\n%s\n' "$(ui_f failed "$WIZ_LOG")" >&2
     tail -n 25 "$WIZ_LOG" >&2 || :
 }

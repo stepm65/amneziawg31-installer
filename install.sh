@@ -90,6 +90,24 @@ else
     fi
 fi
 
+# The language comes first, for everything that follows: this installer, the module build and the
+# wizard (AWG31_LANG=ru|en skips the question). Only a fresh interactive installation asks.
+AWG31_LANG="${AWG31_LANG:-}"
+if [[ "$AWG31_LANG" != ru && "$AWG31_LANG" != en ]]; then
+    AWG31_LANG=ru
+    if [[ "$MODE" == install && "$UNATTENDED" != 1 && ! -f /etc/awg31-panel/auth.json ]]; then
+        if command -v whiptail >/dev/null 2>&1 && [[ "${AWG31_UI:-auto}" != text && "${TERM:-dumb}" != dumb ]]; then
+            AWG31_LANG="$(whiptail --title 'Язык / Language' --notags --menu 'Язык установки / Installation language' 12 60 2 \
+                          ru 'Русский' en 'English' 3>&1 1>&2 2>&3 <"$TTY" >"$TTY")" || exit 1
+        else
+            read -r -p 'Язык / Language: 1) Русский  2) English [1]: ' reply <"$TTY"
+            [[ "$reply" == 2 || "${reply,,}" == en* ]] && AWG31_LANG=en
+        fi
+    fi
+fi
+export AWG31_LANG
+L(){ if [[ "$AWG31_LANG" == en ]]; then printf '%s' "$2"; else printf '%s' "$1"; fi; }
+
 # `bash <(curl ...)` and `curl ... | bash` have no project directory: BASH_SOURCE
 # is /dev/fd/N or empty. Never treat the caller's working directory as ours.
 SCRIPT_DIR=''
@@ -254,15 +272,20 @@ EOF
     exit 1
 fi
 if [[ -e /opt/awg31-panel || -e /usr/local/sbin/awg31ctl ]]; then
-    say 'Found program files from an unfinished earlier attempt (no VPN data): installing over them'
+    say "$(L 'Найдены файлы программы от прерванной попытки (данных VPN нет): устанавливаем поверх' 'Found program files from an unfinished earlier attempt (no VPN data): installing over them')"
 fi
-say 'Preparing the AmneziaWG 3.1 kernel module and tools (no PPA, no Docker)'
-bash "$PROJECT/scripts/prepare-awg31.sh" <"$TTY" ||
-    die 'Prerequisites are not ready. If Secure Boot asked for MOK enrolment, enrol the key and run the same command again.'
+# The wizard checks the server and asks everything first; the kernel module and tools are built
+# (scripts/prepare-awg31.sh) only after the person confirms the summary, as the first install step.
+# Releases before 0.44 expect them ready before their wizard starts.
+if ! grep -q 'scripts/prepare-awg31.sh' "$PROJECT/scripts/setup-wizard.sh"; then
+    say 'Preparing the AmneziaWG 3.1 kernel module and tools (no PPA, no Docker)'
+    bash "$PROJECT/scripts/prepare-awg31.sh" <"$TTY" ||
+        die 'Prerequisites are not ready. If Secure Boot asked for MOK enrolment, enrol the key and run the same command again.'
+fi
 if [[ "$UNATTENDED" == 1 ]]; then
-    say 'Starting the unattended VPN and web panel setup'
+    say "$(L 'Установка VPN и веб-панели без вопросов' 'Starting the unattended VPN and web panel setup')"
 else
-    say 'Starting the interactive VPN and web panel setup'
+    say "$(L 'Запускаем мастер установки VPN и веб-панели' 'Starting the interactive VPN and web panel setup')"
 fi
 AWG31_UNATTENDED="$UNATTENDED" bash "$PROJECT/scripts/setup-wizard.sh" <"$TTY"
 install_menu
