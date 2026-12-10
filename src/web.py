@@ -4590,7 +4590,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                        'retention_days':30,'max_copies':20,'verify':'weekly'}
                 verify_card=backup_verify_card(request,t,policy_reply.get('verify') or {},bool(backups))
                 cards=''.join(f'''<article class="backup-item"><div class="backup-icon">{icon('archive',20)}</div>
-                  <div class="backup-meta"><strong>{h(item['name'])}</strong><span>{h(item.get('created_at',''))} UTC · {h(human_size(item['size']))}</span></div>
+                  <div class="backup-meta"><strong>{h(item['name'])}</strong><span>{h(backup_when(item))} · {h(human_size(item['size']))}</span></div>
                   <a class="btn btn-secondary btn-small" href="/maintenance/backup/{quote(item['name'],safe='')}">{icon('download',17)}{h(t('backup_download'))}</a>
                   <form class="inline" method="post" action="/maintenance/backup/delete" data-confirm="{h(t('backup_delete_confirm'))}">
                   {csrf(request)}<input type="hidden" name="name" value="{h(item['name'])}">
@@ -4906,6 +4906,13 @@ async def backup_encryption_change(request: Request, action: str):
     return RedirectResponse('/maintenance?tab=backup-encryption',status_code=303)
 
 
+def backup_when(item):
+    """The time of a backup as 2026-11-13 11:51 UTC (the archive keeps it as 20261113T115105Z)."""
+    stamp = str(item.get('created_at') or item.get('name', '')[6:22])
+    found = re.fullmatch(r'([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})[0-9]{2}Z?', stamp[:16])
+    return f'{found[1]}-{found[2]}-{found[3]} {found[4]}:{found[5]} UTC' if found else (stamp + ' UTC' if stamp else '')
+
+
 def restore_panel(request, t, lang, backups):
     """0.39.1: the archives as a list to pick from, the check and the restore side by side."""
     word = 'ВОССТАНОВИТЬ' if lang == 'ru' else 'RESTORE'
@@ -4922,9 +4929,7 @@ def restore_panel(request, t, lang, backups):
     chosen = checked if notice else backups[0]['name']
     items = ''
     for item in backups:
-        stamp = str(item.get('created_at') or item['name'][6:22])
-        when = (f'{stamp[0:4]}-{stamp[4:6]}-{stamp[6:8]} {stamp[9:11]}:{stamp[11:13]} UTC'
-                if re.fullmatch(r'[0-9]{8}T[0-9]{6}Z?', stamp[:16]) else stamp)
+        when = backup_when(item)
         lock = (f'<span class="restore-tag is-locked">{icon("lock",13)}{h(t("restore_encrypted"))}</span>'
                 if item.get('encrypted') or item['name'].endswith('.gpg') else '')
         good = (f'<span class="restore-tag is-good">{icon("check",13)}{h(t("restore_verified"))}</span>'

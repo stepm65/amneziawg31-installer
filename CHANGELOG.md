@@ -3,6 +3,13 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.42.1] — 2026-12-10
+
+- **Buttons on the right, as everywhere:** “Add a passkey” (Maintenance → Access → My sign-in) and “Connect the bot” (Telegram bot, before the bot is connected) sat at the left; the delete button of a passkey sits at the right of its row.
+- **Phone:** the eye button of the bot token stays next to the token field; a backup's “Download” and “Delete” share one row.
+- **Backup times** read as `2026-11-13 11:51 UTC` instead of `20261113T115105Z UTC`.
+- The layout test now finds a closing button left alone at the left edge of a wide block, so this does not come back.
+
 ## [0.42.0] — 2026-12-09
 
 - **A fuller Status card on the server page.** Besides the three counters it now shows:

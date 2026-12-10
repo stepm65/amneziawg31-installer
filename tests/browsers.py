@@ -66,6 +66,18 @@ LAYOUT_AUDIT = """() => {
     const edge = fr.right - (parseFloat(cs.paddingRight) || 0) - (parseFloat(cs.borderRightWidth) || 0);
     if (Math.abs(b.getBoundingClientRect().right - edge) > 2) problems.push(`form action not at the right edge: ${where(b)}`);
   }
+  // 0.42.1: a closing button alone on its row does not sit at the left edge of a wide block (the passkey "Add").
+  for (const b of document.querySelectorAll('main .btn, main button[type=submit]')) {
+    if (!vis(b) || b.closest('table,.tpl-actions,nav,.server-state-actions,.row-menu,details,.empty-state,.restore-empty,.lib-head,.server-home-top,.config-group-header,.section-title')) continue;
+    const r = b.getBoundingClientRect();
+    let box = b.parentElement;
+    while (box && box.getBoundingClientRect().width < r.width + 200) box = box.parentElement;
+    if (!box) continue;
+    const peers = [...box.querySelectorAll('*')].filter(e => e !== b && !b.contains(e) && !e.contains(b) && vis(e))
+      .map(e => e.getBoundingClientRect()).filter(q => q.top < r.bottom - 4 && q.bottom > r.top + 4);
+    const br = box.getBoundingClientRect();
+    if (!peers.length && r.left - br.left < 60 && br.right - r.right > 200) problems.push(`lone button at the left edge: ${where(b)}`);
+  }
   for (const parent of document.querySelectorAll('main *')) {
     const style = getComputedStyle(parent);
     if (!style.display.includes('grid') && !style.display.includes('flex')) continue;
