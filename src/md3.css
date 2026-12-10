@@ -1523,10 +1523,15 @@ tr:hover .extra-dot {box-shadow:0 0 0 2px #1e2228}
 @media(max-width:640px) {.ct-chart {grid-template-rows:160px auto} .ct-xaxis span {font-size:10.5px}}
 
 /* 0.24: accounts, viewer mode, panel sessions */
-.account-chip {display:inline-flex;align-items:center;gap:6px;min-height:36px;padding:0 12px;border:1px solid var(--md-sys-color-outline-variant);border-radius:999px;color:var(--text,#e9ecf0);text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap}
-.account-chip small {color:var(--muted);font-weight:500}
+.account-chip {display:inline-flex;align-items:center;gap:8px;min-height:36px;padding:2px 14px 2px 10px;border:1px solid var(--md-sys-color-outline-variant);border-radius:999px;color:var(--text,#e9ecf0);text-decoration:none;font-size:13px;font-weight:600;white-space:nowrap;line-height:1.1}
+.account-chip .role-ic {display:inline-flex;color:#f3a51e}
+.account-chip.role-viewer .role-ic {color:var(--muted)}
+.account-chip .chip-text {display:flex;flex-direction:column;align-items:flex-start}
+.account-chip small {color:var(--muted);font-weight:500;font-size:10.5px}
 .account-chip:hover {border-color:#f3a51e}
-@media (max-width:640px){.account-chip small{display:none}}
+@media (max-width:640px){.account-chip small{display:none}.account-chip{padding:0 12px 0 10px}}
+/* Phone: the emblem stands for the name, which the header buttons would cover. */
+@media (max-width:480px){.topbar .brand > span:not(.brand-emblem){display:none}}
 .viewer-banner {display:flex;align-items:center;gap:8px;margin:0 0 16px;padding:10px 14px;border-radius:12px;background:rgba(110,170,240,.1);border:1px solid rgba(110,170,240,.25);color:#bcd5f3;font-size:13.5px}
 .role-viewer form[method="post"]:not(.viewer-ok) {pointer-events:none}
 .role-viewer form[method="post"]:not(.viewer-ok) button,
@@ -2764,6 +2769,8 @@ tr:hover .extra-dot{box-shadow:0 0 0 2px rgba(20,24,30,0.18)}
 .ct-tip{border:1px solid #c6cfda;background:#f6f9ff;box-shadow:0 8px 24px rgba(20,24,30,0.18);color:#16191e}
 .ct-peak strong{color:var(--text)}
 .account-chip{border:1px solid var(--md-sys-color-outline-variant);color:var(--text,#121416)}
+.account-chip .role-ic{color:#7a510d}
+.account-chip.role-viewer .role-ic{color:var(--muted)}
 .account-chip small{color:var(--muted)}
 .account-chip:hover{border-color:#f3a51e}
 .viewer-banner{background:rgba(110,170,240,.1);border:1px solid rgba(110,170,240,.25);color:#465d78}

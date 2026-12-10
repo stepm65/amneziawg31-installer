@@ -163,7 +163,7 @@ def test_a_viewer_sees_but_changes_nothing_and_gets_no_keys(ui):
     viewer, ok = sign_in(app, 'olga', 'olga-password-1'); assert ok
     home = viewer.get('/')
     assert home.status_code == 200 and 'class="role-viewer"' in home.text and 'Режим наблюдателя' in home.text
-    assert 'class="account-chip"' in home.text and '<span>olga</span><small>наблюдатель</small>' in home.text
+    assert 'class="account-chip role-viewer"' in home.text and '<span>olga</span><small>наблюдатель</small>' in home.text and 'role-viewer' in home.text
     page = viewer.get('/servers/awg0/clients/alpha')
     assert page.status_code == 200 and 'TEST_ONLY' not in page.text and 'доступны только администраторам' in page.text
     for path in ('/servers/awg0/clients/alpha/download', '/client/alpha/qr', '/servers/awg0/clients/alpha/vpn-link',

@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.46.1] — 2026-12-10
+
+- **A more compact account button** in the header: a role icon (an orange shield for an administrator, a grey eye for a viewer) and the name with the role in small type under it; on a phone the icon and the name.
+- On a phone the header shows the emblem without the product name, which the buttons used to cover.
+
 ## [0.46.0] — 2026-12-10
 
 - **An interrupted installation goes on.** From Install until the end the wizard keeps its answers (`/var/lib/awg31-install`, root only). After a failure or after the reboot Secure Boot needs for the key enrolment, the same command offers to continue with them and shows the summary first; steps already done are not repeated (the VPN keeps its keys and clients, the administrator password stays). Before a VPN exists you may start over; `--uninstall --purge` deletes the kept answers too.

@@ -1220,8 +1220,12 @@ def page(title, content, request):
                    if authenticated else '')
     me = current(request) if authenticated else None
     if me:
-        status_link = (f'<a class="account-chip" href="/maintenance?tab=security" title="{h(tr(lang,"account_mine"))}">{icon("users",16)}'
-                       f'<span>{h(me["name"])}</span><small>{h(tr(lang,"role_"+me["role"]))}</small></a>') + status_link
+        # 0.47: the role as an icon (shield: administrator, eye: viewer) and in words under the name.
+        role = tr(lang, 'role_' + me['role'])
+        status_link = (f'<a class="account-chip role-{"admin" if me["role"] == "admin" else "viewer"}" href="/maintenance?tab=security" '
+                       f'title="{h(tr(lang,"account_mine"))} · {h(role)}">'
+                       f'<span class="role-ic">{icon("shield" if me["role"] == "admin" else "eye", 18)}</span>'
+                       f'<span class="chip-text"><span>{h(me["name"])}</span><small>{h(role)}</small></span></a>') + status_link
     viewer = bool(me) and me['role'] != 'admin'
     viewer_note = (f'<p class="viewer-banner" role="status">{icon("info",16)}<span>{h(tr(lang,"viewer_banner"))}</span></p>' if viewer else '')
     refresh_button = (f'<button class="icon-btn" id="refresh-page" type="button" aria-label="{h(tr(lang,"refresh"))}" title="{h(tr(lang,"refresh"))}">{icon("restart",18)}</button>'
