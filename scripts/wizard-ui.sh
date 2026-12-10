@@ -338,7 +338,7 @@ wiz_syscheck() {
     wiz_check ok "$(ui_f chk_arch "$(uname -m)")"
     kernel="$(uname -r)"
     if [[ "$(cat /sys/module/amneziawg/version 2>/dev/null || :)" == 3.1.* ]] ||
-       dkms status -m amneziawg -v 1.0.0 2>/dev/null | grep -F "$kernel" | grep -q installed; then
+       dkms status -m amneziawg -v 1.0.0 2>/dev/null | grep -F "$kernel" | grep installed >/dev/null; then
         built=1; wiz_check ok "$(ui_f chk_kernel_built "$kernel")"
     elif [[ -d "/lib/modules/$kernel/build" ]]; then wiz_check ok "$(ui_f chk_kernel_headers "$kernel")"
     else wiz_check ok "$(ui_f chk_kernel_noheaders "$kernel")"; fi
@@ -390,7 +390,7 @@ wiz_random_port() {
     local port n
     for n in $(seq 1 40); do
         port=$(( 20000 + RANDOM % 40000 ))
-        ss -H -lun "sport = :$port" 2>/dev/null | grep -q . || { printf '%s\n' "$port"; return; }
+        ss -H -lun "sport = :$port" 2>/dev/null | grep . >/dev/null || { printf '%s\n' "$port"; return; }
     done
     printf '51820\n'
 }

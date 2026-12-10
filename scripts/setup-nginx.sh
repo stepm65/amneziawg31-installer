@@ -290,7 +290,7 @@ proxy_install_certbot() {
 proxy_enable_renewal() {
     local timer
     for timer in certbot.timer certbot-renew.timer snap.certbot.renew.timer; do
-        if systemctl list-unit-files "$timer" --no-legend 2>/dev/null | grep -q "^$timer"; then
+        if systemctl list-unit-files "$timer" --no-legend 2>/dev/null | grep "^$timer" >/dev/null; then
             systemctl enable --now "$timer" >/dev/null 2>&1 && { proxy_log "Renewal: $timer"; return 0; }
         fi
     done
@@ -308,7 +308,7 @@ proxy_firewall_offer() {
         else
             proxy_log "TCP/$port not opened in firewalld"
         fi
-    elif command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+    elif command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep '^Status: active' >/dev/null; then
         if proxy_ask_yes "Open TCP/$port with UFW for external panel access?"; then
             ufw allow "$port/tcp" || proxy_log "WARNING: UFW did not open TCP/$port"
         else
@@ -337,7 +337,7 @@ proxy_interactive() {
             proxy_ask AWG31_PROXY_KEY 'Absolute path to unencrypted private key PEM' '/etc/letsencrypt/live/vpn.example.net/privkey.pem'
         fi
         if [[ "$(getenforce 2>/dev/null || :)" == Enforcing ]] && command -v getsebool >/dev/null 2>&1 &&
-           getsebool httpd_can_network_connect 2>/dev/null | grep -q -- '--> off'; then
+           getsebool httpd_can_network_connect 2>/dev/null | grep -- '--> off' >/dev/null; then
             proxy_log 'SELinux Enforcing: Nginx requires httpd_can_network_connect=on for localhost proxying.'
             proxy_ask_yes 'Allow this SELinux boolean change?' || proxy_die 'Nginx reverse proxy not configured without SELinux permission'
             AWG31_PROXY_SELINUX_ACK=yes
@@ -407,7 +407,7 @@ proxy_main() {
         # SELinux does not ordinarily allow Nginx to bind arbitrary TCP ports.
         # Require the default port rather than changing security policy implicitly.
         [[ "$https_port" == 443 ]] || proxy_die 'With SELinux Enforcing use HTTPS port 443; custom port requires manual semanage port labeling'
-        if command -v getsebool >/dev/null 2>&1 && getsebool httpd_can_network_connect 2>/dev/null | grep -q -- '--> off'; then
+        if command -v getsebool >/dev/null 2>&1 && getsebool httpd_can_network_connect 2>/dev/null | grep -- '--> off' >/dev/null; then
             [[ "${AWG31_PROXY_SELINUX_ACK:-}" == yes ]] || proxy_die 'SELinux blocks proxy-to-localhost; allow httpd_can_network_connect explicitly first'
         fi
     fi
@@ -496,7 +496,7 @@ proxy_main() {
     site_created=1
     nginx -t
     if [[ "$(getenforce 2>/dev/null || :)" == Enforcing ]] && command -v getsebool >/dev/null 2>&1 &&
-       getsebool httpd_can_network_connect 2>/dev/null | grep -q -- '--> off'; then
+       getsebool httpd_can_network_connect 2>/dev/null | grep -- '--> off' >/dev/null; then
         setsebool -P httpd_can_network_connect on
         selinux_changed=1
     fi

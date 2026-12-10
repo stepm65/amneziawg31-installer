@@ -28,7 +28,7 @@ if [[ -n "$current_module" && "$current_module" != "$EXPECTED_VERSION" ]]; then
 fi
 
 build_module=1
-if dkms status -m amneziawg -v 1.0.0 2>/dev/null | grep -F "$(uname -r)" | grep -q 'installed'; then
+if dkms status -m amneziawg -v 1.0.0 2>/dev/null | grep -F "$(uname -r)" | grep 'installed' >/dev/null; then
     say "$(L "Модуль DKMS для $(uname -r) уже установлен; оставляем его" "DKMS module is already installed for $(uname -r); preserving it")"
     build_module=0
 fi
@@ -71,7 +71,7 @@ build_from_source() {
     dkms_build
 }
 if [[ "$build_module" == 1 ]]; then
-    if [[ -e /usr/src/amneziawg-1.0.0 ]] && dkms status -m amneziawg -v 1.0.0 2>/dev/null | grep -q .; then
+    if [[ -e /usr/src/amneziawg-1.0.0 ]] && dkms status -m amneziawg -v 1.0.0 2>/dev/null | grep . >/dev/null; then
         # The source is registered but not built for this kernel: the usual
         # situation after a kernel update. Build it for the running kernel.
         say "$(L "Исходники DKMS есть; собираем модуль для нового ядра $kernel" "DKMS source is present; building the module for the new kernel $kernel")"
@@ -117,7 +117,7 @@ if ! modprobe amneziawg; then
             if [[ -f "$candidate" ]]; then cert="$candidate"; break; fi
         done
         if [[ -n "$cert" ]] && ! mokutil --test-key "$cert" >/dev/null 2>&1; then
-            if ! mokutil --list-new 2>/dev/null | grep -qE 'key|Owner|Fingerprint'; then
+            if ! mokutil --list-new 2>/dev/null | grep -E 'key|Owner|Fingerprint' >/dev/null; then
                 say "$(L "Запрашиваем регистрацию ключа MOK $cert (после перезагрузки нужна консоль провайдера). mokutil попросит придумать одноразовый пароль." "Requesting MOK enrollment for $cert (requires console after reboot). mokutil asks you to make up a one-time password.")"
                 mokutil --import "$cert" || :
             fi
@@ -150,7 +150,7 @@ fi
 say "$(L "Модуль ядра $EXPECTED_VERSION загружен" "Kernel module $EXPECTED_VERSION loaded successfully")"
 
 if command -v awg >/dev/null 2>&1 && command -v awg-quick >/dev/null 2>&1 &&
-   awg --version 2>/dev/null | grep -Fq "$TOOLS_TAG"; then
+   awg --version 2>/dev/null | grep -F "$TOOLS_TAG" >/dev/null; then
     say "$(L 'Совместимые awg и awg-quick уже установлены; оставляем их' 'Compatible awg and awg-quick tools already installed; preserving them')"
 else
     if command -v awg >/dev/null 2>&1; then
@@ -167,6 +167,6 @@ else
     trap - EXIT
     rm -rf -- "$work"
 fi
-awg --version | grep -Fq "$TOOLS_TAG" || die "$(L 'Проверка версии утилит AWG не прошла' 'AWG tool version check failed')"
+awg --version | grep -F "$TOOLS_TAG" >/dev/null || die "$(L 'Проверка версии утилит AWG не прошла' 'AWG tool version check failed')"
 command -v awg-quick >/dev/null || die "$(L 'awg-quick не установлен' 'awg-quick not installed')"
 say "$(L 'Модуль ядра и утилиты AWG 3.1 готовы' 'Upstream AWG 3.1 kernel module and tools ready')"

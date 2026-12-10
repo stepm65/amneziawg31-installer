@@ -25,7 +25,7 @@ if [[ -z "$PANEL_PORT" ]]; then
 fi
 [[ "$PANEL_PORT" =~ ^[0-9]+$ ]] || die 'TCP-порт должен быть числом'
 (( 10#$PANEL_PORT >= 1 && 10#$PANEL_PORT <= 65535 )) || die 'TCP-порт вне диапазона 1…65535'
-if ss -H -ltn "sport = :$PANEL_PORT" | grep -q .; then
+if ss -H -ltn "sport = :$PANEL_PORT" | grep . >/dev/null; then
   die 'Порт панели уже занят другим процессом'
 fi
 

@@ -112,7 +112,7 @@ if [[ -z "$DEFAULT_IP" ]]; then
     DEFAULT_IP="$(ip -4 -o addr show dev "${DEFAULT_UPLINK:-lo}" scope global | awk 'NR==1 {split($4,a,"/"); print a[1]}')"
 fi
 WIZ_FIREWALL=''
-if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then WIZ_FIREWALL=ufw
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep '^Status: active' >/dev/null; then WIZ_FIREWALL=ufw
 elif command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then WIZ_FIREWALL=firewalld; fi
 
 # The server check: nothing is changed by it.
@@ -344,8 +344,8 @@ wizard_check() {
     [[ -z "$FIRST_CLIENT" || "$FIRST_CLIENT" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$ ]] || die "$(L 'Имя первого клиента: латиница, цифры, - и _, до 32 символов' 'First client name: Latin letters, digits, - and _, up to 32 characters')"
     [[ "$NGINX_MODE" == none ]] || check_nginx
     validate_values
-    if ss -H -ltn "sport = :$((10#$PANEL_PORT))" | grep -q .; then die "$(L 'TCP-порт панели уже занят' 'The panel TCP port is already in use')"; fi
-    if ss -H -lun "sport = :$((10#$PORT))" | grep -q .; then die "$(L 'UDP-порт VPN уже занят' 'The VPN UDP port is already in use')"; fi
+    if ss -H -ltn "sport = :$((10#$PANEL_PORT))" | grep . >/dev/null; then die "$(L 'TCP-порт панели уже занят' 'The panel TCP port is already in use')"; fi
+    if ss -H -lun "sport = :$((10#$PORT))" | grep . >/dev/null; then die "$(L 'UDP-порт VPN уже занят' 'The VPN UDP port is already in use')"; fi
 }
 # What is wrong with the settings, in a line or three (empty: nothing).
 wizard_problem() {
@@ -491,10 +491,10 @@ TOOLSVER="$(awg --version 2>/dev/null || true)"
 printf 'Kernel module: %s\nTools: %s\n' "$MODVER" "$TOOLSVER"
 [[ "$MODVER" =~ ^3\.1\. ]] || die "$(L 'Требуется загруженный модуль AmneziaWG 3.1; устанавливать 2.0 не будем' 'The AmneziaWG 3.1 module must be loaded; 2.0 is not installed')"
 [[ "$TOOLSVER" =~ v3\.1\. ]] || die "$(L 'Требуются утилиты AmneziaWG 3.1; устанавливать 2.0 не будем' 'The AmneziaWG 3.1 tools are needed; 2.0 is not installed')"
-if ! dkms status -m amneziawg | grep -Fq "$(uname -r)"; then
+if ! dkms status -m amneziawg | grep -F "$(uname -r)" >/dev/null; then
     die "$(L 'DKMS для текущего ядра не найден: проверьте dkms status' 'No DKMS build for the running kernel: check dkms status')"
 fi
-if ! systemctl list-unit-files 'awg-quick@.service' --no-legend | grep -q 'awg-quick@'; then
+if ! systemctl list-unit-files 'awg-quick@.service' --no-legend | grep 'awg-quick@' >/dev/null; then
     die "$(L 'Отсутствует systemd unit awg-quick@.service' 'The systemd unit awg-quick@.service is missing')"
 fi
 
@@ -703,7 +703,7 @@ open_ports() {
     fi
 }
 step 90 firewall
-if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep -q '^Status: active'; then
+if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep '^Status: active' >/dev/null; then
     open_ports ufw
 elif command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
     open_ports firewalld

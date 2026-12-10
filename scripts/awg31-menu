@@ -156,7 +156,7 @@ if not r.get("changed") and not r.get("failed"): print("No clients with their ow
     old="$(sed -nE 's/.*--port ([0-9]+).*/\1/p' "$unit" | tail -n1)"
     [[ "$old" =~ ^[0-9]+$ ]] || { echo 'Cannot read the current port from the service unit' >&2; exit 1; }
     [[ "$new" != "$old" ]] || { echo "The panel already listens on $old"; exit 0; }
-    if ss -H -ltn "sport = :$new" | grep -q .; then echo "TCP port $new is already in use" >&2; exit 1; fi
+    if ss -H -ltn "sport = :$new" | grep . >/dev/null; then echo "TCP port $new is already in use" >&2; exit 1; fi
     cp -p -- "$unit" "$unit.awg31-old"
     sed -i -E "s/(--port )[0-9]+/\1$new/" "$unit"
     systemctl daemon-reload && systemctl restart awg31-panel.service

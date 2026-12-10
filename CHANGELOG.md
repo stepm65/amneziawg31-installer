@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.46.3] — 2026-12-10
+
+- **Fixed: the installation stopped with “No DKMS build for the running kernel”** on a server with the module built for two kernels (a newer kernel installed, no reboot yet). Under `pipefail` a `dkms status | grep -q` check failed although it matched: grep stops at the first line and dkms gets a broken pipe on the second. All such checks in the scripts now read the whole output (the module, ufw and firewalld state, ports, certbot timers, SELinux, the daily kernel check), and a test keeps the pattern out.
+- Checked on a real server: an update from 0.19.7 straight to 0.46.2 kept the VPN, the keys, the clients and the sign-in.
+
 ## [0.46.2] — 2026-12-10
 
 - **Linting in CI:** every shell script goes through shellcheck (warnings and errors) and the Python code through ruff (pyflakes: undefined names, unused imports and variables, repeated dictionary keys). The findings are fixed; among them the Telegram bot's access-request button had its Russian label replaced by another one with the same key. A test also refuses a function defined twice in one module (the way a helper was once silently replaced).

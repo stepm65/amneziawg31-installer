@@ -43,13 +43,13 @@ if ! has_module "$kernel"; then
     echo '[AWG31] Check dkms status, headers, Secure Boot signing, then reboot if required.' >&2
     exit 1
 fi
-if ! lsmod | grep -q '^amneziawg '; then
+if ! lsmod | grep '^amneziawg ' >/dev/null; then
     echo '[AWG31 WARNING] module is available but not currently loaded.' >&2
 fi
 if command -v dkms >/dev/null; then
     dkms status -m amneziawg
 fi
-if command -v mokutil >/dev/null && mokutil --sb-state 2>/dev/null | grep -qi 'enabled'; then
+if command -v mokutil >/dev/null && mokutil --sb-state 2>/dev/null | grep -i 'enabled' >/dev/null; then
     echo '[AWG31] Secure Boot enabled; module must be signed by an enrolled key.'
 fi
 [[ "$state" != missing* ]]

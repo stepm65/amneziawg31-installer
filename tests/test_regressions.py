@@ -998,3 +998,20 @@ def test_no_function_is_defined_twice():
         tree = ast.parse((ROOT / name).read_text())
         seen = Counter(node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
         assert not {k: v for k, v in seen.items() if v > 1}, name
+
+
+def test_no_grep_q_at_the_end_of_a_pipe_under_pipefail():
+    # 0.46.3: `dkms status | grep -q KERNEL` failed on a server with two kernels: grep -q exits at the first
+    # match, dkms gets SIGPIPE writing the second line, and pipefail turns that into a failed pipeline.
+    import re
+    offenders = []
+    for path in [ROOT / 'install.sh', ROOT / 'scripts/awg31-menu', *sorted((ROOT / 'scripts').glob('*.sh'))]:
+        text = path.read_text()
+        if 'pipefail' not in text and path.name not in ('wizard-ui.sh', 'os-support.sh', 'sudoers.sh', 'public-ip.sh'):
+            continue
+        for number, line in enumerate(text.splitlines(), 1):
+            if '<<<' in line or line.lstrip().startswith('#'):
+                continue
+            if re.search(r'\|\s*grep\s+(-[A-Za-z]*q[A-Za-z]*\s)', line):
+                offenders.append(f'{path.name}:{number}: {line.strip()}')
+    assert not offenders, '\n'.join(offenders)
