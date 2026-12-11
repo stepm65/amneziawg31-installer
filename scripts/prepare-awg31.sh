@@ -60,14 +60,10 @@ build_from_source() {
     sed -i 's/^#define timer_container_of from_timer$/#ifndef timer_container_of\n#define timer_container_of from_timer\n#endif/' \
         "$work/module/src/compat/compat.h"
     grep -q '^#ifndef timer_container_of$' "$work/module/src/compat/compat.h" || die "$(L 'Неожиданный compat.h в исходниках модуля' 'Unexpected compat.h in the pinned module source')"
-    # RHEL 10 kernels (6.12) backport struct rtnl_newlink_params and the new .newlink of 6.15;
-    # the module's own copy for older kernels then clashes. Use the kernel's when its headers have it.
-    if grep -q '^struct rtnl_newlink_params {' "/lib/modules/$kernel/build/include/net/rtnetlink.h" 2>/dev/null; then
-        sed -i 's|^#if LINUX_VERSION_CODE < KERNEL_VERSION(6, 15, 0)$|#if 0 /* awg31: the kernel has rtnl_newlink_params */|' \
-            "$work/module/src/compat/compat.h"
-        grep -q '^#if 0 /\* awg31: the kernel has rtnl_newlink_params \*/$' "$work/module/src/compat/compat.h" \
-            || die "$(L 'Неожиданный compat.h в исходниках модуля' 'Unexpected compat.h in the pinned module source')"
-    fi
+    # Enterprise kernels (Rocky 10: 6.12 with parts of 6.15-6.18) already have some of the
+    # stand-ins compat.h defines for old kernels: switch those off, judged by the kernel headers.
+    python3 "$ROOT/scripts/kmod-compat.py" "/lib/modules/$kernel/build" "$work/module/src" \
+        || die "$(L 'Неожиданный compat.h в исходниках модуля' 'Unexpected compat.h in the pinned module source')"
     if [[ "$with_patch" == 1 ]]; then
         say "$(L 'Применяем патч совместимости UDP-туннеля (upstream PR #265)' 'Applying the UDP tunnel compatibility patch (upstream PR #265)')"
         git -C "$work/module" apply --check "$PATCH_FILE" || die "$(L 'Патч совместимости не применяется; проверьте исходники' 'Compatibility patch does not apply; inspect sources')"
