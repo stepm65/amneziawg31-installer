@@ -260,7 +260,8 @@ def test_client_page_and_settings_show_the_check(ui, tmp_path):
 
 def test_the_telegram_card_has_the_new_switch():
     web = (ROOT / 'src/web.py').read_text()
-    assert "'owner_limit', 'shared')" in web and "'tg_e_shared'" in web
+    ru = (ROOT / 'src/locales/ru.json').read_text()
+    assert "'owner_limit', 'shared')" in web and '"tg_e_shared"' in ru
 
 
 # ------------------------------------------------------------------ layout: buttons and list arrows

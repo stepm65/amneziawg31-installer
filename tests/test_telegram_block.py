@@ -31,8 +31,9 @@ def test_bot_controller_and_panel_know_the_same_events(admin):
     shown = {event: group for group, events in re.findall(r"\('(\w+)', '[\w-]+', \(([^)]*)\)\)", groups)
              for event in re.findall(r"'(\w+)'", events)}
     assert shown == bot_module.EVENTS
+    ru = json.loads((ROOT / 'src/locales/ru.json').read_text(encoding='utf-8'))
     for event in bot_module.EVENTS:
-        assert f"'tg_e_{event}'" in source, f'a label for {event}'
+        assert f'tg_e_{event}' in ru, f'a label for {event}'
 
 
 # ------------------------------------------------------------------ crontab schedule

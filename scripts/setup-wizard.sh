@@ -510,6 +510,9 @@ install -o root -g root -m 755 "$DIR/scripts/restore-backup.py" /usr/local/libex
 install -o root -g root -m 755 "$DIR/scripts/awg31-snapshot.py" /usr/local/libexec/awg31/scripts/awg31-snapshot.py
 install -o root -g root -m 755 "$DIR/scripts/update-run.sh" /usr/local/libexec/awg31/scripts/update-run.sh
 install -o root -g root -m 644 "$DIR/src/web.py" /opt/awg31-panel/web.py
+# 0.48: the texts of the panel, one file per language.
+install -d -o root -g root -m 755 /opt/awg31-panel/locales
+install -o root -g root -m 644 "$DIR"/src/locales/*.json /opt/awg31-panel/locales/
 install -o root -g root -m 644 "$DIR/src/awg31client.py" /opt/awg31-panel/awg31client.py
 install -o root -g root -m 644 "$DIR/src/amnezialink.py" /opt/awg31-panel/amnezialink.py
 install -o root -g root -m 644 "$DIR/src/quicinitial.py" /opt/awg31-panel/quicinitial.py

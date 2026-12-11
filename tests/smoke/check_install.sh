@@ -504,6 +504,10 @@ panel_call passkey-add '{"password": "wrong-password-0", "credential": {"id": "'
 panel_call passkey-used '{"id": "'"$passkey_id"'", "count": 3}' | grep -q '^0 ' || fail 'the passkey counter was not stored'
 panel_call passkey-delete '{"id": "'"$passkey_id"'"}' | grep -q '^0 ' || fail 'the panel cannot delete a passkey'
 [[ -f /opt/awg31-panel/awg31webauthn.py ]] || fail 'the passkey module is not installed'
+for lang in ru en; do
+    runuser -u awgpanel -- python3 -c 'import json,sys; assert json.load(open(sys.argv[1], encoding="utf-8"))' "/opt/awg31-panel/locales/$lang.json" \
+        || fail "the panel cannot read its $lang texts"
+done
 
 step '0.27: backup check, databases, metrics'
 panel_call backup-create '{}' | grep -q '^0 ' || fail 'the panel cannot make a backup'

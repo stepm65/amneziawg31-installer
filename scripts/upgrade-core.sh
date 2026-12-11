@@ -18,6 +18,10 @@ for f in web.py amnezialink.py quicinitial.py awg31import.py awg31webauthn.py aw
     [[ -f "$DIR/src/$f" ]] || die "Missing src/$f"
 done
 [[ -f "$DIR/scripts/sudoers.sh" ]] || die 'Missing scripts/sudoers.sh'
+# 0.48: the texts of the panel (web.py reads them at start), checked like the code.
+for f in ru en; do
+    python3 -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$DIR/src/locales/$f.json" 2>/dev/null || die "Missing or broken src/locales/$f.json"
+done
 compgen -G "$DIR/src/fonts/*.woff2" >/dev/null || die 'Missing src/fonts/*.woff2'
 "$APP/.venv/bin/python3" -m py_compile "$DIR/src/web.py" "$DIR/src/amnezialink.py" "$DIR/src/quicinitial.py" "$DIR/src/awg31import.py" "$DIR/src/awg31webauthn.py"
 python3 -m py_compile "$DIR/src/awg31ctl" "$DIR/src/awg31mgr" "$DIR/src/awg31admin.py" "$DIR/src/awg31helper" "$DIR/src/awg31client.py"
@@ -57,6 +61,8 @@ install -o root -g root -m 644 "$DIR/src/awg31import.py" "$APP/awg31import.py"
 install -o root -g root -m 644 "$DIR/src/awg31webauthn.py" "$APP/awg31webauthn.py"
 install -o root -g root -m 644 "$DIR/src/awg31bot.py" "$APP"/awg31bot.py
 install -o root -g root -m 644 "$DIR/src/awg31client.py" "$APP/awg31client.py"
+install -d -o root -g root -m 755 "$APP/locales"
+install -o root -g root -m 644 "$DIR"/src/locales/*.json "$APP/locales/"
 install -o root -g root -m 644 "$DIR/src/web.py" "$APP/web.py"
 install -o root -g root -m 644 "$DIR/src/panel.css" "$APP/panel.css"
 install -o root -g root -m 644 "$DIR/src/md3.css" "$APP/md3.css"

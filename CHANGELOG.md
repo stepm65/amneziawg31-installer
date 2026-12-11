@@ -3,6 +3,10 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.48.0] — 2026-12-11
+
+- **The panel's texts moved out of the code** into `locales/ru.json` and `locales/en.json` (about 1500 phrases in each). `web.py` became a quarter shorter, and a wording can be fixed without touching the code. Nothing changes on the screen: the panel reads exactly the same texts. Installation and updates copy the new folder, an update refuses to start if a file is missing or broken, and tests check that both languages have the same keys, the same `{placeholders}` and no empty text, and that every text the panel asks for exists.
+
 ## [0.47.2] — 2026-12-10
 
 - **Fixed: the update page could stop following an update** and stay at “Running…” until reloaded by hand. One status request sent while the panel restarted could hang (a proxy holds it), and the page waited for it forever. Each request now gives up after 8 seconds and the page asks again; the restore page waits the same way.
