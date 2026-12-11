@@ -2,6 +2,7 @@ name: Install smoke test (virtual machines)
 # The same end-to-end check as on the Ubuntu runner, inside real virtual machines
 # (KVM on the runner) with their own kernel, DKMS build, init system and packages:
 #   Rocky Linux 9  - dnf, SELinux enforcing, Python 3.9, systemd 252
+#   Rocky Linux 10 - dnf, SELinux enforcing, Python 3.12, x86-64-v3
 #   Ubuntu 26.04   - kernel 7.x, sudo-rs, Python 3.14, the newest systemd
 on:
   push:
@@ -21,6 +22,13 @@ jobs:
             nginx: 'no'
             # 0.38: from the previous release, whose panel ran on the system Python 3.9: the update moves it to 3.12.
             from_previous: 'yes'
+          - name: rocky10
+            # Rocky 10 needs an x86-64-v3 CPU: -cpu host on the runner provides it.
+            images: https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud-Base.latest.x86_64.qcow2
+            update: dnf -y -q update kernel kernel-core kernel-modules && dnf -y -q install tar
+            nginx: 'no'
+            # A fresh installation: no release before 1.0 promised Rocky 10.
+            from_previous: 'no'
           - name: ubuntu2604
             images: >-
               https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-amd64.img
