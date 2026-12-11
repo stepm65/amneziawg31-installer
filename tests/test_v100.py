@@ -2,12 +2,13 @@
 import re
 import subprocess
 from pathlib import Path
+from websource import web_source
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_the_metrics_promised_are_the_metrics_served():
-    web = (ROOT / 'src/web.py').read_text()
+    web = web_source()
     body = web[web.index('def render_metrics'):]
     body = body[:body.index('\n\n\n')]
     served = set(re.findall(r'awg31_[a-z_]+', body))

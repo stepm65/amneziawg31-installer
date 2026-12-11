@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
+from websource import web_source
 
 ROOT = Path(__file__).resolve().parents[1]
 ctl = SourceFileLoader('awg31ctl_v093', str(ROOT / 'src' / 'awg31ctl')).load_module()
@@ -43,7 +44,7 @@ def rendered_sudo_commands():
 
 def test_sudoers_allowlist_covers_every_command_the_panel_calls():
     allowed = rendered_sudo_commands()
-    web = (ROOT / 'src/web.py').read_text()
+    web = web_source()
     called = set(re.findall(r"\bctl\(\s*'([a-z-]+)'", web)) | set(re.findall(r"\bcontrol\(\s*request\s*,\s*'([a-z-]+)'", web))
     called.discard('server-')  # dynamic: 'server-' + action
     called |= {'server-start', 'server-stop', 'server-restart', 'server-delete', 'enable', 'disable', 'delete'}
@@ -760,8 +761,8 @@ def test_obfuscation_headers_use_the_whole_range_above_wireguard_types():
         assert len(set(headers)) == 4 and all(5 <= value < 2**31 for value in headers)
         seen.update(headers)
     assert max(seen) > 2_500_000                                     # no longer squeezed into a narrow band
-    assert "ctl('obfuscation-generate'" in (ROOT / 'src/web.py').read_text()
-    assert 'range(10000, 2500000)' not in (ROOT / 'src/web.py').read_text()
+    assert "ctl('obfuscation-generate'" in web_source()
+    assert 'range(10000, 2500000)' not in web_source()
 
 
 def test_client_networks_live_on_the_server_and_in_other_split_clients():
@@ -995,7 +996,7 @@ def test_no_function_is_defined_twice():
     import ast
     from collections import Counter
     for name in ('src/web.py', 'src/awg31ctl', 'src/awg31mgr', 'src/awg31admin.py', 'src/awg31bot.py', 'src/awg31client.py'):
-        tree = ast.parse((ROOT / name).read_text())
+        tree = ast.parse(web_source() if name == 'src/web.py' else (ROOT / name).read_text())   # 1.0.3: with its parts
         seen = Counter(node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
         assert not {k: v for k, v in seen.items() if v > 1}, name
 

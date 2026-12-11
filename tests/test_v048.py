@@ -4,6 +4,7 @@ import json
 import re
 import string
 from pathlib import Path
+from websource import web_source
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCALES = ROOT / 'src/locales'
@@ -41,7 +42,7 @@ def test_russian_texts_are_russian():
 
 
 def test_every_literal_key_the_panel_asks_for_exists():
-    source = (ROOT / 'src/web.py').read_text()
+    source = web_source()
     keys = set(load('ru'))
     used = set(re.findall(r"""\b(?:t\(|tr\(\w+,\s*)['"]([a-z][a-z0-9_]*)['"]\)""", source))
     assert len(used) > 900
@@ -68,6 +69,6 @@ def test_installation_and_updates_carry_the_texts():
     assert 'install -o root -g root -m 644 "$DIR"/src/locales/*.json "$APP/locales/"' in core
     # The update refuses a project with broken texts before it touches the installed panel.
     assert core.index('src/locales/$f.json') < core.index('install -o root -g root -m 644 "$DIR/src/web.py"')
-    assert ui.count('locales/ru.json locales/en.json') == 4
+    assert ui.count('locales/ru.json locales/en.json') == 1 and ui.count('"${assets[@]}"') == 4   # 1.0.3: one list
     smoke = (ROOT / 'tests/smoke/check_install.sh').read_text()
     assert '/opt/awg31-panel/locales/$lang.json' in smoke

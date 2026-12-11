@@ -1,0 +1,477 @@
+# Router subscriptions, moving clients, masking and rotation, sharing guard, probes, client actions.
+#
+# Part of web.py (1.0.3): it runs in web.py's own namespace, in the order of web.PARTS, so every
+# name of the panel is shared and tests that replace web.ctl and the like reach this code too.
+
+
+# ---------------------------------------------------------------- 0.17: routers, rotation, masking, probe
+NGINX_SITE = Path(os.environ.get('AWG31_NGINX_SITE', '/etc/nginx/conf.d/awg31-panel.conf'))
+SUB_TOKEN_RE = re.compile(r'^[A-Za-z0-9_-]{40,64}$')
+_sub_hits = {}                # client address -> times of recent requests
+_sub_failures = {}            # client address -> times of recent unknown tokens
+
+
+def public_site():
+    """The HTTPS address Nginx serves the panel on, read from the site Nginx was set up with."""
+    try:
+        text = NGINX_SITE.read_text()
+    except OSError:
+        return {}
+    host = re.search(r'^\s*server_name\s+([A-Za-z0-9.-]+)\s*;', text, re.M)
+    port = re.search(r'^\s*listen\s+(?:[0-9.]+:)?([0-9]+)\s+ssl', text, re.M)
+    cert = re.search(r'^\s*ssl_certificate\s+(/[^;\s]+)\s*;', text, re.M)
+    if not host or not port:
+        return {}
+    number = int(port.group(1))
+    base = f'https://{host.group(1)}' + ('' if number == 443 else f':{number}')
+    return {'base': base, 'cert': cert.group(1) if cert else '', 'sub_location': 'location /sub/' in text}
+
+
+def client_address(request):
+    """The router's address. The panel listens on 127.0.0.1 only, so a request from there
+    came through Nginx, which puts the real address into X-Real-IP."""
+    peer = request.client.host if request.client else 'unknown'
+    if peer in ('127.0.0.1', '::1'):
+        forwarded = request.headers.get('x-real-ip', '').strip()
+        if re.fullmatch(r'[0-9A-Fa-f:.]{2,45}', forwarded):
+            return forwarded
+    return str(peer)[:80]
+
+
+def sub_allowed(address):
+    """30 requests a minute per address; after 10 unknown tokens in 15 minutes, the address waits."""
+    now = time.monotonic()
+    if len(_sub_hits) > 4096:
+        for key in [k for k, v in _sub_hits.items() if not v or now - v[-1] > 60]: _sub_hits.pop(key, None)
+    if len(_sub_failures) > 4096:
+        for key in [k for k, v in _sub_failures.items() if not v or now - v[-1] > 900]: _sub_failures.pop(key, None)
+    hits = [x for x in _sub_hits.get(address, []) if now - x < 60]
+    failures = [x for x in _sub_failures.get(address, []) if now - x < 900]
+    _sub_failures[address] = failures
+    if len(hits) >= 30 or len(failures) >= 10:
+        return False
+    _sub_hits[address] = hits + [now]
+    return True
+
+
+@app.get('/sub/{interface}/{token}')
+def subscription_get(request: Request, interface: str, token: str):
+    """A router's configuration by its subscription token. No session: the token is the key."""
+    address = client_address(request)
+    plain = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
+    if not sub_allowed(address):
+        return Response('Too many requests\n', status_code=429, media_type='text/plain', headers={**plain, 'Retry-After': '60'})
+    if not SERVER_RE.fullmatch(interface) or not SUB_TOKEN_RE.fullmatch(token):
+        _sub_failures.setdefault(address, []).append(time.monotonic())
+        return Response('Not found\n', status_code=404, media_type='text/plain', headers=plain)
+    result = {}
+    device = request.headers.get('x-awg31-device', '').strip().lower()
+    device = device if re.fullmatch(r'[0-9a-f]{64}', device) else ''
+    try:
+        result = ctl('sub-fetch', {'interface': interface, 'token': token, 'addr': address, 'device': device})
+    except RuntimeError:
+        pass
+    if not result.get('found'):
+        # The client may have been moved to another server: its link stays the same.
+        try: others = [s['interface'] for s in server_list() if s['interface'] != interface]
+        except RuntimeError: others = []
+        for other in others:
+            try: result = ctl('sub-fetch', {'interface': other, 'token': token, 'addr': address, 'device': device})
+            except RuntimeError: continue
+            if result.get('found'): break
+    if not result.get('found'):
+        _sub_failures.setdefault(address, []).append(time.monotonic())
+        return Response('Not found\n', status_code=404, media_type='text/plain', headers=plain)
+    if result.get('other_device'):
+        # Checked before the ETag: a copy of the link on another device gets neither the file nor a "not modified".
+        return Response('This link is tied to another device\n', status_code=409, media_type='text/plain', headers=plain)
+    if not result.get('enabled'):
+        return Response('The client is switched off\n', status_code=403, media_type='text/plain', headers=plain)
+    etag = f'"{result["etag"]}"'
+    headers = {**plain, 'ETag': etag}
+    if etag in [x.strip() for x in request.headers.get('if-none-match', '').split(',')]:
+        return Response(status_code=304, headers=headers)
+    headers['Content-Disposition'] = f'inline; filename="{interface}-{result["name"]}.conf"'
+    return Response(result['config'], media_type='text/plain; charset=utf-8', headers=headers)
+
+
+def subscription_block(request, name, obj, t):
+    name_url = quote(name, safe='')
+    site = public_site()
+    sub = obj.get('subscription') or {}
+    if not site:
+        body = f'<p class="info-line">{icon("info",14)}<span>{h(t("sub_no_https"))}</span></p>'
+    else:
+        warn = '' if site.get('sub_location') else f'<p class="info-line">{icon("alert",14)}<span>{h(t("sub_no_location"))}</span></p>'
+        if sub.get('active'):
+            last = (t('sub_last').format(when=str(sub.get('last_fetch', ''))[:16].replace('T', ' '), addr=sub.get('last_addr') or '—',
+                                          n=sub.get('fetches', 0)) if sub.get('last_fetch') else t('sub_never'))
+            if sub.get('bound'):
+                bound = f'<p class="info-line">{icon("lock",14)}<span>{h(t("sub_bound"))}</span></p>'
+            elif sub.get('last_fetch'):
+                bound = f'<p class="info-line">{icon("info",14)}<span>{h(t("sub_unbound_old"))}</span></p>'
+            else:
+                bound = f'<p class="info-line">{icon("lock",14)}<span>{h(t("sub_bind_first"))}</span></p>'
+            other = ''
+            if sub.get('other_at'):
+                other = (f'<p class="access-state is-warn">{icon("alert",15)}<span>'
+                         f'{h(t("sub_other").format(when=str(sub["other_at"])[:16].replace("T", " "), addr=sub.get("other_addr") or "—"))}</span></p>')
+            unbind = (f'<form method="post" action="/client/{name_url}/subscription/unbind" class="inline" data-confirm="{h(t("sub_unbind_confirm"))}">{csrf(request)}'
+                      f'<button class="btn btn-secondary btn-small" type="submit">{h(t("sub_unbind"))}</button></form>' if sub.get('bound') else '')
+            body = (f'{warn}<p class="access-state is-on">{icon("check",15)}{h(t("sub_active").format(when=str(sub.get("created",""))[:10]))}</p>'
+                    f'<p class="access-hint">{h(last)}</p>{bound}{other}<div class="access-row">'
+                    f'<form method="post" action="/client/{name_url}/subscription" class="inline" data-confirm="{h(t("sub_renew_confirm"))}">{csrf(request)}'
+                    f'<button class="btn btn-secondary btn-small" type="submit">{h(t("sub_renew"))}</button></form>{unbind}'
+                    f'<form method="post" action="/client/{name_url}/subscription/revoke" class="inline" data-confirm="{h(t("sub_revoke_confirm"))}">{csrf(request)}'
+                    f'<button class="btn btn-secondary btn-small" type="submit">{h(t("sub_revoke"))}</button></form></div>')
+        else:
+            body = (f'{warn}<form method="post" action="/client/{name_url}/subscription">{csrf(request)}'
+                    f'<button class="btn btn-primary" type="submit">{icon("link",16)}{h(t("sub_create"))}</button></form>')
+    return (f'<div class="access-block"><div class="access-about"><h3>{icon("link",17)}{h(t("sub_title"))}</h3>'
+            f'<p class="access-hint">{h(t("sub_hint"))}</p></div><div class="access-body">{body}</div></div>')
+
+
+@app.post('/client/{name}/subscription')
+@app.post('/servers/{interface}/clients/{name}/subscription')
+async def subscription_create(request: Request, name: str, interface: str = ''):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
+    lang = lang_of(request)
+    t = lambda key: tr(lang, key)
+    site = public_site()
+    if not site:
+        return error_page(request, t('error'), RuntimeError(t('sub_no_https')))
+    try: result = control(request, 'sub-token', {'name': name})
+    except RuntimeError as exc: return error_page(request, t('error'), exc)
+    server = selected_server(request)
+    audit_event('subscription_created', f'{server}/{name}')
+    url = f'{site["base"]}/sub/{server}/{result["token"]}'
+    pin = certificate_pin(site.get('cert', ''))
+    script = watchdog_script(url, pin, lang)
+    body = f'''<section class="card detail-card invite-card">
+      <div class="section-title"><h2>{icon('link',20)}{h(t('sub_ready'))}: <span class="mono">{h(name)}</span></h2></div>
+      <p class="info-line">{icon('info',14)}<span>{h(t('sub_ready_hint'))}</span></p>
+      <label class="field" for="sub-link"><span>{h(t('sub_link'))}</span><input id="sub-link" class="mono" readonly value="{h(url)}"></label>
+      <div class="cfgx-actions"><button class="btn btn-primary" type="button" data-copy-target="sub-link">{h(t('copy'))}</button>
+      <a class="btn btn-secondary" href="{h(scoped_client(request, name))}">{h(t('invite_back'))}</a></div>
+      {f'<p class="info-line">{icon("lock",14)}<span>{h(t("sub_pinned"))}</span></p>' if pin else ''}
+      <h3 class="sub-script-title">{h(t('sub_script'))}</h3>
+      <p class="access-hint">{h(t('sub_script_hint'))}</p>
+      <textarea id="sub-script" class="extra-text sub-script" rows="14" readonly spellcheck="false">{h(script)}</textarea>
+      <div class="cfgx-actions"><button class="btn btn-secondary" type="button" data-copy-target="sub-script">{h(t('copy'))}</button>
+      <button class="btn btn-secondary" type="button" data-download-from="sub-script" data-download-name="awg-sub.sh">{icon('download',15)}{h(t('sub_download'))}</button></div>
+      <p class="access-hint">{h(t('invite_once'))}</p>
+      <p class="sr-only" aria-live="polite" id="copy-status" data-copy-ok="{h(t('copy_ok'))}" data-copy-failed="{h(t('copy_failed'))}"></p>
+    </section>'''
+    return page(t('sub_ready'), body, request)
+
+
+@app.post('/client/{name}/subscription/revoke')
+@app.post('/servers/{interface}/clients/{name}/subscription/revoke')
+async def subscription_revoke(request: Request, name: str, interface: str = ''):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
+    try: control(request, 'sub-token', {'name': name, 'action': 'revoke'})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    audit_event('subscription_revoked', f'{selected_server(request)}/{name}')
+    return RedirectResponse(scoped_client(request, name), status_code=303)
+
+
+@app.post('/client/{name}/subscription/unbind')
+@app.post('/servers/{interface}/clients/{name}/subscription/unbind')
+async def subscription_unbind(request: Request, name: str, interface: str = ''):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
+    try: control(request, 'sub-token', {'name': name, 'action': 'unbind'})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    audit_event('subscription_unbound', f'{selected_server(request)}/{name}')
+    return RedirectResponse(scoped_client(request, name), status_code=303)
+
+
+ROTATE_PARTS = ('port', 'obfuscation', 'key', 'client_keys')
+
+def move_block(request, name, t):
+    here = selected_server(request)
+    others = [s['interface'] for s in server_list() if s['interface'] != here]
+    if not others:
+        return ''
+    options = ''.join(f'<option value="{h(x)}">{h(x)}</option>' for x in others)
+    return (f'<div class="access-block"><div class="access-about"><h3>{icon("route",17)}{h(t("move_title"))}</h3>'
+            f'<p class="access-hint">{h(t("move_hint"))}</p></div><div class="access-body">'
+            f'<form method="post" action="/client/{quote(name, safe="")}/move" class="access-form" data-confirm="{h(t("move_confirm"))}">{csrf(request)}'
+            f'<label class="field"><span>{h(t("move_target"))}</span><select name="target">{options}</select></label>'
+            f'<button class="btn btn-secondary" type="submit">{icon("route",16)}{h(t("move_button"))}</button></form></div></div>')
+
+
+@app.post('/client/{name}/move')
+@app.post('/servers/{interface}/clients/{name}/move')
+async def client_move(request: Request, name: str, interface: str = ''):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
+    target = str(form.get('target', ''))
+    source = selected_server(request)
+    if not SERVER_RE.fullmatch(target) or target == source: raise HTTPException(422)
+    try: result = ctl('client-move', {'interface': source, 'name': name, 'target': target})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    audit_event('client_moved', f'{source}/{name} → {target}/{name} ({result.get("ip", "")})')
+    return RedirectResponse(f'/servers/{target}/clients/{quote(name, safe="")}?moved=1', status_code=303)
+
+
+# Masking profiles: a port plus an I1 of the same kind for every client.
+MASK_PROFILES = (('quic', 443, 'quic'), ('stun', 3478, 'stun'), ('dtls', 8801, 'dtls'), ('dns', 53, 'dns'),
+                 ('steam', 27015, 'steam'))
+
+
+def mask_defaults(state):
+    """The new-client form starts with an I1 of the server's masking profile, when there is one."""
+    if state.get('mask_profile') == 'custom' and state.get('mask_i1'):
+        return {'i1': state['mask_i1']}, True
+    preset = {key: preset for key, _, preset in MASK_PROFILES}.get(state.get('mask_profile', 'none'))
+    return ({'i1': cps_value(preset)}, True) if preset else ({}, False)
+
+
+@app.post('/servers/{interface}/mask')
+async def server_mask(request: Request, interface: str):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    profile = str(form.get('profile', ''))
+    choices = {key: (port, preset) for key, port, preset in MASK_PROFILES}
+    if profile not in ('none', 'custom') and profile not in choices: raise HTTPException(422)
+    lang = lang_of(request)
+    payload = {'interface': interface, 'profile': profile}
+    try:
+        state = ctl('list', {'interface': interface})
+        if profile == 'custom':
+            own = re.sub(r'>\s+<', '><', re.sub(r'[\r\n]+', '', str(form.get('custom_i1', '')))).strip()
+            payload['custom_i1'] = own
+            values = {c['name']: own for c in state.get('clients', [])} if form.get('clients') == '1' else {}
+            try: port = int(form.get('custom_port') or 0) if form.get('use_port') == '1' else 0
+            except ValueError: raise RuntimeError(tr(lang, 'mask_custom_port_bad')) from None
+        else:
+            values = ({c['name']: cps_value(choices[profile][1]) for c in state.get('clients', [])}
+                      if profile != 'none' and form.get('clients') == '1' else {})
+            port = choices[profile][0] if profile != 'none' and form.get('use_port') == '1' else 0
+        result = ctl('mask-apply', {**payload, 'i1': values, 'port': port})
+    except RuntimeError as exc:
+        return error_page(request, tr(lang, 'error'), exc)
+    audit_event('mask_profile_applied', f'{interface}: {profile}, {len(result.get("updated", []))} clients, '
+                                        f'port {result.get("old_port")} → {result.get("port")}')
+    return RedirectResponse(f'/servers/{interface}/settings?masked=1#rotation', status_code=303)
+
+
+@app.post('/servers/{interface}/rotate')
+async def server_rotate(request: Request, interface: str):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    parts = [p for p in ROTATE_PARTS if form.get(p) == '1']
+    if not parts: raise HTTPException(422)
+    try: result = ctl('rotate', {'interface': interface, 'parts': parts})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    audit_event('server_rotated', f'{interface}: {", ".join(parts)}, port {result.get("old_port")} → {result.get("port")}')
+    return RedirectResponse(f'/servers/{interface}/settings?rotated=1#rotation', status_code=303)
+
+
+@app.post('/servers/{interface}/rotate-schedule')
+async def server_rotate_schedule(request: Request, interface: str):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    try: days = int(form.get('days', 0))
+    except (TypeError, ValueError): raise HTTPException(422) from None
+    parts = [p for p in ROTATE_PARTS if form.get(p) == '1'] or ['port', 'obfuscation']
+    try: ctl('rotate-schedule', {'interface': interface, 'days': days, 'parts': parts})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    audit_event('server_settings_changed', f'{interface}: rotation every {days} d ({", ".join(parts)})')
+    return RedirectResponse(f'/servers/{interface}/settings?scheduled=1#rotation', status_code=303)
+
+
+def rotation_card(request, state, t):
+    iface = state['interface']
+    rotation = state.get('rotation') or {}
+    clients = state.get('clients', [])
+    routers = sum(1 for c in clients if c.get('subscription'))
+    notice = ''
+    for key, text in (('rotated', 'rot_done'), ('masked', 'mask_done'), ('scheduled', 'rot_scheduled')):
+        if request.query_params.get(key) == '1':
+            owners = ''
+            if key != 'scheduled' and any(c.get('telegram_id') and c.get('owner_export') and not c.get('subscription')
+                                          for c in clients):
+                owners = ' ' + t('rot_owners_sent')
+            notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t(text) + owners)}</span></p>'
+    current = state.get('mask_profile', 'none')
+    options = ''.join(f'<option value="{key}"{" selected" if key == current else ""}>{h(t("mask_" + key))} — {port}/udp</option>'
+                      for key, port, _ in MASK_PROFILES)
+    options = (f'<option value="none"{" selected" if current in ("none", "") else ""}>{h(t("mask_none"))}</option>' + options
+               + f'<option value="custom"{" selected" if current == "custom" else ""}>{h(t("mask_custom"))}</option>')
+    parts = set(rotation.get('parts') or ['port', 'obfuscation'])
+    checks = lambda chosen: ''.join(
+        f'<label class="check-field"><input type="checkbox" name="{p}" value="1"{" checked" if p in chosen else ""}><span>{h(t("rot_" + p))}</span></label>'
+        for p in ROTATE_PARTS)
+    days = ''.join(f'<option value="{d}"{" selected" if d == rotation.get("days", 0) else ""}>{h(t("rot_every_" + str(d)))}</option>'
+                   for d in (0, 1, 3, 7, 14, 30))
+    last = str(rotation.get('rotated_at') or '')[:16].replace('T', ' ')
+    return f'''{notice}<section class="card settings-card rotation-card" id="rotation">
+      <div class="config-group-header"><div><h2>{h(t('rot_title'))}</h2><p>{h(t('rot_intro'))}</p></div></div>
+      <p class="info-line">{icon('info',14)}<span>{h(t('rot_routers').format(n=routers, total=len(clients)))}</span></p>
+      <div class="rotation-grid">
+        <form method="post" action="/servers/{h(iface)}/mask" class="rotation-block" data-confirm="{h(t('mask_confirm'))}">{csrf(request)}
+          <div class="access-about"><h3>{icon('shield',17)}{h(t('mask_title'))}</h3><p class="access-hint">{h(t('mask_hint'))}</p></div><div class="access-body">
+          <label class="field"><span>{h(t('mask_profile'))}</span><select name="profile" data-mask-profile>{options}</select></label>
+          <div class="mask-custom" data-mask-custom{'' if current == 'custom' else ' hidden'}>
+          <label class="field"><span>{h(t('mask_custom_port'))}</span><input name="custom_port" inputmode="numeric" value="{h(state.get('port', ''))}"></label>
+          <label class="field"><span>{h(t('mask_custom_i1'))}</span><textarea name="custom_i1" rows="3" maxlength="16384" spellcheck="false"
+          placeholder="&lt;b 0x…&gt;&lt;r 32&gt;">{h(state.get('mask_i1', ''))}</textarea></label></div>
+          <label class="check-field"><input type="checkbox" name="clients" value="1" checked><span>{h(t('mask_clients'))}</span></label>
+          <label class="check-field"><input type="checkbox" name="use_port" value="1"><span>{h(t('mask_port'))}</span></label>
+          <button class="btn btn-secondary" type="submit">{h(t('mask_apply'))}</button></div></form>
+        <form method="post" action="/servers/{h(iface)}/rotate" class="rotation-block" data-confirm="{h(t('rot_confirm'))}">{csrf(request)}
+          <div class="access-about"><h3>{icon('restart',17)}{h(t('rot_now_title'))}</h3><p class="access-hint">{h(t('rot_now_hint'))}</p></div><div class="access-body">
+          {checks({'port', 'obfuscation'})}
+          <p class="access-hint">{h(t('rot_last').format(when=last) if last else t('rot_never'))}</p>
+          <button class="btn btn-danger" type="submit">{icon('restart',16)}{h(t('rot_now'))}</button></div></form>
+        <form method="post" action="/servers/{h(iface)}/rotate-schedule" class="rotation-block">{csrf(request)}
+          <div class="access-about"><h3>{icon('calendar',17)}{h(t('rot_schedule'))}</h3><p class="access-hint">{h(t('rot_schedule_hint'))}</p></div><div class="access-body">
+          <label class="field"><span>{h(t('rot_period'))}</span><select name="days">{days}</select></label>
+          {checks(parts)}
+          <button class="btn btn-secondary" type="submit">{h(t('rot_save'))}</button></div></form>
+        {watch_block(request, state, t)}
+        {share_guard_block(request, state, t)}
+      </div></section>'''
+
+
+def watch_block(request, state, t):
+    watch = state.get('watch') or {}
+    minutes = int(watch.get('minutes', 30) or 0)
+    options = ''.join(f'<option value="{m}"{" selected" if m == minutes else ""}>{h(t("watch_off") if not m else t("watch_after").format(n=m))}</option>'
+                      for m in (0, 15, 30, 60, 120))
+    status = (f'<p class="access-state is-warn">{icon("alert",15)}{h(t("watch_silent_now"))}</p>' if watch.get('state') == 'silent'
+              else f'<p class="access-hint">{h(t("watch_seen").format(n=watch.get("count", 0)))}</p>' if watch.get('seen') else '')
+    return (f'<form method="post" action="/servers/{h(state["interface"])}/watch" class="rotation-block">{csrf(request)}'
+            f'<div class="access-about"><h3>{icon("bell",17)}{h(t("watch_title"))}</h3><p class="access-hint">{h(t("watch_hint"))}</p></div><div class="access-body">'
+            f'<label class="field"><span>{h(t("watch_minutes"))}</span><select name="minutes">{options}</select></label>'
+            f'<label class="check-field"><input type="checkbox" name="rotate" value="1"{" checked" if watch.get("rotate") == "on" else ""}>'
+            f'<span>{h(t("watch_rotate"))}</span></label>{status}'
+            f'<button class="btn btn-secondary" type="submit">{h(t("watch_save"))}</button></div></form>')
+
+
+SHARE_MODES = ('notify', 'disable', 'rekey', 'off')
+
+
+def share_guard_block(request, state, t):
+    mode = state.get('share_guard') or 'notify'
+    options = ''.join(f'<option value="{m}"{" selected" if m == mode else ""}>{h(t("share_mode_" + m))}</option>' for m in SHARE_MODES)
+    found = sum(1 for c in state.get('clients', []) if c.get('shared_at'))
+    status = (f'<p class="access-state is-warn">{icon("users",15)}{h(t("share_found").format(n=found))}</p>' if found
+              else f'<p class="access-hint">{h(t("share_none"))}</p>')
+    return (f'<form method="post" action="/servers/{h(state["interface"])}/share-guard" class="rotation-block">{csrf(request)}'
+            f'<div class="access-about"><h3>{icon("users",17)}{h(t("share_title"))}</h3><p class="access-hint">{h(t("share_hint"))}</p></div><div class="access-body">'
+            f'<label class="field"><span>{h(t("share_mode"))}</span><select name="mode">{options}</select></label>{status}'
+            f'<button class="btn btn-secondary" type="submit">{h(t("watch_save"))}</button></div></form>')
+
+
+@app.post('/servers/{interface}/share-guard')
+async def server_share_guard(request: Request, interface: str):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    mode = str(form.get('mode', ''))
+    if mode not in SHARE_MODES: raise HTTPException(422)
+    try: ctl('share-set', {'interface': interface, 'mode': mode})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    audit_event('share_guard_changed', f'{interface}: {mode}')
+    return RedirectResponse(f'/servers/{interface}/settings?scheduled=1#rotation', status_code=303)
+
+
+def share_block(request, name, obj, t):
+    """One configuration, one device: what the server noticed about this client and the administrator's answer."""
+    name_url = quote(name, safe='')
+    shared = obj.get('shared') or {}
+    mode = obj.get('share_guard') or 'notify'
+
+    def button(action, label, style='btn-secondary'):
+        return (f'<form method="post" action="/client/{name_url}/share" class="inline">{csrf(request)}'
+                f'<input type="hidden" name="action" value="{action}">'
+                f'<button class="btn {style} btn-small" type="submit">{h(t(label))}</button></form>')
+    if mode == 'off':
+        body = f'<p class="info-line">{icon("info",14)}<span>{h(t("share_off_server"))}</span></p>'
+    elif shared.get('trusted'):
+        body = (f'<p class="access-state">{icon("check",15)}{h(t("share_trusted"))}</p>'
+                f'<div class="access-row">{button("check", "share_check")}</div>')
+    elif shared.get('at'):
+        note = shared.get('note') or {}
+        when = time.strftime('%Y-%m-%d %H:%M', time.gmtime(int(shared['at'])))
+        seen = ', '.join(str(x) for x in note.get('shown') or []) or '—'
+        body = (f'<p class="access-state is-warn">{icon("users",15)}{h(t("share_seen").format(when=when, n=note.get("networks", 2)))}</p>'
+                f'<p class="access-hint">{h(t("share_seen_where").format(addr=seen))} {h(t("share_done_" + str(note.get("action") or "notify")))}</p>'
+                f'<div class="access-row">{button("clear", "share_clear")}{button("trust", "share_trust")}</div>')
+    else:
+        body = (f'<p class="access-state is-on">{icon("check",15)}{h(t("share_ok"))}</p>'
+                f'<div class="access-row">{button("trust", "share_trust")}</div>')
+    return (f'<div class="access-block" id="device-guard"><div class="access-about"><h3>{icon("users",17)}{h(t("share_title"))}</h3>'
+            f'<p class="access-hint">{h(t("share_client_hint"))}</p></div><div class="access-body">{body}</div></div>')
+
+
+@app.post('/client/{name}/share')
+@app.post('/servers/{interface}/clients/{name}/share')
+async def client_share(request: Request, name: str, interface: str = ''):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
+    action = str(form.get('action', ''))
+    if action not in ('clear', 'trust', 'check'): raise HTTPException(422)
+    try: control(request, 'share-set', {'name': name, 'action': action})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    audit_event('share_mark_changed', f'{selected_server(request)}/{name}: {action}')
+    return RedirectResponse(scoped_client(request, name) + '#device-guard', status_code=303)
+
+
+@app.post('/servers/{interface}/watch')
+async def server_watch(request: Request, interface: str):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    try: minutes = int(form.get('minutes', 30))
+    except (TypeError, ValueError): raise HTTPException(422) from None
+    rotate_on = form.get('rotate') == '1'
+    try: ctl('watch-set', {'interface': interface, 'minutes': minutes, 'rotate': rotate_on})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    audit_event('server_settings_changed', f'{interface}: no-handshake signal {minutes} min' + (', rotate' if rotate_on else ''))
+    return RedirectResponse(f'/servers/{interface}/settings?scheduled=1#rotation', status_code=303)
+
+
+@app.post('/servers/{interface}/probe')
+async def server_probe(request: Request, interface: str):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    lang = lang_of(request)
+    t = lambda key: tr(lang, key)
+    try: result = ctl('probe', {'interface': interface, 'seconds': 15})
+    except RuntimeError as exc: return error_page(request, t('error'), exc)
+    audit_event('packet_probe', f'{interface}: in {result.get("incoming", 0)}, out {result.get("outgoing", 0)}')
+    incoming, outgoing = int(result.get('incoming', 0)), int(result.get('outgoing', 0))
+    verdict, tone = (('probe_none', 'is-warn') if not incoming else ('probe_no_answer', 'is-warn') if not outgoing else ('probe_ok', ''))
+    sources = ''.join(f'<li><span class="mono">{h(addr)}</span> — {int(count)}</li>' for addr, count in result.get('sources', []))
+    sizes = ', '.join(f'{int(size)} B × {int(count)}' for size, count in result.get('sizes', []))
+    body = f'''<section class="card detail-card probe-card">
+      <div class="section-title"><h2>{icon('activity',20)}{h(t('probe_title'))}: {h(interface)}, {int(result.get('port', 0))}/udp</h2></div>
+      <div class="probe-numbers"><div><strong>{incoming}</strong><span>{h(t('probe_in'))}</span></div>
+      <div><strong>{outgoing}</strong><span>{h(t('probe_out'))}</span></div><div><strong>{int(result.get('seconds', 15))} {'с' if lang == 'ru' else 's'}</strong><span>{h(t('probe_time'))}</span></div></div>
+      <p class="bulk-notice {tone}" role="status">{icon('info',16)}<span>{h(t(verdict).format(port=result.get('port')))}</span></p>
+      {f'<h3>{h(t("probe_sources"))}</h3><ul class="probe-list">{sources}</ul>' if sources else ''}
+      {f'<p class="access-hint">{h(t("probe_sizes"))}: <span class="mono">{h(sizes)}</span></p>' if sizes else ''}
+      <p class="access-hint">{h(t('probe_note').format(init=result.get('expected_init'), jmin=result.get('junk', ['?', '?'])[0], jmax=result.get('junk', ['?', '?'])[1]))}</p>
+      <form method="post" action="/servers/{h(interface)}/probe">{csrf(request)}
+      <button class="btn btn-primary" type="submit" data-busy-text="{h(t('probe_running'))}">{icon('activity',16)}{h(t('probe_again'))}</button>
+      <a class="btn btn-secondary" href="/servers/{h(interface)}/overview">{h(t('back'))}</a></form>
+    </section>'''
+    return page(t('probe_title'), body, request)
+
+
+@app.post('/client/{name}/{action}')
+@app.post('/servers/{interface}/clients/{name}/{action}')
+def client_operation(request: Request, name: str, action: str, csrf: str = Form(...), interface: str = ''):
+    require_csrf(request, csrf)
+    if action not in ('enable', 'disable', 'delete'):
+        raise HTTPException(404)
+    try:
+        control(request,action, {'name': name})
+        audit_event({'enable':'client_enabled','disable':'client_disabled','delete':'client_deleted'}[action],f'{selected_server(request)}/{name}')
+    except RuntimeError as exc:
+        return error_page(request, tr(lang_of(request), 'error'), exc)
+    return RedirectResponse(scoped_prefix(request)+'/clients' if scoped_prefix(request) else '/', status_code=303)

@@ -16,6 +16,8 @@ jobs:
         run: |
           python3 -m pip install --user ruff==0.17.6
           python3 -m ruff check
+          # 1.0.3: web.py and its parts together, as the one module they make (undefined names, unused imports).
+          python3 tests/websource.py | python3 -m ruff check --stdin-filename src/web_full.py -
   test:
     runs-on: ubuntu-24.04
     strategy:

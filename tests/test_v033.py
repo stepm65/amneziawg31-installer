@@ -12,6 +12,7 @@ from test_telegram_bot import sudo_list
 from test_v015 import ctl, db, row  # noqa: F401  (pytest fixture)
 from test_v018 import OwnersController, obot, to  # noqa: F401  (pytest fixture)
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
+from websource import web_source
 
 ROOT = Path(__file__).resolve().parents[1]
 START = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
@@ -259,7 +260,7 @@ def test_client_page_and_settings_show_the_check(ui, tmp_path):
 
 
 def test_the_telegram_card_has_the_new_switch():
-    web = (ROOT / 'src/web.py').read_text()
+    web = web_source()
     ru = (ROOT / 'src/locales/ru.json').read_text()
     assert "'owner_limit', 'shared')" in web and '"tg_e_shared"' in ru
 
@@ -271,7 +272,7 @@ def test_actions_keep_their_distance_and_line_up():
     # Blocks are rows (description | controls), not cards of different heights side by side.
     assert '.client-access .access-grid, .rotation-grid {display:flex;flex-direction:column' in head
     assert 'grid-template-columns:minmax(0,5fr) minmax(0,7fr)' in head and 'margin-top:auto' not in head.split('/* 0.33')[1]
-    web = (ROOT / 'src/web.py').read_text()
+    web = web_source()
     assert web.count('class="access-about"') == web.count('class="access-body"') >= 11
     assert ':is(.fields-grid, .info-line, .route-summary, .check-field) + :is(.btn, button, .tg-actions, .form-actions) {margin-top:16px}' in head
     assert 'select:not([multiple]):not([size])' in head and 'appearance:none' in head
@@ -282,7 +283,7 @@ def test_actions_keep_their_distance_and_line_up():
 
 
 def test_audit_events_used_by_the_panel_exist():
-    web = (ROOT / 'src/web.py').read_text()
+    web = web_source()
     admin = (ROOT / 'src/awg31admin.py').read_text()
     valid = set(re.findall(r"'([a-z_]+)'", re.search(r'VALID_AUDIT = \{(.*?)\}', admin, re.S).group(1)))
     used = set(re.findall(r"audit_event\('([a-z_]+)',", web))

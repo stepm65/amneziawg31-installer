@@ -8,7 +8,8 @@ import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-FILES = ['src/awg31ctl', 'src/awg31mgr', 'src/awg31admin.py', 'src/web.py', 'src/awg31client.py', 'scripts/restore-backup.py']
+FILES = ['src/awg31ctl', 'src/awg31mgr', 'src/awg31admin.py', 'src/web.py', 'src/awg31client.py', 'scripts/restore-backup.py',
+         *sorted(str(p.relative_to(ROOT)) for p in (ROOT / 'src/webparts').glob('*.py'))]
 CALLS = {'ValueError', 'RuntimeError', 'SystemExit', 'PermissionError', 'LookupError', 'KeyError', 'FileNotFoundError',
          'FileExistsError', 'OSError', 'die', 'fail', 'Refused'}
 

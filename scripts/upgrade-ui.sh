@@ -13,29 +13,32 @@ APP=/opt/awg31-panel
 # The UI needs a controller with backup scheduling; otherwise run the full upgrade.
 [[ -f /usr/local/sbin/awg31mgr ]] && grep -Fq "backup-policy-set" /usr/local/sbin/awg31mgr && \
 [[ -f /etc/systemd/system/awg31-backup.service ]] || die "Run sudo bash scripts/upgrade-core.sh first: the installed controller is older than this UI"
-for asset in web.py locales/ru.json locales/en.json locales/controller-errors.json panelkit.py quicinitial.py awg31import.py awg31webauthn.py md3.css panel.js; do
+# 1.0.3: and every part of web.py (webparts/*.py).
+assets=(web.py locales/ru.json locales/en.json locales/controller-errors.json panelkit.py quicinitial.py awg31import.py awg31webauthn.py md3.css panel.js)
+for part in "$ROOT"/src/webparts/*.py; do assets+=("webparts/${part##*/}"); done
+for asset in "${assets[@]}"; do
   [[ -f "$ROOT/src/$asset" ]] || die "Missing required file $asset"
 done
-"$APP/.venv/bin/python3" -m py_compile "$ROOT/src/web.py" "$ROOT/src/panelkit.py" || die 'Python compile check failed'
+"$APP/.venv/bin/python3" -m py_compile "$ROOT/src/web.py" "$ROOT"/src/webparts/*.py "$ROOT/src/panelkit.py" || die 'Python compile check failed'
 command -v systemctl >/dev/null || die 'systemctl is missing'
 command -v curl >/dev/null || die 'curl is missing'
 port="$(systemctl cat awg31-panel.service | sed -nE 's/.*--port ([0-9]+).*/\1/p' | tail -n1)"
 [[ "$port" =~ ^[0-9]+$ ]] || die 'Unable to detect localhost panel port'
 backup="$(mktemp -d /var/backups/awg31-ui.XXXXXXXX)"
 chmod 700 "$backup"
-install -d -m 700 "$backup/locales"
-for asset in web.py locales/ru.json locales/en.json locales/controller-errors.json panelkit.py quicinitial.py awg31import.py awg31webauthn.py md3.css panel.js; do [[ ! -f "$APP/$asset" ]] || cp -p -- "$APP/$asset" "$backup/$asset"; done
+install -d -m 700 "$backup/locales" "$backup/webparts"
+for asset in "${assets[@]}"; do [[ ! -f "$APP/$asset" ]] || cp -p -- "$APP/$asset" "$backup/$asset"; done
 finished=0
 rollback(){
   if [[ "$finished" -eq 0 ]]; then
     say "Update failed; restoring previous UI from $backup"
-    for asset in web.py locales/ru.json locales/en.json locales/controller-errors.json panelkit.py quicinitial.py awg31import.py awg31webauthn.py md3.css panel.js; do if [[ -f "$backup/$asset" ]]; then cp -p -- "$backup/$asset" "$APP/$asset"; else rm -f -- "$APP/$asset"; fi; done
+    for asset in "${assets[@]}"; do if [[ -f "$backup/$asset" ]]; then cp -p -- "$backup/$asset" "$APP/$asset"; else rm -f -- "$APP/$asset"; fi; done
     systemctl restart awg31-panel.service || true
   fi
 }
 trap rollback EXIT
-install -d -o root -g root -m 755 "$APP/locales"
-for asset in web.py locales/ru.json locales/en.json locales/controller-errors.json panelkit.py quicinitial.py awg31import.py awg31webauthn.py md3.css panel.js; do
+install -d -o root -g root -m 755 "$APP/locales" "$APP/webparts"
+for asset in "${assets[@]}"; do
   install -o root -g root -m 644 "$ROOT/src/$asset" "$APP/$asset"
 done
 if compgen -G "$ROOT/src/fonts/*" >/dev/null; then

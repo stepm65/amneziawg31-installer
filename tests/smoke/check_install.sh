@@ -508,6 +508,8 @@ for lang in ru en controller-errors; do
     runuser -u awgpanel -- python3 -c 'import json,sys; assert json.load(open(sys.argv[1], encoding="utf-8"))' "/opt/awg31-panel/locales/$lang.json" \
         || fail "the panel cannot read its $lang texts"
 done
+# 1.0.3: the pages and routes of the panel are in webparts/, run by web.py.
+[[ -f /opt/awg31-panel/webparts/routing.py && -f /opt/awg31-panel/webparts/maintenance.py ]] || fail 'the parts of web.py are not installed'
 
 step '0.27: backup check, databases, metrics'
 panel_call backup-create '{}' | grep -q '^0 ' || fail 'the panel cannot make a backup'

@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 import controller_messages
+from websource import web_source
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ('src/awg31ctl', 'src/awg31mgr', 'src/awg31admin.py', 'scripts/restore-backup.py')
@@ -24,7 +25,7 @@ def test_controller_errors_are_messages_the_controller_really_sends():
         # A translation into Russian is Russian, into English has no Cyrillic.
         for translated in table.values():
             assert bool(re.search('[а-яё]', translated, re.I)) == (lang == 'ru'), translated
-    assert 'KNOWN_ERRORS = {' not in (ROOT / 'src/web.py').read_text()
+    assert 'KNOWN_ERRORS = {' not in web_source()
 
 
 # A message that only repeats another program's words: nothing to translate.
@@ -50,7 +51,7 @@ def test_panelkit_holds_only_pure_helpers():
     # Standard library only: no web framework, no controller client, nothing from web.py.
     assert imported <= {'base64', 'hashlib', 'hmac', 'html', 'math', 're', 'subprocess', 'time', 'os', 'secrets'}, imported
     defined = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
-    web = (ROOT / 'src/web.py').read_text()
+    web = web_source()
     block = re.search(r'from panelkit import \((.*?)\)', web, re.S).group(1)
     exported = set(re.findall(r'\w+', block.split('\n', 1)[1]))
     assert defined <= exported, defined - exported
@@ -77,9 +78,9 @@ def test_installation_and_updates_carry_panelkit_and_the_errors():
     core = (ROOT / 'scripts/upgrade-core.sh').read_text()
     ui = (ROOT / 'scripts/upgrade-ui.sh').read_text()
     assert '"$DIR/src/panelkit.py" /opt/awg31-panel/panelkit.py' in wizard
-    assert '"$DIR/src/panelkit.py" "$APP/panelkit.py"' in core and 'py_compile "$DIR/src/web.py" "$DIR/src/panelkit.py"' in core
+    assert '"$DIR/src/panelkit.py" "$APP/panelkit.py"' in core and '"$DIR/src/panelkit.py"' in core.split('py_compile', 1)[1].split('\n', 1)[0]
     assert 'for f in ru en controller-errors; do' in core
-    assert ui.count('panelkit.py') == 5 and ui.count('locales/controller-errors.json') == 4
+    assert 'panelkit.py' in ui.split('assets=(')[1].split(')')[0] and 'locales/controller-errors.json' in ui.split('assets=(')[1].split(')')[0]
 
 
 def test_readme_is_short_and_every_link_of_the_documentation_leads_somewhere():

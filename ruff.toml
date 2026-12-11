@@ -9,3 +9,7 @@ select = ["E9", "F"]
 [lint.per-file-ignores]
 # pytest fixtures are imported into test modules and then taken as arguments of the same name.
 "tests/*" = ["F811", "F401", "F841"]
+# 1.0.3: web.py imports what its parts use, and a part uses names of the others; the lint job checks
+# them together as one module (tests/websource.py), where these two rules apply again.
+"src/web.py" = ["F401", "F821"]
+"src/webparts/*" = ["F821"]

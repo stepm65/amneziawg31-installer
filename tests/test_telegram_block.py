@@ -12,6 +12,7 @@ import pytest
 
 from test_password_guards import PASSWORD, admin, as_panel  # noqa: F401  (pytest fixture)
 from test_telegram_bot import ADMIN, STRANGER, env, message, notifications  # noqa: F401  (pytest fixture)
+from websource import web_source
 
 ROOT = Path(__file__).resolve().parents[1]
 bot_module = SourceFileLoader('awg31bot_block', str(ROOT / 'src/awg31bot.py')).load_module()
@@ -26,7 +27,7 @@ def test_bot_controller_and_panel_know_the_same_events(admin):
     module, _ = admin
     assert module.TELEGRAM_EVENTS == bot_module.EVENTS
     assert module.TELEGRAM_THRESHOLDS == bot_module.THRESHOLDS
-    source = (ROOT / 'src/web.py').read_text()
+    source = web_source()
     groups = re.search(r'TG_EVENT_GROUPS = \((.*?)\n\)', source, re.S).group(1)
     shown = {event: group for group, events in re.findall(r"\('(\w+)', '[\w-]+', \(([^)]*)\)\)", groups)
              for event in re.findall(r"'(\w+)'", events)}
@@ -285,7 +286,7 @@ def test_connect_with_administrator_ids_skips_the_start_message(admin, monkeypat
 
 
 def test_connect_form_has_the_administrator_field(admin):
-    source = (ROOT / 'src/web.py').read_text()
+    source = web_source()
     form = source[source.index("tg_row(t('tg_token'),t('tg_connect_hint')"):source.index("tabs=tabs.replace('@@STATE@@',f'<span class=\"tg-state\">")]
     assert 'name="admins"' in form and "tg_admins_connect_hint" in form
     assert "admins=str(form.get('admins','')).strip()" in source

@@ -18,6 +18,7 @@ from test_peer_routes_i import profile
 from test_telegram_bot import FakeController, bot_module, press, sudo_list, FakeApi, ADMIN, TOKEN
 from test_v015 import ctl, db, row  # noqa: F401  (pytest fixture)
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
+from websource import web_source
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -399,7 +400,7 @@ def test_settings_page_has_rotation_masking_and_mss(ui):
     client.post('/servers/awg0/mask', data={'csrf': token(page), 'profile': 'dtls'})
     assert [d for op, d in calls if op == 'mask-apply'][-1] == {'interface': 'awg0', 'profile': 'dtls', 'i1': {}, 'port': 0}
     assert client.post('/servers/awg0/mask', data={'csrf': token(page), 'profile': 'tor'}).status_code == 422
-    assert ('server_rotated' in (ROOT / 'src/web.py').read_text())
+    assert ('server_rotated' in web_source())
 
 
 def test_new_client_form_follows_the_masking_profile(ui):

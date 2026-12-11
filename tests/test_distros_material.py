@@ -1,4 +1,5 @@
 from pathlib import Path
+from websource import web_source
 
 ROOT = Path(__file__).parents[1]
 
@@ -25,7 +26,7 @@ def test_secure_boot_optional_and_no_autodisable():
 
 def test_md3_dark_amber_theme_is_local_and_served():
     md3 = (ROOT/'src/md3.css').read_text()
-    web = (ROOT/'src/web.py').read_text()
+    web = web_source()
     install = (ROOT/'scripts/setup-wizard.sh').read_text()
     upgrade = (ROOT/'scripts/upgrade-core.sh').read_text()
     for token in ('--md-sys-color-primary:', '--md-sys-color-surface:', '--md-sys-shape-corner-extra-large:', '@media(max-width:670px)'):

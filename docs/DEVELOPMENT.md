@@ -10,6 +10,8 @@ python -m pytest -q
 
 Python packages are pinned with hashes in `src/requirements.txt`; to update them, change the ranges in `src/requirements.in` and run `bash scripts/lock-requirements.sh` (needs `uv`), then the tests on Python 3.9 and the newest one.
 
+The panel: `src/web.py` holds the core (settings, sign-in, sessions, the page frame) and runs the parts in `src/webparts/` — one file per area — in its own namespace, in the order of `web.PARTS` (routes match in the order they are added). A part has no imports of its own and uses any name of the panel; tests replace `web.ctl` and the like and reach every part. Texts are in `src/locales/{ru,en}.json`, controller errors in `src/locales/controller-errors.json`, pure helpers in `src/panelkit.py`. Lint web.py with its parts as one module: `python3 tests/websource.py | ruff check --stdin-filename src/web_full.py -`.
+
 The light theme is derived from the dark one by a script: after editing `src/panel.css` or `src/md3.css` run `python3 scripts/light-theme.py` (a test checks that the generated part of `md3.css` is current). Browser tests run in Chromium; `AWG31_TEST_BROWSERS=chromium,firefox,webkit` adds Firefox and WebKit (needs `python -m playwright install firefox webkit`).
 
 Releases are built by GitHub Actions: set the number in `VERSION`, then push a tag `vX.Y.Z` or publish a release with that tag on github.com, and the workflow runs the tests, builds `awg31-console-vX.Y.Z.tar.gz` with its `.sha256` and publishes the release.

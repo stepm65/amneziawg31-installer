@@ -3,6 +3,7 @@ Maintenance, a second source for company networks, several profile undo points, 
 kept, and vpn:// links checked against the AmneziaVPN client."""
 import re
 from pathlib import Path
+from websource import web_source
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -331,7 +332,7 @@ def test_the_update_moves_an_old_environment_and_can_put_it_back():
 
 
 def test_calculate_sits_on_the_right():
-    web = (ROOT / 'src/web.py').read_text()
+    web = web_source()
     block = web[web.index('<div class="route-preview" data-route-preview hidden>'):]
     block = block[:block.index('</div>\n      </div>')]
     assert block.index('data-route-preview-result') < block.index('data-route-preview-run')        # the result first, the button after it

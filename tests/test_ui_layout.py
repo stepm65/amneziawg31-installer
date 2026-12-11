@@ -6,6 +6,7 @@ from pathlib import Path
 from importlib.util import spec_from_file_location, module_from_spec
 from fastapi.testclient import TestClient
 import pytest
+from websource import web_source
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -154,7 +155,7 @@ def test_no_backdrop_blur_and_resource_cards_fill_to_their_share():
     assert not re.search(r'backdrop-filter\s*:\s*(?!none)', css)
     md3 = (ROOT / 'src' / 'md3.css').read_text()
     assert '.host-kpi-chart {position:absolute;inset:0;width:100%;height:100%' in md3, 'the chart covers the whole card'
-    web = (ROOT / 'src' / 'web.py').read_text()
+    web = web_source()
     assert 'viewBox="0 0 280 100" preserveAspectRatio="none" class="host-kpi-chart"' in web, '0-100 % over the full height'
     js = (ROOT / 'src' / 'panel.js').read_text()
     assert "base=key==='socket'?111:100,height=key==='socket'?104:100" in js and 'values=[values[0],values[0]]' in js
@@ -166,7 +167,7 @@ def test_no_class_or_id_that_ad_blockers_hide_everywhere():
     # of a client was a `.share-text` and vanished for such users, whatever the checkbox said.
     # Names starting with these words are kept out of the panel altogether.
     SRC = ROOT / 'src'
-    sources = ''.join((SRC / name).read_text() for name in ('web.py', 'panel.js', 'md3.css', 'panel.css'))
+    sources = web_source() + ''.join((SRC / name).read_text() for name in ('panel.js', 'md3.css', 'panel.css'))
     css = (SRC / 'md3.css').read_text() + (SRC / 'panel.css').read_text()
     names = set(re.findall(r'id="([A-Za-z][\w-]*)"', sources))
     names.update(re.findall(r'\.([A-Za-z][\w-]*)', re.sub(r'url\([^)]*\)', '', css)))

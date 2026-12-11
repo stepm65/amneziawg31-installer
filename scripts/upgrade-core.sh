@@ -19,11 +19,12 @@ for f in web.py panelkit.py amnezialink.py quicinitial.py awg31import.py awg31we
 done
 [[ -f "$DIR/scripts/sudoers.sh" ]] || die 'Missing scripts/sudoers.sh'
 # 0.48: the texts of the panel (web.py reads them at start), checked like the code.
+compgen -G "$DIR/src/webparts/*.py" >/dev/null || die 'Missing src/webparts'
 for f in ru en controller-errors; do
     python3 -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$DIR/src/locales/$f.json" 2>/dev/null || die "Missing or broken src/locales/$f.json"
 done
 compgen -G "$DIR/src/fonts/*.woff2" >/dev/null || die 'Missing src/fonts/*.woff2'
-"$APP/.venv/bin/python3" -m py_compile "$DIR/src/web.py" "$DIR/src/panelkit.py" "$DIR/src/amnezialink.py" "$DIR/src/quicinitial.py" "$DIR/src/awg31import.py" "$DIR/src/awg31webauthn.py"
+"$APP/.venv/bin/python3" -m py_compile "$DIR/src/web.py" "$DIR"/src/webparts/*.py "$DIR/src/panelkit.py" "$DIR/src/amnezialink.py" "$DIR/src/quicinitial.py" "$DIR/src/awg31import.py" "$DIR/src/awg31webauthn.py"
 python3 -m py_compile "$DIR/src/awg31ctl" "$DIR/src/awg31mgr" "$DIR/src/awg31admin.py" "$DIR/src/awg31helper" "$DIR/src/awg31client.py"
 # A snapshot of the whole installed program (and, as recovery material, the
 # databases and server configurations): a failed update returns to it at once,
@@ -62,7 +63,10 @@ install -o root -g root -m 644 "$DIR/src/awg31import.py" "$APP/awg31import.py"
 install -o root -g root -m 644 "$DIR/src/awg31webauthn.py" "$APP/awg31webauthn.py"
 install -o root -g root -m 644 "$DIR/src/awg31bot.py" "$APP"/awg31bot.py
 install -o root -g root -m 644 "$DIR/src/awg31client.py" "$APP/awg31client.py"
-install -d -o root -g root -m 755 "$APP/locales"
+install -d -o root -g root -m 755 "$APP/locales" "$APP/webparts"
+# 1.0.3: parts of a newer layout are replaced as a whole; a part that is gone must not linger.
+rm -f -- "$APP"/webparts/*.py
+install -o root -g root -m 644 "$DIR"/src/webparts/*.py "$APP/webparts/"
 install -o root -g root -m 644 "$DIR"/src/locales/*.json "$APP/locales/"
 install -o root -g root -m 644 "$DIR/src/web.py" "$APP/web.py"
 install -o root -g root -m 644 "$DIR/src/panel.css" "$APP/panel.css"

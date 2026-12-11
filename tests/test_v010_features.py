@@ -24,6 +24,7 @@ import pytest
 from test_regressions import load_admin, p2p_config
 from test_telegram_bot import ADMIN, OWNER, FakeApi, FakeController, bot_module, message, notifications, press
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
+from websource import web_source
 
 ROOT = Path(__file__).resolve().parents[1]
 ctl = SourceFileLoader('awg31ctl_v010', str(ROOT / 'src' / 'awg31ctl')).load_module()
@@ -969,7 +970,7 @@ def test_backups_page_shows_the_remote_storage_and_the_kernel_warning(ui):
 
 
 def test_batch_form_is_marked_for_the_download_script():
-    assert 'data-batch-download' in (ROOT / 'src/web.py').read_text() and 'form[data-batch-download]' in (ROOT / 'src/panel.js').read_text()
+    assert 'data-batch-download' in web_source() and 'form[data-batch-download]' in (ROOT / 'src/panel.js').read_text()
 
 
 def test_missing_tc_does_not_break_saving_a_client(db, monkeypatch):

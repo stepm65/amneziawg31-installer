@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.0.3] — 2026-12-11
+
+- **Release notes in the panel's language.** Maintenance → Update showed the notes of a new release in English and Russian one after the other; now only the part in the language of the panel is shown (notes without the two headings are shown as they are).
+- **`web.py` is split by area.** The core (sign-in, sessions, page frame) stays in `web.py` (about 700 lines instead of 6800); the pages and routes are in `webparts/` — servers, clients, delivery, maintenance, logs and update, owners and import, one-time links, accounts, metrics and Telegram, routing, profiles. The parts run in `web.py`'s own namespace in a fixed order, so the panel works exactly as before; the lint job checks them together as one module. Installation and updates copy the new folder. Nothing changes on the screen.
+
 ## [1.0.2] — 2026-12-11
 
 - **Fixed: Secure Boot counted as a problem on servers without UEFI.** Most VPS boot without UEFI and have no Secure Boot at all; Maintenance → Diagnostics then showed “EFI variables are not supported on this system” in red and one check fewer passed. Secure Boot is now a problem only when it is on and keeps the AmneziaWG module out; the card says plainly “None (booted without UEFI)”, “Off”, “On: the module is signed with the MOK key” or “On, and it keeps the module out: enrol the MOK key”. Found on a live server.
