@@ -869,10 +869,13 @@ step 'Fresh installation over stray files from a failed first attempt'
 install -d /opt/awg31-panel
 cp "$ROOT/src/web.py" /opt/awg31-panel/web.py
 cp "$ROOT/src/awg31ctl" /usr/local/sbin/awg31ctl
-# AWG31_SMOKE_NGINX=no skips the proxy part (Rocky with SELinux needs port 443 and an interactive consent).
+# AWG31_SMOKE_NGINX=no skips the proxy part. 1.0.2: with SELinux Enforcing (Rocky) the site goes on port 443,
+# the only one SELinux lets Nginx bind without relabelling; the unattended wizard grants httpd_can_network_connect.
 WITH_NGINX="${AWG31_SMOKE_NGINX:-yes}"
+NGX_PORT=8443
+if [[ "$(getenforce 2>/dev/null || :)" == Enforcing ]]; then NGX_PORT=443; fi
 if [[ "$WITH_NGINX" == yes ]]; then
-    export AWG31_NGINX_CHOICE=1 AWG31_NGINX_HOST=203.0.113.10 AWG31_NGINX_HTTPS_PORT=8443 AWG31_NGINX_ALLOW='198.51.100.7, 192.0.2.0/24'
+    export AWG31_NGINX_CHOICE=1 AWG31_NGINX_HOST=203.0.113.10 AWG31_NGINX_HTTPS_PORT=$NGX_PORT AWG31_NGINX_ALLOW='198.51.100.7, 192.0.2.0/24'
 fi
 AWG31_PANEL_PORT=18082 \
   AWG31_TELEGRAM_API="$TG" AWG31_TELEGRAM_TOKEN="123456789:$(printf 'B%.0s' {1..35})" AWG31_TELEGRAM_ADMINS='4242, 4343' \
@@ -900,14 +903,14 @@ if [[ "$WITH_NGINX" != yes ]]; then
 fi
 
 step 'Nginx HTTPS proxy: health, HSTS, allow list, sign-in limit'
-https(){ curl --noproxy '*' -ksS --max-time 10 --resolve 203.0.113.10:8443:127.0.0.1 "$@"; }
+https(){ curl --noproxy '*' -ksS --max-time 10 --resolve 203.0.113.10:$NGX_PORT:127.0.0.1 "$@"; }
 nginx -t
-https -f https://203.0.113.10:8443/health >/dev/null || fail 'HTTPS proxy does not answer'
-https -D - -o /dev/null https://203.0.113.10:8443/login | tee /tmp/awg31-headers
+https -f https://203.0.113.10:$NGX_PORT/health >/dev/null || fail 'HTTPS proxy does not answer'
+https -D - -o /dev/null https://203.0.113.10:$NGX_PORT/login | tee /tmp/awg31-headers
 grep -qi '^strict-transport-security: max-age=31536000' /tmp/awg31-headers || fail 'HSTS header missing'
 grep -q 'allow 198.51.100.7;' /etc/nginx/conf.d/awg31-panel.conf || fail 'allow list missing in the site'
 grep -q 'deny all;' /etc/nginx/conf.d/awg31-panel.conf || fail 'deny all missing in the site'
-codes="$(for _ in $(seq 1 14); do https -o /dev/null -w '%{http_code}\n' https://203.0.113.10:8443/login; done | sort | uniq -c)"
+codes="$(for _ in $(seq 1 14); do https -o /dev/null -w '%{http_code}\n' https://203.0.113.10:$NGX_PORT/login; done | sort | uniq -c)"
 echo "$codes"
 grep -q ' 429$' <<<"$codes" || fail 'sign-in requests are not rate limited'
 grep -q ' 200$' <<<"$codes" || fail 'every sign-in request was rejected'
@@ -915,7 +918,7 @@ awg31 port 18083
 # `nginx reload` hands over to new workers asynchronously: allow it a moment.
 proxied=0
 for _ in $(seq 1 10); do
-    if https -f https://203.0.113.10:8443/health >/dev/null 2>&1; then proxied=1; break; fi
+    if https -f https://203.0.113.10:$NGX_PORT/health >/dev/null 2>&1; then proxied=1; break; fi
     sleep 1
 done
 ((proxied)) || fail 'HTTPS proxy lost the panel after the port change'
