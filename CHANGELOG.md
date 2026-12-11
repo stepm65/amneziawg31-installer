@@ -6,6 +6,7 @@ What is new in each release. The release script puts the section of its version 
 ## [1.0.2] — 2026-12-11
 
 - **Fixed: Secure Boot counted as a problem on servers without UEFI.** Most VPS boot without UEFI and have no Secure Boot at all; Maintenance → Diagnostics then showed “EFI variables are not supported on this system” in red and one check fewer passed. Secure Boot is now a problem only when it is on and keeps the AmneziaWG module out; the card says plainly “None (booted without UEFI)”, “Off”, “On: the module is signed with the MOK key” or “On, and it keeps the module out: enrol the MOK key”. Found on a live server.
+- The installation test on Rocky Linux 9 and 10 now covers the Nginx part too: under SELinux Enforcing the site goes on port 443 and the unattended wizard grants Nginx the `httpd_can_network_connect` permission.
 
 ## [1.0.1] — 2026-12-11
 

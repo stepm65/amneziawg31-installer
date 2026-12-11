@@ -151,8 +151,8 @@ Interfaces, keys, clients and firewall rules stay as they are; a snapshot of the
 |---|---|
 | Ubuntu 26.04 | confirmed on a live server (installation, update from 0.19.7, restoring an uploaded backup, a Let's Encrypt certificate, the Telegram bot, uninstall); full installation test on every change (kernel 7.0, sudo-rs, Python 3.14, Nginx) |
 | Ubuntu 24.04 | full installation test on every change, Nginx included |
-| Rocky Linux 9 | installation and update-from-the-previous-release test on every change with SELinux enforcing, without the Nginx part; the panel runs on python3.12 from AppStream (the system 3.9 is not changed); with firewalld check NAT in full mode yourself |
-| Rocky Linux 10 | installation test on every change with SELinux enforcing, without the Nginx part (since 1.0.1: the module did not build on its 6.12 kernel before) |
+| Rocky Linux 9 | installation and update-from-the-previous-release test on every change with SELinux enforcing, Nginx included (port 443); the panel runs on python3.12 from AppStream (the system 3.9 is not changed); with firewalld check NAT in full mode yourself |
+| Rocky Linux 10 | installation test on every change with SELinux enforcing, Nginx included (port 443) (since 1.0.1: the module did not build on its 6.12 kernel before) |
 
 The installation tests run in GitHub Actions on real (virtual) machines: kernel module build, the VPN, firewall rules, the panel, the control helper, the Telegram bot against a stand-in Telegram, backups with restore, two-factor sign-in, a second server, update in place (from the previous release and from v0.32.0) and uninstall.
 
