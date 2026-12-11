@@ -1,0 +1,118 @@
+name: Weekly upkeep
+# 1.0.4: what changes around the console without a commit here, checked every week:
+#   - the newest kernels of every supported system: does the pinned AmneziaWG module still build?
+#   - upstream: a newer AmneziaWG kernel module or amneziawg-tools than the pinned ones;
+#   - the panel's Python packages: newer versions within (or beyond) src/requirements.in.
+# Findings go into one issue, "Еженедельная проверка", updated each week and closed when all is clear.
+# A kernel the module does not build for also fails the run (GitHub then e-mails the owner).
+on:
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+  push:
+    paths: ['.github/workflows/upkeep.yml', 'tests/upkeep/**', 'tests/kmod/**', 'scripts/kmod-source.sh', 'scripts/kmod-compat.py']
+permissions:
+  contents: read
+jobs:
+  kernels:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: ubuntu-24.04
+            image: ubuntu:24.04
+            headers: linux-headers-generic linux-headers-generic-hwe-24.04
+          - system: ubuntu-26.04
+            image: ubuntu:26.04
+            headers: linux-headers-generic
+          - system: rocky-9
+            image: rockylinux/rockylinux:9
+            headers: kernel-devel
+          - system: rocky-10
+            image: rockylinux/rockylinux:10
+            headers: kernel-devel
+    container: ${{ matrix.image }}
+    name: kernels (${{ matrix.system }})
+    steps:
+      - name: Headers of the newest kernels and the build tools
+        run: |
+          if command -v apt-get >/dev/null; then
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get -qq update
+            apt-get -y -qq install --no-install-recommends git python3 make gcc libc6-dev kmod ca-certificates ${{ matrix.headers }} >/dev/null
+            # HWE kernels are built with a newer gcc than the base system: offer the ones the release has.
+            for v in 13 14 15; do apt-get -y -qq install --no-install-recommends "gcc-$v" >/dev/null 2>&1 || :; done
+          else
+            dnf -y -q install git python3 make gcc elfutils-libelf-devel bc diffutils ${{ matrix.headers }} >/dev/null
+          fi
+      - uses: actions/checkout@v4
+      - name: Build the pinned module for each kernel
+        run: |
+          set -u
+          failed=0; : > kernels.md
+          for kdir in $(ls -d /usr/src/linux-headers-*/ /usr/src/kernels/*/ 2>/dev/null | sed 's#/$##'); do
+            [ -f "$kdir/Makefile" ] && [ -f "$kdir/.config" ] || continue        # Ubuntu: the arch-specific directory only
+            echo "::group::$kdir"
+            if out="$(bash tests/kmod/build-check.sh "$kdir" 2>&1)"; then
+              echo "$out"
+            else
+              echo "$out"; failed=1
+              { echo "- ${{ matrix.system }}: модуль не собирается для $(basename "$kdir")"; echo '  ```'; echo "$out" | tail -n 15 | sed 's/^/  /'; echo '  ```'; } >> kernels.md
+            fi
+            echo "::endgroup::"
+          done
+          exit $failed
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: kernels-${{ matrix.system }}
+          path: kernels.md
+          if-no-files-found: ignore
+  upstream:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash tests/upkeep/upstream.sh | tee upstream.md
+      - uses: actions/upload-artifact@v4
+        with: {name: upstream, path: upstream.md}
+  python:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python tests/upkeep/python-outdated.py | tee python.md
+      - uses: actions/upload-artifact@v4
+        with: {name: python, path: python.md}
+  report:
+    needs: [kernels, upstream, python]
+    if: always() && github.event_name != 'push'
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: {path: found}
+      - name: One issue with everything found
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -eu
+          section() { if [ -s "$2" ]; then printf '### %s\n\n%s\n\n' "$1" "$(cat "$2")"; fi; }
+          cat found/kernels-*/kernels.md > kernels.md 2>/dev/null || :
+          body="$( { section 'Ядра: модуль AmneziaWG не собирается' kernels.md
+                     section 'Новые версии upstream' found/upstream/upstream.md
+                     section 'Пакеты Python панели' found/python/python.md; } )"
+          title='Еженедельная проверка'
+          open="$(gh issue list --state open --search "\"$title\" in:title" --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -n1)"
+          if [ -n "$body" ]; then
+            text="$(printf 'Найдено при проверке %s (%s):\n\n%s\nПроверка повторяется каждый понедельник; issue закроется сам, когда всё будет в порядке.\n' "$(date -u +%F)" "$RUN" "$body")"
+            if [ -n "$open" ]; then gh issue edit "$open" --body "$text"; gh issue comment "$open" --body "Обновлено $(date -u +%F): $RUN"
+            else gh issue create --title "$title" --body "$text"; fi
+          elif [ -n "$open" ]; then
+            gh issue close "$open" --comment "Всё в порядке на $(date -u +%F): $RUN"
+          fi

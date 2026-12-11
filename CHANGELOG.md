@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.0.4] — 2026-12-11
+
+- **Weekly upkeep in CI.** Every Monday a workflow builds the pinned AmneziaWG module against the newest kernels of every supported system (Ubuntu 24.04 with its HWE kernels, Ubuntu 26.04, Rocky Linux 9 and 10), looks for a newer AmneziaWG kernel module or amneziawg-tools upstream, and for newer versions of the panel's Python packages. Whatever it finds goes into one issue, “Еженедельная проверка”, updated each week and closed by itself when all is clear; a kernel the module no longer builds for also fails the run. So a new distribution kernel that breaks the build shows up before a server reboots into it.
+- The installer prepares the module source with the same script as that check (`scripts/kmod-source.sh`): the pinned commit, the Rocky guard, the UDP tunnel patch and the stand-ins the kernel already has. Nothing changes in what gets built.
+
 ## [1.0.3] — 2026-12-11
 
 - **Release notes in the panel's language.** Maintenance → Update showed the notes of a new release in English and Russian one after the other; now only the part in the language of the panel is shown (notes without the two headings are shown as they are).

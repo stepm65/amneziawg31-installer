@@ -6,7 +6,7 @@ ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 KERNEL_COMMIT=4569c4c67f3a57414969260cafbbd04694fbaae0
 TOOLS_TAG=v3.1.20260812
 EXPECTED_VERSION=3.1.20260812
-PATCH_FILE="$ROOT/patches/ubuntu-26.04-udp-tunnel-pr265.patch"
+PATCH_FILE="$ROOT/patches/ubuntu-26.04-udp-tunnel-pr265.patch"   # applied by scripts/kmod-source.sh
 say(){ printf '[AWG31/prepare] %s\n' "$*"; }
 die(){ printf '[AWG31/prepare ERROR] %s\n' "$*" >&2; exit 1; }
 # L RU EN: the message in the language of the installation (AWG31_LANG, set by install.sh).
@@ -55,26 +55,13 @@ dkms_build() {
 # patch for kernels whose UDP tunnel API changed (7.0 and distro backports).
 build_from_source() {
     local with_patch="$1"
-    rm -rf -- "$work/module"
-    git clone -q https://github.com/amnezia-vpn/amneziawg-linux-kernel-module.git "$work/module"
-    git -C "$work/module" checkout -q --detach "$KERNEL_COMMIT"
-    [[ "$(git -C "$work/module" rev-parse HEAD)" == "$KERNEL_COMMIT" ]] || die "$(L 'Неожиданный коммит исходников модуля' 'Unexpected kernel source commit')"
-    # RHEL-family kernels (Rocky 9.8+) backport timer_container_of() and drop
-    # from_timer(); the module's compat header must not redefine it there.
-    # The guard changes nothing on kernels that do not have the macro.
-    sed -i 's/^#define timer_container_of from_timer$/#ifndef timer_container_of\n#define timer_container_of from_timer\n#endif/' \
-        "$work/module/src/compat/compat.h"
-    grep -q '^#ifndef timer_container_of$' "$work/module/src/compat/compat.h" || die "$(L 'Неожиданный compat.h в исходниках модуля' 'Unexpected compat.h in the pinned module source')"
+    # 1.0.4: the same preparation as the weekly kernel check in CI (scripts/kmod-source.sh): the pinned
+    # commit, the timer_container_of guard, the UDP tunnel patch (PR #265) and the stand-ins the kernel has.
     if [[ "$with_patch" == 1 ]]; then
         say "$(L 'Применяем патч совместимости UDP-туннеля (upstream PR #265)' 'Applying the UDP tunnel compatibility patch (upstream PR #265)')"
-        git -C "$work/module" apply --check "$PATCH_FILE" || die "$(L 'Патч совместимости не применяется; проверьте исходники' 'Compatibility patch does not apply; inspect sources')"
-        git -C "$work/module" apply "$PATCH_FILE"
     fi
-    # After the patch, which expects the pinned text around its hunk.
-    # Enterprise kernels (Rocky 10: 6.12 with parts of 6.15-6.18) already have some of the
-    # stand-ins compat.h defines for old kernels: switch those off, judged by the kernel headers.
-    python3 "$ROOT/scripts/kmod-compat.py" "/lib/modules/$kernel/build" "$work/module/src" \
-        || die "$(L 'Неожиданный compat.h в исходниках модуля' 'Unexpected compat.h in the pinned module source')"
+    bash "$ROOT/scripts/kmod-source.sh" "$work/module" "/lib/modules/$kernel/build" "$with_patch" "$KERNEL_COMMIT" ||
+        die "$(L 'Исходники модуля не подготовлены (причина выше)' 'The module source could not be prepared (the reason is above)')"
     say "$(L "Копируем исходники в DKMS и собираем для ядра $kernel" "Copying source to DKMS and building for kernel $kernel")"
     make -C "$work/module/src" dkms-install
     dkms add -m amneziawg -v 1.0.0

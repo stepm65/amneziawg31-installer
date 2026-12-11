@@ -14,6 +14,8 @@ The panel: `src/web.py` holds the core (settings, sign-in, sessions, the page fr
 
 The light theme is derived from the dark one by a script: after editing `src/panel.css` or `src/md3.css` run `python3 scripts/light-theme.py` (a test checks that the generated part of `md3.css` is current). Browser tests run in Chromium; `AWG31_TEST_BROWSERS=chromium,firefox,webkit` adds Firefox and WebKit (needs `python -m playwright install firefox webkit`).
 
+Every Monday the "Weekly upkeep" workflow builds the pinned module against the newest kernels of every supported system (`tests/kmod/build-check.sh`, with the installer's own `scripts/kmod-source.sh`), checks upstream AmneziaWG (`tests/upkeep/upstream.sh`) and the Python packages (`tests/upkeep/python-outdated.py`), and keeps one issue, "Еженедельная проверка", with what it found. Run it by hand from the Actions tab (Run workflow).
+
 Releases are built by GitHub Actions: set the number in `VERSION`, then push a tag `vX.Y.Z` or publish a release with that tag on github.com, and the workflow runs the tests, builds `awg31-console-vX.Y.Z.tar.gz` with its `.sha256` and publishes the release.
 
 Third-party components and font licences are listed in [THIRD_PARTY.md](../THIRD_PARTY.md).
