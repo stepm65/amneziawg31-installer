@@ -4,6 +4,8 @@ import json
 import re
 from pathlib import Path
 
+import controller_messages
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ('src/awg31ctl', 'src/awg31mgr', 'src/awg31admin.py', 'scripts/restore-backup.py')
 
@@ -11,16 +13,32 @@ SOURCES = ('src/awg31ctl', 'src/awg31mgr', 'src/awg31admin.py', 'scripts/restore
 def test_controller_errors_are_messages_the_controller_really_sends():
     errors = json.loads((ROOT / 'src/locales/controller-errors.json').read_text(encoding='utf-8'))
     assert set(errors) == {'ru', 'en'}
-    controller = ''.join((ROOT / name).read_text() for name in SOURCES)
+    sent, labels = controller_messages.messages(), controller_messages.constants()
     for lang, table in errors.items():
         assert table
         for message, translated in table.items():
-            assert message in controller, f'{lang}: nobody sends {message!r}'
+            # Every key is a message somebody raises, or a label that goes into one ("Порт").
+            assert message in sent or ('{' not in message and message in labels), f'{lang}: nobody sends {message!r}'
             assert translated.strip() and translated != message
+            assert sorted(re.findall(r'\{([a-z0-9_]+)\}', message)) == sorted(re.findall(r'\{([a-z0-9_]+)\}', translated)), message
         # A translation into Russian is Russian, into English has no Cyrillic.
         for translated in table.values():
             assert bool(re.search('[а-яё]', translated, re.I)) == (lang == 'ru'), translated
     assert 'KNOWN_ERRORS = {' not in (ROOT / 'src/web.py').read_text()
+
+
+# A message that only repeats another program's words: nothing to translate.
+UNTRANSLATED = {'journalctl: {detail}'}
+
+
+def test_every_controller_message_has_a_translation():
+    errors = json.loads((ROOT / 'src/locales/controller-errors.json').read_text(encoding='utf-8'))
+    missing = []
+    for message, where in controller_messages.messages().items():
+        target = 'en' if re.search('[а-яё]', message, re.I) else 'ru'
+        if message not in errors[target] and message not in UNTRANSLATED:
+            missing.append(f'{where[0]}: {message}')
+    assert not missing, '\n'.join(missing)
 
 
 def test_panelkit_holds_only_pure_helpers():

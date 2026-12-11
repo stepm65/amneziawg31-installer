@@ -241,7 +241,7 @@ def test_error_pages_carry_an_error_status(ui):
     reply = client.post('/server/create', data={'csrf': token(page), 'interface': 'awg2', 'subnet': '10.9.0.0/24',
                                                 'port': '45678', 'mtu': '1280', 'endpoint': 'vpn.example.test',
                                                 'dns': '1.1.1.1', 'mode': 'full', 'uplink': 'ens3'})
-    assert reply.status_code == 400 and 'UDP port already used' in reply.text
+    assert reply.status_code == 400 and 'UDP-порт уже занят: awg0' in reply.text   # 0.50: in the panel's language
 
 
 # --- 6. asset versions --------------------------------------------------------

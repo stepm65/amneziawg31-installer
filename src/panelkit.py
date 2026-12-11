@@ -1,5 +1,5 @@
 """Pure helpers of the panel: icons and HTML escaping, sizes and times, the TOTP check,
-the DTLS probe packet and the router subscription script.
+the DTLS probe packet, the router subscription script and the translator of controller errors.
 
 Nothing here reads the panel's settings or calls the controller, so web.py imports these
 as they are and tests can still replace web.py's own state (0.49: moved out of web.py).
@@ -331,3 +331,27 @@ def age_text(seconds, t):
     if seconds < 3600: return t('age_min').format(n=max(1, seconds // 60))
     if seconds < 2 * 86400: return t('age_hours').format(n=seconds // 3600)
     return t('age_days').format(n=seconds // 86400)
+
+
+def error_translator(table):
+    """A function: controller message -> the same message from `table` (one language of
+    locales/controller-errors.json), by the exact text or by a template whose {fields} stand for the
+    varying parts. A label caught by a field ("Порт" in "Порт: …") is looked up on its own; an
+    unfamiliar message comes back as it is (0.50)."""
+    patterns = []
+    for key, value in table.items():
+        if '{' not in key: continue
+        parts = re.split(r'\{([a-z0-9_]+)\}', key)
+        regex = ''.join(re.escape(part) if i % 2 == 0 else f'(?P<{part}>.+?)' for i, part in enumerate(parts))
+        patterns.append((len(''.join(parts[::2])), re.compile(regex + r'\Z', re.S), value))
+    # The most specific template first: "VPN subnet overlaps {other}" before "{key} overlaps {key2}".
+    patterns = [(pattern, value) for _, pattern, value in sorted(patterns, key=lambda item: -item[0])]
+
+    def translate(message):
+        text = str(message)
+        if text in table: return table[text]
+        for pattern, value in patterns:
+            match = pattern.match(text)
+            if match: return value.format(**{name: table.get(part, part) for name, part in match.groupdict().items()})
+        return text
+    return translate

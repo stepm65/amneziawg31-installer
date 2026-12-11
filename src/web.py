@@ -30,7 +30,7 @@ import awg31webauthn as webauthn
 from panelkit import (  # noqa: F401
     ICONS, icon, h, _version_tuple, human_size, gib_format, nice_bytes_max, CT_UNITS, CT_STEPS,
     traffic_scale, traffic_label, duration_text, ago, nice_time, age_text, uptime_text, csv_cell, prom_label,
-    ua_short, totp_step, dtls_client_hello, certificate_pin, watchdog_script,
+    ua_short, totp_step, dtls_client_hello, certificate_pin, watchdog_script, error_translator,
 )
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -121,9 +121,11 @@ login_attempts = {}
 LOCALES = Path(__file__).resolve().with_name('locales')
 TEXT = {lang: json.loads((LOCALES / f'{lang}.json').read_text(encoding='utf-8')) for lang in ('ru', 'en')}
 
-# Expected errors of the privileged controller, translated for the other language (by the exact message);
-# an unfamiliar error stays visible as it is, escaped.
+# Errors of the privileged controller in the other language (0.50: all of them). A key is the exact message,
+# or a template whose {fields} stand for the varying parts; an unfamiliar error stays visible as it is, escaped.
 KNOWN_ERRORS = json.loads((LOCALES / 'controller-errors.json').read_text(encoding='utf-8'))
+
+ERROR_TRANSLATE = {lang: error_translator(table) for lang, table in KNOWN_ERRORS.items()}
 
 
 def lang_of(request):
@@ -163,7 +165,8 @@ def tr(lang, key):
 
 
 def controller_message(lang, message):
-    return KNOWN_ERRORS.get(lang, {}).get(str(message), str(message))
+    translate = ERROR_TRANSLATE.get(lang)
+    return translate(message) if translate else str(message)
 
 
 # Operations that only read. Within one request their answers are reused: a page
@@ -3785,7 +3788,7 @@ async def backup_remote_change(request: Request, action: str):
     except RuntimeError as exc: return error_page(request,tr(lang_of(request),'maintenance_error'),exc)
     try: ctl('backup-remote-test',{})
     except RuntimeError as exc:
-        request.session['remote_error']=str(exc)[:300]
+        request.session['remote_error']=controller_message(lang_of(request),exc)[:300]
         return RedirectResponse(back+'&remote=failed#remote-storage',status_code=303)
     return RedirectResponse(back+'&remote=tested#remote-storage',status_code=303)
 
@@ -3876,7 +3879,7 @@ def restore_progress(request, t):
                                         safe=state.get('pre_restore_backup', ''))
         return f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(text)}</span></p>'
     if state.get('error'):
-        return f'<div class="maint-warning is-error" role="alert">{icon("alert",20)}<p>{h(t("restore_failed").format(error=state["error"]))}</p></div>'
+        return f'<div class="maint-warning is-error" role="alert">{icon("alert",20)}<p>{h(t("restore_failed").format(error=controller_message(lang_of(request), state["error"])))}</p></div>'
     return f'<p class="bulk-notice" role="status">{icon("info",16)}<span>{h(t("restore_unknown"))}</span></p>'
 
 
@@ -4149,7 +4152,7 @@ def logs_tab(request, t, lang, part='services'):
         lines = ctl('logs-read', choice).get('lines', [])
         log_error = ''
     except RuntimeError as exc:
-        lines, log_error = [], str(exc)
+        lines, log_error = [], controller_message(lang_of(request), exc)
     sources = [(key, t('log_src_' + key.replace('-', '_'))) for key in LOG_SOURCE_KEYS] + \
               [(f'server:{iface}', t('log_src_server').format(iface=iface)) for iface in servers]
     def options(pairs, current):
@@ -4464,7 +4467,7 @@ async def update_start_route(request: Request):
 def update_status_api(request: Request):
     require_auth(request)
     try: status = ctl('update-status')
-    except RuntimeError as exc: return JSONResponse({'error': str(exc)}, status_code=400)
+    except RuntimeError as exc: return JSONResponse({'error': controller_message(lang_of(request), exc)}, status_code=400)
     return JSONResponse({'state': status.get('state') or {}, 'running': bool(status.get('running')),
                          'log': status.get('log', ''), 'version': status.get('version', '')},
                         headers={'Cache-Control': 'no-store'})
@@ -4474,7 +4477,7 @@ def update_status_api(request: Request):
 def logs_api(request: Request):
     require_auth(request)
     try: return JSONResponse(ctl('logs-read', log_query(request)), headers={'Cache-Control': 'no-store'})
-    except RuntimeError as exc: return JSONResponse({'error': str(exc)}, status_code=400)
+    except RuntimeError as exc: return JSONResponse({'error': controller_message(lang_of(request), exc)}, status_code=400)
 
 
 @app.get('/maintenance/logs/download')
@@ -5527,7 +5530,7 @@ def backup_verify_card(request, t, state, has_backups):
                     f'<small>{h(state.get("name", ""))} · {h(remote)}</small>')
         else:
             line = (f'<span class="tg-state is-off">{h(t("bverify_failed").format(when=when))}</span>'
-                    f'<small>{h(state.get("name", ""))}: {h(state.get("error", ""))}</small>')
+                    f'<small>{h(state.get("name", ""))}: {h(controller_message(lang_of(request), state.get("error", "")))}</small>')
     else:
         line = f'<span class="tg-state">{h(t("bverify_never"))}</span>'
     return (f'<section class="backup-verify-card"><div class="backup-verify-head"><h3>{icon("shield",18)}{h(t("bverify_title"))}</h3>'
@@ -6042,7 +6045,7 @@ async def client_routing_preview(request: Request, name: str, interface: str = '
     require_csrf(request, form.get('csrf', ''))
     if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
     try: result = control(request, 'client-routing', {'name': name, 'routing': routing_from_form(form), 'preview': True})
-    except RuntimeError as exc: return JSONResponse({'error': str(exc)}, status_code=400)
+    except RuntimeError as exc: return JSONResponse({'error': controller_message(lang_of(request), exc)}, status_code=400)
     return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
 
@@ -6051,7 +6054,7 @@ async def client_routing_preview(request: Request, name: str, interface: str = '
 def client_routing_check(request: Request, name: str, q: str = '', interface: str = ''):
     if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
     try: result = control(request, 'routing-check', {'name': name, 'query': q[:253]})
-    except RuntimeError as exc: return JSONResponse({'error': str(exc)}, status_code=400)
+    except RuntimeError as exc: return JSONResponse({'error': controller_message(lang_of(request), exc)}, status_code=400)
     t = lambda key: tr(lang_of(request), key)
     for item in result.get('results') or []:
         if item.get('reason') in ('service', 'list', 'list_merged'): item['match'] = list_label(str(item.get('match', '')), t)
@@ -6278,7 +6281,7 @@ async def routing_template_save_old(request: Request, interface: str):
 async def _template_preview(request, interface):
     form = await request.form(); require_csrf(request, form.get('csrf', ''))
     try: result = ctl('client-routing', {'interface': interface, 'name': '', 'routing': routing_from_form(form), 'preview': True})
-    except RuntimeError as exc: return JSONResponse({'error': str(exc)}, status_code=400)
+    except RuntimeError as exc: return JSONResponse({'error': controller_message(lang_of(request), exc)}, status_code=400)
     return JSONResponse(result, headers={'Cache-Control': 'no-store'})
 
 
@@ -6325,7 +6328,7 @@ def service_sets_panel(request, t):
     except HTTPException:
         return f'<section class="maint-form-panel"><p class="info-line">{icon("info",14)}<span>{h(t("route_lib_no_servers"))}</span></p></section>'
     except RuntimeError as exc:
-        return f'<p class="bulk-notice is-warn" role="alert">{icon("alert",16)}<span>{h(str(exc))}</span></p>'
+        return f'<p class="bulk-notice is-warn" role="alert">{icon("alert",16)}<span>{h(controller_message(lang_of(request), exc))}</span></p>'
     items, missing = listed.get('services') or [], listed.get('missing') or []
     notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("route_svc_updated"))}</span></p>'
               if request.query_params.get('saved') == '1' else '')

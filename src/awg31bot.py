@@ -106,6 +106,20 @@ def cron_due(fields, moment):
         return on_day and on_weekday
     return on_day or on_weekday
 
+
+def _controller_errors():
+    """The panel's translations of controller errors (0.50), from locales/ next to this file.
+    The token check run by the installer has no panel beside it: errors then stay as they are."""
+    try:
+        from panelkit import error_translator
+        table = json.loads((Path(__file__).resolve().with_name('locales') / 'controller-errors.json').read_text(encoding='utf-8'))
+        return {lang: error_translator(entries) for lang, entries in table.items()}
+    except (ImportError, OSError, ValueError):
+        return {}
+
+
+CONTROLLER_ERRORS = _controller_errors()
+
 TEXT = {
     'ru': {
         'menu': '<b>AmneziaWG 3.1 Console</b>\nВыберите раздел.',
@@ -621,6 +635,11 @@ class Bot:
     def t(self, key, **values):
         return TEXT[self.config['lang']][key].format(**{k: html.escape(str(v)) for k, v in values.items()})
 
+    def error_text(self, exc):
+        """A controller error in the bot's language (the controller speaks Russian or English)."""
+        translate = CONTROLLER_ERRORS.get(self.config.get('lang', 'ru'))
+        return translate(str(exc)) if translate else str(exc)
+
     def plain(self, key, **values):
         """Unescaped text for use as a value of t(), which escapes it once."""
         return TEXT[self.config['lang']][key].format(**values)
@@ -882,7 +901,7 @@ class Bot:
         try:
             made = self.ctl('owner-device-add', {'telegram_id': str(user), 'kind': kind})
         except BotError as exc:
-            self.show(chat, self.t('device_refused', reason=str(exc)[:200]))
+            self.show(chat, self.t('device_refused', reason=self.error_text(exc)[:200]))
             return
         self.owners_at = None
         self.show(chat, self.t('device_added', name=made['name']))
@@ -1372,7 +1391,7 @@ class Bot:
             action()
         except BotError as exc:
             try:
-                self.show(chat, self.t('error', message=str(exc)))
+                self.show(chat, self.t('error', message=self.error_text(exc)))
             except BotError as failure:
                 log(f'cannot report an error: {failure}')
         except Exception as exc:              # a broken handler must not stop the bot

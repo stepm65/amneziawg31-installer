@@ -130,7 +130,7 @@ def test_a_restore_waits_for_the_restart_and_shows_the_result(ui):
     assert ('backup-restore-status', {'unit': unit}) in calls
     assert 'Восстановлено из копии awg31-20261210T071415Z-14d48db9b8.tar.gz (awg0)' in done and 'awg31-20261210T083609Z-706e269b2c.tar.gz' in done
     answers['now'] = {'ok': False, 'error': 'Backup checksum mismatch'}
-    assert 'Восстановление не удалось, прежнее состояние возвращено: Backup checksum mismatch' in client.get(f'/maintenance?tab=restore&restored={unit}').text
+    assert 'Восстановление не удалось, прежнее состояние возвращено: Контрольные суммы копии не совпадают: файл повреждён' in client.get(f'/maintenance?tab=restore&restored={unit}').text
     app.ctl = original
     page = client.get('/maintenance?tab=restore').text
     assert 'пароль и учётные записи панели останутся текущими' in page                       # the restore keeps auth.json

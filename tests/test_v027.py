@@ -93,7 +93,7 @@ def test_backups_tab_shows_the_last_check_and_runs_one(ui):
         return original(op, data)
     app.ctl = fake
     page = client.get('/maintenance?tab=backup-schedule')
-    assert 'Проверка резервных копий' in page.text and 'Не пройдена 2026-11-28' in page.text and 'Backup checksum mismatch' in page.text
+    assert 'Проверка резервных копий' in page.text and 'Не пройдена 2026-11-28' in page.text and 'Контрольные суммы копии не совпадают: файл повреждён' in page.text
     assert '<option value="each" selected>Каждую новую</option>' in page.text
     done = client.post('/maintenance/backup/verify', data={'csrf': token(page)}, follow_redirects=False)
     assert done.status_code == 303 and ('backup-verify', {}) in calls

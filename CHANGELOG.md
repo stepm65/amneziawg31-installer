@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.50.0] — 2026-12-11
+
+- **Every error of the controller now speaks the panel's language.** Until now only about 30 messages were translated: in the English panel most refusals (“Строка 3: пустое значение”, “Сервер не найден”) came in Russian, and in the Russian panel the messages about accounts, backups, Telegram and routes came in English. All about 400 messages are translated now, those with values too: a line number, a port, a server or owner name, a network stay in place (“Line 3: empty value”, “VPN-сеть пересекается с awg1”), and a label inside a message is translated as well (“Port: …”). The Telegram bot shows the same errors in its own language. A test finds every message the controller, the helper and the panel can raise and fails if one has no translation.
+- Error messages now reach the panel's language also in the logs, the remote storage check, the routing previews and checks, the service sets, the backup check card and the restore result.
+
 ## [0.49.0] — 2026-12-11
 
 - **The README is short now** (about 160 lines instead of 540): what the console does, requirements, installation, the console commands, update and compatibility. The details moved to guides in `docs/`, each in English and Russian: installation in detail (unattended, answers file, dry run, variables, checksums, interrupted installation), the panel, the Telegram bot, update and rollback, security notes and files, development. The stale version number at the top of the README gave way to a link to the latest release; Ubuntu 26.04 lists what was confirmed on a live server, restoring a backup included.
