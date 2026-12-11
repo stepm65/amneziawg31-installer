@@ -516,6 +516,7 @@ install -o root -g root -m 644 "$DIR"/src/locales/*.json /opt/awg31-panel/locale
 install -o root -g root -m 644 "$DIR/src/awg31client.py" /opt/awg31-panel/awg31client.py
 install -o root -g root -m 644 "$DIR/src/amnezialink.py" /opt/awg31-panel/amnezialink.py
 install -o root -g root -m 644 "$DIR/src/quicinitial.py" /opt/awg31-panel/quicinitial.py
+install -o root -g root -m 644 "$DIR/src/panelkit.py" /opt/awg31-panel/panelkit.py
 install -o root -g root -m 644 "$DIR/src/awg31import.py" /opt/awg31-panel/awg31import.py
 install -o root -g root -m 644 "$DIR/src/awg31webauthn.py" /opt/awg31-panel/awg31webauthn.py
 install -o root -g root -m 644 "$DIR/src/awg31bot.py" /opt/awg31-panel/awg31bot.py

@@ -4,11 +4,9 @@ import copy
 import csv
 import hashlib
 import hmac
-import html
 import io
 import base64
 import json
-import math
 import os
 from pathlib import Path
 import secrets
@@ -27,6 +25,13 @@ from amnezialink import build_vpn_uri
 import quicinitial
 import awg31import
 import awg31webauthn as webauthn
+# 0.49: pure helpers (icons, escaping, sizes and times, TOTP, the subscription script) live in panelkit;
+# they use none of the module state that tests replace, so they stay importable from here.
+from panelkit import (  # noqa: F401
+    ICONS, icon, h, _version_tuple, human_size, gib_format, nice_bytes_max, CT_UNITS, CT_STEPS,
+    traffic_scale, traffic_label, duration_text, ago, nice_time, age_text, uptime_text, csv_cell, prom_label,
+    ua_short, totp_step, dtls_client_hello, certificate_pin, watchdog_script,
+)
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.exception_handlers import http_exception_handler
@@ -67,11 +72,6 @@ def panel_version():
         if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', text):
             return text
     return ''
-
-
-def _version_tuple(text):
-    match = re.fullmatch(r'v?([0-9]+)\.([0-9]+)\.([0-9]+)', str(text or ''))
-    return tuple(int(x) for x in match.groups()) if match else None
 
 
 def _fetch_latest_release(force=False):
@@ -121,123 +121,9 @@ login_attempts = {}
 LOCALES = Path(__file__).resolve().with_name('locales')
 TEXT = {lang: json.loads((LOCALES / f'{lang}.json').read_text(encoding='utf-8')) for lang in ('ru', 'en')}
 
-
-# Dedicated server-aware navigation and backup administration.
-
-# Operations/maintenance translations; all UI strings remain self-hosted.
-
-# New peer routing / CPS labels. Kept in both locales and without CDN resources.
-
-
-
-# Layout and maintenance navigation labels.
-
-# Translate expected validation errors from the privileged controller; unfamiliar errors
-# remain escaped and visible for debugging (no controller functionality is changed).
-KNOWN_ERRORS = {
-    'en': {
-        'Поддерживаются IPv4-сети с маской /24…/29': 'Only IPv4 subnets /24 through /29 are supported',
-        'Недопустимая VPN-сеть': 'Invalid VPN subnet',
-        'IPv6 endpoint не поддерживается': 'IPv6 endpoints are not supported',
-        'Нужен IPv4 или DNS-имя (без порта)': 'Enter an IPv4 address or a DNS name (without port)',
-        'DNS должен быть IPv4': 'DNS must be an IPv4 address',
-        'Порт 1…65535': 'Port must be 1–65535',
-        'MTU должен быть 576…1420': 'MTU must be 576–1420',
-        'Пустой JSON запрос': 'Empty JSON request',
-        'Нужен JSON объект': 'A JSON object is required',
-        'Имя: латиница, цифры, -, _; до 32 символов': 'Name: Latin letters, numbers, - and _, up to 32 characters',
-        'Свободных адресов нет': 'No available IP addresses',
-        'Неверное имя клиента': 'Invalid client name',
-        'Адрес клиента должен быть IPv4': 'Client address must be IPv4',
-        'Адрес должен быть свободным хостом в VPN-подсети': 'Address must be an unused host inside the VPN subnet',
-        'Адрес зарезервирован сервером': 'Address is reserved for the server',
-        'Адрес уже назначен другому клиенту': 'Address is already assigned to another client',
-        'Клиент не найден': 'Client not found',
-        'Клиент отключён': 'Client is disabled',
-        'Сервер не инициализирован': 'Server is not initialized',
-        'Неподдерживаемая команда': 'Unsupported command',
-    },
-    # 0.47: an uploaded backup file (the controller answers in English).
-    'ru': {
-        'Invalid backup file': 'Файл копии повреждён',
-        'The file is empty or larger than 20 MiB': 'Файл пустой или больше 20 МиБ',
-        'Not a backup archive (.tar.gz or .tar.gz.gpg)': 'Это не архив резервной копии (.tar.gz или .tar.gz.gpg)',
-        'A different backup with this name is already on the server': 'На сервере уже есть другая копия с таким именем',
-        'Cannot decrypt the backup: wrong passphrase or damaged file':
-            'Копию не удалось расшифровать: она зашифрована другой парольной фразой или повреждена. Задайте ту же фразу в «Шифрование и вынос» и загрузите снова.',
-        'This backup is encrypted. Enter its passphrase first: sudo awg31 backup-encryption on':
-            'Копия зашифрована. Сначала задайте её парольную фразу в «Шифрование и вынос» (или sudo awg31 backup-encryption on).',
-        'Unsupported backup format': 'Неизвестный формат копии',
-        'Invalid backup archive': 'Архив копии повреждён',
-        'Backup manifest does not match files': 'Состав копии не совпадает с её описанием',
-        'Backup checksum mismatch': 'Контрольные суммы копии не совпадают: файл повреждён',
-    },
-}
-
-ICONS = {
-    'sun': '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
-    'moon': '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
-    'contrast': '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor" stroke="none"/>',
-    'home': '<path d="m3 10 9-7 9 7v10a1 1 0 0 1-1 1h-5v-7H9v7H4a1 1 0 0 1-1-1z"/>',
-    'users': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/>',
-    'settings': '<path d="M4 7h9m4 0h3M4 17h3m4 0h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>',
-    'server': '<rect x="3" y="3" width="18" height="8" rx="2"/><rect x="3" y="13" width="18" height="8" rx="2"/><path d="M7 7h.01M7 17h.01"/>',
-    'network': '<rect x="9" y="2" width="6" height="5" rx="1"/><rect x="2" y="17" width="6" height="5" rx="1"/><rect x="16" y="17" width="6" height="5" rx="1"/><path d="M12 7v6M5 17v-4h14v4"/>',
-    'radio': '<circle cx="12" cy="12" r="2"/><path d="M16.2 7.8a6 6 0 0 1 0 8.4m-8.4 0a6 6 0 0 1 0-8.4m11.2-2.8a10 10 0 0 1 0 14M5 19a10 10 0 0 1 0-14"/>',
-    'layers': '<path d="m12 2 9 5-9 5-9-5 9-5Zm-9 10 9 5 9-5M3 17l9 5 9-5"/>',
-    'shield': '<path d="M12 22s8-4 8-11V5l-8-3-8 3v6c0 7 8 11 8 11z"/><path d="m9 12 2 2 4-4"/>',
-    'globe': '<circle cx="12" cy="12" r="10"/><path d="M2 12h20M12 2a15 15 0 0 1 0 20M12 2a15 15 0 0 0 0 20"/>',
-    'plus': '<path d="M12 5v14M5 12h14"/>',
-    'file': '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h8"/>',
-    'pause': '<path d="M9 5v14M15 5v14"/>',
-    'play': '<path d="m8 5 11 7-11 7z"/>',
-    'trash': '<path d="M3 6h18m-2 0-1 14H6L5 6m4 0V4h6v2M10 10v6M14 10v6"/>',
-    'restart': '<path d="M20 7v5h-5"/><path d="M20 12a8 8 0 1 0-2.3 5.7"/>',
-    'logout': '<path d="M10 17l5-5-5-5M15 12H3"/><path d="M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7"/>',
-    'lock': '<rect x="4" y="10" width="16" height="12" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
-    'activity': '<path d="M3 12h4l3-7 4 14 3-7h4"/>',
-    'link': '<path d="M10 13a5 5 0 0 0 7.5.5l3-3a5 5 0 0 0-7-7l-1.7 1.7M14 11a5 5 0 0 0-7.5-.5l-3 3a5 5 0 0 0 7 7l1.7-1.7"/>',
-    'search': '<circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/>',
-    'clock': '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
-    'calendar': '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 11h18"/>',
-    'info': '<circle cx="12" cy="12" r="10"/><path d="M12 11v6M12 7h.01"/>',
-    'check': '<path d="m5 12 4 4L19 6"/>',
-    'arrow': '<path d="M5 12h14m-6-6 6 6-6 6"/>',
-    'menu': '<path d="M4 7h16M4 12h16M4 17h16"/>',
-    'chevron-left': '<path d="m15 18-6-6 6-6"/>',
-    'chevron-right': '<path d="m9 18 6-6-6-6"/>',
-    'download': '<path d="M12 3v12m-4-4 4 4 4-4M4 17v4h16v-4"/>',
-    'logs': '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
-    'tag': '<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
-    'arrow-up': '<path d="M12 19V5M5 12l7-7 7 7"/>',
-    'archive': '<rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v12h14V9M10 14h4"/>',
-    'alert': '<path d="M12 3 2 21h20L12 3zM12 9v5M12 18h.01"/>',
-    'more': '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
-    'terminal': '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 4 3-4 3m6 0h4"/>',
-    'key': '<circle cx="8" cy="15" r="4"/><path d="m11 12 10-10m-5 5 3 3"/>',
-    'list': '<path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/>',
-    'bell': '<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',
-    'send': '<path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/>',
-    'eye': '<path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
-    'cpu': '<rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6v6H9zM9 1v4M15 1v4M9 19v4M15 19v4M1 9h4M1 15h4M19 9h4M19 15h4"/>',
-    'hard-drive': '<rect x="2" y="7" width="20" height="11" rx="2"/><path d="M6 14h.01M10 14h.01"/>',
-    'route': '<circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="M5 8v7a3 3 0 0 0 3 3h9M19 16V9a3 3 0 0 0-3-3H9"/>',
-    'x': '<path d="M18 6L6 18M6 6l12 12"/>',
-    'upload': '<path d="M12 15V3m-4 4 4-4 4 4M4 17v4h16v-4"/>',
-
-}
-
-
-def icon(name, size=20):
-    path = ICONS.get(name, ICONS['info'])
-    return (f'<svg class="icon" width="{size}" height="{size}" viewBox="0 0 24 24" '
-            'fill="none" stroke="currentColor" stroke-width="1.8" '
-            'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
-            f'{path}</svg>')
-
-
-def h(value):
-    return html.escape(str(value), quote=True)
+# Expected errors of the privileged controller, translated for the other language (by the exact message);
+# an unfamiliar error stays visible as it is, escaped.
+KNOWN_ERRORS = json.loads((LOCALES / 'controller-errors.json').read_text(encoding='utf-8'))
 
 
 def lang_of(request):
@@ -1141,8 +1027,6 @@ def extra_lines_block(prefix, value, t):
             + f'<small>{h(t("extra_hint"))}</small></div>')
 
 
-
-
 def cps_block(prefix, values, checked, lang, extra=''):
     """I1–I5 editor shared by the new-client and client-detail forms."""
     t = lambda key: tr(lang, key)
@@ -1380,36 +1264,11 @@ def logout(request: Request):
     return RedirectResponse('/login', status_code=303)
 
 
-def human_size(value):
-    """Bytes as B / KiB / MiB / GiB / TiB for tables (exact values stay in the API)."""
-    try: n = float(value)
-    except (TypeError, ValueError): return '—'
-    for unit in ('B', 'KiB', 'MiB', 'GiB', 'TiB'):
-        if n < 1024 or unit == 'TiB':
-            return f'{n:.0f} {unit}' if unit == 'B' else f'{n:.1f} {unit}'
-        n /= 1024
-
-
 # Texts of the features added in 0.10.
 
 
 LAST_TOTP_STEP = [0]
 LAST_TOTP_STEPS = {}
-
-
-def totp_step(secret, code):
-    """RFC 6238 check with one step of clock drift; returns the matching time step or None."""
-    code = str(code).strip().replace(' ', '')
-    if not re.fullmatch(r'[0-9]{6}', code): return None
-    try: key = base64.b32decode(secret, casefold=True)
-    except ValueError: return None
-    now = int(time.time() // 30)
-    for step in (now, now - 1, now + 1):
-        digest = hmac.new(key, step.to_bytes(8, 'big'), hashlib.sha1).digest()
-        offset = digest[-1] & 15
-        value = (int.from_bytes(digest[offset:offset + 4], 'big') & 0x7fffffff) % 1000000
-        if hmac.compare_digest(f'{value:06d}', code): return step
-    return None
 
 
 def known_groups(request):
@@ -1548,16 +1407,6 @@ def quota_near(c):
     """An enabled client that has used more than 80% of its quota."""
     limit = int(c.get('traffic_limit_bytes') or 0)
     return bool(c.get('enabled')) and limit > 0 and int(c.get('used_bytes') or 0) >= limit * 0.8
-
-
-def uptime_text(seconds, t):
-    seconds = max(0, int(seconds))
-    days, rest = divmod(seconds, 86400)
-    hours, rest = divmod(rest, 3600)
-    minutes = rest // 60
-    if days: return t('dur_dh').format(d=days, h=hours)
-    if hours: return t('dur_hm').format(h=hours, m=minutes)
-    return t('dur_m').format(m=max(1, minutes))
 
 
 def sparkline(points, bucket, since, width=300, height=56):
@@ -2406,10 +2255,6 @@ def gib_bytes(raw):
     return int(value*1024**3)
 
 
-def gib_format(value):
-    return f'{int(value or 0)/1024**3:.3f}'.rstrip('0').rstrip('.') if value else '0'
-
-
 def build_client_link(obj, name):
     # The controller supplies only the one requested peer's data after auth.
     # The link carries the configuration without the admin's awg-quick lines.
@@ -2850,12 +2695,6 @@ def bulk_notice(request, t):
             + (f'<ul>{lines}</ul>' if lines else '') + '</div></div>')
 
 
-def csv_cell(value):
-    text = str(value if value is not None else '')
-    # A cell that a spreadsheet would read as a formula is written as text.
-    return "'" + text if text[:1] in ('=', '+', '-', '@', '\t', '\r') else text
-
-
 @app.get('/servers/{interface}/export/clients.csv')
 def clients_csv(request: Request, interface: str = ''):
     require_auth(request)
@@ -2928,7 +2767,6 @@ async def totp_recovery_route(request: Request):
     return recovery_codes_page(request, result.get('recovery_codes', []), lambda key: tr(lang, key), '/maintenance?tab=security')
 
 
-
 # ---------------------------------------------------------------- 0.17: routers, rotation, masking, probe
 NGINX_SITE = Path(os.environ.get('AWG31_NGINX_SITE', '/etc/nginx/conf.d/awg31-panel.conf'))
 SUB_TOKEN_RE = re.compile(r'^[A-Za-z0-9_-]{40,64}$')
@@ -2950,117 +2788,6 @@ def public_site():
     number = int(port.group(1))
     base = f'https://{host.group(1)}' + ('' if number == 443 else f':{number}')
     return {'base': base, 'cert': cert.group(1) if cert else '', 'sub_location': 'location /sub/' in text}
-
-
-def certificate_pin(path):
-    """sha256//… of a self-signed certificate's public key, so a router can trust exactly this one.
-    Empty for a certificate from a public CA (it renews, and curl checks it the usual way)."""
-    if not path:
-        return ''
-    try:
-        names = subprocess.run(['openssl', 'x509', '-in', path, '-noout', '-subject', '-issuer', '-nameopt', 'compat'],
-                               capture_output=True, text=True, timeout=10)
-        lines = dict(line.split('=', 1) for line in names.stdout.splitlines() if '=' in line)
-        if names.returncode or lines.get('subject', '').strip() != lines.get('issuer', '').strip():
-            return ''
-        pub = subprocess.run(['openssl', 'x509', '-in', path, '-noout', '-pubkey'], capture_output=True, timeout=10)
-        der = subprocess.run(['openssl', 'pkey', '-pubin', '-outform', 'der'], input=pub.stdout, capture_output=True, timeout=10)
-        if pub.returncode or der.returncode or not der.stdout:
-            return ''
-        return 'sha256//' + base64.b64encode(hashlib.sha256(der.stdout).digest()).decode()
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return ''
-
-
-def watchdog_script(url, pin, lang):
-    """A small POSIX sh script for a router or container: it keeps the tunnel's .conf current."""
-    note = ('Обновляет конфигурацию туннеля по ссылке-подписке AmneziaWG 3.1 Console.' if lang == 'ru'
-            else 'Keeps the tunnel configuration current from an AmneziaWG 3.1 Console subscription.')
-    return f'''#!/bin/sh
-# {note}
-#   sh awg-sub.sh          check once (for cron: */5 * * * *)
-#   sh awg-sub.sh --loop   check every INTERVAL seconds
-# Needs curl (BusyBox wget works only for a certificate from a public CA).
-URL='{url}'
-PIN='{pin}'
-IFACE="${{AWG_IFACE:-awg0}}"                                   # the tunnel interface = the .conf file name
-CONF="${{AWG_CONF:-/etc/amnezia/amneziawg/$IFACE.conf}}"
-INTERVAL="${{AWG_INTERVAL:-300}}"
-STALE="${{AWG_STALE:-180}}"                                    # seconds without a handshake = tunnel broken
-
-log() {{ echo "awg-sub: $*"; command -v logger >/dev/null 2>&1 && logger -t awg-sub "$*"; return 0; }}
-
-device() {{  # this router's ID for the link: the first router to fetch it becomes the only one
-    raw=''
-    [ -s /etc/machine-id ] && raw="$(cat /etc/machine-id)"
-    [ -n "$raw" ] || raw="$(cat /sys/class/net/*/address 2>/dev/null | grep -v '^00:00:00:00:00:00$' | sort | head -n 1)"
-    if [ -z "$raw" ]; then
-        [ -s "$CONF.device" ] || {{ head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n' > "$CONF.device"; chmod 600 "$CONF.device"; }}
-        raw="$(cat "$CONF.device")"
-    fi
-    if command -v sha256sum >/dev/null 2>&1; then printf '%s %s' "$raw" "$URL" | sha256sum | cut -c1-64
-    elif command -v openssl >/dev/null 2>&1; then printf '%s %s' "$raw" "$URL" | openssl dgst -sha256 | sed 's/.*= *//' | cut -c1-64
-    fi
-}}
-DEVICE="$(device)"
-
-fetch() {{  # $1 = file; prints the HTTP status
-    etag=''; [ -f "$CONF.etag" ] && etag="$(cat "$CONF.etag")"
-    if command -v curl >/dev/null 2>&1; then
-        if [ -n "$PIN" ]; then
-            curl -sS --max-time 25 -k --pinnedpubkey "$PIN" -H "If-None-Match: $etag" -H "X-AWG31-Device: $DEVICE" -D "$1.h" -o "$1" -w '%{{http_code}}' "$URL" 2>/dev/null || echo 000
-        else
-            curl -sS --max-time 25 -H "If-None-Match: $etag" -H "X-AWG31-Device: $DEVICE" -D "$1.h" -o "$1" -w '%{{http_code}}' "$URL" 2>/dev/null || echo 000
-        fi
-    elif [ -z "$PIN" ] && wget -q -T 25 -O "$1" "$URL"; then
-        echo 200
-    else
-        echo 000
-    fi
-}}
-
-stale() {{
-    last="$(awg show "$IFACE" latest-handshakes 2>/dev/null | awk '{{print $2}}' | sort -n | tail -n 1)"
-    [ -z "$last" ] || [ "$last" -eq 0 ] || [ $(( $(date +%s) - last )) -gt "$STALE" ]
-}}
-
-check() {{
-    tmp="$CONF.new"
-    code="$(fetch "$tmp")"
-    if [ "$code" = 000 ] && stale; then
-        # The broken tunnel may carry the default route: ask again without it.
-        awg-quick down "$IFACE" >/dev/null 2>&1
-        code="$(fetch "$tmp")"
-        [ "$code" = 200 ] || awg-quick up "$IFACE" >/dev/null 2>&1
-    fi
-    case "$code" in
-        200)
-            if grep -q '^\\[Interface\\]' "$tmp" && ! cmp -s "$tmp" "$CONF"; then
-                [ -f "$CONF" ] && cp "$CONF" "$CONF.bak"
-                mv "$tmp" "$CONF"; chmod 600 "$CONF"
-                sed -n 's/^[Ee][Tt][Aa][Gg]: *//p' "$tmp.h" 2>/dev/null | tr -d '\\r' > "$CONF.etag"
-                log "new configuration, restarting $IFACE"
-                awg-quick down "$IFACE" >/dev/null 2>&1
-                awg-quick up "$IFACE" || {{ log 'the new configuration failed, going back'; mv "$CONF.bak" "$CONF"; awg-quick up "$IFACE"; }}
-            else
-                sed -n 's/^[Ee][Tt][Aa][Gg]: *//p' "$tmp.h" 2>/dev/null | tr -d '\\r' > "$CONF.etag"
-                ip link show "$IFACE" >/dev/null 2>&1 || awg-quick up "$IFACE" >/dev/null 2>&1
-            fi ;;
-        304) ip link show "$IFACE" >/dev/null 2>&1 || awg-quick up "$IFACE" >/dev/null 2>&1 ;;
-        403) log 'the client is switched off in the panel' ;;
-        404) log 'the subscription link is no longer valid: ask for a new one' ;;
-        409) log 'the link is tied to another router: ask the administrator to unbind it' ;;
-        *) log "the subscription is not reachable (HTTP $code)" ;;
-    esac
-    rm -f "$tmp" "$tmp.h"
-}}
-
-if [ "${{1:-}}" = --loop ]; then
-    while :; do check; sleep "$INTERVAL"; done
-else
-    check
-fi
-'''
 
 
 def client_address(request):
@@ -3264,25 +2991,6 @@ def mask_defaults(state):
         return {'i1': state['mask_i1']}, True
     preset = {key: preset for key, _, preset in MASK_PROFILES}.get(state.get('mask_profile', 'none'))
     return ({'i1': cps_value(preset)}, True) if preset else ({}, False)
-
-
-def dtls_client_hello():
-    """A DTLS 1.2 ClientHello as a WebRTC browser sends it (use_srtp included); the random field changes on every send."""
-    suites = bytes.fromhex('c02bc02fcca9cca8c009c013c00ac014009c002f0035')
-    extensions = b''.join((
-        bytes.fromhex('00170000'),                                 # extended_master_secret
-        bytes.fromhex('ff01000100'),                               # renegotiation_info
-        bytes.fromhex('000a0008') + bytes.fromhex('0006001d00170018'),   # supported_groups x25519, P-256, P-384
-        bytes.fromhex('000b00020100'),                             # ec_point_formats
-        bytes.fromhex('000d0014') + bytes.fromhex('0012040308040401050308050501080606010201'),  # signature_algorithms
-        bytes.fromhex('000e0007') + bytes.fromhex('000400070001') + b'\x00',  # use_srtp: AEAD_AES_128_GCM, AES128_CM_SHA1_80
-    ))
-    tail = (b'\x00' + b'\x00' + len(suites).to_bytes(2, 'big') + suites + b'\x01\x00'
-            + len(extensions).to_bytes(2, 'big') + extensions)
-    body_len = 2 + 32 + len(tail)
-    handshake = b'\x01' + body_len.to_bytes(3, 'big') + b'\x00\x00' + b'\x00\x00\x00' + body_len.to_bytes(3, 'big')
-    record = b'\x16\xfe\xff' + b'\x00\x00' + b'\x00' * 6 + (len(handshake) + body_len).to_bytes(2, 'big')
-    return '<b 0x' + (record + handshake + b'\xfe\xfd').hex() + '><r 32><b 0x' + tail.hex() + '>'
 
 
 @app.post('/servers/{interface}/mask')
@@ -3518,8 +3226,6 @@ async def server_probe(request: Request, interface: str):
     return page(t('probe_title'), body, request)
 
 
-
-
 @app.post('/client/{name}/{action}')
 @app.post('/servers/{interface}/clients/{name}/{action}')
 def client_operation(request: Request, name: str, action: str, csrf: str = Form(...), interface: str = ''):
@@ -3569,7 +3275,6 @@ def pick_part(html, part, first):
     for name, piece in zip(pieces[1::2], pieces[2::2]):
         found[name] = found.get(name, '') + piece
     return found.get(part, '')
-
 
 
 DIAG_LABELS = {
@@ -4396,8 +4101,6 @@ def export_profile(request: Request, interface: str = ''):
                'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'})
 
 
-
-
 @app.post('/maintenance/password')
 async def change_password(request: Request):
     form=await request.form();require_csrf(request,form.get('csrf',''))
@@ -4421,14 +4124,6 @@ LOG_LINE_CHOICES = (100, 200, 500, 1000)
 def utc_minute(stamp):
     try: return datetime.fromtimestamp(int(stamp), timezone.utc).strftime('%Y-%m-%d %H:%M')
     except (TypeError, ValueError, OverflowError, OSError): return '—'
-
-
-def duration_text(seconds, lang):
-    seconds = max(0, int(seconds))
-    hours, minutes = seconds // 3600, seconds % 3600 // 60
-    if hours >= 24: return f'{hours // 24} {"д" if lang == "ru" else "d"} {hours % 24} {"ч" if lang == "ru" else "h"}'
-    if hours: return f'{hours} {"ч" if lang == "ru" else "h"} {minutes} {"мин" if lang == "ru" else "min"}'
-    return f'{max(1, minutes)} {"мин" if lang == "ru" else "min"}'
 
 
 def log_query(request):
@@ -4586,10 +4281,6 @@ def release_notes_text(body, limit=4000):
     text = re.sub(r'`([^`]+)`', r'\1', text)
     text = re.sub(r'\[([^\]]+)\]\((https?://[^)]+)\)', r'\1', text)
     return text[:limit] + ('…' if len(text) > limit else '')
-
-
-def nice_time(stamp):
-    return str(stamp or '').replace('T', ' ').replace('Z', ' UTC')
 
 
 def update_tab(request, t, lang, part='version'):
@@ -4779,8 +4470,6 @@ def update_status_api(request: Request):
                         headers={'Cache-Control': 'no-store'})
 
 
-
-
 @app.get('/api/logs')
 def logs_api(request: Request):
     require_auth(request)
@@ -4855,23 +4544,12 @@ def audit_csv(request: Request):
                     headers={'Content-Disposition': f'attachment; filename="{name}"', 'Cache-Control': 'no-store'})
 
 
-
-
-
-
-
-
-
 def ago_text(lang, seconds):
     'A short "12 s ago" for the presence column; the exact time stays in the tooltip.'
     seconds = max(0, int(seconds))
     for limit, size, unit in ((60, 1, 'unit_s'), (3600, 60, 'unit_m'), (86400, 3600, 'unit_h'), (None, 86400, 'unit_d')):
         if limit is None or seconds < limit:
             return tr(lang, 'ago').format(t=f'{seconds // size} {tr(lang, unit)}')
-
-
-
-
 
 
 # ------------------------------------------------------------------ 0.20: owners with several devices
@@ -5108,9 +4786,6 @@ async def owner_device(request: Request, owner_id: str):
     return RedirectResponse(f'/servers/{made["interface"]}/clients/{quote(made["name"], safe="")}', status_code=303)
 
 
-
-
-
 # ------------------------------------------------------------------ 0.21: clients from other panels
 IMPORT_SKIP_REASONS = ('key_mismatch', 'key_exists', 'no_address', 'invalid')
 
@@ -5246,41 +4921,8 @@ def import_apply(request, form, t, iface, keep_keys, keep_addresses, create_owne
     return page(t('maint_import'), body, request)
 
 
-
-
 # ------------------------------------------------------------------ 0.23: traffic chart of one client
 CLIENT_WINDOWS = ('24h', '7d', '30d')
-
-
-def nice_bytes_max(value):
-    """A round top for the scale: 1, 2 or 5 times a power of 1024 units."""
-    value = max(int(value or 0), 1)
-    unit = 1
-    while value > unit * 1024 and unit < 1024 ** 4:
-        unit *= 1024
-    for step in (1, 2, 5, 10, 20, 50, 100, 200, 500, 1000):
-        if value <= step * unit:
-            return step * unit
-    return 1024 * unit
-
-
-CT_UNITS = (('B', 1), ('KiB', 1024), ('MiB', 1024 ** 2), ('GiB', 1024 ** 3), ('TiB', 1024 ** 4))
-CT_STEPS = (0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000)
-
-
-def traffic_scale(peak):
-    """Round steps in one unit, as few as fit the peak in at most five: 0, 50, 100, 150 MiB."""
-    peak = max(int(peak or 0), 1)
-    name, size = CT_UNITS[0]
-    for unit_name, unit_size in CT_UNITS:
-        if peak >= unit_size: name, size = unit_name, unit_size
-    for step in CT_STEPS:
-        if (size > 1 or step >= 1) and math.ceil(peak / (step * size) - 1e-9) <= 5: break
-    return name, size, step, max(2, math.ceil(peak / (step * size) - 1e-9))
-
-
-def traffic_label(value, unit):
-    return '0' if not value else f'{value:g} {unit}'
 
 
 def client_traffic_svg(points, bucket, lang, t):
@@ -5352,8 +4994,6 @@ def client_traffic_section(request, name, t, lang):
         <span><i class="legend-rx"></i>{h(t('client_traffic_up'))}: <strong>{h(human_size(total_rx))}</strong></span>
         {peak}<small>{h(per)} · UTC</small></p>
       {body}</section>"""
-
-
 
 
 # ------------------------------------------------------------------ 0.23: one-time configuration links
@@ -5529,31 +5169,12 @@ def once_take(request: Request, interface: str, token: str):
     return once_page(lang, t('once_public_title'), content)
 
 
-
-
 # ------------------------------------------------------------------ 0.24: accounts, roles and sessions
 def my_record(request):
     me = current(request)
     if not me: return {}
     try: return account_record(read_auth(), me['name'])
     except (OSError, ValueError): return {}
-
-
-def ua_short(agent):
-    agent = str(agent or '')
-    browser = next((name for pattern, name in ((r'Edg/', 'Edge'), (r'OPR/|Opera', 'Opera'), (r'YaBrowser/', 'Yandex'),
-                                                (r'Firefox/', 'Firefox'), (r'Chrome/|CriOS/', 'Chrome'), (r'Version/.*Safari/', 'Safari'),
-                                                (r'curl/', 'curl')) if re.search(pattern, agent)), '')
-    system = next((name for pattern, name in ((r'iPhone|iPad', 'iOS'), (r'Android', 'Android'), (r'Windows', 'Windows'),
-                                               (r'Mac OS X|Macintosh', 'macOS'), (r'CrOS', 'ChromeOS'), (r'Linux', 'Linux'))
-                   if re.search(pattern, agent)), '')
-    return ' · '.join(x for x in (browser, system) if x) or (agent[:40] or '—')
-
-
-def ago(stamp, lang):
-    seconds = max(0, int(time.time() - int(stamp or 0)))
-    if seconds < 90: return 'только что' if lang == 'ru' else 'just now'
-    return duration_text(seconds, lang) + (' назад' if lang == 'ru' else ' ago')
 
 
 def panel_sessions_section(request, t, lang):
@@ -5731,8 +5352,6 @@ async def account_remove(request: Request, name: str):
     return RedirectResponse('/maintenance?tab=accounts&account=deleted', status_code=303)
 
 
-
-
 # ------------------------------------------------------------------ 0.25: passkeys (WebAuthn)
 PASSKEY_TTL = 300
 
@@ -5898,8 +5517,6 @@ def passkeys_section(request, t, lang):
             f'<p class="info-line">{h(t("passkey_hint"))}</p>{table}{add}</section>')
 
 
-
-
 # ------------------------------------------------------------------ 0.27: backup checks, databases, Prometheus metrics
 def backup_verify_card(request, t, state, has_backups):
     if state.get('checked_at'):
@@ -5964,10 +5581,6 @@ def metrics_settings():
     if not isinstance(data, dict): return {'enabled': False, 'per_client': True, 'token_hash': ''}
     return {'enabled': bool(data.get('enabled')), 'per_client': data.get('per_client', True) is not False,
             'token_hash': str(data.get('token_hash', '')), 'created': str(data.get('created', ''))}
-
-
-def prom_label(value):
-    return str(value).replace('\\', '\\\\').replace('\n', '\\n').replace('"', '\\"')
 
 
 def render_metrics(data):
@@ -6091,8 +5704,6 @@ async def metrics_change(request: Request):
     return page(t('metrics_token'), body, request)
 
 
-
-
 # ------------------------------------------------------------------ 0.28: access schedule
 SCHEDULE_ZONES = ('UTC', 'Europe/Kaliningrad', 'Europe/Moscow', 'Europe/Samara', 'Asia/Yekaterinburg', 'Asia/Omsk',
                   'Asia/Novosibirsk', 'Asia/Krasnoyarsk', 'Asia/Irkutsk', 'Asia/Yakutsk', 'Asia/Vladivostok', 'Asia/Magadan',
@@ -6160,8 +5771,6 @@ def schedule_fields(raw, t):
             f'<small class="field-hint">{h(t("sched_hint"))}</small></fieldset>')
 
 
-
-
 # ------------------------------------------------------------------ 0.28: access requests and messages to owners
 def telegram_extras(request, t, bot):
     req = bot.get('requests') or {}
@@ -6220,8 +5829,6 @@ async def telegram_broadcast_send(request: Request):
     try: ctl('telegram-broadcast', {'text': str(form.get('text', ''))[:1000], 'button': form.get('button') == '1'})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'maintenance_error'), exc)
     return RedirectResponse('/maintenance?tab=telegram-broadcast&done=broadcast_queued#tg-broadcast', status_code=303)
-
-
 
 
 # ------------------------------------------------------------------ 0.30: a client's own routing
@@ -6842,13 +6449,6 @@ async def routing_service_save_old(request: Request, interface: str):
     return await _service_save(request, interface)
 
 
-def age_text(seconds, t):
-    seconds = max(0, int(seconds or 0))
-    if seconds < 3600: return t('age_min').format(n=max(1, seconds // 60))
-    if seconds < 2 * 86400: return t('age_hours').format(n=seconds // 3600)
-    return t('age_days').format(n=seconds // 86400)
-
-
 GEO_COUNTRY_NAMES = {
     'ru': {'ru': 'Россия', 'by': 'Беларусь', 'kz': 'Казахстан', 'ua': 'Украина', 'us': 'США', 'de': 'Германия', 'cn': 'Китай',
            'nl': 'Нидерланды', 'fi': 'Финляндия', 'tr': 'Турция', 'ir': 'Иран'},
@@ -7188,13 +6788,5 @@ _before_catch_all('/client/{name}/routing', '/servers/{interface}/clients/{name}
                   '/client/{name}/routing/copy', '/servers/{interface}/clients/{name}/routing/copy',
                   '/client/{name}/routing/preview', '/servers/{interface}/clients/{name}/routing/preview',
                   '/client/{name}/routing/check', '/servers/{interface}/clients/{name}/routing/check')
-
-
-
-
-
-
-
-
 
 

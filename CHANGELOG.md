@@ -3,6 +3,13 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [0.49.0] — 2026-12-11
+
+- **The README is short now** (about 160 lines instead of 540): what the console does, requirements, installation, the console commands, update and compatibility. The details moved to guides in `docs/`, each in English and Russian: installation in detail (unattended, answers file, dry run, variables, checksums, interrupted installation), the panel, the Telegram bot, update and rollback, security notes and files, development. The stale version number at the top of the README gave way to a link to the latest release; Ubuntu 26.04 lists what was confirmed on a live server, restoring a backup included.
+- **The controller's error messages moved into `locales/controller-errors.json`**, with the panel texts. Two translations for messages the controller no longer sends were dropped, and a test keeps each entry tied to a message the controller really sends.
+- **Pure helpers moved out of `web.py` into `panelkit.py`:** icons and escaping, sizes and times, the TOTP check, the DTLS probe packet and the router subscription script (`web.py` is 300 lines shorter again). They use no panel state, so `web.py` imports them as they are; installation and updates copy the new file.
+- Tests: the one-time 2FA code check no longer fails when the 30-second step changes between two calls.
+
 ## [0.48.0] — 2026-12-11
 
 - **The panel's texts moved out of the code** into `locales/ru.json` and `locales/en.json` (about 1500 phrases in each). `web.py` became a quarter shorter, and a wording can be fixed without touching the code. Nothing changes on the screen: the panel reads exactly the same texts. Installation and updates copy the new folder, an update refuses to start if a file is missing or broken, and tests check that both languages have the same keys, the same `{placeholders}` and no empty text, and that every text the panel asks for exists.

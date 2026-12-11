@@ -1,0 +1,86 @@
+"""0.49: controller errors in locales/controller-errors.json, pure helpers in panelkit.py."""
+import ast
+import json
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCES = ('src/awg31ctl', 'src/awg31mgr', 'src/awg31admin.py', 'scripts/restore-backup.py')
+
+
+def test_controller_errors_are_messages_the_controller_really_sends():
+    errors = json.loads((ROOT / 'src/locales/controller-errors.json').read_text(encoding='utf-8'))
+    assert set(errors) == {'ru', 'en'}
+    controller = ''.join((ROOT / name).read_text() for name in SOURCES)
+    for lang, table in errors.items():
+        assert table
+        for message, translated in table.items():
+            assert message in controller, f'{lang}: nobody sends {message!r}'
+            assert translated.strip() and translated != message
+        # A translation into Russian is Russian, into English has no Cyrillic.
+        for translated in table.values():
+            assert bool(re.search('[а-яё]', translated, re.I)) == (lang == 'ru'), translated
+    assert 'KNOWN_ERRORS = {' not in (ROOT / 'src/web.py').read_text()
+
+
+def test_panelkit_holds_only_pure_helpers():
+    source = (ROOT / 'src/panelkit.py').read_text()
+    tree = ast.parse(source)
+    imported = {alias.name.split('.')[0] for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))
+                for alias in node.names} | {node.module.split('.')[0] for node in ast.walk(tree)
+                                            if isinstance(node, ast.ImportFrom) and node.module}
+    # Standard library only: no web framework, no controller client, nothing from web.py.
+    assert imported <= {'base64', 'hashlib', 'hmac', 'html', 'math', 're', 'subprocess', 'time', 'os', 'secrets'}, imported
+    defined = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+    web = (ROOT / 'src/web.py').read_text()
+    block = re.search(r'from panelkit import \((.*?)\)', web, re.S).group(1)
+    exported = set(re.findall(r'\w+', block.split('\n', 1)[1]))
+    assert defined <= exported, defined - exported
+    for name in defined:
+        assert not re.search(rf'^def {name}\(', web, re.M), f'{name} is defined twice'
+
+
+def test_web_still_offers_the_helpers():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('panelkit049', ROOT / 'src/panelkit.py')
+    kit = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(kit)
+    assert kit.h('<a href="x">') == '&lt;a href=&quot;x&quot;&gt;'
+    assert kit.human_size(1536) == '1.5 KiB' and kit.human_size('x') == '—'
+    assert kit.csv_cell('=SUM(A1)') == "'=SUM(A1)" and kit.csv_cell(None) == ''
+    assert kit.duration_text(90061, 'en') == '1 d 1 h' and kit.duration_text(30, 'ru') == '1 мин'
+    assert kit.traffic_scale(150 * 1024 ** 2)[0] == 'MiB'
+    assert kit.totp_step('JBSWY3DPEHPK3PXP', 'abcdef') is None
+    assert kit.icon('nope', 10).startswith('<svg') and 'width="10"' in kit.icon('nope', 10)
+
+
+def test_installation_and_updates_carry_panelkit_and_the_errors():
+    wizard = (ROOT / 'scripts/setup-wizard.sh').read_text()
+    core = (ROOT / 'scripts/upgrade-core.sh').read_text()
+    ui = (ROOT / 'scripts/upgrade-ui.sh').read_text()
+    assert '"$DIR/src/panelkit.py" /opt/awg31-panel/panelkit.py' in wizard
+    assert '"$DIR/src/panelkit.py" "$APP/panelkit.py"' in core and 'py_compile "$DIR/src/web.py" "$DIR/src/panelkit.py"' in core
+    assert 'for f in ru en controller-errors; do' in core
+    assert ui.count('panelkit.py') == 5 and ui.count('locales/controller-errors.json') == 4
+
+
+def test_readme_is_short_and_every_link_of_the_documentation_leads_somewhere():
+    pages = [ROOT / 'README.md', ROOT / 'README.ru.md', *sorted((ROOT / 'docs').glob('*.md'))]
+    for page in pages:
+        text = page.read_text()
+        for target in re.findall(r'\]\(([^)\s]+)\)', text):
+            if target.startswith(('http://', 'https://', '#')):
+                continue
+            path = target.split('#', 1)[0]
+            assert (page.parent / path).exists(), f'{page.name}: {target}'
+    for readme, suffix in (('README.md', '.md'), ('README.ru.md', '.ru.md')):
+        text = (ROOT / readme).read_text()
+        assert len(text.splitlines()) < 200
+        for name in ('INSTALL', 'PANEL', 'TELEGRAM', 'UPDATE', 'SECURITY-NOTES', 'DEVELOPMENT', 'TROUBLESHOOTING'):
+            assert f'(docs/{name}{suffix})' in text, (readme, name)
+        # A version number in the README went stale for a dozen releases: the README points to the releases instead.
+        assert not re.search(r'\*\*0\.[0-9]+\.[0-9]+\*\*', text)
+    # Every guide exists in both languages and links to its twin.
+    for page in (ROOT / 'docs').glob('*.md'):
+        twin = page.name.replace('.ru.md', '.md') if page.name.endswith('.ru.md') else page.name.replace('.md', '.ru.md')
+        assert (ROOT / 'docs' / twin).exists(), twin

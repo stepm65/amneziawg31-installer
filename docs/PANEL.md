@@ -1,0 +1,215 @@
+# The panel
+
+**English** · [Русский](PANEL.ru.md) · ← [README](../README.md)
+
+| Clients | Export |
+|---|---|
+| ![Clients](screenshots/en-clients.png) | ![Client export](screenshots/en-client-export.png) |
+
+| Traffic | Server settings |
+|---|---|
+| ![Traffic](screenshots/en-traffic.png) | ![Settings](screenshots/en-settings.png) |
+
+| I1–I5 editor | Backups |
+|---|---|
+| ![I1–I5 editor](screenshots/en-i1-i5.png) | ![Backups](screenshots/en-backups.png) |
+
+| Two-factor sign-in | Telegram bot |
+|---|---|
+| ![Two-factor sign-in](screenshots/en-security.png) | ![Telegram bot](screenshots/en-telegram.png) |
+
+| Logs | Connection history |
+|---|---|
+| ![Logs](screenshots/en-logs.png) | ![Connection history](screenshots/en-sessions.png) |
+
+Screenshots show demo data.
+
+## Light and dark theme
+
+The button in the top bar switches the theme round: **as the system** (the default: light on a device with a light appearance, dark with a dark one), **light**, **dark**. The choice is remembered in the browser. All text passes the WCAG AA contrast check in both themes; the panel is tested in Chromium, Firefox and WebKit (Safari's engine).
+
+![Light theme](screenshots/en-light.png)
+
+## Logs
+
+AmneziaWG itself writes nothing about connections, and the panel runs without a request log. **Maintenance → Logs** gathers what there is:
+
+- **Journal viewer:** the panel, the bot, the helper, client polling, backups, the new-kernel check, each server's `awg-quick@` unit and the AmneziaWG kernel messages — by level, number of lines and text, refreshed every 5 seconds if you like, or downloaded as `.txt`. Only this fixed list of journals can be read.
+- **Connection history** (off by default): built once a minute from handshakes — when a client connected, from which address, how long it stayed and how much it transferred. Shown on the client's page; kept 1–365 days (30 by default).
+- **Address masking** of public IPs, as in 3x-ui: none (`203.0.113.45:51820`), partial (`203.0.113.x`, the default) or full (`IP-3f2a1c`, a label that cannot be turned back into the address). It applies to the connection history, the audit log (sign-in attempts), bot notifications and the journal viewer, and it applies when the data is written: with full masking the address is never stored. Tunnel and private addresses are left as they are.
+- **Handshake debug** turns on detailed AmneziaWG kernel messages for 15 minutes and switches them off by itself — for a client that cannot connect, for example after the obfuscation was changed.
+- **Support report:** one archive with diagnostics, versions, server settings and the latest journal lines. Keys, tokens, `Endpoint` lines and public addresses are replaced; look through it before you send it.
+- **Traffic retention and databases:** the per-minute server traffic history is kept 32 days and the hourly per-client traffic 62 days; both can be set from 7 to 730 days. Old rows are deleted by themselves, and once a week (03:xx UTC) the databases are compacted (`VACUUM`) so the files do not grow. The Databases card shows the size of each database and when it was compacted; **Compact now** does it at once (`sudo awg31 db-vacuum`).
+
+The **audit log** has pages, filters by event, dates and text, a CSV export, and reads the rotated files too.
+
+## Backup checks
+
+A backup you cannot restore from is worse than none. So after a scheduled backup the panel checks it — once a week (the default) or every time, as set in the backup schedule. The check opens the archive as a restore would: decryption, checksums, SQLite integrity. With a remote storage (S3 or SFTP) set up, the same copy is downloaded from it and compared byte for byte, which shows it really got there undamaged. The result is under **Maintenance → Backups → Schedule and checks** with a **Check the newest backup** button; a failure is reported by the bot (the “Backup check failed” event). From the console: `sudo awg31 backup-verify [NAME]`.
+
+## Monitoring: Prometheus metrics
+
+For those who already run Prometheus and Grafana. **Maintenance → Health → Monitoring** turns on `/metrics` in the Prometheus format: servers (interface up, port), clients by state and online (a handshake within 3 minutes), traffic of each server and client, quota used, last handshake time, the number of backups, the time and result of the latest check, and panel sessions. No keys or configurations; per-client metrics (with client names as labels) can be turned off.
+
+Access needs a token, `Authorization: Bearer …`: it is shown once when metrics are turned on (the panel keeps only its hash) and can be regenerated. While off the address answers 404, with a wrong token 401, and such attempts are rate limited. Turning metrics on or off needs the panel password. Through HTTPS (`sudo awg31 nginx`) the metrics are reachable from outside — if the site has an address allow list, add the Prometheus address to it. The page shows a `prometheus.yml` example:
+
+```yaml
+scrape_configs:
+  - job_name: awg31
+    scheme: https
+    authorization:
+      credentials: <token>
+    static_configs:
+      - targets: ['vpn.example.com:8443']
+```
+
+## I1–I5 templates
+
+| Template | What is sent before the handshake |
+|---|---|
+| Random bytes | one packet of 40–119 random bytes |
+| DNS query | a well-formed A-record query for a popular domain, random ID |
+| STUN binding request | a 20-byte RFC 5389 request with a random transaction ID |
+| DTLS 1.2 ClientHello | the first packet of a WebRTC call (with `use_srtp`), a fresh random field each time |
+| QUIC Initial with ClientHello | a complete 1200-byte QUIC v1 Initial with a TLS 1.3 ClientHello and the server name (SNI) you choose; it decrypts as genuine QUIC and is accepted by a real QUIC server implementation in the tests |
+| QUIC Initial, shape only | the same header and size, random payload, random connection ID on every send; short notation that fits into a QR code, but it does not decrypt as QUIC |
+
+Short notation does not mean a small packet: `<r 1000>` is 1000 random bytes on the wire. The ClientHello template is written as a 2400-character hex string, is the same on every connection and does not fit into a QR code, so give the client the `.conf` file. You can also paste your own captured packet as `<b 0x…>`.
+
+Templates only set the shape of the first packets. Whether they help against a particular filter depends on that network, so test them where you use the VPN. After changing I1–I5, import the client configuration again.
+
+## Access schedule
+
+The client page has an **Access schedule** in its limits: days of the week, from and to times and a time zone (the server's by default). Outside that time the client switches off by itself (“Outside its schedule” in the list, a “With a schedule” filter) and comes back as soon as the time comes; the check runs every minute with the limits. A window may run over midnight, e.g. 22:00–07:00 — the days then say on which days it starts. A client that expired or used up its quota meanwhile is not switched back on by the schedule. Removing the schedule switches a client it stopped back on at once. The owner sees the schedule on their bot screen.
+
+## A client's own routing
+
+The **Client routing** card on the client page decides what this client sends through the VPN (on a full-tunnel server):
+
+- **All traffic** — as before, `0.0.0.0/0`.
+- **Everything except the listed** — e.g. local networks and `ru`: Russian sites open directly, everything else goes through the VPN.
+- **Only the listed** — only the given countries, networks and sites go through the VPN.
+
+The mode is chosen with three cards; the fields appear only for the two modes that use them (the local-networks box only for “everything except”). **Countries** are found by name in Russian or English (or by code) and shown as chips. **Services** — YouTube, Instagram · Facebook · WhatsApp, Telegram, X, ChatGPT, Claude, Discord, Netflix — are ready sets: a ticked box adds the service's sites and company networks to the fields, unticking removes them, and you can edit the result. **Calculate** shows, before saving, how many routes the configuration gets, whether it fits a QR code, how much of the countries is covered and what was not found. **Check an address** answers for one site or IPv4 address where it goes for this client with the saved settings, and why: “ya.ru → direct, company AS13238”.
+
+**Templates** keep a routing for reuse: “Save as a template” on the client page stores what is in the fields under a name; “From a template” fills the fields with one. Templates are shared by every server: **Maintenance → Routing → Templates** lists them; **New template**, **Edit** and **Open** lead to an editor with the same fields as the client card (a built-in template is saved as a copy under another name), and **Delete** removes one. A template is copied into a client, so changing it later does not change clients it was already applied to. Each server picks its own template **for new clients** in its settings (**Routing of new clients**): clients created in the panel, in a batch or through the bot then get that routing at once. **Copy this routing** sends the client's saved routing to another client or a whole group; in the client list, the **Routing** action sets one routing for the selected clients — all traffic, a template or “as client …”. Clients whose configuration changes get the new one from the bot (where allowed); routers with a subscription fetch it.
+
+**Service sets** are shared by every server too and are set up under **Maintenance → Routing → Service sets** (a “Manage sets” link sits next to the tick boxes): a set of your own has a name, up to 30 sites and service networks from the ready lists; the built-in ones can be changed and deleted, and **Restore built-in** puts them back as they were without touching yours.
+
+**Ready lists** come from [runetfreedom/russia-blocked-geoip](https://github.com/runetfreedom/russia-blocked-geoip): what is blocked in Russia (the antifilter community list, about 1,000 networks; re:filter, about 25,000; the full antifilter list, about 90,000) and the mobile-internet whitelist. In “Only…”, a blocked list keeps every listed address in the tunnel: to fit the route limit it rather sends some unlisted addresses through the VPN than leaves a listed one outside (the community list fits 2000 routes exactly; the full list at 2000 routes sends about 7% of the IPv4 space through the VPN, at 5000 under 2%). The service sets take their networks from the same source (Telegram, Google for YouTube, Meta, X, Netflix). The server downloads the lists daily from raw.githubusercontent.com (jsDelivr as a fallback); they are not part of this project. Two built-in templates are always there: “Only blocked in Russia” (the community list) and “Everything except Russia”.
+
+**Maintenance → Routing → Network lists** (shared by every server; the “State and refresh” link in client routing and templates leads there) shows every ready list, country and company the server keeps: how many networks, when it was downloaded, whether it is fresh, who uses it (clients, templates) and why the last download failed. **Refresh all** and the button in a row download again at once instead of waiting for the daily check; clients whose routes change get a new configuration. When a download fails, the previous copy keeps working.
+
+Countries are two-letter codes inside; the server takes their networks from RIPEstat (ipdeny and ipverse/country-ip-blocks on GitHub as fallbacks), keeps them in `/var/lib/awg31-panel/geo` and refreshes them weekly. **Companies** are autonomous system numbers (e.g. AS13238 for Yandex): the server takes the networks that AS announces from RIPEstat, or from ipverse/as-ip-blocks on GitHub when RIPEstat does not answer. Sites are resolved by the server and checked again daily. Networks are IPv4 addresses or CIDRs.
+
+A country list can be longer than apps and QR codes can take: the exact “everything except Russia” list is about 22,000 routes. Routers and computers take it, phones not always. So there is a limit: up to 100 routes (fits a QR code), 500, 2000 (the default), 5000, or exact. To fit, the server merges small country networks into larger ones so that as few addresses as possible end up on the wrong side, and shows how much of the country is covered (for Russia at 2000 routes about two thirds of its addresses). It tries hardest not to let addresses that belong in the VPN go direct. Companies, your networks, sites and local networks are never merged, so important services are best listed there. DNS, the VPN subnet and other clients' networks always go through the VPN, the server's own address always goes direct. When the sites' addresses or the country lists change, the client is marked “Needs a new configuration”; the bot sends it to the owner (where allowed), a router with a subscription fetches it. To refresh now: `sudo awg31 routes-refresh`.
+
+## Groups, filters, actions on the selected clients and CSV
+
+A client can have a **group** (“office”, “family”, …): set it in the creation form, on the client page, or for the selected clients with the **Group** button. The group is shown next to the name. Above the list there are the chips All, Online, Offline and Off, a group filter (including “No group”) and a flag filter: expires within 3 days, needs a new configuration, routers with a subscription, with a Telegram owner. The search also looks at the group and the comment. “Select all” selects only the visible rows, so a group can be filtered and then extended, switched off or reconfigured at once.
+
+Select clients in the list and the buttons **Enable**, **Disable**, **Extend**, **Quota**, **Group**, **Extra lines** and **Delete selected** appear above the table. Extending counts from the current expiry, or from today for expired clients; clients without expiry do not change. Clients disabled by expiry or quota come back on their own after an extension or a new quota. A report stays above the list: how many clients changed, who was skipped and why (already in that state, expired, quota used up, no expiry).
+
+The **CSV** button exports the server’s client list: name, address, state, comment, expiry, quota and usage, last handshake, speed limit, owner. The file has no keys; values a spreadsheet would read as a formula are written as text. Every export goes to the audit log.
+
+## Extra [Interface] lines
+
+A client that brings the tunnel up with `awg-quick` itself (a router, a container on MikroTik or OpenWrt, Docker, a Linux gateway) often needs its own commands in the configuration. Set them once in the “Extra [Interface] lines” block on the client page and they are in every downloaded `.conf`, its QR code and the file from the bot. They are left out of the `vpn://` link: AmneziaVPN apps do not run such commands. The commands run on the client, never on the server.
+
+Allowed are `PreUp`, `PostUp`, `PreDown`, `PostDown`, `Table` and comment lines starting with `#`. Sections and the parameters the panel manages (`Address`, `DNS`, `MTU`, `AllowedIPs`, obfuscation, `I1`–`I5`) are refused, and so is `#` inside a command: `awg-quick` would take the rest of the line for a comment.
+
+The “Insert a template ▾” menu:
+
+| Template | What it adds |
+|---|---|
+| Gateway for a local network | NAT into the tunnel, MSS clamping, `Table = 200` and a rule that sends LAN traffic into the tunnel. The LAN interface is found when the tunnel comes up (the default-route interface, otherwise the only one besides `lo` and the tunnel), so one template fits several containers with different `veth` names. |
+| MSS clamping only | fits TCP packets to the tunnel MTU |
+| NAT only | masquerades the traffic that goes into the tunnel |
+
+To give several clients the same lines, select them in the list and press “Extra lines”: the lines replace theirs or are added to them, and the panel keeps each identical command once, even when templates overlap (the gateway already includes NAT and MSS clamping). In the list such clients have a blue dot on their icon and need a new `.conf` after a change.
+
+## Router subscriptions
+
+A router or a container that brings the tunnel up with `awg-quick` can fetch its own configuration. On the client page, under “Subscription for a router”, press **Switch the subscription on**: the panel shows a link like `https://your-address/sub/awg0/…` once, with the `awg-sub.sh` script (copy or download it). The panel keeps only a fingerprint of the link; a lost link cannot be shown again, so issue a new one and the old one stops at once.
+
+The link returns the client's current `.conf` with its extra `[Interface]` lines. When nothing changed since the last request, the server answers `304 Not Modified`. Run the script every 5 minutes from cron (`*/5 * * * * sh /etc/amnezia/awg-sub.sh`) or in the background (`sh awg-sub.sh --loop`): it checks a new file, keeps the previous one as `.bak`, restarts the tunnel and goes back to the old file if the new one does not come up. When there has been no handshake for over 3 minutes, the script takes the tunnel down for a moment and asks the link directly, which helps when the tunnel carries the default route. For a self-signed certificate the script carries the fingerprint of its key (`curl --pinnedpubkey`).
+
+Subscriptions work only through the panel's HTTPS address (`sudo awg31 nginx`): the link carries the client's private key. The `/sub/` path is open to every address even when the panel admits only chosen ones, but it is rate limited (by Nginx and by the panel; after 10 wrong links an address waits 15 minutes). A switched-off client gets 403. The time and address of the last request are on the client page.
+
+The link works on one router (0.33). The script sends an ID of the device (a SHA-256 of its machine ID or MAC address together with the link); the first router to fetch the configuration becomes the only one, and the same link from another device gets `409` and no configuration. The client page shows that the link is tied and when another device last asked; the bot tells the administrators (at most once an hour). If the router was replaced, press **Unbind**: the next device to fetch becomes the only one. A new link starts untied. A router running a script from before 0.33 sends no ID and its subscription stays untied until it gets the new script.
+
+## One-time link for somebody without Telegram
+
+On the client page, under “One-time link”, choose how long it is valid (1 hour, 24 hours, 3 or 7 days) and how many times it opens (1 or 3), then press **Create link**. The panel shows a link like `https://your-address/sub/once/awg0/…` once: send it any way you like. The person opens it in a browser, presses “Show the configuration” and gets the QR code, the `.conf` file, the configuration text and the `vpn://` link with short instructions. The first screen uses nothing up, so a messenger's link preview does not burn it; only the button counts. After the last opening or when it expires the link stops working; you can issue a new one at any time (the old one stops at once) or revoke it. Like a subscription, the link works only through the panel's HTTPS address, only its fingerprint is stored and requests are rate limited. Creating, opening (with the address) and revoking go to the audit log.
+
+## Client traffic chart
+
+The client page has a chart of download and upload over 24 hours, 7 days or 30 days. The data is collected hourly along with the usual traffic accounting and kept for 62 days; it goes when the client is deleted.
+
+## When the port gets blocked
+
+Under **Server settings → Masking and parameter change**:
+
+- **Masking profile** moves the server to the profile's port and writes the same kind of `I1` for every client: QUIC (443), STUN (3478), DTLS 1.2 as in WebRTC calls (8801), a DNS query (53) or a Steam game server query (27015). The “Custom” profile takes a port and an `I1` packet by hand. The content is random each time; only the packet shape repeats. A profile does not guarantee getting past blocking: test it on the network where you use the VPN. New clients get the profile's `I1` by themselves.
+- **Change now**: a new random port 20000–59999, new `S1–S4`, `H1–H4`, header key and `Jc`, and, if you like, a new server key and new keys for the clients with a subscription (routers fetch them by themselves). Clients, their addresses, keys (other than those chosen) and limits stay; so do your `Jmin/Jmax`, timings, `RandomTrailers` and `DisableCookies`. ufw and firewalld get the new port opened automatically; a cloud firewall is up to you.
+- **On a schedule**: the same every 1, 3, 7, 14 or 30 days. Useful when the clients are routers with a subscription: they pick up the new parameters by themselves. Phones and computers without one drop until they import again.
+
+A copy of the server settings is saved before every change. Changes go to the audit log, the bot tells the administrators (event “Server parameter change”), and the bot's server menu has a “🔀 Change port” button.
+
+After a parameter change, a masking profile, a client move, or server settings that change client configurations (address, port, DNS, MTU, obfuscation), the bot sends the new configuration (file and QR code) to every client owner allowed to get it. Owners without that permission are told to ask the administrator for a new one. Routers with a subscription and switched-off clients get no message.
+
+## Owners and shared limits
+
+The **Owners** section in the side menu. An owner is a person who may have several devices (clients) on any server. An owner has a name, an optional Telegram ID and shared limits:
+
+- **shared traffic** — for all devices together, in all or a month (reset on the first day, UTC);
+- **shared term** — one date for all devices;
+- **maximum devices** — how many clients they may have.
+
+When the traffic is used up or the term ends, all the owner's devices go off (the list says “Owner's shared limit”), and they cannot be switched on one by one. Once the limit allows again (a new month, more traffic, a longer term), the devices come back by themselves. A client's own limits keep applying: whichever comes first wins.
+
+The owner is picked in the new-client form, on the client page or for the selected clients with the **Owner** button; the owner's page shows all their devices and has an **Add device** button. The Telegram ID is set on the owner and goes to all their devices. Clients that had a Telegram ID before the update gather into owners named “Telegram <ID>” by themselves — rename them as you like. A bot invitation also makes the person an owner (named as in Telegram). Deleting an owner does not delete the devices, it only unlinks them.
+
+When the owner has a device maximum and **The owner may add devices in the bot** is on, the bot shows them **➕ Add a device**: they pick a type (phone, computer, tablet, router, TV) and get the `.conf` and QR code at once. The device is created on the server chosen for the owner, and the administrators are told. The owner also sees the shared balance in the bot: “Shared traffic: 38 GiB of 100 GiB (a month)”.
+
+Owners are kept in `/var/lib/awg31-panel/owners.sqlite3` and are part of the backups.
+
+## Importing clients from other panels
+
+**Maintenance → Transfer → Import clients**: pick the files and the server and press **Read and show** — the panel lists the clients it found without changing anything; untick those you do not want and press **Import**.
+
+| From | Files |
+|---|---|
+| wg-easy 15 | `/etc/wireguard/wg-easy.db` |
+| wg-easy 14 and older | `/etc/wireguard/wg0.json` |
+| 3x-ui | `/etc/x-ui/x-ui.db` — WireGuard and AmneziaWG inbounds, clients and their devices |
+| AmneziaVPN (self-hosted) | from the `amnezia-awg` container: `/opt/amnezia/awg/awg0.conf` (or `wg0.conf`) and `/opt/amnezia/awg/clientsTable` — both together |
+| any WireGuard server | `wg0.conf` with `[Peer]` blocks; the name comes from the comment above each peer (`# Client: …`, `### Client …`) |
+
+The name (transliterated to Latin: «Мама» → `Mama`), keys and PSK when the file has them, the address when it is inside the server subnet and free, the enabled state, term, traffic limit, comment, group and Telegram ID come over. A 3x-ui client with several devices becomes an **owner** with shared traffic, term and device maximum, and the devices become its clients. Clients with a Telegram ID get an owner too. A key already on the server is not imported a second time.
+
+AmneziaVPN keeps the private keys on the devices only, so its clients get new keys. But even with their keys kept, every imported client needs a **new configuration**: the AWG 3.1 server has its own key and obfuscation. Hand it out as a file, QR code, subscription or through the bot.
+
+From the console, e.g. for a big file: `sudo awg31 import --server awg0 x-ui.db` (`--new-keys` issues new keys, `--yes` skips the question). Through Nginx, files up to 64 MiB are accepted (at the import address only); they are read in memory and not kept.
+
+## Server profiles
+
+**Maintenance → Transfer → Server profiles** moves a server's settings to another one: obfuscation, access, timers, the network (address, domain, port, MTU, DNS), routing templates and service sets. Server keys and clients are not part of a profile. **Export** saves a JSON file; **Import…** takes a profile from a file (it can be dropped), from pasted text or straight from another server of this panel. A profile fits any server; older files (before 0.37) are accepted too.
+
+Before anything is applied the panel shows what changes, group by group: “now → becomes” for each parameter, which templates and sets are added or replaced. Only the ticked groups apply; the network of another server is unticked by default, and a port another server uses is refused. An undo point is saved before every import, the ten newest are kept: **Undo** gives the server back the settings, templates and sets it had before the last import, and **Earlier undo points** go further back — every import after the chosen point is undone with it.
+
+## Moving a client to another server
+
+On the client page, under “Move to another server”, choose the server and press **Move**. The client moves with the same keys, comment, owner, expiry, limits, traffic used, `I1–I5` packets, extra lines, subscription and pending invitation, and gets a free address in the new server's subnet. If the new server already has a client with that name or key, nothing moves. The client needs a new configuration: its subscription link keeps working and serves it from the new server, and the bot sends it to an owner allowed to get it.
+
+## Blocking signal
+
+In the same settings section there is a **Blocking signal**. When two or more clients were connected and all of them vanish at once, with no handshake for longer than the chosen time (15, 30, 60 or 120 minutes, 30 by default), the server page shows a warning and the bot tells the administrators (event “All clients gone at once”). When clients connect again, the bot says so too. One client leaving or a stopped server is not a signal. If you like, the server changes its port and obfuscation by itself at that moment: routers with a subscription follow, and the bot sends new files to owners allowed to get them.
+
+## One configuration, one device
+
+In the same settings section there is **One configuration, one device**. WireGuard follows a client's last packet, so when two devices use one configuration at once, the client's address jumps back and forth between their networks. The server compares the networks each client connected from in the last 15 minutes: when the address goes back to a network it had already left, twice (A → B → A → B), the client is marked. A phone moving from Wi-Fi to mobile data and back once is not. What then: **Only tell me** (the default: a mark on the client page and in the list, the “Several devices” filter, and a bot message), **Disable the client**, or **Issue a new key** (the copy stops working; an owner allowed to get configurations receives the new one from the bot). On the client page you can clear the mark or say “One device, do not check”. The server keeps the addresses of the last 15 minutes only, as a keyed hash; the page shows them masked as in the logs.
+
+## Incoming packet check
+
+The **Check incoming packets (15 s)** button on the server page (and “📡 Packets 15 s” in the bot) listens on the server's UDP port for 15 seconds. Switch the VPN on at the client right after pressing. Not a single packet: traffic does not reach the server (cloud firewall or the provider's blocking). Packets arrive but the server does not answer: the client has other keys or obfuscation. Both: the network is fine, look at the client. Packet sizes and sender addresses are shown (masked as in the logs).

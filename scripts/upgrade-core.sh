@@ -14,16 +14,16 @@ SUD=/etc/sudoers.d/awg31-panel
 # The installed application and controller are checked below.
 [[ -f "$APP/web.py" && -x "$APP/.venv/bin/python3" && -f "$CTR" ]] || die 'Existing panel/controller missing'
 id awgpanel >/dev/null 2>&1 || die 'awgpanel user not found'
-for f in web.py amnezialink.py quicinitial.py awg31import.py awg31webauthn.py awg31client.py awg31helper panel.css md3.css panel.js awg31ctl awg31mgr awg31admin.py awg31bot.py; do
+for f in web.py panelkit.py amnezialink.py quicinitial.py awg31import.py awg31webauthn.py awg31client.py awg31helper panel.css md3.css panel.js awg31ctl awg31mgr awg31admin.py awg31bot.py; do
     [[ -f "$DIR/src/$f" ]] || die "Missing src/$f"
 done
 [[ -f "$DIR/scripts/sudoers.sh" ]] || die 'Missing scripts/sudoers.sh'
 # 0.48: the texts of the panel (web.py reads them at start), checked like the code.
-for f in ru en; do
+for f in ru en controller-errors; do
     python3 -c 'import json,sys; json.load(open(sys.argv[1], encoding="utf-8"))' "$DIR/src/locales/$f.json" 2>/dev/null || die "Missing or broken src/locales/$f.json"
 done
 compgen -G "$DIR/src/fonts/*.woff2" >/dev/null || die 'Missing src/fonts/*.woff2'
-"$APP/.venv/bin/python3" -m py_compile "$DIR/src/web.py" "$DIR/src/amnezialink.py" "$DIR/src/quicinitial.py" "$DIR/src/awg31import.py" "$DIR/src/awg31webauthn.py"
+"$APP/.venv/bin/python3" -m py_compile "$DIR/src/web.py" "$DIR/src/panelkit.py" "$DIR/src/amnezialink.py" "$DIR/src/quicinitial.py" "$DIR/src/awg31import.py" "$DIR/src/awg31webauthn.py"
 python3 -m py_compile "$DIR/src/awg31ctl" "$DIR/src/awg31mgr" "$DIR/src/awg31admin.py" "$DIR/src/awg31helper" "$DIR/src/awg31client.py"
 # A snapshot of the whole installed program (and, as recovery material, the
 # databases and server configurations): a failed update returns to it at once,
@@ -57,6 +57,7 @@ awg31_install_sudoers "$SUD" || die 'Cannot install sudoers allowlist'
 say 'Updating web UI files'
 install -o root -g root -m 644 "$DIR/src/amnezialink.py" "$APP/amnezialink.py"
 install -o root -g root -m 644 "$DIR/src/quicinitial.py" "$APP/quicinitial.py"
+install -o root -g root -m 644 "$DIR/src/panelkit.py" "$APP/panelkit.py"
 install -o root -g root -m 644 "$DIR/src/awg31import.py" "$APP/awg31import.py"
 install -o root -g root -m 644 "$DIR/src/awg31webauthn.py" "$APP/awg31webauthn.py"
 install -o root -g root -m 644 "$DIR/src/awg31bot.py" "$APP"/awg31bot.py

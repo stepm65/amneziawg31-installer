@@ -102,4 +102,4 @@ To make a move fast, set up encrypted backups with a remote storage (`backup-enc
 
 ## The installation stopped halfway
 
-If nothing was created yet, run the installer again. If the VPN already exists, finish with `sudo bash amneziawg31-installer/scripts/resume-panel.sh` from a clone of the repository. To start from scratch, run the installer with `--uninstall --purge`. Details are in the README section “Interrupted installation”.
+If nothing was created yet, run the installer again. If the VPN already exists, finish with `sudo bash amneziawg31-installer/scripts/resume-panel.sh` from a clone of the repository. To start from scratch, run the installer with `--uninstall --purge`. Details: [Interrupted installation](INSTALL.md#interrupted-installation).
