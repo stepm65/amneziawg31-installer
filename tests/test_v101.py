@@ -152,6 +152,11 @@ def test_an_unexpected_source_stops_the_build(tmp_path):
 def test_the_installer_uses_it_before_the_build():
     prepare = (ROOT / 'scripts/prepare-awg31.sh').read_text()
     assert prepare.index('scripts/kmod-compat.py') < prepare.index('make -C "$work/module/src" dkms-install')
+    # The UDP tunnel patch expects the pinned text around its hunk (the WQ_PERCPU block is its context):
+    # it goes first (its context changed on the 7.0 kernel of the CI runner otherwise).
+    assert prepare.index('git -C "$work/module" apply "$PATCH_FILE"') < prepare.index('scripts/kmod-compat.py')
+    patch = (ROOT / 'patches/ubuntu-26.04-udp-tunnel-pr265.patch').read_text()
+    assert ' #if LINUX_VERSION_CODE < KERNEL_VERSION(6, 18, 0)' in patch
     assert shutil.which('python3')
 
 
