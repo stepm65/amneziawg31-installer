@@ -110,7 +110,7 @@ jobs:
           title='Еженедельная проверка'
           open="$(gh issue list --state open --search "\"$title\" in:title" --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -n1)"
           if [ -n "$body" ]; then
-            text="$(printf 'Найдено при проверке %s (%s):\n\n%s\nПроверка повторяется каждый понедельник; issue закроется сам, когда всё будет в порядке.\n' "$(date -u +%F)" "$RUN" "$body")"
+            text="$(printf 'Найдено при проверке %s (%s):\n\n%s\n\nПроверка повторяется каждый понедельник; issue закроется сам, когда всё будет в порядке.\n' "$(date -u +%F)" "$RUN" "$body")"
             if [ -n "$open" ]; then gh issue edit "$open" --body "$text"; gh issue comment "$open" --body "Обновлено $(date -u +%F): $RUN"
             else gh issue create --title "$title" --body "$text"; fi
           elif [ -n "$open" ]; then
