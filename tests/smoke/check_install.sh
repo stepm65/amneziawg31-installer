@@ -810,8 +810,13 @@ current="$(cat /opt/awg31-panel/VERSION)"
 latest="$(python3 "$SNAP" list --json | python3 -c 'import json,sys; s=[x for x in json.load(sys.stdin) if x["usable"]]; print(s[0]["name"] if s else "")')"
 [[ -n "$latest" ]] || fail 'the update did not leave a snapshot'
 python3 "$SNAP" list --json | python3 -c "import json,sys; s=json.load(sys.stdin)[0]; assert s['version']=='$current' and s['reason']=='upgrade', s"
-tar -tf "/var/backups/$latest/code.tar" | grep -qx 'opt/awg31-panel/web.py' || fail 'the snapshot lacks the panel'
-if tar -tf "/var/backups/$latest/code.tar" | grep -q '\.venv/'; then fail 'the snapshot holds the virtualenv'; fi
+# The listing first: `tar | grep -q` fails under pipefail once grep stops early and tar gets SIGPIPE.
+listing="$(tar -tf "/var/backups/$latest/code.tar")"
+grep -qx 'opt/awg31-panel/web.py' <<<"$listing" || fail 'the snapshot lacks the panel'
+if [[ "$current" == 1.0.[3-9]* || "$current" == 1.[1-9]* ]]; then
+    grep -qx 'opt/awg31-panel/webparts/routing.py' <<<"$listing" || fail 'the snapshot lacks the parts of the panel'
+fi
+if grep -q '\.venv/' <<<"$listing"; then fail 'the snapshot holds the virtualenv'; fi
 # Only a newer release may be installed from the panel, and only with the password.
 reply="$(PW="$panel_password" V="v$current" python3 -c 'import json,os; print(json.dumps({"action":"update","target":os.environ["V"],"password":os.environ["PW"]}))')"
 panel_call update-start "$reply" | grep -q 'Only a newer release' || fail 'the panel offered to reinstall the same version'
