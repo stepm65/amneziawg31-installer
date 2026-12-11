@@ -150,8 +150,9 @@ def test_login_asks_for_the_account_once_there_are_several(ui):
     secret = base64.b32encode(os.urandom(20)).decode()
     with_users(app, olga=record('olga-password-1', totp_secret=secret))
     _, ok = sign_in(app, 'olga', 'olga-password-1'); assert not ok
-    _, ok = sign_in(app, 'olga', 'olga-password-1', totp_now(secret)); assert ok
-    _, ok = sign_in(app, 'olga', 'olga-password-1', totp_now(secret)); assert not ok  # a code works once
+    code = totp_now(secret)      # one code for both: two calls may fall into different 30-second steps
+    _, ok = sign_in(app, 'olga', 'olga-password-1', code); assert ok
+    _, ok = sign_in(app, 'olga', 'olga-password-1', code); assert not ok  # a code works once
     _, ok = sign_in(app, 'admin', 'correct-test-password'); assert ok                # the main account has no 2FA
     _, ok = sign_in(app, 'olga', 'olga-password-1', 'abcde-fghjk'); assert ok        # a recovery code (the fake accepts it)
     assert ('totp-recovery-use', {'password': 'olga-password-1', 'code': 'abcde-fghjk', 'account': 'olga'}) in calls
