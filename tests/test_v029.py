@@ -16,7 +16,7 @@ def test_every_changelog_has_the_current_version():
     version = (ROOT / 'VERSION').read_text().strip()
     for name in ('CHANGELOG.md', 'CHANGELOG.ru.md'):
         code, text = section(version, name)
-        assert code == 0 and text.startswith('- '), f'{name} has no section for {version}'
+        assert code == 0 and text.startswith(('- ', '**')), f'{name} has no section for {version}'   # 1.0 opens with a paragraph
 
 
 def test_sections_are_cut_cleanly_and_ranges_count():

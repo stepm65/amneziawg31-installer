@@ -772,7 +772,7 @@ ANSWERS_FILE=/root/awg31-answers.env
 (umask 077; wiz_answers_text > "$ANSWERS_FILE") || :
 wiz_resume_clear
 final_head() { echo "AmneziaWG 3.1 Console $(cat "$DIR/VERSION" 2>/dev/null || :)"; }
-final_lines() {
+final_lines() {   # $1 = no: the sign-in name is already on the screen, above (with the password)
     local address="${ENDPOINT_DOMAIN:-$ENDPOINT}"
     echo "$(ui_f sum_vpn "$PORT" "$SUBNET")"
     echo "$(ui_f sum_addr "$address")"
@@ -784,7 +784,7 @@ final_lines() {
         skipped) echo "$(ui_f fin_tunnel "$PANEL_PORT" "$PANEL_PORT" "$ENDPOINT" "$PANEL_PORT")"
                  echo "$(L 'HTTPS через Nginx — когда понадобится: sudo awg31 nginx' 'HTTPS through Nginx, whenever needed: sudo awg31 nginx')" ;;
     esac
-    echo "$(ui_f fin_login "$ADMIN_NAME")"
+    [[ "${1:-yes}" == no ]] || echo "$(ui_f fin_login "$ADMIN_NAME")"
     case "$TELEGRAM_RESULT" in
         ready)   echo "$(L 'Telegram: бот подключён' 'Telegram: the bot is connected')${WIZ_TG_NAME:+ (@$WIZ_TG_NAME)}, $(L 'отправьте ему /menu' 'send it /menu')" ;;
         failed)  echo "$(L 'Telegram: бот НЕ подключён (повтор: sudo awg31 telegram)' 'Telegram: the bot is NOT connected (retry: sudo awg31 telegram)')" ;;
@@ -829,7 +829,7 @@ if [[ "$UI" == whiptail ]]; then
             echo "$(ui_f fin_login "$ADMIN_NAME") · $(ui_t fin_pass_own)"
         fi
         echo
-        final_lines
+        final_lines no
         if [[ -n "$FIRST_CLIENT" ]]; then echo; echo "$(ui_f fin_client "$FIRST_CLIENT")"; fi
     } > "$FINAL_TEXT"
     ui_final "$FINAL_TEXT"

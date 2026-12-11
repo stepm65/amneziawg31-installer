@@ -4,7 +4,7 @@
 
 An installer and a web console for running **AmneziaWG 3.1** on your own server: a kernel module built with DKMS, an interactive setup wizard and a bilingual (EN/RU) panel for servers, clients, traffic and backups. No Docker, no control plane in the cloud, nothing loaded from a CDN.
 
-Latest release on the [Releases](https://github.com/stepm65/amneziawg31-installer/releases/latest) page · MIT licence · not affiliated with the AmneziaVPN developers.
+Stable since 1.0 ([what that means](docs/STABILITY.md)) · latest release on the [Releases](https://github.com/stepm65/amneziawg31-installer/releases/latest) page · MIT licence · not affiliated with the AmneziaVPN developers.
 
 ![Infrastructure overview](docs/screenshots/en-dashboard.png)
 
@@ -96,6 +96,7 @@ Prefer to read the code first? Clone the repository and run `sudo bash install.s
 
 ## Documentation
 
+- [What stays the same in 1.x](docs/STABILITY.md) — commands, installer options, data, backups, client links and metrics kept until 2.0; updating to 1.0
 - [Installation in detail](docs/INSTALL.md) — unattended installation, answers file, dry run, every variable, checksums and attestation, an interrupted installation
 - [The panel](docs/PANEL.md) — screenshots and every feature: logs, metrics, I1–I5, routing, subscriptions, blocking, owners, import, profiles
 - [Telegram bot](docs/TELEGRAM.md) — connecting, what it can do, notifications, roles, client owners, invitations, access requests
@@ -157,7 +158,7 @@ The installation tests run in GitHub Actions on real (virtual) machines: kernel 
 
 Every commit is also installed for real on a GitHub Actions Ubuntu 24.04 machine: unattended installation, kernel module, firewall rules, the panel, update in place, port change and purge.
 
-Not yet confirmed on a live server: running several servers at once, the IPv6 block with every client app, and `vpn://` links and QR codes with every AmneziaVPN release (the plain `.conf` is the reference format). Since 0.38 the `vpn://` format is checked against the AmneziaVPN 5.1 source (the same compressed JSON the app writes; it takes AmneziaWG 3.1 since 5.0.1.5), but it is still worth trying on the devices.
+Not yet confirmed on a live server: a Let's Encrypt certificate and the panel allow list made by the wizard, running several servers at once, the IPv6 block with every client app, and `vpn://` links and QR codes with every AmneziaVPN release (the plain `.conf` is the reference format). Since 0.38 the `vpn://` format is checked against the AmneziaVPN 5.1 source (the same compressed JSON the app writes; it takes AmneziaWG 3.1 since 5.0.1.5), but it is still worth trying on the devices.
 
 ## Development
 
