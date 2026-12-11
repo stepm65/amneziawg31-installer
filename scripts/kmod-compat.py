@@ -14,7 +14,7 @@ import re
 import sys
 from pathlib import Path
 
-# (a line inside the stand-in block, the kernel header, what in it shows the kernel has the feature)
+# (a line inside the stand-in block, the kernel header where it usually is, what shows the kernel has it)
 STAND_INS = (
     ('#define timer_container_of from_timer', 'include/linux/timer.h', r'#define\s+timer_container_of\b'),
     ('struct sockaddr_inet {', 'include/linux/socket.h', r'struct\s+sockaddr_inet\s*\{'),
@@ -27,15 +27,28 @@ STAND_INS = (
 VERSION_IF = re.compile(r'^#if LINUX_VERSION_CODE < KERNEL_VERSION\(\d+, \d+, \d+\)$')
 
 
+_ALL = {}
+
+
+def all_headers(kernel):
+    """Every header of the kernel tree, read once: a backport may put a definition elsewhere."""
+    if kernel not in _ALL:
+        parts = []
+        for base in ('include', 'arch/x86/include', 'arch/arm64/include'):
+            for path in sorted((Path(kernel) / base).rglob('*.h')):
+                try: parts.append(path.read_text(errors='replace'))
+                except OSError: pass
+        _ALL[kernel] = '\n'.join(parts)
+    return _ALL[kernel]
+
+
 def header_has(kernel, header, pattern):
-    for base in ('', 'arch/x86/', 'arch/arm64/'):
-        path = Path(kernel) / base / header
-        try:
-            if re.search(pattern, path.read_text(errors='replace')):
-                return True
-        except OSError:
-            continue
-    return False
+    try:
+        if re.search(pattern, (Path(kernel) / header).read_text(errors='replace')):
+            return True
+    except OSError:
+        pass
+    return bool(re.search(pattern, all_headers(kernel)))
 
 
 def main(kernel, src):
