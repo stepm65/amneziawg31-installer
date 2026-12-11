@@ -30,7 +30,7 @@ if [[ -n "$newest" && "$newest" != "$kernel" && "$(printf '%s\n%s\n' "$kernel" "
     else
         state="missing $newest"
         echo "[AWG31 ERROR] amneziawg module is NOT built for kernel $newest: after a reboot the VPN will not start." >&2
-        echo '[AWG31] Before rebooting run the installer again (sudo awg31 update): it rebuilds the module.' >&2
+        echo '[AWG31] Before rebooting run sudo awg31 update: it builds the module for the new kernel.' >&2
     fi
 fi
 if [[ -d "$(dirname "$STATE")" ]]; then

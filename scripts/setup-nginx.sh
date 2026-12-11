@@ -318,6 +318,30 @@ server {
 EOF
 }
 ACME_WEBROOT=/var/www/awg31-acme
+# 1.0.1: another site that already answers for HOST on PORT (read from `nginx -T` on stdin), one
+# file per line. Two sites with one name on one address:port make Nginx drop the later one.
+proxy_find_clash() {
+    python3 -c '
+import re, sys
+host, port, skip = sys.argv[1], sys.argv[2], set(sys.argv[3:])
+found, name, text = [], None, sys.stdin.read()
+parts = re.split(r"^# configuration file (.+):$", text, flags=re.M)
+for i in range(1, len(parts) - 1, 2):
+    name, body = parts[i].strip(), parts[i + 1]
+    if name in skip: continue
+    body = re.sub(r"#[^\n]*", "", body)
+    for block in re.finditer(r"\bserver\s*\{", body):
+        depth, j = 1, block.end()
+        while depth and j < len(body):
+            depth += {"{": 1, "}": -1}.get(body[j], 0); j += 1
+        inner = body[block.end():j]
+        listens = re.findall(r"^\s*listen\s+([^;\s]+)", inner, re.M)
+        names = " ".join(re.findall(r"^\s*server_name\s+([^;]+);", inner, re.M)).split()
+        on_port = any(re.fullmatch(r"(?:\*:|0\.0\.0\.0:)?" + re.escape(port), item) for item in listens)
+        if on_port and host in names and name not in found: found.append(name)
+print("\n".join(found))
+' "$1" "$2" "${@:3}"
+}
 ACME_CONF=/etc/nginx/conf.d/awg31-acme.conf
 # Let's Encrypt issues certificates for names, not for addresses.
 proxy_is_ipv4() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
@@ -392,9 +416,9 @@ proxy_interactive() {
 }
 proxy_main() {
     local mode host https_port panel_port cert key cert_dir conf occupied site_created=0 generated=0 changed_ipv6_vendor=0
-    local selinux_changed=0 acme_created=0
+    local selinux_changed=0 acme_created=0 replace_site=0 stamp moved=() clash item
     if [[ "${1:-}" == --add-subscription ]]; then proxy_add_subscription; proxy_add_import; proxy_add_upload; proxy_raise_timeout; return 0; fi
-    if [[ "${1:-}" == --interactive ]]; then proxy_interactive; elif [[ $# -ne 0 ]]; then proxy_die 'Usage: sudo bash scripts/setup-nginx.sh [--interactive]'; fi
+    if [[ "${1:-}" == --interactive ]]; then PROXY_INTERACTIVE=1; proxy_interactive; elif [[ $# -ne 0 ]]; then proxy_die 'Usage: sudo bash scripts/setup-nginx.sh [--interactive]'; fi
     mode="${AWG31_PROXY_MODE:-none}"
     case "$mode" in none|self-signed|existing|letsencrypt) ;; *) proxy_die 'Invalid Nginx mode';; esac
     if [[ "$mode" == none ]]; then proxy_log 'No reverse proxy selected: panel remains bound to 127.0.0.1'; return 0; fi
@@ -436,14 +460,20 @@ proxy_main() {
         proxy_validate_certificate "$cert" "$key"
     fi
     conf=/etc/nginx/conf.d/awg31-panel.conf
-    [[ ! -e "$conf" ]] || proxy_die "Nginx config already exists: $conf (no overwrite). Edit it manually or back it up first."
+    if [[ -e "$conf" ]]; then
+        # 1.0.1: interactively, the panel's own site can be replaced (another certificate, port or mode).
+        [[ "${PROXY_INTERACTIVE:-0}" == 1 ]] || proxy_die "Nginx config already exists: $conf (no overwrite). Edit it manually or back it up first."
+        proxy_log "The panel already has a site: $conf"
+        proxy_ask_yes 'Replace it? The current one is kept in /root and comes back if the setup fails' || proxy_die 'Nothing changed'
+        replace_site=1
+    fi
     # Up-front collision check: an existing nginx may share 443 with a new named vhost.
     occupied="$(ss -H -ltnp "sport = :$https_port" 2>/dev/null || :)"
     if [[ -n "$occupied" ]] && ! grep -q 'nginx' <<<"$occupied"; then
         proxy_die "TCP/$https_port is occupied by another service; Nginx config not installed"
     fi
     if [[ "$mode" == letsencrypt ]]; then
-        [[ ! -e "$ACME_CONF" ]] || proxy_die "Nginx config already exists: $ACME_CONF (no overwrite)"
+        [[ ! -e "$ACME_CONF" || "$replace_site" == 1 ]] || proxy_die "Nginx config already exists: $ACME_CONF (no overwrite)"
         occupied="$(ss -H -ltnp 'sport = :80' 2>/dev/null || :)"
         if [[ -n "$occupied" ]] && ! grep -q 'nginx' <<<"$occupied"; then
             proxy_die "TCP/80 is occupied by another service: Let's Encrypt cannot check the domain"
@@ -468,6 +498,8 @@ proxy_main() {
                 if systemctl is-active --quiet nginx 2>/dev/null; then nginx -t && systemctl reload nginx || :; fi
             fi
             if ((generated)); then rm -f -- "$cert" "$key"; fi
+            for item in "${moved[@]}"; do mv -f -- "${item#*|}" "${item%%|*}" || :; done
+            if ((${#moved[@]})) && systemctl is-active --quiet nginx 2>/dev/null; then nginx -t && systemctl reload nginx || :; fi
             if ((selinux_changed)); then setsebool -P httpd_can_network_connect off || :; fi
             # Vendor files may have been adjusted only on a fresh install with
             # IPv6 unavailable; restore exact backups on a failed setup.
@@ -512,6 +544,31 @@ proxy_main() {
     grep -Eq '^[[:space:]]*include[[:space:]]+/etc/nginx/conf\.d/\*\.conf[[:space:]]*;' /etc/nginx/nginx.conf ||
         proxy_die 'nginx.conf does not include conf.d/*.conf; refusing to edit existing nginx.conf'
     nginx -t || proxy_die 'Nginx configuration invalid before changes'
+    stamp="$(date +%Y%m%d-%H%M%S)"
+    if [[ "$replace_site" == 1 ]]; then
+        for item in "$conf" "$ACME_CONF"; do
+            [[ -e "$item" ]] || continue
+            mv -- "$item" "/root/$(basename "$item").$stamp.bak"
+            moved+=("$item|/root/$(basename "$item").$stamp.bak")
+            proxy_log "Kept the previous site as /root/$(basename "$item").$stamp.bak"
+        done
+    fi
+    clash="$(nginx -T 2>/dev/null | proxy_find_clash "$host" "$https_port" "$conf" "$ACME_CONF" || :)"
+    if [[ -n "$clash" ]]; then
+        proxy_log "Another Nginx site already answers for $host on port $https_port:"
+        printf '    %s\n' $clash
+        proxy_log 'With two such sites Nginx keeps only one, and the other is silently ignored.'
+        [[ "${PROXY_INTERACTIVE:-0}" == 1 ]] || proxy_die "Turn that site off or choose another port or name; nothing changed"
+        proxy_ask_yes 'Turn it off? It is moved to /root and comes back if the setup fails' ||
+            proxy_die 'Nothing changed: turn that site off or choose another port or name'
+        for item in $clash; do
+            [[ -e "$item" && "$item" == /etc/nginx/* ]] || proxy_die "Cannot move $item"
+            mv -- "$item" "/root/awg31-off.$(basename "$item").$stamp"
+            moved+=("$item|/root/awg31-off.$(basename "$item").$stamp")
+            proxy_log "Turned off: $item (kept as /root/awg31-off.$(basename "$item").$stamp)"
+        done
+        nginx -t || proxy_die 'Nginx configuration invalid after turning the other site off'
+    fi
     if [[ "$mode" == letsencrypt ]]; then
         proxy_install_certbot
         install -d -m 755 "$ACME_WEBROOT"

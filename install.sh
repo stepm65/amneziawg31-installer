@@ -305,6 +305,18 @@ if [[ "$MODE" == upgrade ]]; then
     say "Updating panel and controller${current:+ from $current} to $wanted; VPN interfaces, keys and clients are not touched"
     bash "$PROJECT/scripts/upgrade-core.sh"
     install_menu
+    # 1.0.1: a kernel without the AmneziaWG module (a kernel update whose DKMS build failed, or the
+    # running one) gets it here, from the pinned source fitted to that kernel's headers.
+    if [[ -f "$PROJECT/scripts/kmod-compat.py" ]] && command -v dkms >/dev/null; then
+        newest="$(ls -1 /lib/modules 2>/dev/null | sort -V | tail -n1)"
+        for k in $(printf '%s\n%s\n' "$(uname -r)" "$newest" | sort -u); do
+            [[ -n "$k" && -d "/lib/modules/$k/build" ]] || continue
+            modinfo -k "$k" -F version amneziawg >/dev/null 2>&1 && continue
+            say "No AmneziaWG module for kernel $k: building it"
+            AWG31_KERNEL="$k" bash "$PROJECT/scripts/prepare-awg31.sh" <"$TTY" ||
+                say "WARNING: the module for kernel $k could not be built; do not reboot into it before this is fixed (sudo awg31 doctor)"
+        done
+    fi
     say "Update finished: $wanted. Menu: sudo awg31"
     exit 0
 fi

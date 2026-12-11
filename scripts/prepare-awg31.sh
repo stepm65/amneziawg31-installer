@@ -27,12 +27,17 @@ if [[ -n "$current_module" && "$current_module" != "$EXPECTED_VERSION" ]]; then
     die "$(L "Загружен несовместимый AmneziaWG $current_module; заменять его не будем" "Loaded AmneziaWG has incompatible version $current_module; refuse to replace it")"
 fi
 
+# 1.0.1: AWG31_KERNEL builds the module for another installed kernel (the one the next reboot
+# starts); then only the module is built: it loads after that reboot.
+running="$(uname -r)"
+kernel="${AWG31_KERNEL:-$running}"
+[[ "$kernel" =~ ^[A-Za-z0-9._+~-]+$ ]] || die "$(L 'Неверное имя ядра' 'Invalid kernel name')"
+[[ -d "/lib/modules/$kernel/build" ]] || die "$(L "Нет заголовков для ядра $kernel: установите их (linux-headers-$kernel или kernel-devel-$kernel)" "No headers for kernel $kernel: install them (linux-headers-$kernel or kernel-devel-$kernel)")"
 build_module=1
-if dkms status -m amneziawg -v 1.0.0 2>/dev/null | grep -F "$(uname -r)" | grep 'installed' >/dev/null; then
-    say "$(L "Модуль DKMS для $(uname -r) уже установлен; оставляем его" "DKMS module is already installed for $(uname -r); preserving it")"
+if dkms status -m amneziawg -v 1.0.0 2>/dev/null | grep -F "$kernel" | grep 'installed' >/dev/null; then
+    say "$(L "Модуль DKMS для $kernel уже установлен; оставляем его" "DKMS module is already installed for $kernel; preserving it")"
     build_module=0
 fi
-kernel="$(uname -r)"
 dkms_clean() {
     dkms remove amneziawg/1.0.0 --all >/dev/null 2>&1 || :
     rm -rf /usr/src/amneziawg-1.0.0 /var/lib/dkms/amneziawg
@@ -112,6 +117,13 @@ if [[ "$build_module" == 1 ]]; then
     fi
     trap - EXIT
     rm -rf -- "$work"
+fi
+if [[ "$kernel" != "$running" ]]; then
+    # The source was taken anew: the running kernel gets its module back too (best effort: it is loaded anyway).
+    dkms install -m amneziawg -v 1.0.0 -k "$running" >/dev/null 2>&1 || :
+    modinfo -k "$kernel" -F version amneziawg >/dev/null 2>&1 || die "$(L "Модуль для ядра $kernel не установился" "The module for kernel $kernel did not install")"
+    say "$(L "Модуль AmneziaWG собран для ядра $kernel; он загрузится после перезагрузки" "The AmneziaWG module is built for kernel $kernel; it loads after the reboot")"
+    exit 0
 fi
 
 if ! modprobe amneziawg; then

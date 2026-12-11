@@ -20,4 +20,4 @@ An update to 1.0 is supported from any 0.x release that has `sudo awg31 update`:
 
 ## Supported systems
 
-Ubuntu 24.04 and 26.04 LTS, Rocky Linux 9 (tested on every change) and Rocky Linux 10 (supported, not tested), on x86_64 and aarch64; see [Compatibility](../README.md#compatibility). A system is dropped only in a new major version, or when it reaches its end of life.
+Ubuntu 24.04 and 26.04 LTS, Rocky Linux 9 and 10 (tested on every change), on x86_64 and aarch64; see [Compatibility](../README.md#compatibility). A system is dropped only in a new major version, or when it reaches its end of life.

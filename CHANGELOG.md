@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.0.1] — 2026-12-11
+
+- **Fixed: the installation stopped on Rocky Linux 10** — the AmneziaWG module did not build on its 6.12 kernel, which already carries several interfaces of kernels 6.15–6.18 (`rtnl_newlink_params`, `netif_threaded_enable`, `sockaddr_inet`, `WQ_PERCPU`) that the module's sources define again for old kernels. Before the build, each such stand-in is now checked against the kernel's own headers and left out when the kernel has it (on Ubuntu nothing changes). Rocky Linux 10 is now in the installation test on every change.
+- **`sudo awg31 update` builds a missing module.** When a kernel update left a kernel without the AmneziaWG module (DKMS could not build it), the daily check advised `sudo awg31 update`, but the update did not touch the module. Now it builds the module for the running kernel and for the newest installed one, from the pinned source fitted to that kernel; the newest one loads after the reboot.
+- **`sudo awg31 nginx` replaces a site and sees a conflicting one.** Run again, it offers to replace the panel's current site (another certificate, port or name) and keeps the old one in `/root`; if another Nginx site already answers for the same name on the same port, it names that file and offers to turn it off, instead of setting up a second site that Nginx would silently ignore. If the new setup fails, everything moved comes back. Found on a live server, together with confirming the Let's Encrypt certificate and the Telegram bot there.
+
 ## [1.0.0] — 2026-12-11
 
 **The first stable release.** Nothing that worked in 0.50 changes; from now on the console commands, the installer options and variables, the answers file, the data and backups, client links and subscriptions, the Prometheus metrics and the bot's commands stay the same until 2.0 — see [What stays the same in 1.x](https://github.com/stepm65/amneziawg31-installer/blob/main/docs/STABILITY.md). An update to 1.0 is supported from any 0.x release with `sudo awg31 update` (checked on a live server from 0.19.7, tested on every change from 0.32.0).

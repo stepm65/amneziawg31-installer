@@ -36,8 +36,13 @@ The AmneziaWG module is built by DKMS for each kernel. The console checks a new 
 2. If the headers are missing, install them and run `doctor` again:
    - Ubuntu/Debian: `apt install linux-headers-$(uname -r)`
    - Rocky/Alma: `dnf install kernel-devel-$(uname -r)`
-3. With Secure Boot on, enrol the DKMS key (MOK) from the server console after the reboot, as at installation.
-4. Meanwhile you can boot the older kernel from the boot menu.
+3. If DKMS still cannot build it (the new kernel brought a newer interface), run `sudo awg31 update`: since 1.0.1 it builds the module for the running and for the newest installed kernel from the pinned source, fitted to that kernel.
+4. With Secure Boot on, enrol the DKMS key (MOK) from the server console after the reboot, as at installation.
+5. Meanwhile you can boot the older kernel from the boot menu.
+
+## Another certificate for the panel
+
+`sudo awg31 nginx` sets up the panel's HTTPS site. Run it again to switch to another certificate (Let's Encrypt, your own files, self-signed), another port or name: since 1.0.1 it offers to replace the current site and keeps it in `/root` (it comes back if the new setup fails). If another Nginx site already answers for the same name on the same port (one you made yourself, for example), it names that file and offers to turn it off the same way; without that, Nginx would keep only one of the two.
 
 ## Clients cannot connect
 

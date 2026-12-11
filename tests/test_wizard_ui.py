@@ -199,7 +199,8 @@ def test_nothing_changes_before_the_summary():
     assert 'step 3 prepare' in wizard and '"${WIZ_SECURE_BOOT:-}" == enabled' in wizard    # mokutil needs the terminal
     install = (ROOT / 'install.sh').read_text()
     builds = install.index('if ! grep -q \'scripts/prepare-awg31.sh\' "$PROJECT/scripts/setup-wizard.sh"; then')
-    assert builds < install.index('bash "$PROJECT/scripts/prepare-awg31.sh"') < install.index('bash "$PROJECT/scripts/setup-wizard.sh"')
+    # (1.0.1: an update may also build a missing module for another kernel, earlier in the file.)
+    assert builds < install.index('bash "$PROJECT/scripts/prepare-awg31.sh"', builds) < install.index('bash "$PROJECT/scripts/setup-wizard.sh"')
     assert install.index('export AWG31_LANG') < install.index('download_project "$TARGET"')
     # Unattended installations keep the documented defaults; people get a random UDP port.
     assert 'if [[ "$UNATTENDED" == 1 ]]; then PORT=51820 DNS=1.1.1.1; else PORT="$(wiz_random_port)"' in wizard
