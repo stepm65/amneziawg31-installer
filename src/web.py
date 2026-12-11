@@ -3310,6 +3310,8 @@ def diagnostic_card(lang, key, value):
     if key=='mode': short=t(short) if short in ('full','split') else short
     if key=='uplink': short=short.replace('default route:',t('maint_uplink_route')).replace('no default route',t('maint_uplink_noroute')).replace('interface not found',t('maint_uplink_missing'))
     if key=='nat': short=t('maint_nat_ok' if ok else 'maint_nat_missing')
+    if key=='secure_boot' and value.get('state') in ('enabled','disabled','none'):     # 1.0.2
+        short=t('maint_sb_blocked' if value['state']=='enabled' and not ok else 'maint_sb_'+value['state'])
     return f'''<div class="diag-row {'diag-ok' if ok else 'diag-bad'}">
       <span class="diag-icon">{icon(icon_name,18)}</span>
       <div class="diag-entry"><strong>{h(title)}</strong><span>{h(short)}</span></div>

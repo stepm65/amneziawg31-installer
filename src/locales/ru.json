@@ -1522,5 +1522,9 @@
  "theme_system": "Тема как в системе",
  "theme_light": "Светлая тема",
  "theme_dark": "Тёмная тема",
- "theme_next": "нажмите: {next}"
+ "theme_next": "нажмите: {next}",
+ "maint_sb_enabled": "Включён: модуль подписан ключом MOK",
+ "maint_sb_disabled": "Выключен",
+ "maint_sb_none": "Нет (загрузка без UEFI)",
+ "maint_sb_blocked": "Включён и не пропускает модуль: зарегистрируйте ключ MOK"
 }

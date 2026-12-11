@@ -1861,6 +1861,15 @@ def export_backup(data, *, encrypted_only=False):
     return {'name':name,'content':base64.b64encode(path.read_bytes()).decode()}
 
 
+def secure_boot_state(reply,loaded):
+    """1.0.2: Secure Boot is a problem only when it is on and keeps the module out. A server booted
+    without UEFI (most VPS) has none: mokutil then fails with "EFI variables are not supported"."""
+    text=str(reply.get('output') or '')
+    if re.search(r'SecureBoot enabled',text,re.I): return {'ok':bool(loaded),'output':text,'state':'enabled'}
+    if re.search(r'SecureBoot disabled',text,re.I): return {'ok':True,'output':text,'state':'disabled'}
+    return {'ok':True,'output':text or 'mokutil is not installed','state':'none'}
+
+
 def diagnose(manager,iface):
     def command(args):
         try:
@@ -1877,7 +1886,7 @@ def diagnose(manager,iface):
             'device':command(['ip','-4','addr','show','dev',iface]),
             'forwarding':command(['sysctl','-n','net.ipv4.ip_forward']),
             'service':command(['systemctl','is-active',f'awg-quick@{iface}.service']),
-            'secure_boot':command(['mokutil','--sb-state']),
+            'secure_boot':secure_boot_state(command(['mokutil','--sb-state']),Path('/sys/module/amneziawg/version').exists()),
             'panel':command(['systemctl','is-active','awg31-panel.service']),
             'upload_shaping':upload_shaping_state(iface),
             **route_checks(manager,iface),

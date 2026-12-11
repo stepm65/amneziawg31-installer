@@ -3,6 +3,10 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.0.2] — 2026-12-11
+
+- **Fixed: Secure Boot counted as a problem on servers without UEFI.** Most VPS boot without UEFI and have no Secure Boot at all; Maintenance → Diagnostics then showed “EFI variables are not supported on this system” in red and one check fewer passed. Secure Boot is now a problem only when it is on and keeps the AmneziaWG module out; the card says plainly “None (booted without UEFI)”, “Off”, “On: the module is signed with the MOK key” or “On, and it keeps the module out: enrol the MOK key”. Found on a live server.
+
 ## [1.0.1] — 2026-12-11
 
 - **Fixed: the installation stopped on Rocky Linux 10** — the AmneziaWG module did not build on its 6.12 kernel, which already carries several interfaces of kernels 6.15–6.18 (`rtnl_newlink_params`, `netif_threaded_enable`, `sockaddr_inet`, `WQ_PERCPU`) that the module's sources define again for old kernels. Before the build, each such stand-in is now checked against the kernel's own headers and left out when the kernel has it (on Ubuntu nothing changes). Rocky Linux 10 is now in the installation test on every change.

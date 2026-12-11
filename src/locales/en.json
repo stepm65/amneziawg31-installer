@@ -1522,5 +1522,9 @@
  "theme_system": "Theme as the system",
  "theme_light": "Light theme",
  "theme_dark": "Dark theme",
- "theme_next": "click for: {next}"
+ "theme_next": "click for: {next}",
+ "maint_sb_enabled": "On: the module is signed with the MOK key",
+ "maint_sb_disabled": "Off",
+ "maint_sb_none": "None (booted without UEFI)",
+ "maint_sb_blocked": "On, and it keeps the module out: enrol the MOK key"
 }
