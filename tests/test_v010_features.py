@@ -247,8 +247,11 @@ def auth(tmp_path, monkeypatch):
     return admin, file
 
 
-def test_totp_needs_password_and_a_valid_code_to_turn_on_and_off(auth):
+def test_totp_needs_password_and_a_valid_code_to_turn_on_and_off(auth, monkeypatch):
     admin, file = auth
+    # The middle of one 30-second step: the drift check below must not race a step boundary (failed once).
+    middle = (int(time.time()) // 30) * 30 + 15
+    monkeypatch.setattr(time, 'time', lambda: middle)
     secret = base64.b32encode(os.urandom(20)).decode()
     with pytest.raises(ValueError, match='password'):
         admin.totp_enable({'password': 'wrong', 'secret': secret, 'code': totp_now(secret)})
