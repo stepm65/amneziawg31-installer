@@ -3,9 +3,9 @@
 set -Eeuo pipefail
 umask 077
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-KERNEL_COMMIT=4569c4c67f3a57414969260cafbbd04694fbaae0
+KERNEL_COMMIT=63ed35de3d3f135b17e8eae0b84949e7700303be
 TOOLS_TAG=v3.1.20260812
-EXPECTED_VERSION=3.1.20260812
+EXPECTED_VERSION=3.1.20261113-02
 PATCH_FILE="$ROOT/patches/ubuntu-26.04-udp-tunnel-pr265.patch"   # applied by scripts/kmod-source.sh
 say(){ printf '[AWG31/prepare] %s\n' "$*"; }
 die(){ printf '[AWG31/prepare ERROR] %s\n' "$*" >&2; exit 1; }
@@ -150,7 +150,7 @@ MSG
     fi
     die "$(L 'Модуль ядра не загружается; проверьте dmesg, DKMS и регистрацию MOK' 'Cannot load kernel module; inspect dmesg, DKMS and MOK enrollment')"
 fi
-[[ "$(cat /sys/module/amneziawg/version)" == "$EXPECTED_VERSION" ]] || die "$(L 'Модуль ядра не версии 3.1.20260812' 'Kernel module is not 3.1.20260812')"
+[[ "$(cat /sys/module/amneziawg/version)" == "$EXPECTED_VERSION" ]] || die "$(L "Модуль ядра не версии $EXPECTED_VERSION" "Kernel module is not $EXPECTED_VERSION")"
 say "$(L "Модуль ядра $EXPECTED_VERSION загружен" "Kernel module $EXPECTED_VERSION loaded successfully")"
 
 if command -v awg >/dev/null 2>&1 && command -v awg-quick >/dev/null 2>&1 &&

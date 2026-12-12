@@ -10,7 +10,7 @@ on:
     - cron: '41 5 * * 1'
   workflow_dispatch:
   push:
-    paths: ['.github/workflows/upkeep.yml', 'tests/upkeep/**', 'tests/kmod/**', 'scripts/kmod-source.sh', 'scripts/kmod-compat.py']
+    paths: ['.github/workflows/upkeep.yml', 'tests/upkeep/**', 'tests/kmod/**', 'scripts/kmod-source.sh', 'scripts/kmod-compat.py', 'scripts/prepare-awg31.sh', 'patches/**']
 permissions:
   contents: read
 jobs:
