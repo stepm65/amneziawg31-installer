@@ -31,7 +31,7 @@ VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_adde
                'backup_remote_changed', 'logging_changed', 'debug_changed', 'support_report',
                'client_rekeyed', 'client_invite_created', 'client_invite_used', 'totp_recovery_used',
                'totp_recovery_new', 'clients_exported', 'panel_update_started', 'panel_updated',
-               'panel_update_failed', 'panel_rolled_back', 'server_rotated', 'server_rotate_failed',
+               'panel_update_failed', 'panel_rolled_back', 'module_update_started', 'server_rotated', 'server_rotate_failed',
                'mask_profile_applied', 'subscription_created', 'subscription_revoked', 'once_link_created', 'once_link_revoked', 'once_link_used', 'packet_probe',
                'client_moved', 'server_silent', 'server_back',
                'owner_created', 'owner_changed', 'owner_deleted', 'owner_blocked', 'owner_unblocked', 'clients_imported',
@@ -1861,6 +1861,14 @@ def export_backup(data, *, encrypted_only=False):
     return {'name':name,'content':base64.b64encode(path.read_bytes()).decode()}
 
 
+def module_check(reply):
+    """1.1: a module older than the pinned one still works; it is marked "update available", not failed."""
+    pinned=module_pinned()
+    if reply.get('ok') and pinned and str(reply.get('output','')).strip() not in ('',pinned):
+        return {**reply,'pinned':pinned}
+    return reply
+
+
 def secure_boot_state(reply,loaded):
     """1.0.2: Secure Boot is a problem only when it is on and keeps the module out. A server booted
     without UEFI (most VPS) has none: mokutil then fails with "EFI variables are not supported"."""
@@ -1881,12 +1889,12 @@ def diagnose(manager,iface):
     running=kernel['output'] if kernel['ok'] else ''
     return {'interface':iface,'kernel':kernel,
             'installed_module':command(['modinfo','-k',running,'-F','version','amneziawg']) if running else {'ok':False},
-            'loaded_module':command(['cat','/sys/module/amneziawg/version']) if Path('/sys/module/amneziawg/version').exists() else {'ok':False,'output':'not loaded'},
+            'loaded_module':module_check(command(['cat',str(MODULE_LOADED)]) if MODULE_LOADED.exists() else {'ok':False,'output':'not loaded'}),
             'dkms':command(['dkms','status','-m','amneziawg']),
             'device':command(['ip','-4','addr','show','dev',iface]),
             'forwarding':command(['sysctl','-n','net.ipv4.ip_forward']),
             'service':command(['systemctl','is-active',f'awg-quick@{iface}.service']),
-            'secure_boot':secure_boot_state(command(['mokutil','--sb-state']),Path('/sys/module/amneziawg/version').exists()),
+            'secure_boot':secure_boot_state(command(['mokutil','--sb-state']),MODULE_LOADED.exists()),
             'panel':command(['systemctl','is-active','awg31-panel.service']),
             'upload_shaping':upload_shaping_state(iface),
             **route_checks(manager,iface),
@@ -2351,6 +2359,66 @@ def update_start(data):
         raise RuntimeError('Could not start the update: '+(cp.stderr or '').strip()[:200])
     audit({'event':'panel_update_started','target':f'{action} {target}'})
     return {'ok':True,'action':action,'target':target}
+
+
+# ------------------------------------------------------------------ 1.1: the AmneziaWG kernel module
+MODULE_SCRIPT=Path(os.environ.get('AWG31_MODULE_SCRIPT','/usr/local/libexec/awg31/scripts/module-update.sh'))
+MODULE_STATE=Path(os.environ.get('AWG31_MODULE_STATE','/var/lib/awg31-panel/module-update.json'))
+MODULE_LOADED=Path(os.environ.get('AWG31_MODULE_LOADED','/sys/module/amneziawg/version'))
+MODULE_UNIT='awg31-module-update'
+
+
+def module_pinned():
+    """The module version this release pins (module-pins.sh next to module-update.sh)."""
+    try: found=re.search(r'^EXPECTED_VERSION=([0-9A-Za-z.+~-]{1,40})$',MODULE_SCRIPT.with_name('module-pins.sh').read_text(),re.M)
+    except OSError: return ''
+    return found.group(1) if found else ''
+
+
+def module_loaded():
+    try: return MODULE_LOADED.read_text().strip()[:40]
+    except OSError: return ''
+
+
+def _module_running():
+    cp=subprocess.run(['systemctl','is-active','--quiet',MODULE_UNIT],capture_output=True,timeout=10,check=False)
+    return cp.returncode==0
+
+
+def module_status(data=None):
+    """The loaded and the pinned AmneziaWG module, and the last module update (Maintenance -> Update)."""
+    loaded,pinned=module_loaded(),module_pinned()
+    try: state=json.loads(MODULE_STATE.read_text())
+    except (OSError,ValueError): state={}
+    if not isinstance(state,dict): state={}
+    running=_module_running()
+    log=''
+    if running or state.get('state') in ('running','failed','done'):
+        cp=subprocess.run(['journalctl','-t','awg31-module-update','-o','cat','-n','40','--no-pager'],
+                          capture_output=True,text=True,timeout=15,check=False)
+        log=(cp.stdout or '')[-6000:]
+    return {'available':MODULE_SCRIPT.exists(),'loaded':loaded,'pinned':pinned,
+            'due':bool(loaded and pinned and loaded!=pinned),'running':running,
+            'state':{k:state.get(k) for k in ('state','message','from','to','at') if k in state},'log':log}
+
+
+def module_update_start(data):
+    """sudo awg31 module-update --yes, in a transient unit: the panel keeps working, the VPN pauses a few seconds."""
+    file=auth_file(); auth=json.loads(file.read_text())
+    if not _password_ok(auth,data.get('password','')): raise ValueError('Incorrect password')
+    if not MODULE_SCRIPT.exists(): raise ValueError('The module updater is not installed; run sudo awg31 update once')
+    status=module_status()
+    if not status['due']: raise ValueError('The pinned AmneziaWG module is already loaded')
+    if status['running']: raise ValueError('A module update is already running')
+    if _update_running(): raise ValueError('An update or rollback is running; try again when it has finished')
+    lang='ru' if data.get('lang')=='ru' else 'en'
+    cp=subprocess.run(['systemd-run','--quiet','--collect','--unit',MODULE_UNIT,'--description',
+                       'AmneziaWG kernel module update started from the panel',f'--setenv=AWG31_LANG={lang}',
+                       '--property=TimeoutStartSec=30min','/bin/bash',str(MODULE_SCRIPT),'--yes'],
+                      capture_output=True,text=True,timeout=20,check=False)
+    if cp.returncode: raise RuntimeError('Could not start the module update: '+(cp.stderr or '').strip()[:200])
+    audit({'event':'module_update_started','target':f'{status["loaded"]} → {status["pinned"]}'})
+    return {'ok':True,'from':status['loaded'],'to':status['pinned']}
 
 
 # ------------------------------------------------------------------ 0.20: owners with several devices

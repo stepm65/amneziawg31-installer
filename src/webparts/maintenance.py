@@ -73,11 +73,13 @@ def diagnostic_card(lang, key, value):
     if key=='nat': short=t('maint_nat_ok' if ok else 'maint_nat_missing')
     if key=='secure_boot' and value.get('state') in ('enabled','disabled','none'):     # 1.0.2
         short=t('maint_sb_blocked' if value['state']=='enabled' and not ok else 'maint_sb_'+value['state'])
-    return f'''<div class="diag-row {'diag-ok' if ok else 'diag-bad'}">
+    warn=ok and key=='loaded_module' and bool(value.get('pinned'))           # 1.1: works, an update is available
+    if warn: short=t('maint_module_due').format(loaded=short,pinned=value['pinned'])
+    return f'''<div class="diag-row {'diag-warn' if warn else 'diag-ok' if ok else 'diag-bad'}">
       <span class="diag-icon">{icon(icon_name,18)}</span>
       <div class="diag-entry"><strong>{h(title)}</strong><span>{h(short)}</span></div>
-      <span class="diag-state"><span class="system-status-dot {'is-up' if ok else 'is-down'}"></span>
-        {h(t('maint_healthy' if ok else 'maint_attention'))}</span>
+      <span class="diag-state"><span class="system-status-dot {'is-warn' if warn else 'is-up' if ok else 'is-down'}"></span>
+        {h(t('maint_update_due' if warn else 'maint_healthy' if ok else 'maint_attention'))}</span>
       <details class="diag-details"><summary aria-label="{h(t('maint_details'))}">{icon('chevron-right',16)}</summary>
         <pre>{h(raw or t('maint_missing'))}</pre></details></div>'''
 

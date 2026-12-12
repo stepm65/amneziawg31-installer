@@ -31,7 +31,7 @@ ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop
          'sample-all','host-history','backup-create','backup-list','backup-export','backup-check','backup-restore','profile-export',
          'profile-import','profile-preview','profile-apply','profile-undo','profile-undo-info','audit','audit-list','password-change','diagnostics',
          'backup-delete','backup-policy','backup-policy-set','backup-run','password-reset',
-         'session-revoke','obfuscation-generate','totp-enable','totp-disable','totp-reset','totp-recovery-new','totp-recovery-use','update-status','update-start',
+         'session-revoke','obfuscation-generate','totp-enable','totp-disable','totp-reset','totp-recovery-new','totp-recovery-use','update-status','update-start','module-status','module-update-start',
          'telegram-status','telegram-connect','telegram-disconnect','telegram-set','telegram-test',
          'backup-encryption','backup-encryption-set','backup-export-encrypted',
          'backup-encryption-change','backup-remote','backup-remote-set','backup-remote-test',
@@ -457,6 +457,8 @@ def main():
     if op=='totp-recovery-use': return admin.totp_recovery_use(data)
     if op=='update-status': return admin.update_status(data)
     if op=='update-start': return admin.update_start(data)
+    if op=='module-status': return admin.module_status(data)
+    if op=='module-update-start': return admin.module_update_start(data)
     if op=='snapshot-delete': return admin.snapshot_delete(data)
     if op=='snapshot-keep': return admin.snapshot_keep(data)
     if op=='account-set': return admin.account_set(data)

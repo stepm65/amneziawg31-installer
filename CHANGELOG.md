@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.1.0] — 2026-12-12
+
+- **AmneziaWG kernel module 3.1.20261113-02.** Upstream fixes since the pinned 3.1.20260812: the module rejects a negative size in the `<r>`, `<rc>` and `<rd>` tags of I1–I5 packets and an I1–I5 packet over 65535 bytes in total, and it builds on Ubuntu 7.0 kernels with the backported `setup_udp_tunnel_sock` by itself. The protocol, keys and client configurations do not change; the panel never wrote such values (it keeps I1–I5 under 8192 bytes in all). The UDP tunnel patch the installer applied before (upstream PR #265) is no longer needed and is gone; the weekly kernel check builds the new module for the newest kernels of Ubuntu 24.04 (with HWE), 26.04, Rocky Linux 9 and 10. New installations get it at once.
+- **`sudo awg31 module-update`** and **Maintenance → Update → AmneziaWG kernel module** for servers that run the older module. It checks that every server configuration suits the new module, builds and installs it while the VPN keeps running, then swaps it in: a few seconds without VPN, clients reconnect by themselves. If the new module does not load or an interface does not come up, the old one is loaded back from a kept copy and the VPN starts again. `sudo awg31 update` and Diagnostics say when a newer module is pinned (the loaded one is marked “Update” in yellow, not as a failure). The installer never swaps a loaded module by itself.
+- The module versions live in one file, `scripts/module-pins.sh`, read by the installer, `module-update` and the weekly checks.
+
 ## [1.0.5] — 2026-12-11
 
 - The panel's Python packages updated within their ranges: FastAPI 0.165.2 → 0.167.0, idna 3.21 → 3.22 (found by the first weekly upkeep check). No known vulnerabilities in the pinned set; the panel gets the new packages with the update.

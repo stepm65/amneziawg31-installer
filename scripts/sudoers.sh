@@ -18,7 +18,7 @@ AWG31_SUDO_COMMANDS=(
   backup-create backup-list backup-export backup-delete backup-policy
   backup-policy-set backup-check backup-import backup-restore backup-restore-status
   audit audit-list password-change session-revoke obfuscation-generate
-  add-batch totp-enable totp-disable totp-recovery-new totp-recovery-use update-status update-start snapshot-delete snapshot-keep account-set account-delete session-save passkey-add passkey-delete passkey-used backup-verify db-status db-vacuum metrics metrics-set telegram-broadcast telegram-status telegram-connect telegram-disconnect telegram-set telegram-test
+  add-batch totp-enable totp-disable totp-recovery-new totp-recovery-use update-status update-start module-status module-update-start snapshot-delete snapshot-keep account-set account-delete session-save passkey-add passkey-delete passkey-used backup-verify db-status db-vacuum metrics metrics-set telegram-broadcast telegram-status telegram-connect telegram-disconnect telegram-set telegram-test
   backup-encryption backup-encryption-set backup-encryption-change backup-remote
   backup-remote-set backup-remote-test
   audit-search logging-status logging-set logs-read handshake-debug support-report

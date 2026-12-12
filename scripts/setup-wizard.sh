@@ -679,6 +679,10 @@ if command -v logrotate >/dev/null 2>&1; then
     install -o root -g root -m 644 "$DIR/scripts/awg31-audit.logrotate" /etc/logrotate.d/awg31-panel
 fi
 install -o root -g root -m 755 "$DIR/scripts/kernel-check.sh" /usr/local/libexec/awg31/scripts/kernel-check.sh
+# 1.1: sudo awg31 module-update and what it builds with (the pinned versions, the source preparation).
+install -o root -g root -m 755 "$DIR/scripts/module-update.sh" "$DIR/scripts/kmod-source.sh" /usr/local/libexec/awg31/scripts/
+install -o root -g root -m 644 "$DIR/scripts/module-pins.sh" /usr/local/libexec/awg31/scripts/module-pins.sh
+install -o root -g root -m 755 "$DIR/scripts/kmod-compat.py" "$DIR/scripts/module-preflight.py" /usr/local/libexec/awg31/scripts/
 for unit in awg31-sampler.service awg31-sampler.timer awg31-kernel-check.service awg31-kernel-check.timer awg31-backup.service; do
     install -o root -g root -m 644 "$DIR/scripts/$unit" "/etc/systemd/system/$unit"
 done

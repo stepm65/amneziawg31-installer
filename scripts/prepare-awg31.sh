@@ -3,10 +3,9 @@
 set -Eeuo pipefail
 umask 077
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
-KERNEL_COMMIT=63ed35de3d3f135b17e8eae0b84949e7700303be
-TOOLS_TAG=v3.1.20260812
-EXPECTED_VERSION=3.1.20261113-02
-PATCH_FILE="$ROOT/patches/ubuntu-26.04-udp-tunnel-pr265.patch"   # applied by scripts/kmod-source.sh
+# KERNEL_COMMIT, EXPECTED_VERSION, TOOLS_TAG
+# shellcheck source=module-pins.sh
+. "$ROOT/scripts/module-pins.sh"
 say(){ printf '[AWG31/prepare] %s\n' "$*"; }
 die(){ printf '[AWG31/prepare ERROR] %s\n' "$*" >&2; exit 1; }
 # L RU EN: the message in the language of the installation (AWG31_LANG, set by install.sh).
@@ -15,22 +14,21 @@ L(){ if [[ "${AWG31_LANG:-en}" == ru ]]; then printf '%s' "$1"; else printf '%s'
 . /etc/os-release
 source "$ROOT/scripts/os-support.sh"
 awg31_detect_os
-[[ -f "$PATCH_FILE" ]] || die "$(L 'Нет патча совместимости с ядром' 'Kernel compatibility patch is missing')"
 
 say "$(L "Ставим инструменты сборки и зависимости на $AWG31_DISTRO $AWG31_OS_VERSION (только IPv4)" "Installing build tools and dependencies on $AWG31_DISTRO $AWG31_OS_VERSION (IPv4 only)")"
 awg31_install_packages
 secure_boot="$(awg31_secure_boot)"
 say "Secure Boot: $secure_boot ($(L 'установщик его не меняет' 'not changed by installer'))"
 
-current_module="$(cat /sys/module/amneziawg/version 2>/dev/null || true)"
-if [[ -n "$current_module" && "$current_module" != "$EXPECTED_VERSION" ]]; then
-    die "$(L "Загружен несовместимый AmneziaWG $current_module; заменять его не будем" "Loaded AmneziaWG has incompatible version $current_module; refuse to replace it")"
-fi
-
 # 1.0.1: AWG31_KERNEL builds the module for another installed kernel (the one the next reboot
 # starts); then only the module is built: it loads after that reboot.
 running="$(uname -r)"
 kernel="${AWG31_KERNEL:-$running}"
+current_module="$(cat /sys/module/amneziawg/version 2>/dev/null || true)"
+if [[ "$kernel" == "$running" && -n "$current_module" && "$current_module" != "$EXPECTED_VERSION" ]]; then
+    # A running VPN is never swapped here: that is sudo awg31 module-update (1.1), with checks and a rollback.
+    die "$(L "Загружен AmneziaWG $current_module, а нужен $EXPECTED_VERSION: обновите модуль командой sudo awg31 module-update" "AmneziaWG $current_module is loaded and $EXPECTED_VERSION is needed: update the module with sudo awg31 module-update")"
+fi
 [[ "$kernel" =~ ^[A-Za-z0-9._+~-]+$ ]] || die "$(L 'Неверное имя ядра' 'Invalid kernel name')"
 [[ -d "/lib/modules/$kernel/build" ]] || die "$(L "Нет заголовков для ядра $kernel: установите их (linux-headers-$kernel или kernel-devel-$kernel)" "No headers for kernel $kernel: install them (linux-headers-$kernel or kernel-devel-$kernel)")"
 build_module=1
@@ -51,16 +49,10 @@ dkms_build() {
     tail -n 25 /var/lib/dkms/amneziawg/1.0.0/build/make.log >&2 2>/dev/null || :
     return 1
 }
-# Build from the pinned source; with_patch=1 adds the upstream compatibility
-# patch for kernels whose UDP tunnel API changed (7.0 and distro backports).
+# Build from the pinned source, fitted to this kernel (scripts/kmod-source.sh, the same as module-update.sh
+# and the weekly kernel check in CI).
 build_from_source() {
-    local with_patch="$1"
-    # 1.0.4: the same preparation as the weekly kernel check in CI (scripts/kmod-source.sh): the pinned
-    # commit, the timer_container_of guard, the UDP tunnel patch (PR #265) and the stand-ins the kernel has.
-    if [[ "$with_patch" == 1 ]]; then
-        say "$(L 'Применяем патч совместимости UDP-туннеля (upstream PR #265)' 'Applying the UDP tunnel compatibility patch (upstream PR #265)')"
-    fi
-    bash "$ROOT/scripts/kmod-source.sh" "$work/module" "/lib/modules/$kernel/build" "$with_patch" "$KERNEL_COMMIT" ||
+    bash "$ROOT/scripts/kmod-source.sh" "$work/module" "/lib/modules/$kernel/build" "$KERNEL_COMMIT" ||
         die "$(L 'Исходники модуля не подготовлены (причина выше)' 'The module source could not be prepared (the reason is above)')"
     say "$(L "Копируем исходники в DKMS и собираем для ядра $kernel" "Copying source to DKMS and building for kernel $kernel")"
     make -C "$work/module/src" dkms-install
@@ -87,21 +79,9 @@ if [[ "$build_module" == 1 ]]; then
     work="$(mktemp -d /tmp/awg31-kmod.XXXXXXXX)"
     trap 'rm -rf -- "${work:-}"' EXIT
     say "$(L 'Скачиваем закреплённые официальные исходники модуля ядра' 'Cloning pinned official kernel module source')"
-    # Kernels from 7.0 on need the patch; older ones are tried without it first,
-    # because distributions backport the API change without changing the version.
-    kernel_major="${kernel%%.*}"
-    first_try=0
-    if [[ "$AWG31_DISTRO:$AWG31_OS_VERSION" == 'ubuntu:26.04' ]] || { [[ "$kernel_major" =~ ^[0-9]+$ ]] && ((kernel_major >= 7)); }; then
-        first_try=1
-    fi
-    if ! build_from_source "$first_try"; then
-        dkms_clean
-        other=$((1 - first_try))
-        say "$(L "Сборка не удалась; пробуем $([[ $other == 1 ]] && echo с || echo без) патча совместимости" "Build failed; retrying $([[ $other == 1 ]] && echo with || echo without) the compatibility patch")"
-        if ! build_from_source "$other"; then
-            dkms_clean       # leave nothing behind, so the next run starts clean
-            die "$(L "Модуль AmneziaWG не собирается для ядра $kernel. Смотрите строки журнала сборки выше." "The AmneziaWG module does not build for kernel $kernel. See the build log lines above.")"
-        fi
+    if ! build_from_source; then
+        dkms_clean       # leave nothing behind, so the next run starts clean
+        die "$(L "Модуль AmneziaWG не собирается для ядра $kernel. Смотрите строки журнала сборки выше." "The AmneziaWG module does not build for kernel $kernel. See the build log lines above.")"
     fi
     trap - EXIT
     rm -rf -- "$work"

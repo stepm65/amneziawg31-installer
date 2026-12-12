@@ -1769,6 +1769,27 @@ const awgChart = {
     };
     setTimeout(poll, 1500);
   }
+  // 1.1: a running module update: follow its log, reload the page when it has finished.
+  const moduleWait = document.querySelector('[data-module-wait]');
+  if (moduleWait) {
+    const log = moduleWait.querySelector('.update-log');
+    const poll = async () => {
+      try {
+        const stop = new AbortController();
+        const timer = setTimeout(() => stop.abort(), 8000);
+        let answer;
+        try { answer = await fetch('/api/module-status', { headers: { Accept: 'application/json' }, cache: 'no-store', credentials: 'same-origin', signal: stop.signal }); }
+        finally { clearTimeout(timer); }
+        if (answer.ok) {
+          const state = await answer.json();
+          if (log && state.log) log.textContent = state.log;
+          if (!state.running) { window.location.replace('/maintenance?tab=update#module-update'); return; }
+        }
+      } catch (error) { /* try again */ }
+      setTimeout(poll, 2500);
+    };
+    setTimeout(poll, 2500);
+  }
   // Restore goes only after the word is typed as asked.
   for (const form of document.querySelectorAll('form[data-restore-form]')) {
     const word = form.querySelector('[data-restore-word]');

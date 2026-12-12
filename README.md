@@ -115,6 +115,7 @@ sudo awg31 rollback         return to the version before the last update (list: 
 sudo awg31 version          installed version
 sudo awg31 servers          configured interfaces
 sudo awg31 doctor           kernel, DKMS and interface checks
+sudo awg31 module-update    update the AmneziaWG kernel module (the VPN pauses for a few seconds)
 sudo awg31 backup           create a full backup
 sudo awg31 backups          list backups
 sudo awg31 restore-check N  verify a backup

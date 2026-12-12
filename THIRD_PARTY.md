@@ -6,7 +6,6 @@ At runtime the installer downloads sources from the original AmneziaWG projects 
 
 - https://github.com/amnezia-vpn/amneziawg-linux-kernel-module — kernel driver; GPL-2.0 as stated by upstream.
 - https://github.com/amnezia-vpn/amneziawg-tools — command-line utilities; see upstream license.
-- `patches/ubuntu-26.04-udp-tunnel-pr265.patch` is a compatibility patch from https://github.com/amnezia-vpn/amneziawg-linux-kernel-module/pull/265. It is applied only on Ubuntu 26.04 and keeps the upstream GPL-2.0 licence of the kernel module.
 - `src/amnezialink.py` is an original implementation informed by public interoperability documentation about the `vpn://` JSON format. Check its output against the AmneziaVPN client release you deploy.
 
 The project is not affiliated with the AmneziaVPN developers.

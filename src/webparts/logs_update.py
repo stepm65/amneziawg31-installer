@@ -213,7 +213,7 @@ def update_tab(request, t, lang, part='version'):
         unavailable = f'<p class="info-line">{icon("info",14)}<span>{h(t("update_unavailable"))}</span></p></section>'
         if part == 'rollback':                                      # no updater, so no snapshots either
             return notice + '<section class="maint-form-panel update-card">' + unavailable
-        return notice + head + unavailable
+        return notice + head + unavailable + module_card(request, t)   # 1.1: the module has its own updater
     if newer:
         notes = release_notes_text(_latest.get('body'), lang)
         url = _latest.get('url') or f'https://github.com/{REPOSITORY}/releases/tag/{newer}'
@@ -227,7 +227,7 @@ def update_tab(request, t, lang, part='version'):
                  f'<p class="info-line">{h(t("update_how"))}</p></div>')
     else:
         head += f'<p class="update-latest-ok">{icon("check",16)}<span>{h(t("update_none"))}</span></p>'
-    head += '</section>'
+    head += '</section>' + module_card(request, t)
     # Progress of the last run (live while it runs: the page asks for it every two seconds).
     progress = ''
     if state:
@@ -340,6 +340,57 @@ async def update_check(request: Request):
     ok = _fetch_latest_release(force=True)
     _latest['checked'] = time.time()
     return RedirectResponse('/maintenance?tab=update&checked=' + ('1' if ok else '0'), status_code=303)
+
+
+def module_card(request, t):
+    """1.1: the AmneziaWG kernel module: loaded and pinned versions, the update with its progress."""
+    try: status = ctl('module-status')
+    except RuntimeError: return ''
+    if not status.get('available') or not status.get('loaded'): return ''
+    loaded, pinned, state = status.get('loaded', ''), status.get('pinned', ''), status.get('state') or {}
+    running, due = bool(status.get('running')), bool(status.get('due'))
+    card = (f'<section class="maint-form-panel module-card" id="module-update"><h3>{icon("cpu",18)}{h(t("module_title"))}</h3>'
+            f'<div class="update-versions"><div><span class="update-label">{h(t("module_loaded"))}</span><strong class="mono">{h(loaded)}</strong></div>'
+            f'<div><span class="update-label">{h(t("module_pinned"))}</span><strong class="mono">{h(pinned or "—")}</strong></div></div>')
+    log = f'<pre class="update-log">{h(status.get("log", ""))}</pre>' if status.get('log') else ''
+    if running:
+        card += (f'<div class="module-wait" data-module-wait><p class="update-state is-running">{icon("activity",16)}<span>{h(t("module_running"))}</span></p>'
+                 f'<p class="info-line">{h(t("module_running_hint"))}</p>{log}</div>')
+    elif state.get('state') == 'failed':
+        card += (f'<p class="bulk-notice is-warn" role="status">{icon("alert",16)}<span>{h(t("module_failed"))} '
+                 f'{h(controller_message(lang_of(request), state.get("message", "")))}</span></p>{log}')
+    elif state.get('state') == 'done' and not due:
+        card += f'<p class="update-latest-ok">{icon("check",16)}<span>{h(t("module_done").format(version=loaded))}</span></p>'
+    if due and not running:
+        card += (f'<div class="update-new module-new"><h4>{icon("arrow-up",16)}{h(t("module_available").format(version=pinned))}</h4>'
+                 f'<p class="info-line">{h(t("module_what"))}</p>'
+                 f'<form method="post" action="/maintenance/module-update" class="update-form" data-confirm="{h(t("module_confirm"))}">{csrf(request)}'
+                 f'<label class="field"><span>{h(t("password"))}</span><input type="password" name="password" required autocomplete="current-password"></label>'
+                 f'<button class="btn btn-primary" type="submit">{icon("arrow-up",16)}{h(t("module_button"))}</button></form>'
+                 f'<p class="info-line">{h(t("module_how"))}</p></div>')
+    elif not due and state.get('state') != 'done':
+        card += f'<p class="update-latest-ok">{icon("check",16)}<span>{h(t("module_current"))}</span></p>'
+    return card + '</section>'
+
+
+@app.post('/maintenance/module-update')
+async def module_update_route(request: Request):
+    require_admin(request)
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    try:
+        ctl('module-update-start', {'password': str(form.get('password', '')), 'lang': lang_of(request)})
+    except RuntimeError as exc:
+        return error_page(request, tr(lang_of(request), 'maintenance_error'), exc, back='/maintenance?tab=update')
+    return RedirectResponse('/maintenance?tab=update#module-update', status_code=303)
+
+
+@app.get('/api/module-status')
+def module_status_api(request: Request):
+    require_auth(request)
+    try: status = ctl('module-status')
+    except RuntimeError as exc: return JSONResponse({'error': controller_message(lang_of(request), exc)}, status_code=400)
+    return JSONResponse({'running': bool(status.get('running')), 'loaded': status.get('loaded', ''), 'log': status.get('log', ''),
+                         'state': status.get('state') or {}}, headers={'Cache-Control': 'no-store'})
 
 
 @app.post('/maintenance/update')

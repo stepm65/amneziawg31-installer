@@ -115,6 +115,7 @@ sudo awg31 rollback         вернуть версию до последнег�
 sudo awg31 version          установленная версия
 sudo awg31 servers          настроенные интерфейсы
 sudo awg31 doctor           проверка ядра, DKMS и интерфейса
+sudo awg31 module-update    обновить модуль ядра AmneziaWG (VPN прервётся на несколько секунд)
 sudo awg31 backup           создать полную резервную копию
 sudo awg31 backups          список резервных копий
 sudo awg31 restore-check N  проверить архив

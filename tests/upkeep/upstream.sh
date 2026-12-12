@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # New upstream versions of what the installer pins (weekly upkeep, 1.0.4): the AmneziaWG kernel module
-# commit and the amneziawg-tools tag in scripts/prepare-awg31.sh. One Markdown line per finding.
+# commit and the amneziawg-tools tag in scripts/module-pins.sh. One Markdown line per finding.
 set -Euo pipefail
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)"
-prepare="$ROOT/scripts/prepare-awg31.sh"
+prepare="$ROOT/scripts/module-pins.sh"
 commit="$(sed -nE 's/^KERNEL_COMMIT=([0-9a-f]{40})$/\1/p' "$prepare")"
 tools="$(sed -nE 's/^TOOLS_TAG=(v[0-9.]+)$/\1/p' "$prepare")"
 module=https://github.com/amnezia-vpn/amneziawg-linux-kernel-module

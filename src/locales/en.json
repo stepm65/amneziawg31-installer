@@ -1526,5 +1526,20 @@
  "maint_sb_enabled": "On: the module is signed with the MOK key",
  "maint_sb_disabled": "Off",
  "maint_sb_none": "None (booted without UEFI)",
- "maint_sb_blocked": "On, and it keeps the module out: enrol the MOK key"
+ "maint_sb_blocked": "On, and it keeps the module out: enrol the MOK key",
+ "module_title": "AmneziaWG kernel module",
+ "module_loaded": "Loaded",
+ "module_pinned": "Pinned by this version",
+ "module_available": "Module {version} is available",
+ "module_what": "Fixes to how the kernel checks I1–I5 packets. The protocol, keys, configurations and clients stay as they are. The new module is built first while the VPN keeps working; then the VPN pauses for a few seconds and clients reconnect by themselves. If anything goes wrong, the old module comes back by itself.",
+ "module_button": "Update the module",
+ "module_confirm": "The VPN pauses for a few seconds. Update the module now?",
+ "module_how": "Building takes 1–3 minutes. The same in the console: sudo awg31 module-update.",
+ "module_running": "Updating the module…",
+ "module_running_hint": "The page reloads by itself when it is done.",
+ "module_failed": "The module was not updated; the VPN runs on the old one:",
+ "module_done": "Module updated: {version} is loaded.",
+ "module_current": "The pinned version is loaded.",
+ "maint_module_due": "{loaded} — {pinned} is available (Maintenance → Update)",
+ "maint_update_due": "Update"
 }

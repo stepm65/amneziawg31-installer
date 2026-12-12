@@ -64,14 +64,17 @@ def test_secure_boot_resume_not_disable_security():
     assert 'mokutil --sb-state' in (ROOT / 'scripts/os-support.sh').read_text()
     assert 'Enroll MOK' in s
     assert '--disable-validation' not in s
-    assert 'KERNEL_COMMIT=4569c4c67f3a57414969260cafbbd04694fbaae0' in s
-    assert 'v3.1.20260812' in s
+    pins = (ROOT / 'scripts/module-pins.sh').read_text()       # 1.1: the versions live in one file
+    assert '. "$ROOT/scripts/module-pins.sh"' in s
+    assert 'KERNEL_COMMIT=63ed35de3d3f135b17e8eae0b84949e7700303be' in pins
+    assert 'EXPECTED_VERSION=3.1.20261113-02' in pins and 'TOOLS_TAG=v3.1.20260812' in pins
 
 
-def test_upstream_patch_present():
-    text = (ROOT / 'patches/ubuntu-26.04-udp-tunnel-pr265.patch').read_text()
-    assert 'src/compat/compat.h' in text
-    assert '__builtin_types_compatible_p' in text
+def test_the_udp_tunnel_patch_is_retired():
+    # 1.1: upstream 3.1.20261113 covers the Ubuntu backport of setup_udp_tunnel_sock itself; the weekly
+    # kernel check builds the pinned source without a patch for every supported system.
+    assert not (ROOT / 'patches').exists()
+    assert 'patch' not in (ROOT / 'scripts/kmod-source.sh').read_text().split('set -Eeuo pipefail', 1)[1]
 
 
 def test_generated_password_goes_to_a_root_only_file_not_the_terminal():

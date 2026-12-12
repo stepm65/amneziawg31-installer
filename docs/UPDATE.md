@@ -21,3 +21,17 @@ The installed version is shown at the foot of the panel's sidebar and links to i
 If your installed `awg31` has no `update` command yet, run `bash <(curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/install.sh) --upgrade` once.
 
 If a server shows a warning that `H1–H4` are `1, 2, 3, 4`, press **Generate parameters** in its settings, save, and hand out the client configurations again.
+
+## The AmneziaWG kernel module
+
+An update of the console does not touch the loaded kernel module: replacing it pauses the VPN. When a release pins a newer module, `sudo awg31 update` says so, Maintenance → Update shows the loaded and the pinned version with an **Update the module** button, and Diagnostics marks the loaded module “Update” in yellow (it keeps working).
+
+```bash
+sudo awg31 module-update --check   # loaded and pinned versions; exit 10 when an update is due
+sudo awg31 module-update           # asks first; --yes for scripts
+```
+
+1. Checks: every server configuration must suit the new module (3.1.20261113 rejects a negative `<r>`/`<rc>`/`<rd>` size and an I1–I5 packet over 65535 bytes; the panel never writes one), kernel headers, 200 MiB of free space. A failed check changes nothing.
+2. The new module is built and installed into DKMS while the VPN keeps running on the old one; the old module file and its source are kept in `/var/backups/awg31-module/`.
+3. The swap: the VPN interfaces stop, the old module is unloaded, the new one loaded, the interfaces start again — a few seconds without VPN; clients reconnect by themselves. Keys, configurations and clients do not change.
+4. If the new module does not load or an interface does not come up, the old module is loaded back from the kept file, the interfaces start again and DKMS gets the old source back.

@@ -49,6 +49,37 @@ else
     step 'Unattended installation'
     bash "$ROOT/install.sh"
 fi
+
+# 1.1: the pinned AmneziaWG module. A previous release brings an older module: a failed load goes back to
+# it with the VPN up again, then the update swaps it. A fresh installation has the pinned one already.
+step 'AmneziaWG kernel module: pinned version, module-update with a rollback'
+pinned="$(sed -n 's/^EXPECTED_VERSION=//p' /usr/local/libexec/awg31/scripts/module-pins.sh)"
+[[ "$pinned" == "$(sed -n 's/^EXPECTED_VERSION=//p' "$ROOT/scripts/module-pins.sh")" ]] || fail 'module-pins.sh is not installed'
+set +e; awg31 module-update --check; module_state=$?; set -e
+if [[ "$module_state" == 10 ]]; then
+    old_module="$(cat /sys/module/amneziawg/version)"
+    peers_before="$(awg show awg0 peers | sort)"; conf_module="$(sha256sum "$CONF" | cut -d' ' -f1)"
+    if AWG31_MODULE_UPDATE_TEST_FAIL=load awg31 module-update --yes; then fail 'a module that did not load was reported as updated'; fi
+    [[ "$(cat /sys/module/amneziawg/version)" == "$old_module" ]] || fail 'the old module did not come back after a failed load'
+    systemctl is-active --quiet awg-quick@awg0 && awg show awg0 >/dev/null || fail 'awg0 is not up after the module rollback'
+    [[ "$(awg show awg0 peers | sort)" == "$peers_before" ]] || fail 'the rollback changed the peers'
+    grep -q '"state": "failed"' /var/lib/awg31-panel/module-update.json || fail 'the failed module update was not recorded'
+    awg31 module-update --yes || fail 'the module update failed'
+    [[ "$(cat /sys/module/amneziawg/version)" == "$pinned" ]] || fail "the module update did not load $pinned"
+    [[ "$(modinfo -k "$(uname -r)" -F version amneziawg)" == "$pinned" ]] || fail 'DKMS keeps the old module for the next boot'
+    systemctl is-active --quiet awg-quick@awg0 && awg show awg0 >/dev/null || fail 'awg0 is not up after the module update'
+    [[ "$(awg show awg0 peers | sort)" == "$peers_before" ]] || fail 'the module update changed the peers'
+    [[ "$(sha256sum "$CONF" | cut -d' ' -f1)" == "$conf_module" ]] || fail 'the module update changed the VPN configuration'
+    grep -q '"state": "done"' /var/lib/awg31-panel/module-update.json || fail 'the module update was not recorded'
+    echo "module: $old_module -> $pinned, with a rollback before"
+else
+    [[ "$module_state" == 0 && "$(cat /sys/module/amneziawg/version)" == "$pinned" ]] || fail "the pinned module $pinned is not loaded"
+fi
+nothing="$(awg31 module-update --yes)" || fail 'module-update with nothing to do'
+grep -q "$pinned" <<<"$nothing" || fail "module-update with nothing to do said: $nothing"
+set +e; awg31 module-update --check >/dev/null; module_state=$?; set -e
+[[ "$module_state" == 0 ]] || fail 'module-update --check after the update'
+echo '{}' | "$MGR" module-status | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["due"] is False and s["loaded"] == s["pinned"], s'
 awg show awg0 >/dev/null || fail 'awg0 is not up'
 panel 18080 || fail 'panel does not answer'
 [[ -s /root/awg31-initial-password.txt && "$(stat -c %a /root/awg31-initial-password.txt)" == 600 ]] || fail 'password file missing or not 0600'

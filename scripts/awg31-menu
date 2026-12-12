@@ -372,6 +372,8 @@ print("Imported %d clients, owners created: %d" % (len(r["created"]), r.get("own
 for name, why in (r.get("skipped") or {}).items(): print("  skipped %s: %s" % (name, why))'
     ;;
   doctor) bash /usr/local/libexec/awg31/scripts/kernel-check.sh; /usr/local/sbin/awg31mgr diagnostics ;;
+  # 1.1: the pinned AmneziaWG module instead of the loaded one (a few seconds without VPN; --check only looks).
+  module-update) shift || true; exec bash /usr/local/libexec/awg31/scripts/module-update.sh "$@" ;;
 
   *)
     cat <<'MENU'
@@ -389,6 +391,7 @@ AmneziaWG 3.1 local management
   sudo awg31 restore NAME    Restore after confirmation (VPN downtime)
   sudo awg31 import [--server awgN] [--new-keys] FILE...  Bring clients over from wg-easy, 3x-ui, AmneziaVPN or a .conf
   sudo awg31 doctor          Check kernel/DKMS and interface
+  sudo awg31 module-update   Update the AmneziaWG kernel module (VPN pauses a few seconds)
   sudo awg31 update [VER]    Update panel and controller (latest release, vX.Y.Z or dev-latest)
   sudo awg31 rollback [list|NAME]  Return to the version before the last update
   sudo awg31 version         Show the installed version

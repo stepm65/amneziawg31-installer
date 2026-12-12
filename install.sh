@@ -317,6 +317,13 @@ if [[ "$MODE" == upgrade ]]; then
                 say "WARNING: the module for kernel $k could not be built; do not reboot into it before this is fixed (sudo awg31 doctor)"
         done
     fi
+    # 1.1: a newer pinned AmneziaWG module than the loaded one is not swapped here (that pauses the VPN).
+    if [[ -f "$PROJECT/scripts/module-update.sh" ]]; then
+        set +e; bash "$PROJECT/scripts/module-update.sh" --check >/dev/null 2>&1; module_state=$?; set -e
+        if [[ "$module_state" == 10 ]]; then
+            say "A newer AmneziaWG kernel module is pinned: sudo awg31 module-update (or Maintenance -> Update in the panel); the VPN pauses for a few seconds"
+        fi
+    fi
     say "Update finished: $wanted. Menu: sudo awg31"
     exit 0
 fi

@@ -10,15 +10,17 @@ WORKFLOW = (ROOT / '.github/workflows/upkeep.yml').read_text()
 def test_the_installer_and_the_weekly_check_prepare_the_module_the_same_way():
     prepare = (ROOT / 'scripts/prepare-awg31.sh').read_text()
     check = (ROOT / 'tests/kmod/build-check.sh').read_text()
-    assert 'bash "$ROOT/scripts/kmod-source.sh" "$work/module" "/lib/modules/$kernel/build" "$with_patch" "$KERNEL_COMMIT"' in prepare
-    assert 'bash "$ROOT/scripts/kmod-source.sh" "$work/m" "$kdir" "$patch" "$commit"' in check
-    assert "s/^KERNEL_COMMIT=([0-9a-f]{40})$/" in check          # the pin is read, not copied
+    assert 'bash "$ROOT/scripts/kmod-source.sh" "$work/module" "/lib/modules/$kernel/build" "$KERNEL_COMMIT"' in prepare
+    assert 'bash "$ROOT/scripts/kmod-source.sh" "$work/m" "$kdir" "$KERNEL_COMMIT"' in check
+    assert '. "$ROOT/scripts/module-pins.sh"' in check           # the pin is read, not copied
+    update = (ROOT / 'scripts/module-update.sh').read_text()   # 1.1: and module-update builds the same way
+    assert 'bash "$HERE/kmod-source.sh" "$work/m" "/lib/modules/$running/build" "$KERNEL_COMMIT"' in update
     source = (ROOT / 'scripts/kmod-source.sh').read_text()
     assert source.index('git -C "$dir" checkout -q --detach "$commit"') < source.index("sed -i 's/^#define timer_container_of")
 
 
 def test_kmod_source_refuses_a_bad_commit(tmp_path):
-    reply = subprocess.run(['bash', ROOT / 'scripts/kmod-source.sh', tmp_path / 'm', tmp_path, '0', 'main'],
+    reply = subprocess.run(['bash', ROOT / 'scripts/kmod-source.sh', tmp_path / 'm', tmp_path, 'main'],
                            capture_output=True, text=True)
     assert reply.returncode != 0 and 'not a commit' in reply.stderr
 
