@@ -308,7 +308,12 @@ def get_conn(create=False):
                        'sub_token': "TEXT NOT NULL DEFAULT ''",
                        'once_token': "TEXT NOT NULL DEFAULT ''",
                        # 1.2: a link that opens any number of times until it expires (once_uses is then 0).
-                       'once_multi': 'INTEGER NOT NULL DEFAULT 0'}
+                       'once_multi': 'INTEGER NOT NULL DEFAULT 0',
+                       # 1.3: the period's traffic split by direction, for the subscription's traffic card
+                       # (rx: what the client sent, its upload; tx: what it received). used_bytes stays the sum
+                       # the limit is checked against; traffic before 1.3 counts as download.
+                       'used_rx_bytes': 'INTEGER NOT NULL DEFAULT 0',
+                       'used_tx_bytes': 'INTEGER NOT NULL DEFAULT 0'}
         for name, definition in new_columns.items():
             if name not in columns:
                 con.execute(f'ALTER TABLE clients ADD COLUMN {name} {definition}')
@@ -2243,7 +2248,7 @@ def sample_usage(con, now=None, owners_blocked=None):
             first = not row.get('quota_month')
             con.execute('UPDATE clients SET quota_month=? WHERE name=?', (month, row['name']))
             if not first:
-                con.execute('UPDATE clients SET used_bytes=0 WHERE name=?', (row['name'],))
+                con.execute('UPDATE clients SET used_bytes=0, used_rx_bytes=0, used_tx_bytes=0 WHERE name=?', (row['name'],))
                 row['used_bytes'] = 0
                 still_valid = not row.get('expires_at') or datetime.fromisoformat(row['expires_at']).timestamp() > instant
                 if not row['enabled'] and row.get('disabled_reason') == 'quota' and still_valid:
@@ -2261,8 +2266,9 @@ def sample_usage(con, now=None, owners_blocked=None):
             observed_t = max(0,int(live['sent']))
             delta_r = observed_r - int(row['last_rx']) if observed_r >= int(row['last_rx']) else observed_r
             delta_t = observed_t - int(row['last_tx']) if observed_t >= int(row['last_tx']) else observed_t
-            con.execute('UPDATE clients SET last_rx=?, last_tx=?, used_bytes=used_bytes+?, last_handshake=? WHERE name=?',
-                        (observed_r,observed_t,delta_r+delta_t,max(int(row['last_handshake']),int(live.get('handshake') or 0)),row['name']))
+            con.execute('UPDATE clients SET last_rx=?, last_tx=?, used_bytes=used_bytes+?, used_rx_bytes=used_rx_bytes+?, '
+                        'used_tx_bytes=used_tx_bytes+?, last_handshake=? WHERE name=?',
+                        (observed_r,observed_t,delta_r+delta_t,delta_r,delta_t,max(int(row['last_handshake']),int(live.get('handshake') or 0)),row['name']))
         moved[row['name']] = (moved[row['name']][0], delta_r, delta_t)
         if row.get('owner_id') and delta_r + delta_t:
             owner_usage[row['owner_id']] = owner_usage.get(row['owner_id'], 0) + delta_r + delta_t
@@ -2922,8 +2928,19 @@ def once_fetch(con):
             'client_public_key': row['public_key']}
 
 
+def sub_usage(row):
+    """1.3: what a subscription app shows on its card: the period's traffic, the limit, the end date, the state."""
+    used = max(0, int(row['used_bytes'] or 0))
+    upload = min(used, max(0, int(row.get('used_rx_bytes') or 0)))
+    reason = '' if row['enabled'] else (row.get('disabled_reason') or 'manual')
+    return {'used': used, 'upload': upload, 'download': used - upload, 'limit': max(0, int(row['traffic_limit_bytes'] or 0)),
+            'expires_at': row['expires_at'] or '', 'period': 'monthly' if row.get('quota_period') == 'monthly' else '',
+            'owner_id': row.get('owner_id') or '', 'reason': reason}
+
+
 def subscription_fetch(con):
-    """A router asks for its configuration: the current .conf (with its extra lines) and its fingerprint."""
+    """A router asks for its configuration: the current .conf (with its extra lines) and its fingerprint.
+    With info set (1.3) only the traffic card's figures: nothing is bound, counted or marked as fetched."""
     data = read_json()
     token = str(data.get('token', ''))
     if not SUB_RE.fullmatch(token): raise ValueError('Invalid token')
@@ -2931,6 +2948,8 @@ def subscription_fetch(con):
     if not row:
         return {'found': False}
     row = dict(row)
+    if data.get('info'):
+        return {'found': True, 'enabled': bool(row['enabled']), 'name': row['name'], 'usage': sub_usage(row)}
     address = mask_endpoint(str(data.get('addr', '')), logging_settings()['masking']) if data.get('addr') else ''
     device = str(data.get('device', '') or '').lower()
     device = device_digest(device) if DEVICE_RE.fullmatch(device) else ''
@@ -2949,7 +2968,7 @@ def subscription_fetch(con):
         con.execute('UPDATE clients SET sub_device=? WHERE name=?', (device, row['name']))
         con.commit()
     if not row['enabled']:
-        return {'found': True, 'enabled': False, 'name': row['name']}
+        return {'found': True, 'enabled': False, 'name': row['name'], 'usage': sub_usage(row)}
     cfg = get_settings(con)
     conf = client_config(cfg, row, peer_rows(con))
     fingerprint = config_fingerprint(conf)
@@ -2958,7 +2977,7 @@ def subscription_fetch(con):
                 (datetime.now(timezone.utc).isoformat(timespec='seconds'), address, fingerprint, row['name']))
     con.commit()
     return {'found': True, 'enabled': True, 'name': row['name'], 'config': conf, 'etag': fingerprint[:32],
-            'bound': bool(device or row['sub_device'])}
+            'bound': bool(device or row['sub_device']), 'usage': sub_usage(row)}
 
 
 def used_udp_ports():
@@ -3174,7 +3193,8 @@ MOVE_KEEP = ('name', 'private_key', 'public_key', 'psk', 'enabled', 'created_at'
              *I_KEYS, 'extra_lines', 'comment', 'expires_at', 'traffic_limit_bytes', 'used_bytes', 'disabled_reason',
              'telegram_id', 'owner_export', 'speed_limit_mbit', 'speed_up_mbit', 'quota_period', 'quota_month',
              'invite_hash', 'invite_expires', 'invite_export', 'group_name', 'sub_hash', 'sub_created', 'sub_last_fetch', 'sub_last_addr', 'sub_fetches', 'once_hash', 'once_expires', 'once_uses', 'sub_token', 'once_token', 'once_multi', 'schedule',
-             'owner_id', 'routing', 'routing_nets', 'shared_at', 'shared_note', 'share_ok', 'sub_device', 'sub_other_at', 'sub_other_addr')
+             'owner_id', 'routing', 'routing_nets', 'shared_at', 'shared_note', 'share_ok', 'sub_device', 'sub_other_at', 'sub_other_addr',
+             'used_rx_bytes', 'used_tx_bytes')
 
 
 def client_export_row(con):

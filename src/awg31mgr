@@ -685,6 +685,10 @@ def main():
             return result
         if op=='sub-fetch':
             result=child(iface,op,payload)
+            if result.get('usage') is not None:
+                try: result['usage']=admin.sub_usage_card(result['usage'])
+                except (OSError,ValueError,sqlite3.Error) as exc:
+                    print(f'subscription usage: {exc}',file=sys.stderr); result.pop('usage',None)
             if result.get('other_device') and result.get('alert'):
                 admin.audit({'event':'subscription_other_device',
                              'target':f'{iface}/{result["name"]}: {result.get("addr") or "?"}{" (no device ID)" if result.get("unknown") else ""}'})

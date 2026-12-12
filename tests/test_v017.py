@@ -50,7 +50,9 @@ def test_subscription_token_is_hashed_shown_once_and_revocable(db):
     assert call(ctl.subscription_fetch, {'token': second['token']})['found']
     # A switched-off client gets no configuration.
     con.execute('UPDATE clients SET enabled=0 WHERE name=?', ('alpha',)); con.commit()
-    assert call(ctl.subscription_fetch, {'token': second['token']}) == {'found': True, 'enabled': False, 'name': 'alpha'}
+    off = call(ctl.subscription_fetch, {'token': second['token']})
+    assert {k: off[k] for k in ('found', 'enabled', 'name')} == {'found': True, 'enabled': False, 'name': 'alpha'} and 'config' not in off
+    assert off['usage']['reason'] == 'manual'                                     # 1.3: the card still says why
     call(ctl.subscription_token, {'name': 'alpha', 'action': 'revoke'})
     assert call(ctl.subscription_fetch, {'token': second['token']}) == {'found': False}
     assert row(con, 'alpha')['sub_token'] == '' and call(ctl.subscription_token, {'name': 'alpha', 'action': 'show'})['token'] == ''

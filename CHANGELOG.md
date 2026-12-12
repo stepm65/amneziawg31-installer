@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.3.0] — 2026-12-12
+
+- **Traffic and end date for subscription apps.** The router subscription link now answers with the usual `Subscription-Userinfo` header (upload, download, limit, end date), plus `Profile-Update-Interval` and `Profile-Title`, so apps can show a traffic card. The headers come with `304` too, and with `403` when the client is switched off by its end date or limit, so the card says why. When an owner's shared limit or end date runs out sooner, the card shows it. The body of the answer and the router script do not change.
+- **`/sub/<server>/<link>/info`**: the same figures as JSON (state, used, upload, download, limit, remaining, end date, monthly reset), for your own app, widget or bot. It does not count as a fetch and does not tie the link to a device; rate limited like the link.
+- The panel now counts each client's traffic by direction for the period (reset with the monthly limit); traffic counted before 1.3 shows as download.
+
 ## [1.2.0] — 2026-12-12
 
 - **Panel addresses in the panel.** Maintenance → Access → Panel addresses: everyone, or only a list of IPv4 addresses and networks (up to 50, with labels), with **Add my address** and the VPN networks of all servers in one tick. Saving needs the administrator password; a list without the address you are using is refused unless you tick that you understand you will lose access. A new list applies at once and comes back by itself unless you confirm within 3 minutes that the panel still opens. It is the same list as `sudo awg31 panel-allow`, which now shows the labels and keeps them. Changes go to the audit log and to the administrators in Telegram (“Security” notifications). Subscription and one-time links keep opening from any address.

@@ -297,6 +297,13 @@ only_in_db "$SUB" 'the subscription link'
 said="$(echo '{"interface":"awg0","name":"team-03","action":"show"}' | panel_mgr sub-token)"; grep -qF "\"token\": \"$SUB\"" <<<"$said" || fail 'the panel cannot show the subscription link again'
 echo "{\"interface\":\"awg0\",\"token\":\"$SUB\",\"addr\":\"198.51.100.7\"}" | panel_mgr sub-fetch \
   | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["found"] and "PrivateKey = " in r["config"] and len(r["etag"]) == 32, r'
+# 1.3: the traffic card's figures come with the fetch (headers) and alone for /info, which counts nothing.
+fetches_before="$(echo '{"interface":"awg0","name":"team-03"}' | panel_mgr download | python3 -c 'import json,sys; print(json.load(sys.stdin)["subscription"]["fetches"])')"
+echo "{\"interface\":\"awg0\",\"token\":\"$SUB\",\"info\":true}" | panel_mgr sub-fetch \
+  | python3 -c 'import json,sys; r=json.load(sys.stdin); u=r["usage"]; assert r["found"] and "config" not in r and u["state"] == "active" and u["upload"] + u["download"] == u["used"] and isinstance(u["expire"], int) and u["source"] == "client", r' \
+  || fail 'the subscription has no traffic card'
+fetches_after="$(echo '{"interface":"awg0","name":"team-03"}' | panel_mgr download | python3 -c 'import json,sys; print(json.load(sys.stdin)["subscription"]["fetches"])')"
+[[ "$fetches_before" == "$fetches_after" ]] || fail 'asking for the traffic card counted as a fetch'
 echo '{"interface":"awg0","token":"0000000000000000000000000000000000000000000"}' | panel_mgr sub-fetch | grep -q '"found": false' \
   || fail 'an unknown subscription token was accepted'
 ONCE="$(echo '{"interface":"awg0","name":"team-03","hours":1,"uses":1}' | panel_mgr once-link | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"

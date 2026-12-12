@@ -2932,6 +2932,41 @@ def owner_get(owner_id):
     finally: con.close()
 
 
+def sub_usage_card(usage, now=None):
+    """1.3: the figures of a subscription's traffic card. The client's own limit and end date, or its owner's
+    shared ones when they run out first; the card shows whichever ends the connection sooner."""
+    now=now or datetime.now(timezone.utc)
+    usage=dict(usage or {})
+    owner=owner_get(usage.get('owner_id')) if usage.get('owner_id') else None
+
+    def stamp(value):
+        try:
+            when=datetime.fromisoformat(str(value))
+            return int((when if when.tzinfo else when.replace(tzinfo=timezone.utc)).timestamp())
+        except ValueError: return 0
+    used,upload,limit,period,source=int(usage.get('used',0)),int(usage.get('upload',0)),int(usage.get('limit',0)),usage.get('period',''),'client'
+    if owner and int(owner.get('traffic_limit_bytes') or 0):
+        o_used,o_limit=int(owner.get('used_bytes') or 0),int(owner['traffic_limit_bytes'])
+        if not limit or o_limit-o_used<limit-used:
+            used,limit,period,source=o_used,o_limit,'monthly' if owner.get('quota_period')=='monthly' else '','owner'
+            upload=min(upload,used)
+    ends=[x for x in (stamp(usage.get('expires_at')) if usage.get('expires_at') else 0,
+                      stamp(owner.get('expires_at')) if owner and owner.get('expires_at') else 0) if x]
+    expire=min(ends) if ends else 0
+    reason=usage.get('reason','')
+    if reason in ('expired','owner_expired') or (expire and expire<=now.timestamp()): state='expired'
+    elif reason in ('quota','owner_quota') or (limit and used>=limit): state='quota'
+    elif reason: state='off'
+    else: state='active'
+    reset=''
+    if period=='monthly':
+        first=now.replace(day=1,hour=0,minute=0,second=0,microsecond=0)
+        reset=(first.replace(year=first.year+1,month=1) if first.month==12 else first.replace(month=first.month+1)).isoformat()
+    return {'used':used,'upload':upload,'download':max(0,used-upload),'total':limit,'remaining':max(0,limit-used) if limit else None,
+            'expire':expire,'expires_at':datetime.fromtimestamp(expire,timezone.utc).isoformat() if expire else '',
+            'period':period,'reset':reset,'state':state,'source':source}
+
+
 def owner_by_telegram(telegram, *, create_name=None):
     """The owner with this Telegram ID; with create_name a new one is made when there is none."""
     if not OWNER_TELEGRAM.fullmatch(str(telegram or '')): return None

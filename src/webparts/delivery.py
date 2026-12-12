@@ -54,6 +54,36 @@ def sub_allowed(address):
     return True
 
 
+SUB_UPDATE_HOURS = 12              # Profile-Update-Interval: how often an app fetches the link again
+
+
+def sub_lookup(interface, token, address, device='', info=False):
+    """The subscription by its token; a client moved to another server keeps its link."""
+    payload = {'interface': interface, 'token': token, 'addr': address, 'device': device}
+    if info: payload = {'interface': interface, 'token': token, 'info': True}
+    result = {}
+    try: result = ctl('sub-fetch', payload)
+    except RuntimeError: pass
+    if not result.get('found'):
+        try: others = [s['interface'] for s in server_list() if s['interface'] != interface]
+        except RuntimeError: others = []
+        for other in others:
+            try: result = ctl('sub-fetch', {**payload, 'interface': other})
+            except RuntimeError: continue
+            if result.get('found'): break
+    return result
+
+
+def sub_userinfo(result):
+    """1.3: the de facto subscription headers that apps turn into a traffic card: used, limit, end date."""
+    usage = result.get('usage')
+    if not usage: return {}
+    return {'Subscription-Userinfo': f'upload={int(usage["upload"])}; download={int(usage["download"])}; '
+                                     f'total={int(usage["total"])}; expire={int(usage["expire"])}',
+            'Profile-Update-Interval': str(SUB_UPDATE_HOURS),
+            'Profile-Title': str(result.get('name', ''))[:32]}
+
+
 @app.get('/sub/{interface}/{token}')
 def subscription_get(request: Request, interface: str, token: str):
     """A router's configuration by its subscription token. No session: the token is the key."""
@@ -64,21 +94,9 @@ def subscription_get(request: Request, interface: str, token: str):
     if not SERVER_RE.fullmatch(interface) or not SUB_TOKEN_RE.fullmatch(token):
         _sub_failures.setdefault(address, []).append(time.monotonic())
         return Response('Not found\n', status_code=404, media_type='text/plain', headers=plain)
-    result = {}
     device = request.headers.get('x-awg31-device', '').strip().lower()
     device = device if re.fullmatch(r'[0-9a-f]{64}', device) else ''
-    try:
-        result = ctl('sub-fetch', {'interface': interface, 'token': token, 'addr': address, 'device': device})
-    except RuntimeError:
-        pass
-    if not result.get('found'):
-        # The client may have been moved to another server: its link stays the same.
-        try: others = [s['interface'] for s in server_list() if s['interface'] != interface]
-        except RuntimeError: others = []
-        for other in others:
-            try: result = ctl('sub-fetch', {'interface': other, 'token': token, 'addr': address, 'device': device})
-            except RuntimeError: continue
-            if result.get('found'): break
+    result = sub_lookup(interface, token, address, device)
     if not result.get('found'):
         _sub_failures.setdefault(address, []).append(time.monotonic())
         return Response('Not found\n', status_code=404, media_type='text/plain', headers=plain)
@@ -86,13 +104,36 @@ def subscription_get(request: Request, interface: str, token: str):
         # Checked before the ETag: a copy of the link on another device gets neither the file nor a "not modified".
         return Response('This link is tied to another device\n', status_code=409, media_type='text/plain', headers=plain)
     if not result.get('enabled'):
-        return Response('The client is switched off\n', status_code=403, media_type='text/plain', headers=plain)
+        # The card still says why: the end date passed or the traffic ran out.
+        return Response('The client is switched off\n', status_code=403, media_type='text/plain', headers={**plain, **sub_userinfo(result)})
     etag = f'"{result["etag"]}"'
-    headers = {**plain, 'ETag': etag}
+    headers = {**plain, 'ETag': etag, **sub_userinfo(result)}
     if etag in [x.strip() for x in request.headers.get('if-none-match', '').split(',')]:
         return Response(status_code=304, headers=headers)
     headers['Content-Disposition'] = f'inline; filename="{interface}-{result["name"]}.conf"'
     return Response(result['config'], media_type='text/plain; charset=utf-8', headers=headers)
+
+
+@app.get('/sub/{interface}/{token}/info')
+def subscription_info(request: Request, interface: str, token: str):
+    """1.3: the traffic card's figures as JSON, for an app, a widget or a bot. Nothing is bound or counted."""
+    address = client_address(request)
+    plain = {'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'}
+    if not sub_allowed(address):
+        return JSONResponse({'error': 'too many requests'}, status_code=429, headers={**plain, 'Retry-After': '60'})
+    if not SERVER_RE.fullmatch(interface) or not SUB_TOKEN_RE.fullmatch(token):
+        _sub_failures.setdefault(address, []).append(time.monotonic())
+        return JSONResponse({'error': 'not found'}, status_code=404, headers=plain)
+    result = sub_lookup(interface, token, address, info=True)
+    if not result.get('found') or not result.get('usage'):
+        _sub_failures.setdefault(address, []).append(time.monotonic())
+        return JSONResponse({'error': 'not found'}, status_code=404, headers=plain)
+    u = result['usage']
+    body = {'name': result['name'], 'state': u['state'], 'used': u['used'], 'upload': u['upload'], 'download': u['download'],
+            'limit': u['total'], 'remaining': u['remaining'], 'expires_at': u['expires_at'] or None, 'expire': u['expire'],
+            'period': u['period'] or 'total', 'reset_at': u['reset'] or None, 'shared': u['source'] == 'owner',
+            'checked_at': datetime.now(timezone.utc).isoformat(timespec='seconds')}
+    return JSONResponse(body, headers={**plain, **sub_userinfo(result)})
 
 
 def subscription_block(request, name, obj, t):

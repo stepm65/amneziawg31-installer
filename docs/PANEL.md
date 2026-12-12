@@ -136,6 +136,16 @@ The link returns the client's current `.conf` with its extra `[Interface]` lines
 
 Subscriptions work only through the panel's HTTPS address (`sudo awg31 nginx`): the link carries the client's private key. The `/sub/` path is open to every address even when the panel admits only chosen ones, but it is rate limited (by Nginx and by the panel; after 10 wrong links an address waits 15 minutes). A switched-off client gets 403. The time and address of the last request are on the client page.
 
+**Traffic and end date in subscription apps (1.3).** Every answer of the link (`200`, `304`, and `403` for a switched-off client) carries the usual subscription headers, which apps turn into a card with the traffic, the remaining amount and the end date:
+
+```
+Subscription-Userinfo: upload=…; download=…; total=…; expire=…
+Profile-Update-Interval: 12
+Profile-Title: <client name>
+```
+
+`upload` and `download` are the current period's traffic (the month for a monthly limit, otherwise the whole time) as seen by the client; traffic counted before 1.3 shows as download. `total` is the limit (`0` when there is none), `expire` is the end date in Unix time (`0` for no end date). When the client belongs to an owner whose shared limit or end date runs out sooner, the card shows the owner's. The same figures as JSON, without the configuration and without counting as a fetch or tying the link to a device: `https://your-address/sub/awg0/…/info` returns `state` (`active`, `expired`, `quota`, `off`), `used`, `upload`, `download`, `limit`, `remaining`, `expires_at`, `period` (`monthly` or `total`), `reset_at` (when the monthly counter starts again) and `shared` (the owner's limit). It is rate limited like the link itself.
+
 The link works on one router (0.33). The script sends an ID of the device (a SHA-256 of its machine ID or MAC address together with the link); the first router to fetch the configuration becomes the only one, and the same link from another device gets `409` and no configuration. The client page shows that the link is tied and when another device last asked; the bot tells the administrators (at most once an hour). If the router was replaced, press **Unbind**: the next device to fetch becomes the only one. A new link starts untied. A router running a script from before 0.33 sends no ID and its subscription stays untied until it gets the new script.
 
 ## One-time link for somebody without Telegram

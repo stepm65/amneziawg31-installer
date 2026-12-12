@@ -85,7 +85,7 @@ def test_db_migration_keeps_legacy_peers(tmp_path,monkeypatch):
     assert row['extra_lines']==''
     assert row['invite_hash']=='' and row['invite_export']==0
     assert row['sub_hash']=='' and row['sub_fetches']==0 and row['sub_last_fetch']=='' and row['speed_up_mbit']==0
-    assert row['owner_id']=='' and row['once_uses']==0 and row['schedule']=='' and row['routing']=='' and row['routing_nets']=='' and len(row.keys())==55
+    assert row['owner_id']=='' and row['once_uses']==0 and row['schedule']=='' and row['routing']=='' and row['routing_nets']=='' and len(row.keys())==57
     assert row['shared_at']==0 and row['shared_note']=='' and row['share_ok']==0 and row['sub_device']==''
     con.close()
 
