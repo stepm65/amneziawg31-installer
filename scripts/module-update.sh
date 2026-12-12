@@ -73,7 +73,7 @@ record running "$(L 'Проверка' 'Checking')"
 
 # ---------------------------------------------------------------- 1. checks: nothing changes yet
 say "$(L "Обновление модуля AmneziaWG: $loaded -> $EXPECTED_VERSION (ядро $running)" "AmneziaWG module update: $loaded -> $EXPECTED_VERSION (kernel $running)")"
-for tool in dkms git make python3 modinfo modprobe insmod flock; do
+for tool in dkms git make python3 modinfo modprobe insmod rmmod flock; do
     command -v "$tool" >/dev/null || die "$(L "Нет программы $tool" "$tool is missing")"
 done
 [[ -d "/lib/modules/$running/build" ]] || die "$(L "Нет заголовков ядра $running (linux-headers-$running или kernel-devel-$running)" "No headers for kernel $running (linux-headers-$running or kernel-devel-$running)")"
@@ -103,6 +103,8 @@ old_ko="$(modinfo -k "$running" -n amneziawg 2>/dev/null || :)"
 [[ -f "$old_ko" ]] || die "$(L 'Не найден файл текущего модуля; ничего не изменено' 'The file of the current module was not found; nothing was changed')"
 cp -p -- "$old_ko" "$keep/"
 old_ko_copy="$keep/$(basename "$old_ko")"
+# What the old module needs loaded first (crypto and UDP tunnel helpers): insmod does not resolve it.
+old_deps="$(modinfo -F depends "$old_ko" 2>/dev/null | tr ',' ' ')"
 [[ -d /usr/src/amneziawg-1.0.0 ]] && tar -C /usr/src -czf "$keep/source.tar.gz" amneziawg-1.0.0
 printf '%s\n' "$loaded" > "$keep/version"
 say "$(L "Прежний модуль и исходники сохранены: $keep" "The previous module and its source are kept in $keep")"
@@ -141,9 +143,10 @@ roll_back(){ # the old module file back, the interfaces up again, then the old s
     say "$(L 'Возвращаем прежний модуль' 'Putting the old module back')"
     local unit
     for unit in "${units[@]}"; do systemctl stop "$unit" 2>/dev/null || :; done
-    modprobe -r amneziawg 2>/dev/null || :
-    modprobe -a udp_tunnel ip6_udp_tunnel 2>/dev/null || :
-    insmod "$old_ko_copy" 2>/dev/null || modprobe amneziawg 2>/dev/null || :
+    rmmod amneziawg 2>/dev/null || :
+    # shellcheck disable=SC2086  # a list of module names
+    [[ -z "$old_deps" ]] || modprobe -a $old_deps 2>/dev/null || :
+    insmod "$old_ko_copy" || modprobe amneziawg 2>/dev/null || :
     start_units
     restore_dkms_source
 }
@@ -155,15 +158,15 @@ if ip -o link show type amneziawg 2>/dev/null | grep . >/dev/null; then
     die "$(L 'Есть интерфейсы AmneziaWG не под управлением systemd (awg-quick up вручную?): прежний модуль оставлен' 'AmneziaWG interfaces outside systemd are up (awg-quick up by hand?): the old module stays')"
 fi
 # AWG31_MODULE_UPDATE_TEST_FAIL=load makes the load fail on purpose (the installation test checks the rollback).
-if ! modprobe -r amneziawg || [[ "${AWG31_MODULE_UPDATE_TEST_FAIL:-}" == load ]] || ! modprobe amneziawg || [[ "$(cat /sys/module/amneziawg/version 2>/dev/null)" != "$EXPECTED_VERSION" ]]; then
+if ! rmmod amneziawg || [[ "${AWG31_MODULE_UPDATE_TEST_FAIL:-}" == load ]] || ! modprobe amneziawg || [[ "$(cat /sys/module/amneziawg/version 2>/dev/null)" != "$EXPECTED_VERSION" ]]; then
     roll_back
-    die "$(L 'Новый модуль не загрузился (Secure Boot? см. dmesg); прежний возвращён' 'The new module did not load (Secure Boot? see dmesg); the old one is back')"
+    die "$(L "Новый модуль не загрузился (Secure Boot? см. dmesg); загружен $(cat /sys/module/amneziawg/version 2>/dev/null || echo 'никакой')" "The new module did not load (Secure Boot? see dmesg); loaded now: $(cat /sys/module/amneziawg/version 2>/dev/null || echo none)")"
 fi
 start_units
 sleep 2
 if ! units_up; then
     roll_back
-    die "$(L 'Интерфейсы не поднялись с новым модулем; прежний возвращён' 'The interfaces did not come up with the new module; the old one is back')"
+    die "$(L "Интерфейсы не поднялись с новым модулем; загружен $(cat /sys/module/amneziawg/version 2>/dev/null || echo 'никакой')" "The interfaces did not come up with the new module; loaded now: $(cat /sys/module/amneziawg/version 2>/dev/null || echo none)")"
 fi
 say "$(L "Готово: загружен $EXPECTED_VERSION, интерфейсы работают: ${units[*]:-нет}" "Done: $EXPECTED_VERSION is loaded, the interfaces are up: ${units[*]:-none}")"
 say "$(L "Клиенты переподключатся сами в течение нескольких секунд. Прежний модуль хранится в $keep" "Clients reconnect by themselves within seconds. The previous module is kept in $keep")"

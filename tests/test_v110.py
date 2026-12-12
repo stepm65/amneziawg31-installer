@@ -43,11 +43,11 @@ def test_the_update_builds_before_it_swaps_and_can_go_back():
         'cp -p -- "$old_ko" "$keep/"',                       #    the old module is kept as a file
         'dkms add -m amneziawg -v 1.0.0',                    #    the new one goes into DKMS
         'for unit in "${units[@]}"; do systemctl stop "$unit"; done',   # 3. the swap
-        '! modprobe -r amneziawg',
+        '! rmmod amneziawg',            # rmmod: the helpers it uses stay loaded for a rollback
         'start_units\nsleep 2')]
     assert order == sorted(order)
     rollback = UPDATE.split('roll_back(){', 1)[1].split('\n}\n', 1)[0]
-    assert 'insmod "$old_ko_copy"' in rollback and 'start_units' in rollback and 'restore_dkms_source' in rollback
+    assert 'modprobe -a $old_deps' in rollback and 'insmod "$old_ko_copy"' in rollback and 'start_units' in rollback and 'restore_dkms_source' in rollback
     assert UPDATE.count('roll_back\n') == 2                   # the module did not load; the interfaces did not come up
     # A failed DKMS install comes before the swap: the old source goes back, the VPN was never stopped.
     dkms_fail = UPDATE.split('if ! { make -C "$work/m/src" dkms-install', 1)[1].split('\nfi\n', 1)[0]

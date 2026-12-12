@@ -214,15 +214,19 @@ def test_template_blocks_go_in_with_their_own_comments(page):
 def test_server_menu_closes_on_a_click_elsewhere_and_on_escape(page):
     """0.39.1: the ⋯ menu of a server stayed open until its own button was pressed again."""
     page.goto('http://panel.test/servers')
+    page.wait_for_load_state('load')                                 # panel.js has set its handlers up
     menus = page.locator('details.instance-action-menu')
     first, second = menus.nth(0), menus.nth(1)
+    # The menus close from "toggle" events, which come after the click: wait for the state, do not race it.
+    state = "([a, b]) => { const m = document.querySelectorAll('details.instance-action-menu'); return m[0].open === a && m[1].open === b; }"
     first.locator('summary').click()
-    assert first.get_attribute('open') is not None
+    page.wait_for_function(state, arg=[True, False], timeout=3000, polling=50)
     page.locator('h1').first.click()
-    assert first.get_attribute('open') is None
+    page.wait_for_function(state, arg=[False, False], timeout=3000, polling=50)
     first.locator('summary').click()
+    page.wait_for_function(state, arg=[True, False], timeout=3000, polling=50)
+    page.wait_for_timeout(150)               # the "toggle" of that click comes as its own task: let it pass first
     second.evaluate('menu => { menu.open = true; }')                    # the open menu covers the next button
-    page.wait_for_timeout(100)
-    assert first.get_attribute('open') is None and second.get_attribute('open') is not None
+    page.wait_for_function(state, arg=[False, True], timeout=3000, polling=50)
     page.keyboard.press('Escape')
-    assert second.get_attribute('open') is None
+    page.wait_for_function(state, arg=[False, False], timeout=3000, polling=50)
