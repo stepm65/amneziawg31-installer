@@ -31,7 +31,7 @@ ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop
          'sample-all','host-history','backup-create','backup-list','backup-export','backup-check','backup-restore','profile-export',
          'profile-import','profile-preview','profile-apply','profile-undo','profile-undo-info','audit','audit-list','password-change','diagnostics',
          'backup-delete','backup-policy','backup-policy-set','backup-run','password-reset',
-         'session-revoke','obfuscation-generate','totp-enable','totp-disable','totp-reset','totp-recovery-new','totp-recovery-use','update-status','update-start','module-status','module-update-start',
+         'session-revoke','obfuscation-generate','totp-enable','totp-disable','totp-reset','totp-recovery-new','totp-recovery-use','update-status','update-start','module-status','module-update-start','panel-allow','panel-allow-set','panel-allow-confirm','panel-allow-revert','panel-allow-timeout','panel-allow-console',
          'telegram-status','telegram-connect','telegram-disconnect','telegram-set','telegram-test',
          'backup-encryption','backup-encryption-set','backup-export-encrypted',
          'backup-encryption-change','backup-remote','backup-remote-set','backup-remote-test',
@@ -424,7 +424,7 @@ def main():
     # The web API still sends structured JSON through a non-TTY pipe.
     no_payload = {'servers', 'sample-all', 'backup-create', 'backup-list', 'backup-policy', 'backup-run', 'audit-list',
                   'session-revoke', 'obfuscation-generate', 'totp-reset', 'telegram-status', 'telegram-test',
-                  'backup-encryption', 'backup-remote', 'backup-remote-test', 'logging-status', 'support-report'}
+                  'backup-encryption', 'backup-remote', 'backup-remote-test', 'logging-status', 'support-report', 'panel-allow', 'panel-allow-timeout'}
     raw = '' if op in no_payload or sys.stdin.isatty() else sys.stdin.read(1 << 25 if op == 'backup-import' else 1 << 20 if op == 'clients-import' else 1 << 18 if op in ('profile-preview', 'profile-apply', 'profile-import') else 1 << 17 if op == 'session-save' else 32768)
     data=json.loads(raw) if raw.strip() else {}
     if not isinstance(data,dict): raise ValueError('Expected JSON object')
@@ -459,6 +459,12 @@ def main():
     if op=='update-start': return admin.update_start(data)
     if op=='module-status': return admin.module_status(data)
     if op=='module-update-start': return admin.module_update_start(data)
+    if op=='panel-allow': return admin.panel_allow_state(me)
+    if op=='panel-allow-set': return admin.panel_allow_set(me,data)
+    if op=='panel-allow-confirm': return admin.panel_allow_confirm(me,data)
+    if op=='panel-allow-revert': return admin.panel_allow_revert(me,data)
+    if op=='panel-allow-timeout': return admin.panel_allow_revert(me,data,why='timer')      # the timer only: not in sudoers
+    if op=='panel-allow-console': return admin.panel_allow_console(me,data)
     if op=='snapshot-delete': return admin.snapshot_delete(data)
     if op=='snapshot-keep': return admin.snapshot_keep(data)
     if op=='account-set': return admin.account_set(data)

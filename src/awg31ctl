@@ -302,7 +302,13 @@ def get_conn(create=False):
                        # last time another device asked with the same link.
                        'sub_device': "TEXT NOT NULL DEFAULT ''",
                        'sub_other_at': "TEXT NOT NULL DEFAULT ''",
-                       'sub_other_addr': "TEXT NOT NULL DEFAULT ''"}
+                       'sub_other_addr': "TEXT NOT NULL DEFAULT ''",
+                       # 1.2: the links themselves, so that the panel can show them again (this database keeps the
+                       # clients' private keys too, root only); a link made before 1.2 has its digest only.
+                       'sub_token': "TEXT NOT NULL DEFAULT ''",
+                       'once_token': "TEXT NOT NULL DEFAULT ''",
+                       # 1.2: a link that opens any number of times until it expires (once_uses is then 0).
+                       'once_multi': 'INTEGER NOT NULL DEFAULT 0'}
         for name, definition in new_columns.items():
             if name not in columns:
                 con.execute(f'ALTER TABLE clients ADD COLUMN {name} {definition}')
@@ -2488,11 +2494,12 @@ def clients_action(con, which):
                 'invite_expires':row['invite_expires'] if row['invite_hash'] and row['invite_expires']
                                  and datetime.fromisoformat(row['invite_expires']) > datetime.now(timezone.utc) else '',
                 'invite_export':bool(row['invite_export']),
-                'once':({'expires':row['once_expires'],'uses':row['once_uses']} if row['once_hash'] and row['once_expires']
+                'once':({'expires':row['once_expires'],'uses':row['once_uses'],'multi':bool(row['once_multi']),
+                         'showable':bool(row['once_token'])} if row['once_hash'] and row['once_expires']
                         and datetime.fromisoformat(row['once_expires']) > datetime.now(timezone.utc) else {}),
                 'subscription':{'active':bool(row['sub_hash']),'created':row['sub_created'],'last_fetch':row['sub_last_fetch'],
                                 'last_addr':row['sub_last_addr'],'fetches':row['sub_fetches'],'bound':bool(row['sub_device']),
-                                'other_at':row['sub_other_at'],'other_addr':row['sub_other_addr']},
+                                'other_at':row['sub_other_at'],'other_addr':row['sub_other_addr'],'showable':bool(row['sub_token'])},
                 'shared':{'at':row['shared_at'],'note':shared_note(row['shared_note']),'trusted':bool(row['share_ok'])},
                 'speed_limit_mbit':row['speed_limit_mbit'], 'speed_up_mbit':row['speed_up_mbit'], 'quota_period':row['quota_period'],
                 'group_name':row['group_name'], 'owner_id':row['owner_id'], 'schedule':row['schedule'],
@@ -2818,30 +2825,36 @@ def sub_digest(token):
 
 
 def subscription_token(con):
-    """Create (or replace) or revoke a client's subscription token; the token is shown once."""
+    """Create (or replace) or revoke a client's subscription token. 1.2: action "show" gives the current one
+    back (an administrator's page only); a token made before 1.2 was kept as its digest and cannot be shown."""
     data = read_json()
     name = str(data.get('name', ''))
     if not NAME_RE.fullmatch(name): raise ValueError('Неверное имя клиента')
     if not con.execute('SELECT 1 FROM clients WHERE name=?', (name,)).fetchone(): raise ValueError('Клиент не найден')
     if data.get('action') == 'revoke':
-        con.execute("UPDATE clients SET sub_hash='', sub_created='', sub_device='', sub_other_at='', sub_other_addr='' WHERE name=?", (name,))
+        con.execute("UPDATE clients SET sub_hash='', sub_token='', sub_created='', sub_device='', sub_other_at='', sub_other_addr='' WHERE name=?", (name,))
         con.commit()
         return {'ok': True, 'name': name}
+    if data.get('action') == 'show':
+        row = con.execute('SELECT sub_hash, sub_token, sub_created FROM clients WHERE name=?', (name,)).fetchone()
+        token = row['sub_token'] if row['sub_hash'] and row['sub_token'] and sub_digest(row['sub_token']) == row['sub_hash'] else ''
+        return {'ok': True, 'name': name, 'active': bool(row['sub_hash']), 'token': token, 'created': row['sub_created']}
     if data.get('action') == 'unbind':
         # The next router to fetch the link becomes the only one.
         con.execute("UPDATE clients SET sub_device='', sub_other_at='', sub_other_addr='' WHERE name=?", (name,))
         con.commit()
         return {'ok': True, 'name': name, 'unbound': True}
     token = secrets.token_urlsafe(32)                    # 43 characters, 256 bits
-    con.execute("UPDATE clients SET sub_hash=?, sub_created=?, sub_last_fetch='', sub_last_addr='', sub_fetches=0, "
+    con.execute("UPDATE clients SET sub_hash=?, sub_token=?, sub_created=?, sub_last_fetch='', sub_last_addr='', sub_fetches=0, "
                 "sub_device='', sub_other_at='', sub_other_addr='' WHERE name=?",
-                (sub_digest(token), datetime.now(timezone.utc).isoformat(timespec='seconds'), name))
+                (sub_digest(token), token, datetime.now(timezone.utc).isoformat(timespec='seconds'), name))
     con.commit()
     return {'ok': True, 'name': name, 'token': token}
 
 
-ONCE_HOURS = (1, 24, 72, 168)
-ONCE_USES = (1, 3)
+# 1.2: at most a day; one open, or any number of opens until it expires ("multi").
+ONCE_HOURS = (1, 2, 4, 8, 12, 24)
+ONCE_USES = (1,)
 
 
 def once_digest(token):
@@ -2849,23 +2862,33 @@ def once_digest(token):
 
 
 def once_link(con):
-    """Create (replacing the previous one) or revoke a client's one-time link; the token is shown once."""
+    """Create (replacing the previous one), show (1.2) or revoke a client's one-time link."""
     data = read_json()
     name = str(data.get('name', ''))
     if not NAME_RE.fullmatch(name) or not con.execute('SELECT 1 FROM clients WHERE name=?', (name,)).fetchone():
         raise ValueError('Клиент не найден')
     if data.get('action') == 'revoke':
-        con.execute("UPDATE clients SET once_hash='', once_expires='', once_uses=0 WHERE name=?", (name,))
+        con.execute("UPDATE clients SET once_hash='', once_token='', once_expires='', once_uses=0, once_multi=0 WHERE name=?", (name,))
         con.commit()
         return {'ok': True, 'name': name}
-    try: hours, uses = int(data.get('hours', 24)), int(data.get('uses', 1))
+    if data.get('action') == 'show':
+        row = dict(con.execute('SELECT once_hash, once_token, once_expires, once_uses, once_multi FROM clients WHERE name=?', (name,)).fetchone())
+        live = bool(row['once_hash'] and row['once_expires'] and datetime.fromisoformat(row['once_expires']) > utc_now()
+                    and (row['once_multi'] or row['once_uses'] > 0))
+        token = row['once_token'] if live and row['once_token'] and once_digest(row['once_token']) == row['once_hash'] else ''
+        return {'ok': True, 'name': name, 'active': live, 'token': token, 'expires': row['once_expires'] if live else '',
+                'uses': row['once_uses'], 'multi': bool(row['once_multi'])}
+    multi = data.get('uses') == 'multi'
+    try: hours, uses = int(data.get('hours', 24)), (0 if multi else int(data.get('uses', 1)))
     except (TypeError, ValueError): raise ValueError('Срок и число открытий: целые числа') from None
-    if hours not in ONCE_HOURS or uses not in ONCE_USES: raise ValueError('Срок 1, 24, 72 или 168 часов; открытий 1 или 3')
+    if hours not in ONCE_HOURS or not (multi or uses in ONCE_USES):
+        raise ValueError('Срок: 1, 2, 4, 8, 12 или 24 часа; открыть один раз или сколько угодно до конца срока')
     token = secrets.token_urlsafe(32)
     expires = (datetime.now(timezone.utc) + timedelta(hours=hours)).isoformat(timespec='seconds')
-    con.execute('UPDATE clients SET once_hash=?, once_expires=?, once_uses=? WHERE name=?', (once_digest(token), expires, uses, name))
+    con.execute('UPDATE clients SET once_hash=?, once_token=?, once_expires=?, once_uses=?, once_multi=? WHERE name=?',
+                (once_digest(token), token, expires, uses, int(multi), name))
     con.commit()
-    return {'ok': True, 'name': name, 'token': token, 'expires': expires, 'uses': uses}
+    return {'ok': True, 'name': name, 'token': token, 'expires': expires, 'uses': uses, 'multi': multi}
 
 
 def once_fetch(con):
@@ -2876,21 +2899,23 @@ def once_fetch(con):
     row = con.execute('SELECT * FROM clients WHERE once_hash=?', (once_digest(token),)).fetchone()
     if not row: return {'found': False}
     row = dict(row)
-    if not row['once_expires'] or datetime.fromisoformat(row['once_expires']) <= utc_now() or row['once_uses'] <= 0:
-        con.execute("UPDATE clients SET once_hash='', once_expires='', once_uses=0 WHERE name=?", (row['name'],))
+    if not row['once_expires'] or datetime.fromisoformat(row['once_expires']) <= utc_now() or (row['once_uses'] <= 0 and not row['once_multi']):
+        con.execute("UPDATE clients SET once_hash='', once_token='', once_expires='', once_uses=0, once_multi=0 WHERE name=?", (row['name'],))
         con.commit()
         return {'found': False, 'expired': True}
     if not row['enabled']:
         return {'found': True, 'enabled': False, 'name': row['name']}           # nothing is used up
     if data.get('peek'):
-        return {'found': True, 'enabled': True, 'name': row['name'], 'uses': row['once_uses'], 'expires': row['once_expires']}
-    left = row['once_uses'] - 1
+        return {'found': True, 'enabled': True, 'name': row['name'], 'uses': row['once_uses'], 'expires': row['once_expires'],
+                'multi': bool(row['once_multi'])}
+    left = -1 if row['once_multi'] else row['once_uses'] - 1         # -1: a multi link, never used up
     cfg = get_settings(con)
     peers = peer_rows(con)
     config = client_config(cfg, row, peers)
-    con.execute("UPDATE clients SET once_uses=?, once_hash=CASE WHEN ?>0 THEN once_hash ELSE '' END, "
-                "once_expires=CASE WHEN ?>0 THEN once_expires ELSE '' END, exported_hash=? WHERE name=?",
-                (left, left, left, config_fingerprint(config), row['name']))
+    con.execute("UPDATE clients SET once_uses=?, once_hash=CASE WHEN ?<>0 THEN once_hash ELSE '' END, "
+                "once_token=CASE WHEN ?<>0 THEN once_token ELSE '' END, "
+                "once_expires=CASE WHEN ?<>0 THEN once_expires ELSE '' END, exported_hash=? WHERE name=?",
+                (max(left, 0), left, left, left, config_fingerprint(config), row['name']))
     con.commit()
     return {'found': True, 'enabled': True, 'name': row['name'], 'uses_left': left, 'config': config,
             'link_config': client_config(cfg, row, peers, extra=False), 'server_ip': cfg['server_ip'], 'subnet': cfg['subnet'],
@@ -3148,7 +3173,7 @@ def probe_port(cfg, data):
 MOVE_KEEP = ('name', 'private_key', 'public_key', 'psk', 'enabled', 'created_at', 'routed_subnets', 'i_enabled',
              *I_KEYS, 'extra_lines', 'comment', 'expires_at', 'traffic_limit_bytes', 'used_bytes', 'disabled_reason',
              'telegram_id', 'owner_export', 'speed_limit_mbit', 'speed_up_mbit', 'quota_period', 'quota_month',
-             'invite_hash', 'invite_expires', 'invite_export', 'group_name', 'sub_hash', 'sub_created', 'sub_last_fetch', 'sub_last_addr', 'sub_fetches', 'once_hash', 'once_expires', 'once_uses', 'schedule',
+             'invite_hash', 'invite_expires', 'invite_export', 'group_name', 'sub_hash', 'sub_created', 'sub_last_fetch', 'sub_last_addr', 'sub_fetches', 'once_hash', 'once_expires', 'once_uses', 'sub_token', 'once_token', 'once_multi', 'schedule',
              'owner_id', 'routing', 'routing_nets', 'shared_at', 'shared_note', 'share_ok', 'sub_device', 'sub_other_at', 'sub_other_addr')
 
 

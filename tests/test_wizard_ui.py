@@ -312,22 +312,25 @@ def test_lets_encrypt_in_the_proxy_script():
     assert 'listen 80;' in out.stdout and 'server_name vpn.example.org;' in out.stdout
     assert 'root /var/www/awg31-acme;' in out.stdout and 'return 301 https://vpn.example.org:8443$request_uri;' in out.stdout
     menu = (ROOT / 'scripts/awg31-menu').read_text()
-    assert 'panel-allow)' in menu and "re.fullmatch(r'    (allow [0-9./]+|deny all);', l)" in menu
+    assert 'panel-allow)' in menu and 'awg31mgr panel-allow-console' in menu
     wizard = (ROOT / 'scripts/setup-wizard.sh').read_text()
     assert wizard.index('step 90 firewall') < wizard.index('step 92 nginx')          # port 80 open before the check
     assert 'AWG31_PROXY_ALLOW="$NGINX_ALLOW"' in wizard and '3) NGINX_MODE=letsencrypt' in wizard
     assert 'AWG31_TELEGRAM_TOKEN="$WIZ_TG_TOKEN"' in wizard and 'unset WIZ_TG_TOKEN AWG31_TELEGRAM_TOKEN' in wizard
 
 
-def test_panel_allow_rewrites_the_site(tmp_path):
+def test_panel_allow_rewrites_the_site(tmp_path, monkeypatch):
+    # 1.2: the console and the panel share one implementation (awg31admin), which edits the site.
+    from importlib.machinery import SourceFileLoader
+    admin = SourceFileLoader('admin_wiz', str(ROOT / 'src/awg31admin.py')).load_module()
     site = tmp_path / 'site.conf'
     site.write_text(subprocess.run(['bash', '-c', f'source "{ROOT}/scripts/setup-nginx.sh"; '
                                    'proxy_render_config vpn.example.org 443 8080 /a/c /a/k 1.2.3.4'],
                                    capture_output=True, text=True).stdout)
-    menu = (ROOT / 'scripts/awg31-menu').read_text()
-    rewrite = menu.split('python3 - "$site" "$list" <<\'PY\'\n')[1].split('\nPY\n')[0]
-    for wanted, expect in (('5.6.7.0/24,8.8.8.8', ['127.0.0.1', '5.6.7.0/24', '8.8.8.8']), ('', [])):
-        subprocess.run([sys.executable, '-c', rewrite, str(site), wanted], check=True)
+    monkeypatch.setattr(admin, 'PANEL_ALLOW_SITE', site)
+    monkeypatch.setattr(admin, 'PANEL_ALLOW_NGINX', 'true')
+    for wanted, expect in ((['5.6.7.0/24', '8.8.8.8'], ['127.0.0.1', '5.6.7.0/24', '8.8.8.8']), ([], [])):
+        admin._allow_write(wanted)
         text = site.read_text()
         assert re.findall(r'^    allow ([0-9./]+);$', text, re.M) == expect
         assert ('    deny all;' in text) == bool(expect) and '        allow all;' in text      # /sub/ stays open

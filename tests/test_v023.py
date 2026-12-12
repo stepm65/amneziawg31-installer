@@ -134,21 +134,41 @@ def test_client_page_shows_the_chart(ui):
 # ------------------------------------------------------------------ one-time links
 def test_once_link_is_hashed_used_up_and_revocable(db):
     con, call, _ = db
-    made = call(ctl.once_link, {'name': 'alpha', 'hours': 24, 'uses': 3})
+    # 1.2: any number of opens until the term ends (at most a day).
+    made = call(ctl.once_link, {'name': 'alpha', 'hours': 24, 'uses': 'multi'})
     token = made['token']
     stored = row(con, 'alpha')
-    assert ctl.SUB_RE.fullmatch(token) and token not in json.dumps(stored) and stored['once_hash'] == ctl.once_digest(token)
-    assert stored['once_uses'] == 3 and made['uses'] == 3
+    assert ctl.SUB_RE.fullmatch(token) and stored['once_hash'] == ctl.once_digest(token) and stored['once_token'] == token
+    assert stored['once_multi'] == 1 and made['multi'] is True
     detail = call(lambda c: ctl.clients_action(c, 'download'), {'name': 'alpha'})
-    assert detail['once'] == {'expires': made['expires'], 'uses': 3} and 'once_hash' not in json.dumps(detail)
+    assert detail['once']['multi'] is True and detail['once']['showable'] is True and token not in json.dumps(detail)
+    assert 'once_hash' not in json.dumps(detail)
+    shown = call(ctl.once_link, {'name': 'alpha', 'action': 'show'})
+    assert shown['active'] and shown['token'] == token and shown['multi'] is True and shown['expires'] == made['expires']
     peek = call(ctl.once_fetch, {'token': token, 'peek': True})
-    assert peek == {'found': True, 'enabled': True, 'name': 'alpha', 'uses': 3, 'expires': made['expires']}
-    assert row(con, 'alpha')['once_uses'] == 3                                     # a preview uses nothing up
-    for left in (2, 1, 0):
+    assert peek['found'] and peek['multi'] is True
+    for _ in range(4):
         got = call(ctl.once_fetch, {'token': token})
-        assert got['found'] and got['uses_left'] == left and '[Interface]' in got['config'] and got['client_public_key']
+        assert got['found'] and got['uses_left'] == -1 and '[Interface]' in got['config'] and got['client_public_key']
+    assert row(con, 'alpha')['once_hash'] == ctl.once_digest(token)                # still valid until it expires
+    # Once: the first open uses it up.
+    token = call(ctl.once_link, {'name': 'alpha', 'hours': 2, 'uses': 1})['token']
+    assert row(con, 'alpha')['once_multi'] == 0 and row(con, 'alpha')['once_uses'] == 1
+    got = call(ctl.once_fetch, {'token': token})
+    assert got['found'] and got['uses_left'] == 0
     assert call(ctl.once_fetch, {'token': token}) == {'found': False}
-    assert row(con, 'alpha')['once_hash'] == '' and row(con, 'alpha')['exported_hash']
+    assert row(con, 'alpha')['once_hash'] == '' and row(con, 'alpha')['once_token'] == '' and row(con, 'alpha')['exported_hash']
+    assert call(ctl.once_link, {'name': 'alpha', 'action': 'show'})['active'] is False
+    # A link made before 1.2 has its digest only: it works but cannot be shown.
+    old = call(ctl.once_link, {'name': 'alpha', 'hours': 4, 'uses': 1})['token']
+    con.execute("UPDATE clients SET once_token='' WHERE name=?", ('alpha',)); con.commit()
+    assert call(ctl.once_link, {'name': 'alpha', 'action': 'show'}) == {'ok': True, 'name': 'alpha', 'active': True, 'token': '',
+                                                                         'expires': row(con, 'alpha')['once_expires'], 'uses': 1, 'multi': False}
+    assert call(lambda c: ctl.clients_action(c, 'download'), {'name': 'alpha'})['once']['showable'] is False
+    # A copied token from another client cannot be shown: the digest must match.
+    con.execute("UPDATE clients SET once_token=? WHERE name=?", ('X' * 43, 'alpha')); con.commit()
+    assert call(ctl.once_link, {'name': 'alpha', 'action': 'show'})['token'] == ''
+    assert call(ctl.once_fetch, {'token': old})['found']
     # A switched-off client: nothing is used up.
     token = call(ctl.once_link, {'name': 'alpha', 'hours': 1, 'uses': 1})['token']
     con.execute('UPDATE clients SET enabled=0 WHERE name=?', ('alpha',)); con.commit()
@@ -163,11 +183,12 @@ def test_once_link_is_hashed_used_up_and_revocable(db):
     assert call(ctl.once_fetch, {'token': first, 'peek': True}) == {'found': False}
     call(ctl.once_link, {'name': 'alpha', 'action': 'revoke'})
     assert call(ctl.once_fetch, {'token': second, 'peek': True}) == {'found': False}
-    for bad in ({'name': 'ghost'}, {'name': 'alpha', 'hours': 5}, {'name': 'alpha', 'uses': 2}, {'name': 'alpha', 'hours': 'x'}):
+    for bad in ({'name': 'ghost'}, {'name': 'alpha', 'hours': 5}, {'name': 'alpha', 'hours': 72}, {'name': 'alpha', 'hours': 168},
+                {'name': 'alpha', 'uses': 2}, {'name': 'alpha', 'uses': 3}, {'name': 'alpha', 'hours': 'x'}):
         with pytest.raises(ValueError):
             call(ctl.once_link, bad)
     assert call(ctl.once_fetch, {'token': 'short'}) == {'found': False}
-    assert {'once_hash', 'once_expires', 'once_uses'} <= set(ctl.MOVE_KEEP)
+    assert {'once_hash', 'once_expires', 'once_uses', 'once_token', 'once_multi', 'sub_token'} <= set(ctl.MOVE_KEEP)
 
 
 def once_ui(ui, tmp_path):
@@ -186,8 +207,14 @@ def once_ui(ui, tmp_path):
             if data.get('action') == 'revoke':
                 state['active'] = None
                 return {'ok': True}
-            state['active'] = {'expires': '2026-11-29T10:00:00+00:00', 'uses': data['uses']}
-            return {'ok': True, 'name': data['name'], 'token': 'O' * 43, 'expires': '2026-11-29T10:00:00+00:00', 'uses': data['uses']}
+            if data.get('action') == 'show':
+                if not state['active']: return {'active': False}
+                return {'active': True, 'token': 'O' * 43 if state['active']['showable'] else '', 'expires': '2026-11-29T10:00:00+00:00',
+                        'uses': state['active']['uses'], 'multi': state['active']['multi']}
+            multi = data['uses'] == 'multi'
+            state['active'] = {'expires': '2026-11-29T10:00:00+00:00', 'uses': 0 if multi else data['uses'], 'multi': multi, 'showable': True}
+            return {'ok': True, 'name': data['name'], 'token': 'O' * 43, 'expires': '2026-11-29T10:00:00+00:00',
+                    'uses': 0 if multi else data['uses'], 'multi': multi}
         if op == 'once-fetch':
             calls.append((op, dict(data)))
             if data['token'] != 'O' * 43 or data['interface'] != 'awg0' or state['uses'] <= 0: return {'found': False}
@@ -211,14 +238,30 @@ def test_client_page_creates_and_revokes_a_one_time_link(ui, tmp_path):
     app, client, calls, state = once_ui(ui, tmp_path)
     page = client.get('/servers/awg0/clients/alpha')
     assert 'Одноразовая ссылка' in page.text and 'action="/servers/awg0/clients/alpha/once"' in page.text and '<option value="24" selected>' in page.text
-    made = client.post('/servers/awg0/clients/alpha/once', data={'csrf': token(page), 'hours': '72', 'uses': '3'})
-    assert made.status_code == 200 and ('once-link', {'interface': 'awg0', 'name': 'alpha', 'hours': 72, 'uses': 3}) in calls
+    assert [o for o in ('1', '2', '4', '8', '12', '24') if f'<option value="{o}"' in page.text] == ['1', '2', '4', '8', '12', '24']
+    assert '<option value="72"' not in page.text and '<option value="multi">Сколько угодно до конца срока</option>' in page.text
+    made = client.post('/servers/awg0/clients/alpha/once', data={'csrf': token(page), 'hours': '8', 'uses': 'multi'})
+    assert made.status_code == 200 and ('once-link', {'interface': 'awg0', 'name': 'alpha', 'hours': 8, 'uses': 'multi'}) in calls
     assert 'value="https://vpn.example.test:8443/sub/once/awg0/' + 'O' * 43 + '"' in made.text and '2026-11-29 10:00' in made.text
+    assert 'сколько угодно раз' in made.text
     page = client.get('/servers/awg0/clients/alpha')
-    assert 'осталось открытий: 3' in page.text and 'data-confirm="Создать новую ссылку?' in page.text
+    assert 'открывается сколько угодно раз' in page.text and 'data-confirm="Создать новую ссылку?' in page.text
+    # 1.2: the current link again, for administrators, audited.
+    assert 'href="/servers/awg0/clients/alpha/once/show"' in page.text
+    shown = client.get('/servers/awg0/clients/alpha/once/show')
+    assert shown.status_code == 200 and 'value="https://vpn.example.test:8443/sub/once/awg0/' + 'O' * 43 + '"' in shown.text
+    assert ('once-link', {'interface': 'awg0', 'name': 'alpha', 'action': 'show'}) in calls
+    made = client.post('/servers/awg0/clients/alpha/once', data={'csrf': token(page), 'hours': '1', 'uses': '1'})
+    assert made.status_code == 200 and ('once-link', {'interface': 'awg0', 'name': 'alpha', 'hours': 1, 'uses': 1}) in calls
+    page = client.get('/servers/awg0/clients/alpha')
+    assert 'осталось открытий: 1' in page.text
+    state['active']['showable'] = False                                          # made before 1.2
+    page = client.get('/servers/awg0/clients/alpha')
+    assert 'once/show' not in page.text
+    assert 'показать её нельзя' in client.get('/servers/awg0/clients/alpha/once/show').text
     gone = client.post('/client/alpha/once/revoke', data={'csrf': token(page)}, follow_redirects=False)
     assert gone.status_code == 303 and [d for op, d in calls if op == 'once-link'][-1].get('action') == 'revoke'
-    for bad in ({'hours': '5', 'uses': '1'}, {'hours': '24', 'uses': '2'}, {'hours': 'x', 'uses': '1'}):
+    for bad in ({'hours': '5', 'uses': '1'}, {'hours': '72', 'uses': '1'}, {'hours': '24', 'uses': '3'}, {'hours': 'x', 'uses': '1'}):
         assert client.post('/servers/awg0/clients/alpha/once', data={'csrf': token(page), **bad}).status_code == 422
     assert client.post('/servers/awg0/clients/alpha/once', data={'hours': '24', 'uses': '1'}).status_code in (401, 403)
     app.NGINX_SITE = tmp_path / 'missing.conf'

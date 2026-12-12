@@ -1790,6 +1790,54 @@ const awgChart = {
     };
     setTimeout(poll, 2500);
   }
+  // 1.2: the panel's address list: rows to add and remove, "my address", the list shown only for its mode.
+  for (const form of document.querySelectorAll('form[data-allow-form]')) {
+    const list = form.querySelector('[data-allow-list]');
+    const rows = form.querySelector('[data-allow-rows]');
+    const template = form.querySelector('[data-allow-template]');
+    const max = Number(rows?.dataset.allowMax || 50);
+    const sync = () => { const mode = form.querySelector('input[name="mode"]:checked'); if (list) list.hidden = !mode || mode.value !== 'list'; };
+    for (const radio of form.querySelectorAll('[data-allow-mode]')) radio.addEventListener('change', sync);
+    const addRow = (net = '', label = '') => {
+      if (!rows || !template || rows.children.length >= max) return null;
+      const row = template.cloneNode(true);
+      row.hidden = false; row.removeAttribute('data-allow-template');
+      row.querySelector('input[name="net"]').value = net;
+      row.querySelector('input[name="label"]').value = label;
+      rows.append(row);
+      return row;
+    };
+    if (template) for (const input of template.querySelectorAll('input')) input.disabled = true;
+    form.addEventListener('click', (event) => {
+      const remove = event.target.closest('[data-allow-remove]');
+      if (remove && rows?.contains(remove)) {
+        const row = remove.closest('.allow-row');
+        if (rows.children.length > 1) row.remove(); else for (const input of row.querySelectorAll('input')) input.value = '';
+        return;
+      }
+      if (event.target.closest('[data-allow-add]')) { addRow()?.querySelector('input')?.focus(); return; }
+      const me = event.target.closest('[data-allow-me]');
+      if (me) {
+        const have = [...rows.querySelectorAll('input[name="net"]')];
+        if (have.some((input) => input.value.trim() === me.dataset.allowMe)) return;
+        const empty = have.find((input) => !input.value.trim());
+        if (empty) { empty.value = me.dataset.allowMe; empty.closest('.allow-row').querySelector('input[name="label"]').value ||= me.dataset.allowMeLabel; }
+        else addRow(me.dataset.allowMe, me.dataset.allowMeLabel);
+      }
+    });
+    sync();
+  }
+  for (const clock of document.querySelectorAll('[data-countdown]')) {
+    let left = Number(clock.dataset.countdown || 0);
+    const unit = clock.textContent.replace(/^[0-9]+\s*/, '');
+    const tick = () => {
+      if (left <= 0) { clock.textContent = clock.dataset.countdownDone || '0'; return; }
+      clock.textContent = `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}`;
+      left -= 1; setTimeout(tick, 1000);
+    };
+    if (unit) clock.title = unit;
+    tick();
+  }
   // Restore goes only after the word is typed as asked.
   for (const form of document.querySelectorAll('form[data-restore-form]')) {
     const word = form.querySelector('[data-restore-word]');

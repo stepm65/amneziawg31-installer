@@ -287,13 +287,21 @@ elif iptables -w -t mangle -S FORWARD | grep -q TCPMSS; then
     fail 'MSS clamping is off but a rule is there'
 fi
 SUB="$(echo '{"interface":"awg0","name":"team-03"}' | panel_mgr sub-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
-if grep -rqF "$SUB" /var/lib/awg31-panel; then fail 'the subscription token is stored in clear'; fi
+# 1.2: the link is kept for "Show the link" only in the clients database, which only root can read
+# (it holds the clients' private keys anyway); routers are still found by its digest.
+only_in_db(){ local file; while IFS= read -r file; do
+    [[ "$file" == /var/lib/awg31-panel/state.sqlite3* ]] || fail "$2 is stored outside the clients database: $file"
+  done < <(grep -rlF "$1" /var/lib/awg31-panel || :); }
+[[ "$(stat -c '%U %a' /var/lib/awg31-panel/state.sqlite3)" == 'root 600' ]] || fail 'the clients database is readable by others'
+only_in_db "$SUB" 'the subscription link'
+said="$(echo '{"interface":"awg0","name":"team-03","action":"show"}' | panel_mgr sub-token)"; grep -qF "\"token\": \"$SUB\"" <<<"$said" || fail 'the panel cannot show the subscription link again'
 echo "{\"interface\":\"awg0\",\"token\":\"$SUB\",\"addr\":\"198.51.100.7\"}" | panel_mgr sub-fetch \
   | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["found"] and "PrivateKey = " in r["config"] and len(r["etag"]) == 32, r'
 echo '{"interface":"awg0","token":"0000000000000000000000000000000000000000000"}' | panel_mgr sub-fetch | grep -q '"found": false' \
   || fail 'an unknown subscription token was accepted'
 ONCE="$(echo '{"interface":"awg0","name":"team-03","hours":1,"uses":1}' | panel_mgr once-link | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
-if grep -rqF "$ONCE" /var/lib/awg31-panel; then fail 'the one-time token is stored in clear'; fi
+only_in_db "$ONCE" 'the one-time link'
+said="$(echo '{"interface":"awg0","name":"team-03","action":"show"}' | panel_mgr once-link)"; grep -qF "\"token\": \"$ONCE\"" <<<"$said" || fail 'the panel cannot show the one-time link again'
 echo "{\"interface\":\"awg0\",\"token\":\"$ONCE\",\"peek\":true}" | panel_mgr once-fetch | grep -q '"uses": 1' || fail 'a one-time link preview failed'
 echo "{\"interface\":\"awg0\",\"token\":\"$ONCE\"}" | panel_mgr once-fetch \
   | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["found"] and "PrivateKey = " in r["config"] and r["uses_left"] == 0, r'
@@ -952,6 +960,37 @@ codes="$(for _ in $(seq 1 14); do https -o /dev/null -w '%{http_code}\n' https:/
 echo "$codes"
 grep -q ' 429$' <<<"$codes" || fail 'sign-in requests are not rate limited'
 grep -q ' 200$' <<<"$codes" || fail 'every sign-in request was rejected'
+step 'Panel address list (1.2): console and panel, real Nginx, /sub/ open, a list put back when not confirmed'
+# 127.0.0.2 is another source address on lo: Nginx sees it as a visitor that is not on the list.
+from2(){ curl --noproxy '*' -ksS --max-time 10 --interface 127.0.0.2 --resolve 203.0.113.10:$NGX_PORT:127.0.0.1 -o /dev/null -w '%{http_code}' "$@"; }
+code_after(){ local want="$1" got=''; shift; for _ in $(seq 1 10); do got="$(from2 "$@" || :)"; [[ "$got" == "$want" ]] && return 0; sleep 1; done; echo "got $got, wanted $want" >&2; return 1; }
+code_after 403 "https://203.0.113.10:$NGX_PORT/health" || fail 'a visitor off the list reached the panel'
+code_after 404 "https://203.0.113.10:$NGX_PORT/sub/awg0/$(printf 'Z%.0s' {1..43})" || fail '/sub/ is not open to everyone'
+# Output first, then grep: grep -q stops reading early, and under pipefail the writer's broken pipe fails the step.
+said="$(awg31 panel-allow 198.51.100.7,127.0.0.2)"; echo "$said"
+grep -q '198.51.100.7, 127.0.0.2' <<<"$said" || fail 'the console did not change the list'
+code_after 200 "https://203.0.113.10:$NGX_PORT/health" || fail 'an address added from the console cannot open the panel'
+said="$(awg31 panel-allow)"; echo "$said"
+grep -q 'The panel opens for: 198.51.100.7, 127.0.0.2' <<<"$said" || fail 'the console does not show the list'
+# From the panel: without the visitor's own address it is refused; ticked, it applies and waits three minutes.
+panel_password="$(cat /root/awg31-initial-password.txt)"     # the installation above made a new one
+reply="$(PW="$panel_password" python3 -c 'import json,os; print(json.dumps({"password": os.environ["PW"], "mode": "list", "entries": [{"net": "198.51.100.7", "label": "office"}], "addr": "127.0.0.2"}))')"
+said="$(panel_call panel-allow-set "$reply")"; grep -q 'does not include the address' <<<"$said" || fail "the panel saved a list that shuts its administrator out: $said"
+reply="$(PW="$panel_password" python3 -c 'import json,os; print(json.dumps({"password": os.environ["PW"], "mode": "list", "entries": [{"net": "198.51.100.7", "label": "office"}], "addr": "127.0.0.2", "ack": True}))')"
+said="$(panel_call panel-allow-set "$reply")"; grep -q '"pending": true' <<<"$said" || fail "the panel did not apply the list: $said"
+code_after 403 "https://203.0.113.10:$NGX_PORT/health" || fail 'the list from the panel is not in effect'
+said="$(systemctl list-timers --all)"; grep -q awg31-panel-allow-revert <<<"$said" || fail 'no timer puts the list back'
+# The timer fires only after three minutes: let the pending record expire and run what the timer runs.
+python3 - <<'PY'
+import json
+p = '/var/lib/awg31-panel/panel-allow-pending.json'
+r = json.load(open(p)); r['until'] -= 600; json.dump(r, open(p, 'w'))
+PY
+said="$("$MGR" panel-allow-timeout </dev/null)"; grep -q '"reverted": true' <<<"$said" || fail "the timer did not put the list back: $said"
+code_after 200 "https://203.0.113.10:$NGX_PORT/health" || fail 'the previous list did not come back'
+grep -q 'panel_allow_reverted' /var/log/awg31-panel/audit.jsonl || fail 'the put-back is not in the audit log'
+nginx -t
+
 awg31 port 18083
 # `nginx reload` hands over to new workers asynchronously: allow it a moment.
 proxied=0

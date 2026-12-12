@@ -14,7 +14,7 @@ MAINT_GROUPS = (
                                                ('backup-encryption', 'maint_p_encryption'), ('restore', 'maint_restore'))),
     ('transfer', 'maint_g_transfer', 'file', (('profiles', 'maint_profiles'), ('import', 'maint_import'))),
     ('routing', 'maint_g_routing', 'route', (('templates', 'maint_p_templates'), ('service-sets', 'maint_p_service_sets'), ('lists', 'maint_lists'))),
-    ('access', 'maint_g_access', 'lock', (('security', 'maint_p_signin'), ('sessions', 'maint_p_sessions'), ('accounts', 'maint_accounts'),
+    ('access', 'maint_g_access', 'lock', (('security', 'maint_p_signin'), ('sessions', 'maint_p_sessions'), ('panel-allow', 'maint_p_panel_allow'), ('accounts', 'maint_accounts'),
                                          ('telegram', 'maint_telegram'), ('telegram-requests', 'maint_p_tg_requests'),
                                          ('telegram-broadcast', 'maint_p_tg_broadcast'))),
     ('logs', 'maint_g_logs', 'logs', (('audit', 'maint_audit'), ('logs', 'maint_p_services'), ('connections', 'maint_p_connections'),
@@ -115,7 +115,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
     info_key={
         'diagnostics':'maint_diagnostics_hint','backups':'maint_backups_hint','restore':'maint_restore_hint',
         'backup-schedule':'maint_p_schedule_hint','backup-encryption':'maint_p_encryption_hint',
-        'profiles':'maint_profile_hint','lists':'route_lists_intro','templates':'maint_p_templates_hint','service-sets':'maint_p_service_sets_hint','security':'maint_security_hint','sessions':'maint_p_sessions_hint',
+        'profiles':'maint_profile_hint','lists':'route_lists_intro','templates':'maint_p_templates_hint','service-sets':'maint_p_service_sets_hint','security':'maint_security_hint','sessions':'maint_p_sessions_hint','panel-allow':'maint_p_panel_allow_hint',
         'audit':'maint_audit_hint','import':'maint_import_hint',
         'accounts':'maint_accounts_hint','metrics':'maint_metrics_hint',
         'telegram':'maint_telegram_hint','telegram-requests':'maint_p_tg_requests_hint','telegram-broadcast':'maint_p_tg_broadcast_hint',
@@ -306,6 +306,8 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                 <input name="code" inputmode="numeric" maxlength="7" required autocomplete="one-time-code"></label></div>
                 <button class="btn btn-primary" type="submit">{icon('shield',18)}{h(t('totp_enable'))}</button></form></section>'''
             body+=passkeys_section(request,t,lang)+'<!--part:sessions-->'+panel_sessions_section(request,t,lang)
+        elif tab=='panel-allow':
+            body+=panel_allow_tab(request,t,lang)
         elif tab=='accounts':
             body+=accounts_tab(request,t,lang)
         elif tab=='metrics':

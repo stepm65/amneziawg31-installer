@@ -449,7 +449,7 @@ def acct_payload(request):
 
 # A viewer sees the panel but changes nothing and gets no keys.
 VIEWER_GET_DENY = re.compile(r'(?:^/client/[^/]+|^/servers/[^/]+/clients/[^/]+)/(?:download|qr|vpn-link)$|^/maintenance/backup/|'
-                             r'^/maintenance/logs/download$|/settings/profile$|^/maintenance/profile$|/profile/import$|/export/clients\.csv$')
+                             r'^/maintenance/logs/download$|/(?:subscription|once)/show$|/settings/profile$|^/maintenance/profile$|/profile/import$|/export/clients\.csv$')
 VIEWER_POST_OK = re.compile(r'^/maintenance/(?:password|totp/(?:enable|disable|regenerate)|totp-recovery|sessions/(?:end|others)|passkeys(?:/options|/delete)?)$')
 VIEWER_TABS = ('diagnostics', 'security', 'sessions', 'audit')
 
@@ -717,7 +717,7 @@ def javascript():
 
 # 1.0.3: the pages and routes live in webparts/*.py. They run here, in this module's namespace and in
 # this order (routes are matched in the order they are added), exactly as if they were written below.
-PARTS = ('telemetry', 'signin', 'servers', 'clients', 'delivery', 'maintenance', 'logs_update', 'owners_import', 'once', 'accounts', 'metrics_telegram', 'routing', 'profiles')
+PARTS = ('telemetry', 'signin', 'servers', 'clients', 'delivery', 'maintenance', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('webparts') / f'{_part}.py'
     exec(compile(_path.read_text(encoding='utf-8'), str(_path), 'exec'), globals())

@@ -130,7 +130,7 @@ sudo awg31 backup-remote s3|sftp|test|status|off    отправлять каж�
 sudo awg31 port N           сменить локальный TCP-порт панели
 sudo awg31 uninstall        удалить консоль; с --purge удаляются и данные VPN
 sudo awg31 nginx            настроить HTTPS-прокси Nginx (самоподписанный, свой сертификат или Let's Encrypt)
-sudo awg31 panel-allow [СПИСОК|all]   кому открыта панель через Nginx
+sudo awg31 panel-allow [СПИСОК|all]   кому открыта панель через Nginx (тот же список, что в панели)
 sudo awg31 telegram         подключить Telegram-бота (status | test | off)
 sudo awg31 restart-panel    перезапустить только веб-панель
 sudo awg31 logs             журнал панели

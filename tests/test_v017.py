@@ -29,7 +29,10 @@ def test_subscription_token_is_hashed_shown_once_and_revocable(db):
     first = call(ctl.subscription_token, {'name': 'alpha'})
     assert ctl.SUB_RE.fullmatch(first['token']) and len(first['token']) >= 43
     stored = row(con, 'alpha')
-    assert first['token'] not in json.dumps(stored) and stored['sub_hash'] == ctl.sub_digest(first['token'])
+    # 1.2: the link is kept (root-only database, like the clients' keys) so that the panel can show it again;
+    # routers are still found by its digest.
+    assert stored['sub_token'] == first['token'] and stored['sub_hash'] == ctl.sub_digest(first['token'])
+    assert call(ctl.subscription_token, {'name': 'alpha', 'action': 'show'})['token'] == first['token']
     got = call(ctl.subscription_fetch, {'token': first['token'], 'addr': '203.0.113.45'})
     assert got['found'] and got['enabled'] and got['name'] == 'alpha' and '[Interface]' in got['config']
     assert got['etag'] == ctl.config_fingerprint(got['config'])[:32]
@@ -40,6 +43,7 @@ def test_subscription_token_is_hashed_shown_once_and_revocable(db):
     assert shown['alpha']['subscription'] is True and shown['alpha']['config_stale'] is False and not shown['delta']['subscription']
     detail = call(lambda c: ctl.clients_action(c, 'download'), {'name': 'alpha'})
     assert detail['subscription']['active'] and detail['subscription']['fetches'] == 1 and 'sub_hash' not in json.dumps(detail)
+    assert first['token'] not in json.dumps(detail) and detail['subscription']['showable'] is True   # shown on request only
     # A new link replaces the old one at once.
     second = call(ctl.subscription_token, {'name': 'alpha'})
     assert call(ctl.subscription_fetch, {'token': first['token']}) == {'found': False}
@@ -49,6 +53,7 @@ def test_subscription_token_is_hashed_shown_once_and_revocable(db):
     assert call(ctl.subscription_fetch, {'token': second['token']}) == {'found': True, 'enabled': False, 'name': 'alpha'}
     call(ctl.subscription_token, {'name': 'alpha', 'action': 'revoke'})
     assert call(ctl.subscription_fetch, {'token': second['token']}) == {'found': False}
+    assert row(con, 'alpha')['sub_token'] == '' and call(ctl.subscription_token, {'name': 'alpha', 'action': 'show'})['token'] == ''
     for bad in ({'name': 'ghost'}, {'name': '../x'}):
         with pytest.raises(ValueError):
             call(ctl.subscription_token, bad)
@@ -245,12 +250,16 @@ def sub_ui(ui, tmp_path, cert=''):
                     'etag': hashlib.sha256(state['config'].encode()).hexdigest()[:32]}
         if op == 'sub-token':
             calls.append((op, dict(data)))
+            if data.get('action') == 'show':
+                return {'ok': True, 'name': data['name'], 'active': True, 'token': 'S' * 43 if state.get('showable', True) else '',
+                        'created': '2026-11-20T10:00:00+00:00'}
             return {'ok': True, 'name': data['name'], **({} if data.get('action') else {'token': 'S' * 43})}
         if op == 'download':
             result = {**original(op, data), 'name': 'alpha', 'telegram_id': '', 'invite_expires': '', 'server_ip': '10.77.10.1',
                       'subnet': '10.77.10.0/24', 'client_public_key': 'B' * 44}
             result['subscription'] = {'active': True, 'created': '2026-11-20T10:00:00+00:00',
-                                      'last_fetch': '2026-11-21T08:30:00+00:00', 'last_addr': '203.0.113.x', 'fetches': 4}
+                                      'last_fetch': '2026-11-21T08:30:00+00:00', 'last_addr': '203.0.113.x', 'fetches': 4,
+                                      'showable': state.get('showable', True)}
             return result
         return original(op, data)
     app.ctl = fake
@@ -314,7 +323,7 @@ def test_public_site_and_certificate_pin(ui, tmp_path):
 
 
 def test_client_page_offers_the_subscription_and_creation_shows_the_script(ui, tmp_path):
-    app, client, calls, _ = sub_ui(ui, tmp_path)
+    app, client, calls, state = sub_ui(ui, tmp_path)
     page = client.get('/servers/awg0/clients/alpha')
     assert page.status_code == 200 and 'action="/servers/awg0/clients/alpha/subscription/revoke"' in page.text
     assert '203.0.113.x' in page.text and 'href="/sub/' not in page.text
@@ -323,6 +332,16 @@ def test_client_page_offers_the_subscription_and_creation_shows_the_script(ui, t
     url = 'https://vpn.example.test:8443/sub/awg0/' + 'S' * 43
     assert f'value="{url}"' in made.text and 'data-download-from="sub-script"' in made.text
     assert f"URL=&#x27;{url}&#x27;" in made.text and "PIN=&#x27;&#x27;" in made.text       # /c.pem cannot be read: no pin
+    # 1.2: the current link and its router script again, without replacing it.
+    assert 'href="/servers/awg0/clients/alpha/subscription/show"' in page.text
+    shown = client.get('/servers/awg0/clients/alpha/subscription/show')
+    assert shown.status_code == 200 and f'value="{url}"' in shown.text and f"URL=&#x27;{url}&#x27;" in shown.text
+    assert ('sub-token', {'interface': 'awg0', 'name': 'alpha', 'action': 'show'}) in calls and '2026-11-20 10:00' in shown.text
+    assert any(op == 'audit' and d.get('event') == 'subscription_viewed' for op, d in calls)
+    state['showable'] = False                                                     # made before 1.2: the digest only
+    page = client.get('/servers/awg0/clients/alpha')
+    assert 'subscription/show' not in page.text and 'показать её нельзя' in page.text
+    assert 'показать её нельзя' in client.get('/servers/awg0/clients/alpha/subscription/show').text
     gone = client.post('/servers/awg0/clients/alpha/subscription/revoke', data={'csrf': token(page)}, follow_redirects=False)
     assert gone.status_code == 303 and ('sub-token', {'interface': 'awg0', 'name': 'alpha', 'action': 'revoke'}) in calls
     app.NGINX_SITE = tmp_path / 'missing.conf'

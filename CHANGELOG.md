@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.2.0] — 2026-12-12
+
+- **Panel addresses in the panel.** Maintenance → Access → Panel addresses: everyone, or only a list of IPv4 addresses and networks (up to 50, with labels), with **Add my address** and the VPN networks of all servers in one tick. Saving needs the administrator password; a list without the address you are using is refused unless you tick that you understand you will lose access. A new list applies at once and comes back by itself unless you confirm within 3 minutes that the panel still opens. It is the same list as `sudo awg31 panel-allow`, which now shows the labels and keeps them. Changes go to the audit log and to the administrators in Telegram (“Security” notifications). Subscription and one-time links keep opening from any address.
+- **Show the current link again.** “Show the link” on the client page opens the current subscription link with its router script, or the valid one-time link, instead of issuing a new one (administrators only, written to the audit log). For that the clients database (root only, like the clients' private keys) keeps the links themselves; links made before 1.2 cannot be shown, and keep working.
+- **One-time links for 1, 2, 4, 8, 12 or 24 hours** (no longer up to 7 days), opened **once** or **any number of times until they expire**. Links made earlier keep their term and number of opens.
+
 ## [1.1.0] — 2026-12-12
 
 - **AmneziaWG kernel module 3.1.20261113-02.** Upstream fixes since the pinned 3.1.20260812: the module rejects a negative size in the `<r>`, `<rc>` and `<rd>` tags of I1–I5 packets and an I1–I5 packet over 65535 bytes in total, and it builds on Ubuntu 7.0 kernels with the backported `setup_udp_tunnel_sock` by itself. The protocol, keys and client configurations do not change; the panel never wrote such values (it keeps I1–I5 under 8192 bytes in all). The UDP tunnel patch the installer applied before (upstream PR #265) is no longer needed and is gone; the weekly kernel check builds the new module for the newest kernels of Ubuntu 24.04 (with HWE), 26.04, Rocky Linux 9 and 10. New installations get it at once.

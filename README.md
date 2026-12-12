@@ -130,7 +130,7 @@ sudo awg31 backup-remote s3|sftp|test|status|off    upload every new backup to S
 sudo awg31 port N           change the local TCP port of the panel
 sudo awg31 uninstall        remove the console; --purge also deletes VPN data
 sudo awg31 nginx            configure the Nginx HTTPS proxy (self-signed, your certificate or Let's Encrypt)
-sudo awg31 panel-allow [LIST|all]   who may open the panel through Nginx
+sudo awg31 panel-allow [LIST|all]   who may open the panel through Nginx (same list as in the panel)
 sudo awg31 telegram         connect the Telegram bot (status | test | off)
 sudo awg31 restart-panel    restart the web panel only
 sudo awg31 logs             panel logs

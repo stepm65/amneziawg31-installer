@@ -144,7 +144,7 @@
   "Списки стран загружаются слишком долго; повторите позже": "The country lists take too long to load; try again later",
   "Список {item}: в набор можно добавить только сети сервисов": "List {item}: only service networks can go into a set",
   "Список {item}: такого нет": "List {item}: no such list",
-  "Срок 1, 24, 72 или 168 часов; открытий 1 или 3": "Term 1, 24, 72 or 168 hours; 1 or 3 opens",
+  "Срок: 1, 2, 4, 8, 12 или 24 часа; открыть один раз или сколько угодно до конца срока": "Term: 1, 2, 4, 8, 12 or 24 hours; open once or any number of times until it expires",
   "Срок владельца: дата ДД.ММ.ГГГГ или ГГГГ-ММ-ДД": "Owner's term: a date DD.MM.YYYY or YYYY-MM-DD",
   "Срок действия клиента истёк": "The client has expired",
   "Срок и число открытий: целые числа": "Term and number of opens: whole numbers",
@@ -403,6 +403,17 @@
   "{key}: random bytes must be 1..1000": "{key}: случайных байт от 1 до 1000",
   "{key}: unsupported CPS expression": "{key}: неподдерживаемое выражение CPS",
   "{k}: expected on or off": "{k}: нужно on или off",
-  "{name}: expected on or off": "{name}: нужно on или off"
+  "{name}: expected on or off": "{name}: нужно on или off",
+  "Not an IPv4 address or network: {text}": "Не IPv4-адрес и не сеть: {text}",
+  "At most {panel_allow_max} addresses": "Не больше {panel_allow_max} адресов",
+  "Expected a list of addresses": "Ожидался список адресов",
+  "A label: up to 40 characters, without < > \"": "Подпись: до 40 символов, без < > \"",
+  "Add at least one address or the VPN networks, or choose everyone": "Добавьте хотя бы один адрес или подсети VPN — или выберите «Все»",
+  "The list does not include the address you opened the panel from; tick the box to save it anyway": "В списке нет адреса, с которого вы открыли панель: после сохранения она перестанет открываться. Чтобы сохранить всё равно, отметьте галочку ниже",
+  "The panel site has no sign-in location; run sudo awg31 nginx again": "В сайте панели нет раздела входа; выполните sudo awg31 nginx ещё раз",
+  "Nginx rejected the list; nothing was changed": "Nginx не принял список; ничего не изменилось",
+  "Nginx could not reload the list; nothing was changed": "Nginx не смог применить список; ничего не изменилось",
+  "Could not set the three-minute way back; the old list stays": "Не удалось завести возврат через 3 минуты; остался прежний список",
+  "Nginx is not set up for the panel (sudo awg31 nginx)": "Nginx для панели не настроен (sudo awg31 nginx)"
  }
 }

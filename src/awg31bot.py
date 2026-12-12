@@ -169,6 +169,8 @@ TEXT = {
         'n_login': '🔐 Вход в веб-панель с адреса <code>{target}</code>.',
         'n_login_failed': '⚠️ Неудачные попытки входа в веб-панель: {count} (последний адрес <code>{target}</code>).',
         'n_password': '🔑 Пароль веб-панели изменён.',
+        'n_panel_allow': '🛡 Изменён список адресов панели: {target}',
+        'n_panel_allow_back': '↩️ Список адресов панели возвращён: {target}',
         'n_by': ' Учётная запись: <b>{who}</b>.',
         'n_account_created': '👤 В веб-панели создана учётная запись <code>{target}</code>.',
         'n_account_changed': '👤 Учётная запись веб-панели изменена: <code>{target}</code>.',
@@ -338,6 +340,8 @@ TEXT = {
         'n_login': '🔐 Sign-in to the web panel from <code>{target}</code>.',
         'n_login_failed': '⚠️ Failed sign-in attempts to the web panel: {count} (last address <code>{target}</code>).',
         'n_password': '🔑 The web panel password was changed.',
+        'n_panel_allow': '🛡 The panel address list was changed: {target}',
+        'n_panel_allow_back': '↩️ The panel address list was put back: {target}',
         'n_by': ' Account: <b>{who}</b>.',
         'n_account_created': '👤 A web panel account was created: <code>{target}</code>.',
         'n_account_changed': '👤 A web panel account was changed: <code>{target}</code>.',
@@ -1714,6 +1718,9 @@ class Bot:
             elif event == 'totp_recovery_used' and self.on('totp_recovery'):
                 left = re.search(r'([0-9]+) left', target)
                 self.notify(self.t('n_totp_recovery', left=left.group(1) if left else '?') + (self.t('n_by', who=html.escape(who)) if who else ''))
+            elif event in ('panel_allow_changed', 'panel_allow_reverted') and self.on('password'):
+                key = 'n_panel_allow' if event == 'panel_allow_changed' else 'n_panel_allow_back'
+                self.notify(self.t(key, target=target) + (self.t('n_by', who=who) if who else ''))
             elif event == 'password_changed' and self.on('password'):
                 self.notify(self.t('n_password') + (self.t('n_by', who=html.escape(who)) if who else ''))
             elif event in ('account_created', 'account_changed', 'account_deleted') and self.on('password'):

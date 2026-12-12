@@ -118,8 +118,12 @@ def subscription_block(request, name, obj, t):
                          f'{h(t("sub_other").format(when=str(sub["other_at"])[:16].replace("T", " "), addr=sub.get("other_addr") or "—"))}</span></p>')
             unbind = (f'<form method="post" action="/client/{name_url}/subscription/unbind" class="inline" data-confirm="{h(t("sub_unbind_confirm"))}">{csrf(request)}'
                       f'<button class="btn btn-secondary btn-small" type="submit">{h(t("sub_unbind"))}</button></form>' if sub.get('bound') else '')
+            # 1.2: the current link can be shown again; one made before 1.2 has its digest only.
+            show = (f'<a class="btn btn-primary btn-small" href="{h(scoped_client(request, name))}/subscription/show">{icon("eye",15)}{h(t("sub_show"))}</a>'
+                    if sub.get('showable') else '')
+            old = '' if sub.get('showable') else f'<p class="info-line">{icon("info",14)}<span>{h(t("sub_show_old"))}</span></p>'
             body = (f'{warn}<p class="access-state is-on">{icon("check",15)}{h(t("sub_active").format(when=str(sub.get("created",""))[:10]))}</p>'
-                    f'<p class="access-hint">{h(last)}</p>{bound}{other}<div class="access-row">'
+                    f'<p class="access-hint">{h(last)}</p>{bound}{other}{old}<div class="access-row">{show}'
                     f'<form method="post" action="/client/{name_url}/subscription" class="inline" data-confirm="{h(t("sub_renew_confirm"))}">{csrf(request)}'
                     f'<button class="btn btn-secondary btn-small" type="submit">{h(t("sub_renew"))}</button></form>{unbind}'
                     f'<form method="post" action="/client/{name_url}/subscription/revoke" class="inline" data-confirm="{h(t("sub_revoke_confirm"))}">{csrf(request)}'
@@ -145,12 +149,38 @@ async def subscription_create(request: Request, name: str, interface: str = ''):
     except RuntimeError as exc: return error_page(request, t('error'), exc)
     server = selected_server(request)
     audit_event('subscription_created', f'{server}/{name}')
-    url = f'{site["base"]}/sub/{server}/{result["token"]}'
+    return sub_link_page(request, name, f'{site["base"]}/sub/{server}/{result["token"]}', site, lang)
+
+
+@app.get('/client/{name}/subscription/show')
+@app.get('/servers/{interface}/clients/{name}/subscription/show')
+def subscription_show(request: Request, name: str, interface: str = ''):
+    """1.2: the current subscription link again, with its router script (administrators only)."""
+    require_admin(request)
+    if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
+    lang = lang_of(request); t = lambda key: tr(lang, key)
+    site = public_site()
+    if not site: return error_page(request, t('error'), RuntimeError(t('sub_no_https')))
+    try: result = control(request, 'sub-token', {'name': name, 'action': 'show'})
+    except RuntimeError as exc: return error_page(request, t('error'), exc)
+    if not result.get('token'):
+        return error_page(request, t('error'), RuntimeError(t('sub_show_old' if result.get('active') else 'sub_show_none')),
+                          back=scoped_client(request, name))
+    server = selected_server(request)
+    audit_event('subscription_viewed', f'{server}/{name}')
+    return sub_link_page(request, name, f'{site["base"]}/sub/{server}/{result["token"]}', site, lang,
+                         created=str(result.get('created', ''))[:16].replace('T', ' '))
+
+
+def sub_link_page(request, name, url, site, lang, created=''):
+    t = lambda key: tr(lang, key)
     pin = certificate_pin(site.get('cert', ''))
     script = watchdog_script(url, pin, lang)
+    title = t('sub_shown') if created else t('sub_ready')
+    hint = t('sub_shown_hint').format(when=created) if created else t('sub_ready_hint')
     body = f'''<section class="card detail-card invite-card">
-      <div class="section-title"><h2>{icon('link',20)}{h(t('sub_ready'))}: <span class="mono">{h(name)}</span></h2></div>
-      <p class="info-line">{icon('info',14)}<span>{h(t('sub_ready_hint'))}</span></p>
+      <div class="section-title"><h2>{icon('link',20)}{h(title)}: <span class="mono">{h(name)}</span></h2></div>
+      <p class="info-line">{icon('info',14)}<span>{h(hint)}</span></p>
       <label class="field" for="sub-link"><span>{h(t('sub_link'))}</span><input id="sub-link" class="mono" readonly value="{h(url)}"></label>
       <div class="cfgx-actions"><button class="btn btn-primary" type="button" data-copy-target="sub-link">{h(t('copy'))}</button>
       <a class="btn btn-secondary" href="{h(scoped_client(request, name))}">{h(t('invite_back'))}</a></div>
@@ -160,10 +190,10 @@ async def subscription_create(request: Request, name: str, interface: str = ''):
       <textarea id="sub-script" class="extra-text sub-script" rows="14" readonly spellcheck="false">{h(script)}</textarea>
       <div class="cfgx-actions"><button class="btn btn-secondary" type="button" data-copy-target="sub-script">{h(t('copy'))}</button>
       <button class="btn btn-secondary" type="button" data-download-from="sub-script" data-download-name="awg-sub.sh">{icon('download',15)}{h(t('sub_download'))}</button></div>
-      <p class="access-hint">{h(t('invite_once'))}</p>
+      <p class="access-hint">{h(t('sub_again'))}</p>
       <p class="sr-only" aria-live="polite" id="copy-status" data-copy-ok="{h(t('copy_ok'))}" data-copy-failed="{h(t('copy_failed'))}"></p>
     </section>'''
-    return page(t('sub_ready'), body, request)
+    return page(title, body, request)
 
 
 @app.post('/client/{name}/subscription/revoke')

@@ -80,7 +80,7 @@ def client_traffic_section(request, name, t, lang):
 
 
 # ------------------------------------------------------------------ 0.23: one-time configuration links
-ONCE_HOURS = (1, 24, 72, 168)
+ONCE_HOURS = (1, 2, 4, 8, 12, 24)        # 1.2: at most a day
 
 
 def once_block(request, name, obj, t):
@@ -93,8 +93,11 @@ def once_block(request, name, obj, t):
         warn = '' if site.get('sub_location') else f'<p class="info-line">{icon("alert",14)}<span>{h(t("sub_no_location"))}</span></p>'
         state = ''
         if active:
-            state = (f'<p class="access-state is-on">{icon("link",15)}'
-                     f'{h(t("once_active").format(when=str(active.get("expires",""))[:16].replace("T", " "), n=active.get("uses", 0)))}</p>'
+            when = str(active.get("expires", ""))[:16].replace("T", " ")
+            text = t('once_active_multi').format(when=when) if active.get('multi') else t('once_active').format(when=when, n=active.get('uses', 0))
+            show = (f'<a class="btn btn-primary btn-small" href="{h(base)}/once/show">{icon("eye",15)}{h(t("once_show_link"))}</a>'
+                    if active.get('showable') else '')
+            state = (f'<p class="access-state is-on">{icon("link",15)}{h(text)}</p>{show}'
                      f'<form method="post" action="{h(base)}/once/revoke" class="inline">{csrf(request)}'
                      f'<button class="btn btn-secondary btn-small" type="submit">{h(t("once_revoke"))}</button></form>')
         hours = ''.join(f'<option value="{n}"{" selected" if n == 24 else ""}>{h(t("once_h" + str(n)))}</option>' for n in ONCE_HOURS)
@@ -102,8 +105,8 @@ def once_block(request, name, obj, t):
                 f'<form method="post" action="{h(base)}/once" class="access-form"'
                 + (f' data-confirm="{h(t("once_replace_confirm"))}"' if active else '') + f'>{csrf(request)}'
                 f'<label class="field"><span>{h(t("once_valid"))}</span><select name="hours">{hours}</select></label>'
-                f'<label class="field"><span>{h(t("once_uses"))}</span><select name="uses"><option value="1" selected>1</option>'
-                f'<option value="3">3</option></select></label>'
+                f'<label class="field"><span>{h(t("once_uses"))}</span><select name="uses"><option value="1" selected>{h(t("once_uses_one"))}</option>'
+                f'<option value="multi">{h(t("once_uses_multi"))}</option></select></label>'
                 f'<button class="btn btn-primary" type="submit">{icon("link",16)}{h(t("once_create"))}</button></form>')
     return (f'<div class="access-block"><div class="access-about"><h3>{icon("link",17)}{h(t("once_title"))}</h3>'
             f'<p class="access-hint">{h(t("once_hint"))}</p></div><div class="access-body">{body}</div></div>')
@@ -117,24 +120,51 @@ async def once_create(request: Request, name: str, interface: str = ''):
     lang = lang_of(request); t = lambda key: tr(lang, key)
     site = public_site()
     if not site: return error_page(request, t('error'), RuntimeError(t('once_no_https')))
-    try: hours, uses = int(form.get('hours', 24)), int(form.get('uses', 1))
+    try: hours = int(form.get('hours', 24))
     except (TypeError, ValueError): raise HTTPException(422) from None
-    if hours not in ONCE_HOURS or uses not in (1, 3): raise HTTPException(422)
-    try: result = control(request, 'once-link', {'name': name, 'hours': hours, 'uses': uses})
+    uses = str(form.get('uses', '1'))
+    if hours not in ONCE_HOURS or uses not in ('1', 'multi'): raise HTTPException(422)
+    try: result = control(request, 'once-link', {'name': name, 'hours': hours, 'uses': 'multi' if uses == 'multi' else 1})
     except RuntimeError as exc: return error_page(request, t('error'), exc)
     server = selected_server(request)
-    audit_event('once_link_created', f'{server}/{name} ({hours} h, {uses})')
-    url = f'{site["base"]}/sub/once/{server}/{result["token"]}'
+    audit_event('once_link_created', f'{server}/{name} ({hours} h, {"many" if uses == "multi" else 1})')
+    return once_link_page(request, name, f'{site["base"]}/sub/once/{server}/{result["token"]}', result, lang)
+
+
+@app.get('/client/{name}/once/show')
+@app.get('/servers/{interface}/clients/{name}/once/show')
+def once_show(request: Request, name: str, interface: str = ''):
+    """1.2: the current one-time link again, while it is valid (administrators only)."""
+    require_admin(request)
+    if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
+    lang = lang_of(request); t = lambda key: tr(lang, key)
+    site = public_site()
+    if not site: return error_page(request, t('error'), RuntimeError(t('once_no_https')))
+    try: result = control(request, 'once-link', {'name': name, 'action': 'show'})
+    except RuntimeError as exc: return error_page(request, t('error'), exc)
+    if not result.get('token'):
+        return error_page(request, t('error'), RuntimeError(t('once_show_old' if result.get('active') else 'once_show_none')),
+                          back=scoped_client(request, name))
+    server = selected_server(request)
+    audit_event('once_link_viewed', f'{server}/{name}')
+    return once_link_page(request, name, f'{site["base"]}/sub/once/{server}/{result["token"]}', result, lang, shown=True)
+
+
+def once_link_page(request, name, url, result, lang, shown=False):
+    t = lambda key: tr(lang, key)
+    when = str(result.get('expires', ''))[:16].replace('T', ' ')
+    hint = t('once_ready_multi').format(when=when) if result.get('multi') else t('once_ready_hint').format(when=when, n=result.get('uses') or 1)
+    title = t('once_shown') if shown else t('once_ready')
     body = f"""<section class="card detail-card invite-card">
-      <div class="section-title"><h2>{icon('link',20)}{h(t('once_ready'))}: <span class="mono">{h(name)}</span></h2></div>
-      <p class="info-line">{icon('info',14)}<span>{h(t('once_ready_hint').format(when=str(result.get('expires',''))[:16].replace('T', ' '), n=uses))}</span></p>
+      <div class="section-title"><h2>{icon('link',20)}{h(title)}: <span class="mono">{h(name)}</span></h2></div>
+      <p class="info-line">{icon('info',14)}<span>{h(hint)}</span></p>
       <label class="field" for="once-link"><span>{h(t('once_link'))}</span><input id="once-link" class="mono" readonly value="{h(url)}"></label>
       <div class="cfgx-actions"><button class="btn btn-primary" type="button" data-copy-target="once-link">{h(t('copy'))}</button>
       <a class="btn btn-secondary" href="{h(scoped_client(request, name))}">{h(t('invite_back'))}</a></div>
-      <p class="access-hint">{h(t('invite_once'))}</p>
+      <p class="access-hint">{h(t('once_again'))}</p>
       <p class="sr-only" aria-live="polite" id="copy-status" data-copy-ok="{h(t('copy_ok'))}" data-copy-failed="{h(t('copy_failed'))}"></p>
     </section>"""
-    return page(t('once_ready'), body, request)
+    return page(title, body, request)
 
 
 @app.post('/client/{name}/once/revoke')
@@ -211,7 +241,9 @@ def once_open(request: Request, interface: str, token: str):
         return once_page(lang, t('once_gone_title'), f'<h1>{h(t("once_gone_title"))}</h1><p>{h(t("once_gone"))}</p>', 404)
     if not result.get('enabled'):
         return once_page(lang, t('once_off_title'), f'<h1>{h(t("once_off_title"))}</h1><p>{h(t("once_off"))}</p>', 403)
-    content = (f'<h1>{h(t("once_public_title"))}</h1><p>{h(t("once_public_hint").format(n=result.get("uses", 1)))}</p>'
+    about = (t('once_public_multi').format(when=str(result.get('expires', ''))[:16].replace('T', ' ')) if result.get('multi')
+             else t('once_public_hint').format(n=result.get('uses', 1)))
+    content = (f'<h1>{h(t("once_public_title"))}</h1><p>{h(about)}</p>'
                f'<form method="post" class="box"><p><strong>{h(result["name"])}</strong></p>'
                f'<button type="submit">{h(t("once_show"))}</button></form>'
                f'<p><small>{h(t("once_apps"))}</small></p>')
@@ -241,8 +273,9 @@ def once_take(request: Request, interface: str, token: str):
     except (ValueError, KeyError, TypeError): link = ''
     conf_href = 'data:text/plain;charset=utf-8;base64,' + base64.b64encode(config.encode()).decode()
     left = int(result.get('uses_left') or 0)
+    taken = t('once_taken_multi') if left < 0 else t('once_taken_left').format(n=left) if left else t('once_taken_last')
     content = (f'<h1>{h(t("once_public_title"))}: {h(name)}</h1>'
-               f'<p class="warn">{h(t("once_taken_left").format(n=left) if left else t("once_taken_last"))}</p>'
+               f'<p class="warn">{h(taken)}</p>'
                f'<div class="box"><p>{h(t("once_step_qr"))}</p>{qr_html}</div>'
                f'<div class="box"><p>{h(t("once_step_file"))}</p><div class="row">'
                f'<a class="btn" href="{conf_href}" download="{h(name)}.conf">{h(t("once_download"))}</a></div>'
