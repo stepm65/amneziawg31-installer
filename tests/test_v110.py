@@ -52,7 +52,7 @@ def test_the_update_builds_before_it_swaps_and_can_go_back():
     # A failed DKMS install comes before the swap: the old source goes back, the VPN was never stopped.
     dkms_fail = UPDATE.split('if ! { make -C "$work/m/src" dkms-install', 1)[1].split('\nfi\n', 1)[0]
     assert 'restore_dkms_source' in dkms_fail and 'systemctl stop' not in dkms_fail
-    assert 'flock -n 9' in UPDATE and 'systemctl is-active --quiet awg31-update' in UPDATE
+    assert 'mkdir "$LOCK"' in UPDATE and 'kill -0 "$other"' in UPDATE and 'systemctl is-active --quiet awg31-update' in UPDATE
     assert '[[ -t 0 ]] || die' in UPDATE                      # without --yes it asks, and needs a terminal for that
 
 

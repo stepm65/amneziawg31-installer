@@ -64,8 +64,21 @@ if ((yes == 0)); then
     read -r -p "$(L 'Продолжить? [y/N]: ' 'Continue? [y/N]: ')" answer
     [[ "$answer" =~ ^[YyДд] ]] || { say "$(L 'Отменено' 'Cancelled')"; exit 0; }
 fi
-exec 9>/run/awg31-module-update.lock
-flock -n 9 || die "$(L 'Обновление модуля уже идёт' 'A module update is already running')"
+# A lock directory, not flock on a descriptor: dkms leaves helpers (an initramfs rebuild) running after it
+# returns, and they would keep an inherited descriptor, and the lock, after this script has ended.
+LOCK=/run/awg31-module-update.d
+work=''
+cleanup(){ [[ -z "$work" ]] || rm -rf -- "$work"; rm -rf -- "$LOCK"; }
+if ! mkdir "$LOCK" 2>/dev/null; then
+    other="$(cat "$LOCK/pid" 2>/dev/null || :)"
+    if [[ "$other" =~ ^[0-9]+$ ]] && kill -0 "$other" 2>/dev/null; then
+        # Not die: the state file belongs to the update that runs.
+        printf '[AWG31 module ERROR] %s\n' "$(L 'Обновление модуля уже идёт' 'A module update is already running')" >&2; exit 1
+    fi
+    rm -rf -- "$LOCK"; mkdir "$LOCK" || { printf '[AWG31 module ERROR] %s\n' "$(L 'Обновление модуля уже идёт' 'A module update is already running')" >&2; exit 1; }
+fi
+echo "$$" > "$LOCK/pid"
+trap cleanup EXIT
 if systemctl is-active --quiet awg31-update 2>/dev/null; then
     die "$(L 'Идёт обновление консоли; повторите, когда оно закончится' 'A console update is running; try again when it has finished')"
 fi
@@ -73,7 +86,7 @@ record running "$(L 'Проверка' 'Checking')"
 
 # ---------------------------------------------------------------- 1. checks: nothing changes yet
 say "$(L "Обновление модуля AmneziaWG: $loaded -> $EXPECTED_VERSION (ядро $running)" "AmneziaWG module update: $loaded -> $EXPECTED_VERSION (kernel $running)")"
-for tool in dkms git make python3 modinfo modprobe insmod rmmod flock; do
+for tool in dkms git make python3 modinfo modprobe insmod rmmod; do
     command -v "$tool" >/dev/null || die "$(L "Нет программы $tool" "$tool is missing")"
 done
 [[ -d "/lib/modules/$running/build" ]] || die "$(L "Нет заголовков ядра $running (linux-headers-$running или kernel-devel-$running)" "No headers for kernel $running (linux-headers-$running or kernel-devel-$running)")"
@@ -86,7 +99,6 @@ python3 "$HERE/module-preflight.py" "$CONFIG_DIR" || die "$(L 'Конфигур�
 # ---------------------------------------------------------------- 2. build the new module (the old one keeps running)
 record running "$(L 'Сборка нового модуля' 'Building the new module')"
 work="$(mktemp -d /tmp/awg31-module-update.XXXXXXXX)"
-trap 'rm -rf -- "$work"' EXIT
 say "$(L 'Скачиваем закреплённые исходники и собираем пробно (VPN работает)' 'Fetching the pinned source and building a trial (the VPN keeps working)')"
 bash "$HERE/kmod-source.sh" "$work/m" "/lib/modules/$running/build" "$KERNEL_COMMIT" ||
     die "$(L 'Исходники модуля не подготовлены; ничего не изменено' 'The module source could not be prepared; nothing was changed')"
