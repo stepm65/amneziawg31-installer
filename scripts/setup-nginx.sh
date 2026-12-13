@@ -40,6 +40,19 @@ proxy_validate_certificate() {
     [[ "$cert_public" == "$key_public" ]] || proxy_die 'Certificate and private key do not match'
 }
 # Comma- or space-separated IPv4 addresses/CIDRs allowed to open the panel.
+# 1.3: who may open the panel now (the site's allow lines without 127.0.0.1), so that running the
+# wizard again for a new certificate or port does not drop the list set in the panel or the console.
+proxy_current_allow() {
+    local conf="${AWG31_NGINX_SITE:-/etc/nginx/conf.d/awg31-panel.conf}" list
+    [[ -f "$conf" ]] || { echo all; return; }
+    list="$(sed -n 's/^    allow \([0-9./]*\);$/\1/p' "$conf" | grep -vx '127\.0\.0\.1' | paste -sd, - || :)"
+    echo "${list:-all}"
+}
+# The panel's own list keeps labels and the VPN networks of the servers there are now.
+proxy_allow_follow() {
+    [[ -x /usr/local/sbin/awg31mgr ]] || return 0
+    /usr/local/sbin/awg31mgr panel-allow-refresh </dev/null >/dev/null 2>&1 || proxy_log 'WARNING: the VPN networks of the panel address list were not updated'
+}
 proxy_validate_allow() {
     python3 - "$1" <<'PY'
 import ipaddress,re,sys
@@ -400,7 +413,7 @@ proxy_interactive() {
         proxy_ask AWG31_PROXY_HOST 'Domain or IPv4 for Nginx HTTPS (without https://)' 'vpn.example.net'
         proxy_ask AWG31_PROXY_HTTPS_PORT 'Public HTTPS TCP port' '443'
         proxy_ask AWG31_PANEL_PORT 'Local panel TCP port' '8080'
-        proxy_ask AWG31_PROXY_ALLOW 'IPv4 addresses/CIDRs allowed to open the panel, comma-separated (all = everyone)' 'all'
+        proxy_ask AWG31_PROXY_ALLOW 'IPv4 addresses/CIDRs allowed to open the panel, comma-separated (all = everyone)' "$(proxy_current_allow)"
         [[ "$AWG31_PROXY_ALLOW" != all ]] || AWG31_PROXY_ALLOW=''
         if [[ "$AWG31_PROXY_MODE" == existing ]]; then
             proxy_ask AWG31_PROXY_CERT 'Absolute path to certificate/fullchain PEM' '/etc/letsencrypt/live/vpn.example.net/fullchain.pem'
@@ -613,6 +626,7 @@ proxy_main() {
     # Firewall changes require explicit confirmation when run interactively. The
     # installer also defers firewall decisions to this step after proxy works.
     if [[ "${AWG31_PROXY_SKIP_FIREWALL_PROMPT:-no}" != yes ]]; then proxy_firewall_offer "$https_port"; fi
+    proxy_allow_follow
     proxy_log "Nginx configured: https://$host:$https_port -> http://127.0.0.1:$panel_port"
     if [[ "$mode" == self-signed ]]; then
         proxy_log 'Self-signed certificate: browser WILL warn until it is explicitly trusted; replace for production.'

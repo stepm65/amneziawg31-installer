@@ -155,11 +155,11 @@ On the client page, under “One-time link”, choose how long it is valid (1, 2
 
 ## Panel access by address
 
-**Maintenance → Access → Panel addresses** (administrators only). **Everyone**: the panel opens from any address; **Only from the list**: everyone else gets 403 from Nginx and never reaches the sign-in page. The list holds IPv4 addresses and networks (up to 50, with labels such as “home”, “office”); **Add my address** fills in the address you opened the panel from. **VPN networks** adds the subnets of all servers: VPN clients open the panel through the tunnel (they need a route for all traffic or for the server address).
+**Maintenance → Access → Panel addresses** (administrators only). **Everyone**: the panel opens from any address; **Only from the list**: everyone else gets 403 from Nginx and never reaches the sign-in page. The list holds IPv4 addresses and networks (up to 50, with labels such as “home”, “office”); **Add my address** fills in the address you opened the panel from. **VPN networks** adds the subnets of all servers: VPN clients open the panel through the tunnel (they need a route for all traffic or for the server address). Since 1.3 the networks follow the servers: a new server's subnet joins the list by itself, a deleted one's leaves it.
 
 Saving needs the administrator password. A list without your current address is refused unless you tick “I understand that I will lose access to the panel”. The new list applies at once, but unless you press **Confirm** within **3 minutes** (that is, if the panel no longer opens), the previous list comes back by itself. Changes and put-backs go to the audit log, and the bot tells the administrators (notifications of the “Security” group).
 
-It is the same list as `sudo awg31 panel-allow`: the console shows and changes it (labels are kept) and needs no confirmation, since SSH does not go through Nginx. Subscription and one-time links (`/sub/…`) open from any address. Without Nginx for the panel (`sudo awg31 nginx`) no list is needed, and the section says so.
+It is the same list as `sudo awg31 panel-allow`: the console shows and changes it (labels are kept) and needs no confirmation, since SSH does not go through Nginx. Running `sudo awg31 nginx` again (a new certificate, another port) offers the current list as the default, so pressing Enter keeps it. Subscription and one-time links (`/sub/…`) open from any address. Without Nginx for the panel (`sudo awg31 nginx`) no list is needed, and the section says so.
 
 ## Client traffic chart
 

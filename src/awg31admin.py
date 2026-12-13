@@ -2476,7 +2476,7 @@ def panel_allow_state(mgr):
     meta=_allow_meta()
     vpn=_vpn_nets(mgr)
     vpn_on=bool(meta.get('vpn')) and bool(lines)
-    vpn_set={net for _,net in vpn} if vpn_on else set()
+    vpn_set=({net for _,net in vpn}|{str(x) for x in meta.get('vpn_nets') or []}) if vpn_on else set()
     labels={str(e.get('net')):str(e.get('label',''))[:40] for e in meta.get('entries') or [] if isinstance(e,dict)}
     entries=[{'net':x,'label':labels.get(x,'')} for x in lines if x not in vpn_set]
     pending=None
@@ -2509,9 +2509,13 @@ def _allow_write(nets):
 
 def _allow_apply(mgr,mode,entries,vpn):
     nets=[e['net'] for e in entries]
-    if mode=='list' and vpn: nets+=[n for _,n in _vpn_nets(mgr) if n not in nets]
-    _allow_write(nets if mode=='list' else [])
-    meta={'entries':entries,'vpn':bool(vpn and mode=='list'),'changed':datetime.now(timezone.utc).isoformat(timespec='seconds')}
+    vpn_nets=[n for _,n in _vpn_nets(mgr) if n not in nets] if mode=='list' and vpn else []
+    _allow_write(nets+vpn_nets if mode=='list' else [])
+    _allow_store_meta({'entries':entries,'vpn':bool(vpn and mode=='list'),'vpn_nets':vpn_nets,
+                       'changed':datetime.now(timezone.utc).isoformat(timespec='seconds')})
+
+
+def _allow_store_meta(meta):
     PANEL_ALLOW_META.parent.mkdir(parents=True,exist_ok=True)
     tmp=PANEL_ALLOW_META.with_suffix('.tmp'); tmp.write_text(json.dumps(meta,ensure_ascii=False)); os.chmod(tmp,0o600)
     os.replace(tmp,PANEL_ALLOW_META)
@@ -2633,6 +2637,26 @@ def _allow_revert_overdue(mgr):
     try: until=int(json.loads(PANEL_ALLOW_PENDING.read_text())['until'])
     except (OSError,ValueError,KeyError,TypeError): return
     if until<time.time()-30: panel_allow_revert(mgr,why='overdue')
+
+
+def panel_allow_refresh(mgr,data=None):
+    """The VPN networks follow the servers: a server made or deleted after the list was saved, or the site
+    written again by `sudo awg31 nginx` (which knows only the addresses). Labels stay; nothing to confirm."""
+    if not PANEL_ALLOW_SITE.is_file() or PANEL_ALLOW_PENDING.exists(): return {'ok':True,'changed':False}
+    meta=_allow_meta()
+    lines=_allow_lines()
+    if not meta.get('vpn') or not lines: return {'ok':True,'changed':False}
+    known={str(x) for x in meta.get('vpn_nets') or []}|{n for _,n in _vpn_nets(mgr)}
+    if not known & set(lines):
+        # The list was written again without any VPN network (sudo awg31 nginx): the switch is off now.
+        _allow_store_meta({**meta,'vpn':False,'vpn_nets':[]})
+        return {'ok':True,'changed':False}
+    state=panel_allow_state(mgr)
+    want=[e['net'] for e in state['entries']]+[n for _,n in _vpn_nets(mgr) if n not in {e['net'] for e in state['entries']}]
+    if want==lines: return {'ok':True,'changed':False}
+    _allow_apply(mgr,'list',state['entries'],True)
+    audit({'event':'panel_allow_changed','target':_allow_summary('list',state['entries'],True)+' (VPN networks updated)'})
+    return {'ok':True,'changed':True}
 
 
 def panel_allow_console(mgr,data):

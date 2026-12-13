@@ -8,6 +8,7 @@ What is new in each release. The release script puts the section of its version 
 - **Traffic and end date for subscription apps.** The router subscription link now answers with the usual `Subscription-Userinfo` header (upload, download, limit, end date), plus `Profile-Update-Interval` and `Profile-Title`, so apps can show a traffic card. The headers come with `304` too, and with `403` when the client is switched off by its end date or limit, so the card says why. When an owner's shared limit or end date runs out sooner, the card shows it. The body of the answer and the router script do not change.
 - **`/sub/<server>/<link>/info`**: the same figures as JSON (state, used, upload, download, limit, remaining, end date, monthly reset), for your own app, widget or bot. It does not count as a fetch and does not tie the link to a device; rate limited like the link.
 - The panel now counts each client's traffic by direction for the period (reset with the monthly limit); traffic counted before 1.3 shows as download.
+- **Panel addresses** (1.2): running `sudo awg31 nginx` again no longer offers “all” but the current list, so Enter keeps it (labels and the VPN switch too); the VPN networks follow the servers: a new server's subnet joins the list, a deleted one's leaves it.
 
 ## [1.2.0] — 2026-12-12
 

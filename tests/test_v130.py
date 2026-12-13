@@ -185,3 +185,71 @@ def test_a_moved_client_keeps_its_card(ui, tmp_path):
     app.ctl = moved
     app.server_list = lambda: [{'interface': 'awg0'}, {'interface': 'awg1'}]
     assert TestClient(app.app).get('/sub/awg0/' + 'T' * 43 + '/info').json()['name'] == 'alpha'
+
+
+# ------------------------------------------------------------------ the panel's address list follows the servers
+from test_v120 import allow, allowed  # noqa: E402,F401  (pytest fixture)
+
+
+class Servers:
+    def __init__(self, nets): self.nets = dict(nets)
+    def interfaces(self): return list(self.nets)
+    def info(self, iface): return {'subnet': self.nets[iface]}
+
+
+def test_the_vpn_networks_follow_the_servers(allow):
+    a = allow
+    servers = Servers({'awg0': '10.77.10.0/24'})
+    a.m.panel_allow_console(servers, {'list': '192.0.2.10'})
+    a.m.panel_allow_set(servers, {'password': 'right', 'mode': 'list', 'addr': '', 'vpn': True,
+                                  'entries': [{'net': '192.0.2.10', 'label': 'дом'}]})
+    a.m.panel_allow_confirm(servers)
+    assert allowed(a.site) == ['127.0.0.1', '192.0.2.10', '10.77.10.0/24']
+    assert a.m.panel_allow_refresh(servers) == {'ok': True, 'changed': False}
+    # A new server: its network joins; the label stays.
+    servers.nets['awg1'] = '10.77.20.0/24'
+    assert a.m.panel_allow_refresh(servers)['changed'] is True
+    assert allowed(a.site) == ['127.0.0.1', '192.0.2.10', '10.77.10.0/24', '10.77.20.0/24']
+    assert a.m.panel_allow_state(servers)['entries'] == [{'net': '192.0.2.10', 'label': 'дом'}]
+    assert a.events[-1]['target'].endswith('(VPN networks updated)')
+    # A deleted server: its network goes and is not left behind as an address.
+    del servers.nets['awg0']
+    assert a.m.panel_allow_state(servers)['entries'] == [{'net': '192.0.2.10', 'label': 'дом'}]
+    assert a.m.panel_allow_refresh(servers)['changed'] is True
+    assert allowed(a.site) == ['127.0.0.1', '192.0.2.10', '10.77.20.0/24']
+    # Waiting for a confirmation: the put-back decides, nothing is touched.
+    a.m.panel_allow_set(servers, {'password': 'right', 'mode': 'list', 'addr': '', 'vpn': True, 'entries': [{'net': '192.0.2.10'}]})
+    servers.nets['awg2'] = '10.77.30.0/24'
+    assert a.m.panel_allow_refresh(servers) == {'ok': True, 'changed': False}
+    a.m.panel_allow_confirm(servers)
+    # The site written again without any VPN network: the switch is off, the list as written stays.
+    a.m._allow_write(['192.0.2.10'])
+    assert a.m.panel_allow_refresh(servers) == {'ok': True, 'changed': False}
+    assert allowed(a.site) == ['127.0.0.1', '192.0.2.10'] and a.m.panel_allow_state(servers)['vpn'] is False
+
+
+def test_server_changes_and_the_nginx_wizard_keep_the_list():
+    mgr = (ROOT / 'src/awg31mgr').read_text()
+    create = mgr.split("    if op=='server-create':", 1)[1].split('    if not exists(iface)', 1)[0]
+    delete = mgr.split("    if op=='server-delete':", 1)[1].split("    raise ValueError('Unsupported operation')", 1)[0]
+    assert 'allow_follow_servers(admin)' in create and 'allow_follow_servers(admin)' in delete
+    assert "'panel-allow-refresh'" in mgr
+    nginx = (ROOT / 'scripts/setup-nginx.sh').read_text()
+    assert """'IPv4 addresses/CIDRs allowed to open the panel, comma-separated (all = everyone)' "$(proxy_current_allow)\"""" in nginx
+    main = nginx.split('proxy_main() {', 1)[1]
+    assert main.index('proxy_allow_follow') < main.index('proxy_log "Nginx configured')
+
+
+def test_the_wizard_offers_the_current_list(tmp_path):
+    import subprocess
+    site = tmp_path / 'site.conf'
+    run = lambda: subprocess.run(['bash', '-c', f'source "{ROOT}/scripts/setup-nginx.sh"; proxy_current_allow'],
+                                 capture_output=True, text=True, env={'PATH': '/usr/bin:/bin', 'AWG31_NGINX_SITE': str(site)}).stdout.strip()
+    assert run() == 'all'
+    site.write_text(subprocess.run(['bash', '-c', f'source "{ROOT}/scripts/setup-nginx.sh"; '
+                                   'proxy_render_config vpn.example.org 443 8080 /a/c /a/k "192.0.2.10, 10.77.10.0/24"'],
+                                   capture_output=True, text=True).stdout)
+    assert run() == '192.0.2.10,10.77.10.0/24'
+    site.write_text(subprocess.run(['bash', '-c', f'source "{ROOT}/scripts/setup-nginx.sh"; '
+                                   'proxy_render_config vpn.example.org 443 8080 /a/c /a/k ""'], capture_output=True, text=True).stdout)
+    assert run() == 'all'
