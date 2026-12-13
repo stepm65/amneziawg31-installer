@@ -150,7 +150,7 @@ Interfaces, keys, clients and firewall rules stay as they are; a snapshot of the
 
 | Platform | Status |
 |---|---|
-| Ubuntu 26.04 | confirmed on a live server (installation, update from 0.19.7, restoring an uploaded backup, a Let's Encrypt certificate, `awg31 nginx` replacing a conflicting site of your own, the Telegram bot, uninstall); full installation test on every change (kernel 7.0, sudo-rs, Python 3.14, Nginx) |
+| Ubuntu 26.04 | confirmed on a live server (installation, update from 0.19.7, restoring an uploaded backup, a Let's Encrypt certificate, `awg31 nginx` replacing a conflicting site of your own, the panel allow list, several servers at once, the IPv6 block with the client apps, `vpn://` links and QR codes in AmneziaVPN, the Telegram bot, uninstall); full installation test on every change (kernel 7.0, sudo-rs, Python 3.14, Nginx) |
 | Ubuntu 24.04 | full installation test on every change, Nginx included |
 | Rocky Linux 9 | installation and update-from-the-previous-release test on every change with SELinux enforcing, Nginx included (port 443); the panel runs on python3.12 from AppStream (the system 3.9 is not changed); with firewalld check NAT in full mode yourself |
 | Rocky Linux 10 | installation test on every change with SELinux enforcing, Nginx included (port 443) (since 1.0.1: the module did not build on its 6.12 kernel before) |
@@ -159,7 +159,7 @@ The installation tests run in GitHub Actions on real (virtual) machines: kernel 
 
 Every commit is also installed for real on a GitHub Actions Ubuntu 24.04 machine: unattended installation, kernel module, firewall rules, the panel, update in place, port change and purge.
 
-Not yet confirmed on a live server: the panel allow list, running several servers at once, the IPv6 block with every client app, and `vpn://` links and QR codes with every AmneziaVPN release (the plain `.conf` is the reference format). Since 0.38 the `vpn://` format is checked against the AmneziaVPN 5.1 source (the same compressed JSON the app writes; it takes AmneziaWG 3.1 since 5.0.1.5), but it is still worth trying on the devices.
+The plain `.conf` is the reference format. Since 0.38 the `vpn://` format is checked against the AmneziaVPN 5.1 source (the same compressed JSON the app writes; it takes AmneziaWG 3.1 since 5.0.1.5) and confirmed with the app on a live server.
 
 ## Development
 
