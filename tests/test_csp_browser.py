@@ -83,6 +83,56 @@ def test_phone_width_pages_run_clean(ui, engine):
                  {'width': 390, 'height': 844}, engine) == []
 
 
+@pytest.mark.parametrize('engine', ENGINES)
+@pytest.mark.parametrize('outcome', ['done', 'failed'])
+def test_module_update_reloads_the_current_page(ui, engine, outcome):
+    app, client, _ = ui
+    status = {'available': True, 'running': True, 'loaded': '3.1.20260812',
+              'pinned': '3.1.20261113-02', 'due': True, 'state': {'state': 'running'}}
+    original = app.ctl
+
+    def ctl(op, data=None):
+        return status if op == 'module-status' else original(op, data)
+
+    app.ctl = ctl
+    serve = serve_from(client)
+    maintenance_url = 'http://panel.test/maintenance?tab=update#module-update'
+    polls = 0
+
+    def module_status(route):
+        nonlocal polls
+        polls += 1
+        if polls == 1:
+            status['log'] = 'Building the new module'
+        elif outcome == 'failed' and polls == 2:
+            route.fulfill(status=503)
+            return
+        else:
+            status.update(running=False, state={'state': outcome, 'message': 'Test module failure'})
+            if outcome == 'done':
+                status.update(loaded=status['pinned'], due=False)
+        serve(route)
+
+    with playwright.sync_playwright() as runtime:
+        browser = launch(runtime, engine)
+        try:
+            page = browser.new_page()
+            page.route('http://panel.test/**', serve)
+            page.route('**/api/module-status', module_status)
+            page.goto(maintenance_url)
+            card = page.locator('#module-update')
+            playwright.expect(card.locator('[data-module-wait]')).to_be_visible()
+            if outcome == 'done':
+                playwright.expect(card.locator('.update-latest-ok')).to_contain_text(status['pinned'], timeout=12000)
+            else:
+                playwright.expect(card.get_by_text('Test module failure', exact=False)).to_be_visible(timeout=12000)
+            playwright.expect(card.locator('[data-module-wait]')).to_have_count(0)
+            assert page.url == maintenance_url
+            assert polls == (2 if outcome == 'done' else 3)
+        finally:
+            browser.close()
+
+
 @pytest.mark.parametrize('theme, scheme', [('light', 'dark'), ('dark', 'light'), ('system', 'light'), ('system', 'dark')])
 def test_both_themes_are_readable(ui, theme, scheme):
     """0.32: every text has enough contrast in the light and the dark theme (WCAG AA), as chosen or as the system says."""

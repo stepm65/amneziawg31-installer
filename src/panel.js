@@ -1810,7 +1810,7 @@ const awgChart = {
         if (answer.ok) {
           const state = await answer.json();
           if (log && state.log) log.textContent = state.log;
-          if (!state.running) { window.location.replace('/maintenance?tab=update#module-update'); return; }
+          if (!state.running) { window.location.reload(); return; }
         }
       } catch (error) { /* try again */ }
       setTimeout(poll, 2500);
