@@ -96,6 +96,8 @@ step 'The panel runs on Python 3.11 or newer, with the pinned packages'
 
 step 'Firewall rules of a full-tunnel server'
 input_before="$(iptables -w -S INPUT)"
+echo '{"interface":"awg0"}' | runuser -u awgpanel -- sudo -n "$MGR" port-status \
+    | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["live"] == s["port"] and s["local"] == "18080", s'
 firewall_report="$(awg31 firewall --check)"
 printf '%s\n' "$firewall_report"
 [[ "$firewall_report" == *"awg0 · "*"UDP $(awg show awg0 listen-port)"* ]] || fail 'firewall check missed the live VPN port'
@@ -575,7 +577,12 @@ reply="$(PW="$panel_password" python3 -c 'import json,os; print(json.dumps({"ena
 metrics_token="$(panel_call metrics-set "$reply" | sed 's/^0 //' | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
 [[ -n "$metrics_token" ]] || fail 'no metrics token'
 [[ "$(stat -c '%U:%G %a' /etc/awg31-panel/metrics.json)" == 'root:awgpanel 640' ]] || fail 'metrics settings have wrong owner or mode'
-if grep -qF "$metrics_token" /etc/awg31-panel/metrics.json; then fail 'the metrics token is stored in clear'; fi
+# A URL-safe token can begin with a dash. Compare as data and verify the digest as well.
+python3 -c 'import hashlib, json, pathlib, sys
+token = sys.stdin.buffer.readline().rstrip(b"\n")
+raw = pathlib.Path("/etc/awg31-panel/metrics.json").read_bytes()
+assert token and token not in raw and json.loads(raw)["token_hash"] == hashlib.sha256(token).hexdigest()
+' <<<"$metrics_token" || fail 'metrics token storage check failed'
 [[ "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' http://127.0.0.1:18081/metrics)" == 401 ]] || fail 'metrics answer without a token'
 curl --noproxy '*' -fsS -H "Authorization: Bearer $metrics_token" http://127.0.0.1:18081/metrics >/tmp/awg31-metrics || fail 'metrics do not answer'
 grep -q '^awg31_server_up{server="awg0"} 1$' /tmp/awg31-metrics || fail 'awg0 is not up in the metrics'
@@ -969,6 +976,9 @@ https -D - -o /dev/null https://203.0.113.10:$NGX_PORT/login | tee /tmp/awg31-he
 grep -qi '^strict-transport-security: max-age=31536000' /tmp/awg31-headers || fail 'HSTS header missing'
 grep -q 'allow 198.51.100.7;' /etc/nginx/conf.d/awg31-panel.conf || fail 'allow list missing in the site'
 grep -q 'deny all;' /etc/nginx/conf.d/awg31-panel.conf || fail 'deny all missing in the site'
+echo '{"interface":"awg0"}' | panel_mgr port-status | python3 -c 'import json,sys
+s = json.load(sys.stdin)
+assert s["https"] == sys.argv[1] and "198.51.100.7/32" in s["nets"], s' "$NGX_PORT"
 codes="$(for _ in $(seq 1 14); do https -o /dev/null -w '%{http_code}\n' https://203.0.113.10:$NGX_PORT/login; done | sort | uniq -c)"
 echo "$codes"
 grep -q ' 429$' <<<"$codes" || fail 'sign-in requests are not rate limited'

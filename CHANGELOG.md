@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.7.0] — 2026-12-14
+
+- **Ports and firewall.** The new Ports tab lets administrators compare the configured UDP port with the live listener and inspect IPv4 INPUT rules and policy. The panel flags mismatched ports, source restrictions and rules requiring manual review.
+- **Panel access.** Review the public Nginx HTTPS port, the local panel address and an expandable list of allowed addresses and networks with individual INPUT checks.
+
 ## [1.6.1] — 2026-12-14
 
 - The panel reloads the current tab as soon as the AmneziaWG module update finishes and displays the result.

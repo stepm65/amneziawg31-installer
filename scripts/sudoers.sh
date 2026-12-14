@@ -11,6 +11,7 @@
 # The panel can enable, remove or change backup encryption (always with the panel
 # password), but cannot read the passphrase.
 AWG31_SUDO_COMMANDS=(
+  port-status
   servers server-create server-start server-stop server-restart server-delete
   status list add download enable disable delete delete-batch settings reserve-ips client-check client-network-preview
   client-network client-extra client-rekey client-batch client-invite client-move sub-token sub-fetch rotate rotate-schedule mask-apply probe watch-set client-policy history sessions client-history once-link once-fetch client-routing routes-refresh geo-status geo-refresh share-set routing-check routing-templates routing-batch routing-services overview host-history diagnostics

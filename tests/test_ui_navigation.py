@@ -28,8 +28,8 @@ def test_scoped_tabs_server_identity_and_separate_settings(ui):
     assert 'СЕРВЕРЫ / AWG1' in p1
     assert '10.77.20.0/24' in p1 and '51821' in p1
     assert '10.77.10.0/24' in p0
-    assert p1.count('<a class="server-tab') == 6
-    for segment in ('overview', 'clients', 'addresses', 'network', 'monitoring', 'settings'):
+    assert p1.count('<a class="server-tab') == 7
+    for segment in ('overview', 'clients', 'addresses', 'network', 'monitoring', 'settings', 'ports'):
         assert f'href="/servers/awg1/{segment}"' in p1
     assert p1.count('class="server-tab active"') == 1
     assert '<h2>Подключение</h2>' in p1
@@ -38,6 +38,23 @@ def test_scoped_tabs_server_identity_and_separate_settings(ui):
     assert 'class="scope-banner"' not in p1
     assert 'class="stats-grid"' not in client.get('/servers/awg1/overview').text
     assert 'class="server-home-grid"' in client.get('/servers/awg1/overview').text
+
+
+def test_ports_scope_and_access(ui, monkeypatch):
+    app, client, calls = ui
+    result = client.get('/servers/awg1/ports')
+    assert result.status_code == 200 and ('port-status', {'interface': 'awg1'}) in calls
+    assert 'class="server-tab active" href="/servers/awg1/ports"' in result.text
+    assert 'UDP 51821' in result.text and 'UDP 34567' in result.text and 'LOG → DROP' in result.text
+    assert 'TCP 8443' in result.text and '127.0.0.1:8080' in result.text
+    assert '198.51.100.0/24' in result.text and 'Подтверждено 1 из 2' in result.text
+    assert 'sudo awg31 firewall --check' in result.text
+    assert client.get('/servers/awg99/ports').status_code == 404
+    monkeypatch.setattr(app, 'is_admin', lambda request: False)
+    calls.clear()
+    assert client.get('/servers/awg0/ports').status_code == 403
+    assert '/servers/awg0/ports' not in client.get('/servers/awg0/overview').text
+    assert all(op != 'port-status' for op, _ in calls)
 
 
 def test_diagnostics_is_one_grouped_list_and_privileged_actions_unchanged(ui):
