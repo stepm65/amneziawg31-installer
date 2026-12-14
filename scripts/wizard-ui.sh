@@ -33,7 +33,12 @@ declare -A T_ru=(
   [chk_ip]='Публичный адрес: %s (интерфейс %s)' [chk_ip_nat]='Адрес сервера %s, на интерфейсе %s частный %s: сервер за NAT — пробросьте к нему UDP-порт VPN'
   [chk_ip_none]='Публичный IPv4 не определён: укажите адрес сервера для клиентов вручную'
   [chk_route_none]='Нет маршрута по умолчанию: клиентам не выйти в интернет'
-  [chk_fw]='Файрвол %s включён: мастер предложит открыть в нём UDP-порт VPN' [chk_fw_none]='Файрвол на сервере не включён: проверьте файрвол провайдера'
+  [chk_fw]='Файрвол %s включён: мастер предложит открыть в нём UDP-порт VPN' [chk_fw_none]='Фильтрация INPUT через iptables не обнаружена. Проверьте nftables и файрвол провайдера.'
+  [fw_check]='Не удалось однозначно определить файрвол. Проверьте INPUT вручную.'
+  [fw_review]='Проверка портов · iptables' [fw_apply]='Применить правила при установке и восстанавливать при загрузке?'
+  [fw_sub]='Разрешить HTTPS со всех IPv4 для подписок? Вход останется по списку Nginx. При отказе подписки с других IP могут не работать.'
+  [allow_count]='Адресов и сетей: %s' [allow_view]='Просмотреть список' [allow_edit]='Изменить'
+  [allow_keys]='Прокрутка: ↑ ↓ PgUp PgDn' [panel_local]='Внутренний адрес панели'
   [chk_docker]='Найден Docker: правила VPN добавляются в начало цепочек, Docker им не мешает'
   [chk_other_vpn]='Найдены другие VPN-интерфейсы: %s — следите, чтобы подсети и порты не пересекались'
   [path_title]='Как устанавливать'
@@ -74,7 +79,7 @@ declare -A T_ru=(
   [le_ip]='Let’s Encrypt выдаёт сертификат только на домен: укажите домен, а не IP.'
   [le_port80]='TCP-порт 80 занят другой программой: Let’s Encrypt не сможет проверить домен.'
   [le_dns_title]='Проверьте домен для Let’s Encrypt'
-  [i_allow]='Кому открыта панель' [allow_text]='Кто может открыть панель через Nginx. Остальные получат ошибку 403. Ссылки подписки для роутеров работают отовсюду. Позже: sudo awg31 panel-allow.'
+  [i_allow]='Кому открыта панель' [allow_text]='Кто может открыть панель через Nginx. Остальные получат ошибку 403. Доступ к подпискам зависит от файрвола. Изменить список позже можно командой sudo awg31 panel-allow.'
   [allow_all]='Всем (вход по паролю)' [allow_list]='Только с этих адресов…' [allow_input]='IPv4-адреса или подсети через запятую, например 203.0.113.7, 198.51.100.0/24%s'
   [allow_yours]='. Ваш адрес сейчас: %s' [allow_bad]='Нужны IPv4-адреса или подсети (CIDR) через запятую.' [v_allow_all]='всем' [v_allow_n]='только %s'
   [i_telegram]='Telegram-бот' [tg_text]='Бот управляет клиентами и серверами из Telegram и присылает уведомления. Входящий порт ему не нужен. Можно подключить и позже: sudo awg31 telegram.'
@@ -184,7 +189,12 @@ declare -A T_en=(
   [chk_ip]='Public address: %s (interface %s)' [chk_ip_nat]='Server address %s, interface %s has the private %s: the server is behind NAT; forward the VPN UDP port to it'
   [chk_ip_none]='No public IPv4 found: enter the server address for clients yourself'
   [chk_route_none]='No default route: clients cannot reach the internet'
-  [chk_fw]='Firewall %s is on: the wizard offers to open the VPN UDP port in it' [chk_fw_none]='No firewall is on on the server: check the provider firewall'
+  [chk_fw]='Firewall %s is on: the wizard offers to open the VPN UDP port in it' [chk_fw_none]='No iptables INPUT filter detected. Check nftables and the provider firewall.'
+  [fw_check]='Cannot determine the firewall reliably. Check INPUT manually.'
+  [fw_review]='Port review · iptables' [fw_apply]='Apply these rules during installation and restore them at boot?'
+  [fw_sub]='Allow HTTPS from all IPv4 for subscriptions? Nginx still restricts sign-in. If you choose No, subscriptions from other IPs may fail.'
+  [allow_count]='Addresses and networks: %s' [allow_view]='View list' [allow_edit]='Edit'
+  [allow_keys]='Scroll: ↑ ↓ PgUp PgDn' [panel_local]='Local panel address'
   [chk_docker]='Docker found: the VPN rules go first in the chains, Docker does not get in the way'
   [chk_other_vpn]='Other VPN interfaces found: %s; keep subnets and ports apart'
   [path_title]='How to install'
@@ -225,7 +235,7 @@ declare -A T_en=(
   [le_ip]='Let’s Encrypt issues certificates for a domain only: enter a domain, not an IP.'
   [le_port80]='TCP port 80 is taken by another program: Let’s Encrypt cannot check the domain.'
   [le_dns_title]='Check the domain for Let’s Encrypt'
-  [i_allow]='Who may open the panel' [allow_text]='Who may open the panel through Nginx. Others get error 403. Subscription links for routers work from anywhere. Later: sudo awg31 panel-allow.'
+  [i_allow]='Who may open the panel' [allow_text]='Who may open the panel through Nginx. Others get error 403. Subscription access depends on the firewall. Change the list later with sudo awg31 panel-allow.'
   [allow_all]='Everyone (password sign-in)' [allow_list]='Only these addresses…' [allow_input]='IPv4 addresses or subnets separated by commas, e.g. 203.0.113.7, 198.51.100.0/24%s'
   [allow_yours]='. Your address now: %s' [allow_bad]='IPv4 addresses or subnets (CIDR) separated by commas are needed.' [v_allow_all]='everyone' [v_allow_n]='only %s'
   [i_telegram]='Telegram bot' [tg_text]='The bot manages clients and servers from Telegram and sends notifications. It needs no inbound port. It can also be connected later: sudo awg31 telegram.'
@@ -366,7 +376,10 @@ wiz_syscheck() {
             wiz_check ok "$(ui_f chk_ip "$DEFAULT_IP" "$DEFAULT_UPLINK")"
         fi
     fi
-    if [[ -n "${WIZ_FIREWALL:-}" ]]; then wiz_check ok "$(ui_f chk_fw "$WIZ_FIREWALL")"; else wiz_check ok "$(ui_t chk_fw_none)"; fi
+    if [[ "${WIZ_FIREWALL:-}" == iptables* ]]; then wiz_check ok "$WIZ_FIREWALL · INPUT $WIZ_POLICY"
+    elif [[ -n "${WIZ_FIREWALL:-}" ]]; then wiz_check ok "$(ui_f chk_fw "$WIZ_FIREWALL")"
+    elif [[ "${WIZ_POLICY:-}" == unknown ]]; then wiz_check warn "$(ui_t fw_check)"
+    else wiz_check warn "$(ui_t chk_fw_none)"; fi
     if command -v docker >/dev/null 2>&1 || ip link show docker0 >/dev/null 2>&1; then wiz_check ok "$(ui_t chk_docker)"; fi
     other="$(ip -o link show 2>/dev/null | awk -F': ' '{print $2}' | sed 's/@.*//' | grep -E '^(wg[0-9]*|awg[0-9]+|tun[0-9]+|amn[0-9]*)$' | paste -sd, - || :)"
     if [[ -n "$other" ]]; then wiz_check warn "$(ui_f chk_other_vpn "${other//,/, }")"; fi
@@ -419,10 +432,33 @@ wiz_https_label() {
         *) label="$(ui_t https_own)" ;;
     esac
     [[ "${1:-}" == long ]] || { printf '%s' "$label"; return; }
-    if [[ -n "${NGINX_ALLOW:-}" ]]; then n="$(ui_f v_allow_n "${NGINX_ALLOW//,/, }")"; else n="$(ui_t v_allow_all)"; fi
+    n="$(wiz_allow_label)"
     printf '%s · %s:%s · %s' "$label" "$NGINX_HOST" "$NGINX_HTTPS_PORT" "$n"
 }
-# The ports the wizard opens in an active ufw/firewalld.
+wiz_allow_label() {
+    local entries=()
+    if [[ -z "${NGINX_ALLOW:-}" ]]; then ui_t v_allow_all; return; fi
+    IFS=, read -ra entries <<<"$NGINX_ALLOW"
+    ui_f allow_count "${#entries[@]}"
+}
+
+ui_allow_view() {
+    local entries=() text='' item height width n=0
+    if [[ -n "${NGINX_ALLOW:-}" ]]; then
+        IFS=, read -ra entries <<<"$NGINX_ALLOW"
+        for item in "${entries[@]}"; do
+            n=$((n + 1))
+            text+="  $n    $item"$'\n'
+        done
+        text+=$'\n'"$(ui_t allow_keys)"
+        read -r height width < <(wiz_box_size "$text" 8)
+        if ! whiptail --scrolltext --title "$(wiz_allow_label)" --yes-button "$(ui_t allow_edit)" --no-button "$(ui_t i_back)" \
+             --yesno "$text" "$height" "$width" 3>&1 1>&2 2>&3; then return 0; fi
+    fi
+    ui_allow_screen
+}
+
+# The ports the wizard opens in the active host firewall.
 wiz_fw_ports() {
     local ports="UDP $PORT"
     if [[ "$NGINX_MODE" != none ]]; then ports+=", TCP $NGINX_HTTPS_PORT"; fi
@@ -500,6 +536,7 @@ AWG31_PANEL_PORT=$(wiz_q "$PANEL_PORT")
 AWG31_FIRST_CLIENT=$(wiz_q "${FIRST_CLIENT:-skip}")
 AWG31_ADMIN_NAME=$(wiz_q "$ADMIN_NAME")
 AWG31_OPEN_FIREWALL=$(wiz_q "${AWG31_OPEN_FIREWALL:-yes}")
+AWG31_PUBLIC_SUBSCRIPTIONS=$(wiz_q "${WIZ_PUBLIC_SUBS:-no}")
 AWG31_NGINX_CHOICE=$(wiz_q "$choice")
 EOF
     echo "# This server's own values: detected on another server, or change them."
@@ -526,7 +563,7 @@ EOF
 RESUME_DIR="${AWG31_RESUME_DIR:-/var/lib/awg31-install}"
 WIZ_RESUME_VARS=(WIZ_LANG SUBNET PORT MTU ENDPOINT ENDPOINT_DOMAIN DNS MODE UPLINK PANEL_PORT FIRST_CLIENT ADMIN_NAME
                  NGINX_MODE NGINX_HOST NGINX_HTTPS_PORT NGINX_CERT NGINX_KEY NGINX_ALLOW NGINX_SELINUX_ACK
-                 AWG31_OPEN_FIREWALL WIZ_PASSWORD WIZ_TG_TOKEN WIZ_TG_ADMINS WIZ_TG_NAME)
+                 AWG31_OPEN_FIREWALL WIZ_PUBLIC_SUBS WIZ_PASSWORD WIZ_TG_TOKEN WIZ_TG_ADMINS WIZ_TG_NAME)
 wiz_resume_save() {
     local name
     (umask 077; install -d -m 700 "$RESUME_DIR"
@@ -741,6 +778,7 @@ ui_item() {
         panel) value="$(ui_input "$(ui_t i_panel)" "$(ui_t panel_text)" "$PANEL_PORT")" && PANEL_PORT="$value" ;;
         client) value="$(ui_input "$(ui_t i_client)" "$(ui_t client_text)" "$FIRST_CLIENT")" && FIRST_CLIENT="$value" ;;
         https) ui_https_screen ;;
+        allow) ui_allow_view ;;
         password) ui_password_screen ;;
         firewall)
             if ui_yesno "$WIZ_FIREWALL" "$(ui_f fw_text "$WIZ_FIREWALL" "$(wiz_fw_ports)")"; then AWG31_OPEN_FIREWALL=yes; else AWG31_OPEN_FIREWALL=no; fi ;;
@@ -753,9 +791,7 @@ ui_item() {
 ui_group_items() {
     local https
     https="$(wiz_https_label)"
-    if [[ "$NGINX_MODE" != none ]]; then
-        https+=" · $([[ -n "${NGINX_ALLOW:-}" ]] && ui_f v_allow_n "${NGINX_ALLOW//,/, }" || ui_t v_allow_all)"
-    fi
+    if [[ "$NGINX_MODE" != none ]]; then https+=" · TCP $NGINX_HTTPS_PORT"; fi
     case "$1" in
         connect) printf '%s\n' endpoint "$(ui_t i_endpoint): $ENDPOINT" domain "$(ui_t i_domain): ${ENDPOINT_DOMAIN:-$(ui_t v_none)}" \
                                 port "$(ui_t i_port): $PORT" ;;
@@ -763,7 +799,11 @@ ui_group_items() {
                                 mode "$(ui_t i_mode): $([[ "$MODE" == full ]] && ui_t mode_full_short || ui_t mode_split_short)" \
                                 uplink "$(ui_t i_uplink): $UPLINK" mtu "$(ui_t i_mtu): $MTU" ;;
         panel) printf '%s\n' password "$(ui_t i_access): $ADMIN_NAME · $(ui_t v_pass) $([[ -n "$WIZ_PASSWORD" ]] && ui_t v_own || ui_t v_gen)" \
-                              https "$(ui_t i_https): $https" panel "$(ui_t i_panel): $PANEL_PORT" ;;
+                              https "$(ui_t i_https): $https"
+               if [[ "$NGINX_MODE" != none ]]; then
+                   printf '%s\n' allow "$(wiz_allow_label) · $(ui_t allow_view) →"
+               fi
+               printf '%s\n' panel "$(ui_t panel_local): 127.0.0.1:$PANEL_PORT" ;;
         extra) printf '%s\n' client "$(ui_t i_client): ${FIRST_CLIENT:-$(ui_t v_none)}" \
                               telegram "$(ui_t i_telegram): $([[ -n "${WIZ_TG_TOKEN:-}" ]] && echo "@$WIZ_TG_NAME" || ui_t v_none)"
                if [[ -n "$WIZ_FIREWALL" ]]; then
@@ -773,11 +813,17 @@ ui_group_items() {
 }
 
 ui_group() {
-    local group="$1" choice='' items=()
+    local group="$1" choice='' items=() rows cols width height size
+    read -r rows cols < <(stty size <"$WIZ_TTY" 2>/dev/null || echo 24 80)
+    width=$((cols > 102 ? 100 : cols - 2))
+    height=$((rows > 20 ? 18 : rows - 2))
+    ((width >= 40)) || width=76
+    ((height >= 12)) || height=18
+    size=$((height - 10))
     while :; do
         mapfile -t items < <(ui_group_items "$group")
         items+=(back "$(ui_t i_back)")
-        choice="$(wt --title "$(ui_t "g_$group")" --default-item "${choice:-${items[0]}}" --notags --menu "$(ui_t group_text)" 18 78 8 "${items[@]}")" || return 0
+        choice="$(wt --title "$(ui_t "g_$group")" --default-item "${choice:-${items[0]}}" --notags --menu "$(ui_t group_text)" "$height" "$width" "$size" "${items[@]}")" || return 0
         [[ "$choice" == back ]] && return 0
         ui_item "$choice"
     done

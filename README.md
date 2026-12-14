@@ -115,6 +115,8 @@ sudo awg31 rollback         return to the version before the last update (list: 
 sudo awg31 version          installed version
 sudo awg31 servers          configured interfaces
 sudo awg31 doctor           kernel, DKMS and interface checks
+sudo awg31 firewall --check preview IPv4 INPUT changes without applying them
+sudo awg31 firewall         review and enable AWG31 iptables rules and boot restore
 sudo awg31 module-update    update the AmneziaWG kernel module (the VPN pauses for a few seconds)
 sudo awg31 backup           create a full backup
 sudo awg31 backups          list backups
@@ -135,6 +137,12 @@ sudo awg31 telegram         connect the Telegram bot (status | test | off)
 sudo awg31 restart-panel    restart the web panel only
 sudo awg31 logs             panel logs
 ```
+
+### IPv4 filtering with iptables
+
+After upgrading, run `sudo awg31 firewall --check`. Verify each VPN UDP port and the public Nginx HTTPS port. Run `sudo awg31 firewall` to review and confirm changes. With a panel address list, allow HTTPS from all IPv4 addresses only if you need public subscriptions. Nginx still restricts sign-in. Let's Encrypt uses TCP 80 for validation and renewal. The panel backend stays local.
+
+AWG31 inserts missing allowances before the final LOG/DROP and updates its rules tagged `awg31-managed-v1` on port changes and boot. Earlier restrictions and provider filters may still block traffic. If UFW or firewalld is active, use that manager. For unattended installs, opt into direct iptables management with `AWG31_OPEN_FIREWALL=yes` and public subscriptions with `AWG31_PUBLIC_SUBSCRIPTIONS=yes`.
 
 ## Update
 

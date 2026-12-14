@@ -123,6 +123,8 @@ trap - EXIT
 rm -rf "$APP/.venv.old"
 install -d -o root -g root -m 755 /usr/local/libexec/awg31/scripts
 install -o root -g root -m 755 "$DIR/scripts/setup-nginx.sh" /usr/local/libexec/awg31/scripts/setup-nginx.sh
+install -o root -g root -m 755 "$DIR/scripts/awg31-firewall.py" /usr/local/libexec/awg31/scripts/
+install -o root -g root -m 644 "$DIR/scripts/awg31-firewall.service" /etc/systemd/system/
 if [[ -f /etc/nginx/conf.d/awg31-panel.conf ]] && command -v nginx >/dev/null 2>&1; then
     bash "$DIR/scripts/setup-nginx.sh" --add-subscription || say 'WARNING: the Nginx site was not extended for subscriptions'
 fi

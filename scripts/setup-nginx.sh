@@ -391,12 +391,14 @@ proxy_firewall_offer() {
         else
             proxy_log "TCP/$port not opened in firewalld"
         fi
-    elif command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep '^Status: active' >/dev/null; then
+    elif command -v ufw >/dev/null 2>&1 && LC_ALL=C ufw status 2>/dev/null | grep '^Status: active' >/dev/null; then
         if proxy_ask_yes "Open TCP/$port with UFW for external panel access?"; then
             ufw allow "$port/tcp" || proxy_log "WARNING: UFW did not open TCP/$port"
         else
             proxy_log "TCP/$port not opened in UFW"
         fi
+    elif [[ "${PROXY_INTERACTIVE:-0}" == 1 ]] && [[ "$(python3 "$ROOT/scripts/awg31-firewall.py" detect)" == iptables* ]]; then
+        python3 "$ROOT/scripts/awg31-firewall.py" configure </dev/tty || proxy_log 'Check sudo awg31 firewall'
     fi
 }
 proxy_interactive() {
@@ -592,6 +594,9 @@ proxy_main() {
         nginx -t
         systemctl enable nginx >/dev/null
         if systemctl is-active --quiet nginx; then systemctl reload nginx; else systemctl start nginx; fi
+        if [[ "${AWG31_PROXY_SYNC_IPTABLES:-}" == iptables*-yes && -f /etc/awg31-panel/firewall.json ]]; then
+            python3 "$ROOT/scripts/awg31-firewall.py" sync || proxy_log 'Check TCP/80 in iptables'
+        fi
         proxy_log "Requesting a Let's Encrypt certificate for $host (HTTP check on port 80)"
         certbot certonly --webroot -w "$ACME_WEBROOT" -d "$host" --non-interactive --agree-tos \
             --register-unsafely-without-email --keep-until-expiring --deploy-hook 'systemctl reload nginx' ||

@@ -65,6 +65,11 @@ for name in "${interfaces[@]}"; do
 done
 
 say 'Removing program files'
+systemctl disable --now awg31-firewall.service >/dev/null 2>&1 || :
+if [[ -f /etc/awg31-panel/firewall.json ]]; then
+    python3 /usr/local/libexec/awg31/scripts/awg31-firewall.py remove || say 'WARNING: check remaining awg31-managed-v1 rules in INPUT'
+fi
+rm -f /etc/systemd/system/awg31-firewall.service
 rm -f /etc/systemd/system/awg31-panel.service /etc/systemd/system/awg31-sampler.service \
       /etc/systemd/system/awg31-sampler.timer /etc/systemd/system/awg31-kernel-check.service \
       /etc/systemd/system/awg31-kernel-check.timer /etc/systemd/system/awg31-backup.service \

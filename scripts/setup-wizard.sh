@@ -111,9 +111,16 @@ if [[ -z "$DEFAULT_IP" ]]; then
     # For a local test: the address of the interface. For the internet: enter the external IP or name.
     DEFAULT_IP="$(ip -4 -o addr show dev "${DEFAULT_UPLINK:-lo}" scope global | awk 'NR==1 {split($4,a,"/"); print a[1]}')"
 fi
-WIZ_FIREWALL=''
-if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep '^Status: active' >/dev/null; then WIZ_FIREWALL=ufw
-elif command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then WIZ_FIREWALL=firewalld; fi
+firewall() { AWG31_LANG="$WIZ_LANG" python3 "$DIR/scripts/awg31-firewall.py" "$@"; }
+if detected="$(firewall detect)"; then
+    IFS=: read -r WIZ_FIREWALL WIZ_POLICY <<<"$detected"
+else
+    WIZ_FIREWALL='' WIZ_POLICY=unknown
+fi
+WIZ_PUBLIC_SUBS="${AWG31_PUBLIC_SUBSCRIPTIONS:-no}"
+if [[ "$WIZ_FIREWALL" == iptables* && "$UNATTENDED" == 1 ]]; then
+    AWG31_OPEN_FIREWALL="${AWG31_OPEN_FIREWALL:-no}"
+fi
 
 # The server check: nothing is changed by it.
 DEFAULT_IP_SHOWN="$DEFAULT_IP"
@@ -255,7 +262,7 @@ text_questions() {  # quick | full
     [[ "$UNATTENDED" == 1 ]] || text_password
     text_https
     if [[ "$UNATTENDED" != 1 && "$1" == full ]]; then text_telegram; fi
-    if [[ "$UNATTENDED" != 1 && -n "$WIZ_FIREWALL" ]]; then
+    if [[ "$UNATTENDED" != 1 && -n "$WIZ_FIREWALL" && "$WIZ_FIREWALL" != iptables* ]]; then
         if confirm "$(ui_f q_firewall "$WIZ_FIREWALL")" yes_default; then AWG31_OPEN_FIREWALL=yes; else AWG31_OPEN_FIREWALL=no; fi
     fi
 }
@@ -397,8 +404,38 @@ extra_questions() {
     return 0
 }
 
+review_iptables() {
+    [[ "$WIZ_FIREWALL" == iptables* && "$AWG31_OPEN_FIREWALL" == yes ]] || return 0
+    local summary height width args=(--dev "$UPLINK" --udp "$PORT")
+    if [[ "$NGINX_MODE" != none ]]; then
+        args+=(--https "$NGINX_HTTPS_PORT" --allow "$NGINX_ALLOW")
+        if [[ "$NGINX_MODE" == letsencrypt ]]; then args+=(--acme); fi
+        if [[ -n "$NGINX_ALLOW" && "$UNATTENDED" != 1 ]]; then
+            WIZ_PUBLIC_SUBS=no
+            if [[ "$UI" == whiptail ]]; then
+                whiptail --defaultno --title "$(ui_t fw_review)" --yesno "$(ui_t fw_sub)" 12 76 3>&1 1>&2 2>&3 && WIZ_PUBLIC_SUBS=yes
+            elif confirm "$(ui_t fw_sub) [y/N]"; then WIZ_PUBLIC_SUBS=yes; fi
+        fi
+        if [[ "$WIZ_PUBLIC_SUBS" == yes ]]; then args+=(--public); fi
+    fi
+    if ! summary="$(firewall preview "${args[@]}")"; then
+        AWG31_OPEN_FIREWALL=no
+        if [[ "$UI" == whiptail ]]; then ui_msg "$(ui_t fw_review)" "$(ui_t fw_check)"; else say "$(ui_t fw_check)"; fi
+        return 0
+    fi
+    if [[ "$UI" == whiptail ]]; then
+        summary+=$'\n\n'"$(ui_t fw_apply)"
+        read -r height width < <(wiz_box_size "$summary" 8)
+        whiptail --scrolltext --defaultno --title "$(ui_t fw_review)" --yesno "$summary" "$height" "$width" 3>&1 1>&2 2>&3 || AWG31_OPEN_FIREWALL=no
+    else
+        printf '%s\n' "$summary"
+        if [[ "$UNATTENDED" != 1 ]] && ! confirm "$(ui_t fw_apply) [y/N]"; then AWG31_OPEN_FIREWALL=no; fi
+    fi
+}
+
 # ---- the questions, the summary, the confirmation
 if [[ "$RESUME_VPN" == 1 ]]; then
+    review_iptables
     # The VPN exists: its settings are what they are, the checks of a new one do not apply.
     if [[ "$UI" == whiptail ]]; then
         ui_summary || { echo "$(ui_t q_cancelled)"; exit 1; }
@@ -421,6 +458,7 @@ elif [[ "$UI" == whiptail ]]; then
         fi
         PORT=$((10#$PORT)); MTU=$((10#$MTU)); PANEL_PORT=$((10#$PANEL_PORT)); NGINX_HTTPS_PORT=$((10#$NGINX_HTTPS_PORT))
         if ! extra_questions; then path=full; continue; fi
+        review_iptables
         if ui_summary; then break; fi
         path=full
     done
@@ -429,6 +467,7 @@ elif [[ "$UNATTENDED" == 1 ]]; then
     problem="$(wizard_problem)" || die "$problem"
     PORT=$((10#$PORT)); MTU=$((10#$MTU)); PANEL_PORT=$((10#$PANEL_PORT)); NGINX_HTTPS_PORT=$((10#$NGINX_HTTPS_PORT))
     extra_questions || die "$(ui_t q_cancelled)"
+    review_iptables
     say "$(ui_t sum_title)"
     wiz_summary_text
 else
@@ -444,6 +483,7 @@ else
         fi
         PORT=$((10#$PORT)); MTU=$((10#$MTU)); PANEL_PORT=$((10#$PANEL_PORT)); NGINX_HTTPS_PORT=$((10#$NGINX_HTTPS_PORT))
         if extra_questions; then
+            review_iptables
             say "$(ui_t sum_title)"
             wiz_summary_text
             if [[ "$DRY_RUN" == 1 ]]; then break; fi
@@ -664,6 +704,8 @@ step 88 timers
 # Keep optional Nginx wizard installed even if user skips it initially.
 install -d -o root -g root -m 755 /usr/local/libexec/awg31/scripts
 install -o root -g root -m 755 "$DIR/scripts/setup-nginx.sh" /usr/local/libexec/awg31/scripts/setup-nginx.sh
+install -o root -g root -m 755 "$DIR/scripts/awg31-firewall.py" /usr/local/libexec/awg31/scripts/
+install -o root -g root -m 644 "$DIR/scripts/awg31-firewall.service" /etc/systemd/system/
 install -o root -g root -m 644 "$DIR/scripts/os-support.sh" /usr/local/libexec/awg31/scripts/os-support.sh
 install -o root -g root -m 755 "$DIR/scripts/awg31-menu" /usr/local/bin/awg31
 install -o root -g root -m 755 "$DIR/scripts/uninstall.sh" /usr/local/libexec/awg31/scripts/uninstall.sh
@@ -714,7 +756,18 @@ open_ports() {
     fi
 }
 step 90 firewall
-if command -v ufw >/dev/null 2>&1 && ufw status 2>/dev/null | grep '^Status: active' >/dev/null; then
+if [[ "$WIZ_FIREWALL" == iptables* ]]; then
+    FIREWALL_NOTE="$(L 'Проверьте правила' 'Review the rules') · sudo awg31 firewall"
+    if [[ "$AWG31_OPEN_FIREWALL" == yes ]]; then
+        fw_args=(install --backend "$WIZ_FIREWALL")
+        if [[ "$WIZ_PUBLIC_SUBS" == yes ]]; then fw_args+=(--public); fi
+        if firewall "${fw_args[@]}"; then
+            FIREWALL_NOTE="$WIZ_FIREWALL · UDP $PORT · sudo awg31 firewall --check"
+        else
+            echo "[AWG31 WARNING] $FIREWALL_NOTE" >&2
+        fi
+    fi
+elif command -v ufw >/dev/null 2>&1 && LC_ALL=C ufw status 2>/dev/null | grep '^Status: active' >/dev/null; then
     open_ports ufw
 elif command -v firewall-cmd >/dev/null 2>&1 && systemctl is-active --quiet firewalld 2>/dev/null; then
     open_ports firewalld
@@ -736,6 +789,7 @@ elif [[ "$NGINX_MODE" != none ]]; then
        AWG31_PROXY_KEY="$NGINX_KEY" \
        AWG31_PROXY_SELINUX_ACK="${NGINX_SELINUX_ACK:-no}" \
        AWG31_PROXY_ALLOW="$NGINX_ALLOW" \
+       AWG31_PROXY_SYNC_IPTABLES="$WIZ_FIREWALL-$AWG31_OPEN_FIREWALL" \
        AWG31_PROXY_SKIP_FIREWALL_PROMPT=yes \
        bash "$DIR/scripts/setup-nginx.sh"; then
         NGINX_RESULT=ready
@@ -743,6 +797,13 @@ elif [[ "$NGINX_MODE" != none ]]; then
     else
         NGINX_RESULT=failed
         echo "[AWG31 WARNING] $(L 'VPN + панель работают, но настройка Nginx не завершена. Повтор: sudo awg31 nginx' 'VPN and panel work, but the Nginx setup did not finish. Retry: sudo awg31 nginx')" >&2
+    fi
+fi
+if [[ "$WIZ_FIREWALL" == iptables* && "$AWG31_OPEN_FIREWALL" == yes && "$NGINX_MODE" != none ]]; then
+    if [[ -f /etc/awg31-panel/firewall.json ]] && firewall sync; then
+        if [[ "$NGINX_RESULT" == ready ]]; then FIREWALL_NOTE+=" · TCP $NGINX_HTTPS_PORT"; fi
+    else
+        FIREWALL_NOTE="$(L 'Не удалось настроить iptables' 'Could not configure iptables') · sudo awg31 firewall"
     fi
 fi
 # The Telegram bot is optional: chosen in the wizard, or two variables for unattended installs;
