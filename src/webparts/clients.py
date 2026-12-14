@@ -17,7 +17,7 @@ def detail(request: Request, name: str, interface: str = ''):
     require_auth(request)
     lang = lang_of(request)
     try:
-        obj = control(request,'download', {'name': name})
+        obj = control(request,'download', {'name': name, 'edit_network': is_admin(request)})
     except RuntimeError as exc:
         return error_page(request, tr(lang, 'not_available'), exc, status_code=404)
     name_url = quote(name, safe='')
@@ -73,21 +73,47 @@ def detail(request: Request, name: str, interface: str = ''):
         <section class="cfgx-tab-panel" role="tabpanel" id="cfgx-panel-vpn" aria-labelledby="cfgx-tab-vpn" hidden>{link_contents}</section>
         <p class="sr-only" aria-live="polite" id="copy-status" data-copy-ok="{h(t('copy_ok'))}" data-copy-failed="{h(t('copy_failed'))}"></p>
         </section>'''
-    network_form = f'''<section class="card detail-card client-options" id="client-network">
-        <div class="section-title"><h2>{icon('network',20)}{h(t('client_options'))}</h2></div>
-        <form method="post" action="/client/{name_url}/network" data-confirm="{h(t('routes_apply_warning'))}">
+    choices = ''.join(f'<button type="button" class="net-pick mono" data-ip="{h(ip)}">{h(ip)}{icon("plus",16)}</button>'
+                      for ip in obj.get('free_ips', []))
+    reserved = obj.get('reserved_ips', [])
+    ranges = []
+    for ip in map(ipaddress.IPv4Address, reserved):
+        if ranges and int(ip) == int(ranges[-1][1]) + 1:
+            ranges[-1][1] = ip
+        else:
+            ranges.append([ip, ip])
+    reserved_text = ', '.join(str(a) if a == b else f'{a} – {b}' for a, b in ranges)
+    network_form = f'''<div class="detail-card client-options" id="client-network">
+      <div class="net-layout" id="net-edit">
+       <section class="card nm-card">
+        <h2>{icon('network',20)}{h(t('client_options'))}</h2>
+        <form method="post" action="/client/{name_url}/network/preview" id="net-form"
+              data-failure="{h(t('net_failed'))}" data-wait="{h(t('net_wait'))}">
           {csrf(request)}
+          <input type="hidden" name="revision" value="{h(obj.get('network_revision',''))}">
           <label class="field" for="edit-client-ip"><span>{h(t('peer_address'))}</span>
-          <input id="edit-client-ip" name="ip" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="{h(obj.get('ip',''))}" required>
-          <small>{h(t('peer_address_hint'))}</small></label>
+          <input id="edit-client-ip" name="ip" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="{h(obj.get('ip',''))}" aria-describedby="net-ip-note" required>
+          <small id="net-ip-note" aria-live="polite">{h(t('peer_address_hint'))}</small></label>
           <label class="field" for="edit-routed-subnets"><span>{h(t('peer_routes'))}</span>
-          <textarea id="edit-routed-subnets" name="routed_subnets" rows="3" placeholder="192.168.50.0/24">{h(obj.get('routed_subnets',''))}</textarea>
-          <small>{h(t('peer_routes_hint'))}</small></label>
+          <textarea id="edit-routed-subnets" name="routed_subnets" rows="4" maxlength="2048" aria-describedby="net-route-note" placeholder="192.168.50.0/24">{h(obj.get('routed_subnets',''))}</textarea>
+          <small id="net-route-note" aria-live="polite">{h(t('net_format'))}</small></label>
           {cps_block('detail', obj, obj.get('i_enabled'), lang, extra=long_cps_warning)}
-          {extra_lines_block('detail', obj.get('extra_lines', ''), t)}
-          <p class="info-line">{h(t('client_network_changed'))}</p>
-          <button type="submit" class="btn btn-primary">{icon('check',16)}{h(t('save_client_network'))}</button>
-        </form></section>'''
+          <details class="cps-box"><summary>{h(t('extra_title'))}</summary>{extra_lines_block('detail', obj.get('extra_lines', ''), t)}</details>
+          <p id="net-error" role="alert"></p>
+          <button type="submit" class="btn btn-primary" disabled>{icon('eye',16)}{h(t('net_check'))}</button>
+          <button type="reset" class="btn btn-secondary">{h(t('map_reset'))}</button>
+          <noscript>{h(t('net_js'))}</noscript>
+        </form>
+       </section>
+       <aside class="card nm-card nm-stack admin-only">
+        <h2>{icon('layers')}{h(t('net_free'))}</h2><p class="nm-sub">{h(t('net_pick' if choices else 'map_full'))}</p>
+        <div class="net-choices">{choices}</div>
+        <div class="net-pair"><span>{h(t('net_current'))}</span><b class="mono">{h(obj.get('ip',''))}</b></div>
+        <div class="net-pair"><span>{h(t('map_reserved'))}</span><b class="mono">{h(reserved_text or '—')}</b></div>
+       </aside>
+      </div>
+      <div id="net-preview" tabindex="-1" hidden></div>
+    </div>'''
     policy_form=f'''<section class="card detail-card client-policy">
       <div class="section-title"><h2>{icon('clock',20)}{h(t('policy'))}</h2></div>
       <p class="info-line">{h(t('policy_note'))}</p>
@@ -117,11 +143,7 @@ def detail(request: Request, name: str, interface: str = ''):
                 + client_traffic_section(request, name, t, lang) + sessions_section(request, name, t, lang) + '</div>', request)
 
 
-@app.post('/client/{name}/network')
-@app.post('/servers/{interface}/clients/{name}/network')
-async def client_network(request: Request, name: str, interface: str = ''):
-    data = await request.form()
-    require_csrf(request, data.get('csrf', ''))
+def network_payload(request, name, data):
     payload = {'name':name, 'routed_subnets':str(data.get('routed_subnets','')),
                'i_enabled':'1' if data.get('i_enabled')=='1' else '0',
                **{f'i{n}':str(data.get(f'i{n}','')) for n in range(1,6)}}
@@ -134,11 +156,57 @@ async def client_network(request: Request, name: str, interface: str = ''):
     address = str(data.get('ip','')).strip()
     if address:
         payload['ip'] = address
+    if 'revision' in data:
+        payload['revision'] = str(data['revision'])
+    return payload
+
+
+@app.post('/client/{name}/network/preview')
+@app.post('/servers/{interface}/clients/{name}/network/preview')
+async def client_network_preview(request: Request, name: str, interface: str = ''):
+    data = await request.form()
+    require_csrf(request, data.get('csrf', ''))
+    lang = lang_of(request)
+    t = lambda key: tr(lang, key)
+    payload = network_payload(request, name, data)
+    inline = data.get('check_only') == '1'
+    if inline:
+        payload['check_only'] = True
+    try:
+        result = control(request, 'client-network-preview', payload)
+    except RuntimeError as exc:
+        return JSONResponse({'error': controller_message(lang, exc)}, status_code=400)
+    if inline:
+        ip_error, route_error = result.get('ip_error'), result.get('route_error')
+        ip = controller_message(lang, ip_error) if ip_error else t('net_valid')
+        if result.get('owner'):
+            ip = t('net_busy').format(name=result['owner'])
+        routes = controller_message(lang, route_error) if route_error else t('net_counts').format(**result)
+        body = dict(ip=ip, routes=routes, bad_ip=bool(ip_error), bad_routes=bool(route_error))
+    else:
+        body = dict(html=network_review(result, t, selected_server(request)), review=result['review'],
+                    generated_i1=result.get('generated_i1', ''))
+    return JSONResponse(body, headers={'Cache-Control': 'no-store'})
+
+
+@app.post('/client/{name}/network')
+@app.post('/servers/{interface}/clients/{name}/network')
+async def client_network(request: Request, name: str, interface: str = ''):
+    data = await request.form()
+    require_csrf(request, data.get('csrf', ''))
+    payload = network_payload(request, name, data)
+    reviewed = 'revision' in data or 'review' in data
+    if reviewed:
+        payload['review'] = str(data.get('review', ''))
     try:
         control(request,'client-network',payload)
         audit_event('client_modified',f'{selected_server(request)}/{name}')
     except RuntimeError as exc:
+        if reviewed:
+            return JSONResponse({'error': controller_message(lang_of(request), exc)}, status_code=400)
         return error_page(request,tr(lang_of(request),'error'),exc)
+    if reviewed:
+        return JSONResponse({'url': scoped_client(request, name)})
     return RedirectResponse(scoped_client(request,name),status_code=303)
 
 

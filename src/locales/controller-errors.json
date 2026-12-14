@@ -215,6 +215,8 @@
   "Cannot steal existing route: {prefix}": "Нельзя занять существующий маршрут: {prefix}",
   "Choose 1 to 100 backups": "Выберите от 1 до 100 копий",
   "Client not found": "Клиент не найден",
+  "Client settings changed. Reload the page before editing.": "Параметры клиента уже изменились. Обновите страницу перед правкой.",
+  "Network impact changed. Review the changes again.": "Изменился список затронутых клиентов или параметры сети. Проверьте изменения ещё раз.",
   "Confirmation must match the interface": "Подтверждение должно совпадать с именем интерфейса",
   "Corrupt SQLite database": "База SQLite повреждена",
   "Could not check the private /start message; try again": "Не удалось проверить личное сообщение /start; повторите",

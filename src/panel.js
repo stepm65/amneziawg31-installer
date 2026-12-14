@@ -1964,3 +1964,129 @@ const awgChart = {
     groupRow.scrollLeft = left - (groupRow.clientWidth - openGroup.offsetWidth) / 2;
   }
 })();
+
+// Keep the editor mounted while reviewing. Only an explicit confirmation sends a write.
+(() => {
+  const form = document.getElementById('net-form');
+  if (!form || document.body.classList.contains('role-viewer')) return;
+  const byId = id => document.getElementById(id);
+  const editor = byId('net-edit'), preview = byId('net-preview'), error = byId('net-error');
+  const address = byId('edit-client-ip'), routes = byId('edit-routed-subnets');
+  const submit = form.querySelector('[type=submit]');
+  const nav = document.querySelector('.nm-nav');
+  const url = form.action;
+  let generation = 0, pending, reviewed;
+  const data = () => new URLSearchParams(new FormData(form));
+  const initial = data().toString();
+  const ipNote = byId('net-ip-note'), routeNote = byId('net-route-note');
+  const original = [ipNote.textContent, routeNote.textContent];
+
+  function selectTab() {
+    const active = location.hash === '#client-network' || editor.hidden;
+    nav?.querySelectorAll('a').forEach(a => a.classList.toggle('active', active ? a.hash === '#client-network' : !a.hash && !a.pathname.endsWith('/diagnostics')));
+  }
+  window.addEventListener('hashchange', selectTab);
+  selectTab();
+  async function send(target, body) {
+    const response = await fetch(target, {method: 'POST', body, credentials: 'same-origin', cache: 'no-store'});
+    if (!response.headers.get('content-type')?.includes('application/json')) throw new Error(form.dataset.failure);
+    const result = await response.json();
+    if (!response.ok || result.error) throw new Error(result.error || result.detail || form.dataset.failure);
+    return result;
+  }
+  function hint(field, note, message, invalid) {
+    field.setAttribute('aria-invalid', String(!!invalid));
+    note.textContent = message;
+    note.classList.toggle('net-invalid', !!invalid);
+    note.classList.toggle('net-valid', invalid === false);
+  }
+  function check() {
+    clearTimeout(pending);
+    const current = ++generation;
+    error.textContent = '';
+    submit.disabled = true;
+    const changed = initial !== data().toString();
+    hint(address, ipNote, changed ? form.dataset.wait : original[0]);
+    hint(routes, routeNote, original[1]);
+    if (!changed) return;
+    pending = setTimeout(async () => {
+      const body = new URLSearchParams({csrf: form.elements.csrf.value, revision: form.elements.revision.value,
+        ip: address.value, routed_subnets: routes.value, check_only: '1'});
+      try {
+        const info = await send(url, body);
+        if (current !== generation) return;
+        hint(address, ipNote, info.ip, info.bad_ip);
+        hint(routes, routeNote, info.routes, info.bad_routes);
+        submit.disabled = info.bad_ip || info.bad_routes;
+      } catch (e) {
+        if (current !== generation) return;
+        hint(address, ipNote, original[0]);
+        error.textContent = e.message;
+        submit.disabled = false;  // the full preview still validates every field
+      }
+    }, 350);
+  }
+  editor.querySelectorAll('[data-ip]').forEach(button => button.addEventListener('click', () => {
+    address.value = button.dataset.ip;
+    address.focus();
+    check();
+  }));
+  form.addEventListener('input', check);
+  form.addEventListener('reset', () => setTimeout(check, 0));
+  function display(review) {
+    editor.hidden = review;
+    preview.hidden = !review;
+    selectTab();
+    (review ? preview : submit).focus({preventScroll: true});
+    byId('client-network').scrollIntoView({block: 'start'});
+  }
+  function back() {
+    reviewed = null;
+    preview.replaceChildren();
+    submit.disabled = false;
+    display(false);
+  }
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (submit.disabled || editor.hidden) return;
+    const current = ++generation;
+    const body = data();
+    submit.disabled = true;
+    error.textContent = form.dataset.wait;
+    try {
+      const result = await send(url, body);
+      if (current !== generation) return;
+      if (!result.review || !result.html) throw new Error(form.dataset.failure);
+      if (result.generated_i1) {
+        form.elements.i1.value = result.generated_i1;
+        body.set('i1', result.generated_i1);
+      }
+      body.set('review', result.review);
+      reviewed = body;
+      const fragment = new DOMParser().parseFromString(result.html, 'text/html');
+      preview.replaceChildren(...fragment.body.children);
+      error.textContent = '';
+      display(true);
+    } catch (e) {
+      if (current !== generation) return;
+      error.textContent = e.message;
+      submit.disabled = false;
+    }
+  });
+  preview.addEventListener('click', async event => {
+    const button = event.target.closest('button');
+    if (!button || !reviewed || button.disabled) return;
+    if (button.id === 'net-back') return back();
+    if (button.id !== 'net-apply') return;
+    button.disabled = byId('net-back').disabled = true;
+    try {
+      const result = await send(url.slice(0, -'/preview'.length), reviewed);
+      if (!result.url) throw new Error(form.dataset.failure);
+      location.assign(result.url);
+    } catch (e) {
+      back();
+      error.textContent = e.message;
+      error.scrollIntoView({block:'center'});
+    }
+  });
+})();

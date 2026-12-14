@@ -21,6 +21,7 @@ def page(ui, request):
                                       'enabled':False, 'stats':{}})
         if op == 'download':
             result['expires_at'] = '2028-02-29T22:30:00+00:00'
+            result.update(ip='10.77.10.2', free_ips=['10.77.10.4'], network_revision='revision')
         return result
     app.ctl = fake
     paths = ['/servers/awg0/clients', '/servers/awg0/clients/alpha', '/servers',
@@ -191,6 +192,43 @@ def test_client_detail_alignment_and_visible_network_settings(page, width):
         # (the access schedule is its own group below them)
         main = page.locator('.client-policy form > .fields-grid input:not([type="hidden"]):not([type="checkbox"])')
         assert len({round(field.bounding_box()['y']) for field in main.all()}) <= 3
+
+
+@pytest.mark.parametrize('width', [1440, 390])
+def test_network_review_preserves_input_and_only_writes_after_confirmation(page, width):
+    from urllib.parse import parse_qs
+    writes = []
+    def handle(route):
+        body = parse_qs(route.request.post_data)
+        if route.request.url.endswith('/preview'):
+            if 'check_only' in body:
+                busy = body['ip'] == ['10.77.10.3']
+                route.fulfill(json=dict(ip='offline' if busy else 'ok', routes='ok', bad_ip=busy, bad_routes=False))
+            else:
+                route.fulfill(json={'html':'<button id="net-apply">Apply</button><button id="net-back">Back</button>',
+                                    'review':'token', 'generated_i1':''})
+        else:
+            writes.append(body)
+            route.fulfill(status=400, json={'error':'Review again'})
+    page.route('**/clients/alpha/network**', handle)
+    page.set_viewport_size({'width':width, 'height':720})
+    page.goto('http://panel.test/servers/awg0/clients/alpha#client-network')
+    page.locator('#edit-client-ip').fill('10.77.10.3')
+    page.locator('#net-ip-note.net-invalid').wait_for()
+    submit = page.locator('#net-form button[type=submit]')
+    assert submit.is_disabled() and 'offline' in page.locator('#net-ip-note').inner_text()
+    page.locator('.net-pick').click()
+    page.locator('#edit-routed-subnets').fill('192.168.9.0/24')
+    submit.click()
+    page.locator('#net-back').click()
+    assert not writes and page.locator('#edit-routed-subnets').input_value() == '192.168.9.0/24'
+    assert page.locator('#edit-client-ip').input_value() == '10.77.10.4'
+    submit.click()
+    page.locator('#net-apply').click()
+    page.get_by_text('Review again', exact=True).wait_for()
+    assert len(writes) == 1 and writes[0]['review'] == ['token'] and writes[0]['revision'] == ['revision']
+    assert page.locator('#edit-client-ip').input_value() == '10.77.10.4'
+    assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
 
 
 def test_template_blocks_go_in_with_their_own_comments(page):

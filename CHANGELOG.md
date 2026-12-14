@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.5.0] — 2026-12-14
+
+- **Client network.** Pick a free IP in the client editor, see who holds an assigned address and check for reservations and overlapping routes before saving.
+- **Review changes.** Compare VPN addresses, added and removed networks and the clients whose `.conf` will change. The comparison covers Split, Full and custom routing. The panel checks again before applying the edit.
+
 ## [1.4.0] — 2026-12-14
 
 - **IP addresses.** The grid and list show free, assigned, reserved and system addresses. Pick or enter a client IP, or leave it blank for automatic assignment. Single-address and range reservations also apply to batch creation, imports and client moves.
