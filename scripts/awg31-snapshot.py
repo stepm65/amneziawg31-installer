@@ -296,6 +296,17 @@ def restore(name, take_snapshot=True):
 def replace_program(members, staging):
     # The program is replaced as a whole: files a newer version added are removed.
     firewall = 'usr/local/libexec/awg31/scripts/awg31-firewall.py'
+    if ROOT == Path('/') and (ROOT / firewall).is_file():
+        if (ROOT / 'run/awg31-firewall-pending.json').exists():
+            raise SystemExit('Confirm or revert temporary firewall rules before rolling back the panel.')
+        state = ROOT / 'etc/awg31-panel/firewall.json'
+        older = staging / firewall
+        # A pre-1.8 helper treats any firewall.json as consent for ALL servers and TCP 80.
+        if (state.exists() and 'interfaces' in json.loads(state.read_text()) and older.is_file()
+                and 'def web_plan(' not in older.read_text()):
+            # Keep current access. An older sync must neither widen permissions nor remove
+            # the HTTPS rule the administrator may be relying on for the rollback.
+            raise SystemExit('This snapshot cannot preserve scoped firewall rules. Review them from the console before downgrading.')
     if (ROOT == Path('/') and (ROOT / firewall).is_file()
             and (ROOT / 'etc/awg31-panel/firewall.json').exists()
             and not any(m.name == firewall for m in members)):

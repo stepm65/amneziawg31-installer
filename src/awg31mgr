@@ -760,7 +760,9 @@ def sync_firewall(op, result):
     elif op not in ('settings', 'server-create', 'server-delete', 'server-start', 'server-restart',
                     'rotate', 'mask-apply', 'profile-apply', 'profile-import', 'profile-undo',
                     'panel-allow-set', 'panel-allow-confirm', 'panel-allow-console', 'panel-allow-refresh',
-                    'panel-allow-timeout', 'panel-allow-revert'):
+                    'panel-allow-timeout', 'panel-allow-revert', 'server-stop'):
+        return
+    if op == 'server-stop' and not Path('/run/awg31-firewall-pending.json').exists():
         return
     try:
         subprocess.run([sys.executable, '/usr/local/libexec/awg31/scripts/awg31-firewall.py', 'sync'],

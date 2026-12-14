@@ -102,10 +102,12 @@ def port(raw):
     return str(value)
 
 
-def servers():
+def servers(selected=None):
     result = []
     for conf in sorted(CONF.glob('awg*.conf')):
         name = conf.stem
+        if selected is not None and name not in selected:
+            continue
         if not re.fullmatch(r'awg(?:0|[1-9][0-9]?)', name):
             continue
         db = BASE / ('state.sqlite3' if name == 'awg0' else f'servers/{name}.sqlite3')
@@ -458,7 +460,11 @@ def record(trial, event, reason='', admin=None):
 
 def rollback(trial, reason, admin=None):
     # A crash after the atomic confirmation must not undo the committed change.
-    if STATE.exists() and json.loads(STATE.read_text()).get('confirmed') == trial['id']:
+    try:
+        committed = STATE.exists() and json.loads(STATE.read_text()).get('confirmed') == trial['id']
+    except (OSError, ValueError):
+        committed = False
+    if committed:
         PENDING.unlink(missing_ok=True)
         return
     tool = trial['tool']
@@ -466,7 +472,8 @@ def rollback(trial, reason, admin=None):
     ops = [['-D', 'INPUT', *r] for r in trial['rules'] if r in rules and owned(r)]
     if ops:
         transaction(tool, rules, ops)
-        if any(r in read_chain(tool)[1] for r in trial['rules']):
+        remaining = read_chain(tool)[1]
+        if any(r in remaining for r in trial['rules']):
             raise RuntimeError('Check firewall rollback')
     PENDING.unlink(missing_ok=True)
     record(trial, 'reverted', reason, admin)
@@ -513,9 +520,11 @@ def confirm_trial(trial, report, saved, rules, admin):
             state['interfaces'] = sorted(set(state['interfaces']) | {trial['interface']})
         if panel:
             state['panel'] = True
-    run('systemctl', 'enable', UNIT)
     if time.monotonic() >= trial['until']:
         raise ValueError('Firewall confirmation expired')
+    run('systemctl', 'enable', UNIT)
+    if time.monotonic() >= trial['until'] or read_chain(trial['tool']) != (trial['policy'], rules):
+        raise ValueError('Firewall settings changed')
     write_json(STATE, dict(state, confirmed=trial['id']))
     PENDING.unlink(missing_ok=True)
     record(trial, 'confirmed', admin=admin)
@@ -564,13 +573,13 @@ def web_operation(op, server, payload, admin):
 
 def main(args):
     command = args.command
-    saved = json.loads(STATE.read_text()) if STATE.exists() else {}
     if command == 'timeout':
         if PENDING.exists():
             trial = json.loads(PENDING.read_text())
             if trial['id'] == args.trial:
                 rollback(trial, 'timeout')
         return
+    saved = json.loads(STATE.read_text()) if STATE.exists() else {}
     if command not in ('detect', 'preview', 'check') and PENDING.exists():
         if command in ('sync', 'remove'):
             rollback(json.loads(PENDING.read_text()), 'sync')
@@ -602,18 +611,26 @@ def main(args):
         nets = [str(ipaddress.IPv4Network(x, strict=False)) for x in args.allow.split(',') if x]
         describe(tool, policy, rules, [(name, dev, number, None)], args.https, nets, args.acme, args.public)
         return
-    vpns = servers()
-    https, nets, acme = site()
     public = saved.get('public', False)
     if command == 'sync':
         if 'interfaces' in saved:
             # A web opt-in is scoped. Legacy console/installer opt-ins still cover all services.
-            vpns = [v for v in vpns if v[0] in saved['interfaces']]
-            if not saved['panel'] or not nets or '0.0.0.0/0' in nets:
+            vpns = servers(saved['interfaces'])
+            https, nets, _ = site() if saved['panel'] else ('', [], False)
+            if not nets or '0.0.0.0/0' in nets:
                 https = ''
             acme = False
+            # Deleting an instance must not opt in a future server reusing its name.
+            remaining = sorted(v[0] for v in vpns)
+            if remaining != saved['interfaces']:
+                write_json(STATE, dict(saved, interfaces=remaining))
+        else:
+            vpns = servers()
+            https, nets, acme = site()
         apply(tool, rules, desired(vpns, https, nets, acme, public))
         return
+    vpns = servers()
+    https, nets, acme = site()
     if command == 'install':
         if tool != args.backend:
             raise ValueError('Firewall backend changed')

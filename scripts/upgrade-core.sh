@@ -10,6 +10,7 @@ APP=/opt/awg31-panel
 CTR=/usr/local/sbin/awg31ctl
 MGR=/usr/local/sbin/awg31mgr
 SUD=/etc/sudoers.d/awg31-panel
+[[ ! -e /run/awg31-firewall-pending.json ]] || die 'Confirm or revert temporary firewall rules before updating'
 # Do not require awg0: it may have been deleted while other servers remain.
 # The installed application and controller are checked below.
 [[ -f "$APP/web.py" && -x "$APP/.venv/bin/python3" && -f "$CTR" ]] || die 'Existing panel/controller missing'

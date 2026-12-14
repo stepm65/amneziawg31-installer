@@ -25,7 +25,9 @@ def host(tmp_path, monkeypatch):
     monkeypatch.setattr(fw, 'read_chain', lambda tool: ('DROP', host.rules.copy()))
     monkeypatch.setattr(fw, 'detect', lambda *a, **k: ('iptables-nft', 'DROP', host.rules.copy()))
     monkeypatch.setattr(fw, 'site', lambda: ('8443', host.nets, True))
-    monkeypatch.setattr(fw, 'servers', lambda: VPN + [('awg1','ens3','45678','45678')])
+    host.vpns = VPN + [('awg1','ens3','45678','45678')]
+    monkeypatch.setattr(fw, 'servers', lambda selected=None:
+                        [s for s in host.vpns if selected is None or s[0] in selected])
 
     def run(*args, text=None, **kw):
         if args[0] == 'awg':
@@ -114,6 +116,15 @@ def test_existing_installer_scope(host):
     assert 'interfaces' not in json.loads(fw.STATE.read_text())
     fw.main(Namespace(command='sync'))
     assert any('45678' in rule for rule in host.rules)
+
+
+def test_deleted_server_does_not_opt_in_its_replacement(host):
+    host.call('firewall-confirm', id=host.start('vpn')['id'])
+    host.vpns.pop(0)
+    fw.main(Namespace(command='sync'))
+    host.vpns.extend(VPN)
+    fw.main(Namespace(command='sync'))
+    assert host.rules == BASE
 
 
 def test_timer_failure_stale_confirm_and_expiry(host, monkeypatch):
