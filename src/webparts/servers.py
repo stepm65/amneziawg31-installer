@@ -269,6 +269,10 @@ def server_content(request: Request, section: str = 'overview'):
                  'endpoint':'vpn.example.com','mode':'full','uplink':'ens3',
                  'obfuscation':{}}
 
+    if section == 'addresses':
+        return address_page(request, state, t)
+    if section == 'network':
+        return network_page(request, state, t)
     try:
         instances=server_list()
     except (RuntimeError,AttributeError):
@@ -399,6 +403,7 @@ def server_content(request: Request, section: str = 'overview'):
                    f'<details class="row-menu"><summary class="action-icon" aria-label="{h(t("more_actions"))}: {name}">{icon("more",18)}</summary>'
                    f'<div class="row-menu-list">'
                    f'<a href="{base}">{icon("file",16)}{h(t("client_details"))}</a>'
+                   f'<a href="{base}/diagnostics">{icon("activity",16)}{h(t("map_diag"))}</a>'
                    f'<form method="post" action="{base}/{toggle}" class="inline">{csrf(request)}'
                    f'<button type="submit">{icon("pause" if active else "play",16)}{h(t("disable" if active else "enable"))}</button></form>'
                    f'<form method="post" action="{base}/delete" class="inline" data-confirm="{h(t("confirm_delete"))}">{csrf(request)}'
@@ -481,6 +486,10 @@ def server_content(request: Request, section: str = 'overview'):
           <label class="field" for="client-name"><span>{h(t('client_name'))}</span>
           <input id="client-name" name="name" placeholder="{h(t('client_placeholder'))}"
           pattern="[A-Za-z0-9][A-Za-z0-9_\\-]*" maxlength="32" required autofocus></label>
+          <label class="field" for="new-client-ip"><span>{h(t('peer_address'))}</span>
+          <input id="new-client-ip" name="ip" type="text" inputmode="decimal" autocomplete="off" maxlength="15"
+          value="{h(request.query_params.get('new_ip','')[:15])}" placeholder="{h(t('map_auto'))}">
+          <small>{h(state['subnet'])} · {h(t('map_optional'))}</small></label>
           <div class="peer-network-options">
             <label class="field" for="routed-subnets-new"><span>{h(t('peer_routes'))}</span>
             <textarea id="routed-subnets-new" name="routed_subnets" rows="2" placeholder="192.168.50.0/24"></textarea>
@@ -760,7 +769,7 @@ def server_shortcut(request: Request, interface: str):
 @app.get('/servers/{interface}/{section}')
 def server_page(request: Request, interface: str, section: str):
     require_auth(request)
-    if section not in ('overview','clients','monitoring','settings') or not SERVER_RE.fullmatch(interface):
+    if section not in ('overview','clients','addresses','network','monitoring','settings') or not SERVER_RE.fullmatch(interface):
         raise HTTPException(404)
     if interface not in [x['interface'] for x in server_list()]: raise HTTPException(404)
     return server_content(request, section)
@@ -954,6 +963,8 @@ async def create(request: Request, interface: str = ''):
                'i_enabled':'1' if data.get('i_enabled')=='1' else '0',
                **{f'i{n}':str(data.get(f'i{n}','')) for n in range(1,6)}}
     try:
+        if str(data.get('ip', '')).strip():
+            payload['ip'] = str(data['ip']).strip()
         result = control(request, 'add', payload)
     except RuntimeError as exc:
         return error_page(request, tr(lang_of(request), 'create_error'), exc)

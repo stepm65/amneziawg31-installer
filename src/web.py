@@ -5,6 +5,7 @@ import csv
 import hashlib
 import hmac
 import io
+import ipaddress
 import base64
 import json
 import os
@@ -187,7 +188,7 @@ TG_SCHEDULES = (('0 * * * *', 'tg_s_hourly'), ('0 */6 * * *', 'tg_s_6h'), ('0 */
 READ_ONLY_OPS = frozenset({'servers', 'list', 'owners', 'status', 'diagnostics', 'history', 'host-history', 'backup-list',
                            'backup-policy', 'backup-encryption', 'backup-remote', 'telegram-status', 'audit-list',
                            'audit-search', 'logging-status', 'logs-read', 'sessions', 'db-status', 'metrics',
-                           'geo-status', 'profile-undo-info'})
+                           'geo-status', 'profile-undo-info', 'client-check'})
 _REQUEST_CACHE = contextvars.ContextVar('awg31_ctl_cache', default=None)
 
 
@@ -610,14 +611,15 @@ def page(title, content, request):
           </nav>{version_block()}</aside>'''
         nav_overlay = '<button type="button" class="nav-scrim" id="nav-scrim" aria-label="'+h(t('nav_close'))+'" tabindex="-1"></button>'
         if scoped and active_metadata:
-            active_section = section if section in ('overview','clients','monitoring','settings') else 'clients'
-            section_labels = [('overview','Обзор','Overview'),('clients','Клиенты','Clients'),
-                              ('monitoring','Трафик','Traffic'),('settings','Настройки','Settings')]
+            section_labels = {'overview':t('nav_overview'), 'clients':t('clients'),
+                              'addresses':t('map_addresses'), 'network':t('map_network'),
+                              'monitoring':t('traffic'), 'settings':'Настройки' if lang == 'ru' else 'Settings'}
+            active_section = section if section in section_labels else 'clients'
             server_tabs = '<nav class="server-tabs" aria-label="'+h(t('nav_scope_server'))+'">'+''.join(
                 f'<a class="server-tab{" active" if key==active_section else ""}" '
                 f'href="/servers/{h(context)}/{key}" '
                 f'{"aria-current=page" if key==active_section else ""}>'
-                f'{h(ru if lang=="ru" else en)}</a>' for key,ru,en in section_labels)+'</nav>'
+                f'{h(label)}</a>' for key,label in section_labels.items())+'</nav>'
     subtitle = (f'{active_metadata.get("subnet","")}  ·  UDP {active_metadata.get("port","")}'
                 if scoped and active_metadata else
                 (tr(lang,'maint_page_subtitle') if is_maintenance else ''))
@@ -717,7 +719,7 @@ def javascript():
 
 # 1.0.3: the pages and routes live in webparts/*.py. They run here, in this module's namespace and in
 # this order (routes are matched in the order they are added), exactly as if they were written below.
-PARTS = ('telemetry', 'signin', 'servers', 'clients', 'delivery', 'maintenance', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles')
+PARTS = ('telemetry', 'signin', 'servers', 'clients', 'network', 'delivery', 'maintenance', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('webparts') / f'{_part}.py'
     exec(compile(_path.read_text(encoding='utf-8'), str(_path), 'exec'), globals())

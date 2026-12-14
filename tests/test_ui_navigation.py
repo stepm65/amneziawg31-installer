@@ -28,8 +28,8 @@ def test_scoped_tabs_server_identity_and_separate_settings(ui):
     assert 'СЕРВЕРЫ / AWG1' in p1
     assert '10.77.20.0/24' in p1 and '51821' in p1
     assert '10.77.10.0/24' in p0
-    assert p1.count('<a class="server-tab') == 4
-    for segment in ('overview', 'clients', 'monitoring', 'settings'):
+    assert p1.count('<a class="server-tab') == 6
+    for segment in ('overview', 'clients', 'addresses', 'network', 'monitoring', 'settings'):
         assert f'href="/servers/awg1/{segment}"' in p1
     assert p1.count('class="server-tab active"') == 1
     assert '<h2>Подключение</h2>' in p1

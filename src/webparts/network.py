@@ -1,0 +1,277 @@
+# Server address allocation, configured peer routes and read-only peer diagnostics.
+# Loaded in web.py's namespace alongside the other webparts.
+
+
+def map_link(url, text, glyph='arrow', primary=False):
+    kind = 'primary' if primary else 'secondary'
+    return f'<a class="btn btn-{kind}" href="{h(url)}">{icon(glyph,16)}{h(text)}</a>'
+
+
+def client_map_nav(request, name, t, diagnostic=False):
+    base = scoped_client(request, name)
+    links = [(base, 'client_details'), (base + '#client-network', 'map_net'),
+             (base + '/diagnostics', 'map_diag')]
+    return '<nav class="nm-nav">' + ''.join(
+        f'<a href="{h(url)}" class="server-tab{" active" if key == ("map_diag" if diagnostic else "client_details") else ""}">{h(t(key))}</a>'
+        for url, key in links) + '</nav>'
+
+
+def map_presence(state, peer):
+    if not peer.get('enabled'):
+        return 'disabled'
+    stamp = int(peer.get('stats', {}).get('handshake') or 0)
+    if state['running'] and peer.get('live_peer', True) and stamp and 0 <= time.time() - stamp <= 180:
+        return 'online_now'
+    return 'offline_now'
+
+
+def map_lans(peer):
+    return [ipaddress.IPv4Network(raw.strip()) for raw in (peer.get('routed_subnets') or '').split(',') if raw.strip()]
+
+
+def address_page(request, state, t):
+    net = ipaddress.IPv4Network(state['subnet'])
+    prefix = scoped_prefix(request)
+    admin = is_admin(request)
+    peers = {p['ip']: p for p in state['clients']}
+    reserved = set(state.get('reserved_ips', []))
+    server = state.get('server_ip') or str(net[1])
+    service = {str(net[0]), server, str(net[-1])}
+    types = {str(ip): 'service' if str(ip) in service else 'used' if str(ip) in peers
+             else 'reserved' if str(ip) in reserved else 'free' for ip in net}
+    free = next((ip for ip, kind in types.items() if kind == 'free'), '')
+    selected = request.query_params.get('ip')
+    if selected not in types:
+        selected = next(iter(peers), free or server)
+    listing = request.query_params.get('view') == 'list'
+    def url(ip, as_list=listing):
+        return f'{prefix}/addresses?ip={ip}&view={"list" if as_list else "grid"}#nm-selection'
+    cells = []
+    for ip, kind in types.items():
+        name = peers.get(ip, {}).get('name', '')
+        desc = name or (t('selected_server') if ip == server else t('map_' + kind))
+        label = f'{ip} · {desc}'
+        current = ' aria-current="true"' if ip == selected else ''
+        content = (f'<span>{ip}</span><span>{h(desc)}</span>' if listing else ip.split('.')[-1])
+        cells.append(f'<a href="{h(url(ip))}" class="nm-cell nm-{kind}" title="{h(label)}" aria-label="{h(label)}"{current}>{content}</a>')
+    legend = ''.join(f'<span><i class="nm-{kind}"></i>{h(t("map_" + kind))} <b>{list(types.values()).count(kind)}</b></span>'
+                     for kind in ('used', 'free', 'reserved', 'service'))
+    view = ''.join(f'<a class="{"active" if listing == v else ""}" href="{h(url(selected,v))}">{h(t(label))}</a>'
+                   for v, label in ((False,'map_grid'), (True,'map_list')))
+    kind = types[selected]
+    peer = peers.get(selected)
+    note = ''
+    tools = ''
+    panel = ''
+    if admin:
+        tools = f'''<button class="btn btn-secondary" type="button" data-modal-open="nm-reserve">{icon('lock',16)}{h(t('map_reserve'))}</button>
+          {map_link(prefix+'/clients?new_ip=',t('add_client'),'plus',True)}
+          <dialog class="awg-modal" id="nm-reserve">
+          <div class="modal-header"><h2>{h(t('map_reserve'))}</h2>
+          <button type="button" class="icon-btn modal-close" aria-label="{h(t('close_window'))}">{icon('x')}</button></div>
+          <div class="modal-body"><form method="post" class="add-client-form" action="{prefix}/addresses/reserve">{csrf(request)}
+          <p>{h(t('map_rule'))}</p>
+          <div class="fields-grid"><label class="field"><span>{h(t('map_start'))}</span>
+          <input required name="start" maxlength="15" inputmode="decimal" value="{selected if kind in ('free','reserved') else free}"></label>
+          <label class="field"><span>{h(t('map_end'))}</span><input name="end" inputmode="decimal" maxlength="15" placeholder="{h(t('map_single'))}"></label></div>
+          <div class="nm-row"><button class="btn btn-primary" name="action" value="reserve">{h(t('map_hold'))}</button>
+          <button class="btn btn-secondary" name="action" value="release">{h(t('map_release'))}</button></div></form></div></dialog>'''
+        if kind == 'free':
+            panel = map_link(prefix+'/clients?new_ip='+selected, t('add_client'), 'plus', True)
+        if kind == 'reserved':
+            panel = f'''<form method="post" action="{prefix}/addresses/reserve">{csrf(request)}
+              <input type="hidden" name="start" value="{selected}">
+              <button class="btn btn-secondary" name="action" value="release">{h(t('map_release'))}</button></form>'''
+    if peer:
+        link = scoped_client(request, peer['name'])
+        lans = ''.join(f'<div class="nm-row mono">{icon("network",16)}{lan}</div>' for lan in map_lans(peer))
+        status = map_presence(state, peer)
+        panel = f'''<div><h3>{h(peer['name'])}</h3><span class="nm-sub">{h(peer.get('comment',''))}</span></div>
+          <div class="nm-bar">{h(t('status'))}<b class="nm-{status}">{h(t(status))}</b></div>
+          <h3>{h(t('peer_routes_short'))}</h3>{lans or '—'}
+          {map_link(link,t('map_open'),'server',True)}
+          {map_link(link+'#edit-client-ip',t('map_change'),'settings') if admin else ''}
+          {map_link(link+'/diagnostics',t('map_diag'),'activity')}'''
+    elif kind == 'service':
+        note = t('selected_server') if selected == server else t('map_system')
+    else:
+        note = t('map_' + kind + '_note')
+    nearby = map_link(url(free), t('map_next') + ' · ' + free) if free else h(t('map_full'))
+    content = f'''<div class="nm-tools">{tools}</div><div class="nm-layout">
+      <section class="card nm-card"><div class="nm-bar"><h2>{icon('network',20)} {net}</h2><div class="nm-view">{view}</div></div>
+      <div class="nm-legend">{legend}</div><div class="nm-{'list' if listing else 'grid'}">{''.join(cells)}</div>
+      <p class="nm-sub">{'' if listing else h(t('map_octet'))}</p></section>
+      <aside class="nm-stack" id="nm-selection"><section class="card nm-card nm-stack">
+      <div class="nm-bar"><h2 class="mono">{selected}</h2><span class="nm-badge nm-{kind}">{h(t('map_'+kind))}</span></div>
+      {f'<p class="nm-sub">{h(note)}</p>' if note else ''}{panel}</section>{nearby}</aside></div>'''
+    return page(t('map_addresses'), content, request)
+
+
+@app.post('/servers/{interface}/addresses/reserve')
+async def reserve_addresses(request: Request, interface: str):
+    require_admin(request)
+    data = await request.form()
+    require_csrf(request, data.get('csrf', ''))
+    try:
+        result = control(request, 'reserve-ips', {key: str(data.get(key, '')).strip() for key in ('action','start','end')})
+    except RuntimeError as exc:
+        return error_page(request, tr(lang_of(request), 'error'), exc, back=scoped_prefix(request) + '/addresses')
+    audit_event('server_settings_changed', f'{interface} {result["action"]} {result["start"]}–{result["end"]}')
+    return RedirectResponse(f'{scoped_prefix(request)}/addresses?ip={result["start"]}', status_code=303)
+
+
+def network_page(request, state, t):
+    prefix = scoped_prefix(request)
+    target = request.query_params.get('ip', '').strip()[:48]
+    if request.query_params.get('filter'):
+        target = ''
+    only = request.query_params.get('client', '')[:32]
+    scope = 'all' if target else request.query_params.get('show', 'all')
+    scopes = {'all': 'chip_all', 'online_now': 'chip_online', 'offline_now': 'chip_offline',
+              'disabled': 'disabled', 'lan': 'peer_routes_short'}
+    options = ''.join(f'<option value="{key}"{" selected" if key == scope else ""}>{h(t(label))}</option>'
+                      for key, label in scopes.items())
+    peers = sorted(state['clients'], key=lambda p: ipaddress.IPv4Address(p['ip']))
+    host = state.get('server_ip') or str(ipaddress.IPv4Network(state['subnet'])[1])
+    try:
+        addr = ipaddress.IPv4Address(target) if target else None
+    except ValueError:
+        addr = None
+    rows = []
+    matches = []
+    for peer in peers:
+        status = map_presence(state, peer)
+        lans = map_lans(peer)
+        found = addr and (str(addr) == peer['ip'] or any(addr in lan for lan in lans))
+        if found:
+            matches.append(peer)
+        if only and not target and only != peer['name']:
+            continue
+        if scope in scopes and scope != 'all' and not (scope == status or scope == 'lan' and lans):
+            continue
+        link = scoped_client(request, peer['name'])
+        branches = ''.join(
+            f'<a class="nm-lan mono{" nm-highlight" if addr and addr in lan else ""}" href="{prefix}/network?ip={lan.network_address}">'
+            f'{icon("network",16)}{lan}</a>' for lan in lans)
+        rows.append((not found, f'''<div class="nm-branch{" nm-match" if found else ""}">
+          <div class="nm-node"><a href="{link}" class="nm-peer">{icon('network' if lans else 'users',21)}
+          <span><strong>{h(peer['name'])}</strong><small class="mono">{h(peer['ip'])}</small></span></a>
+          <div class="nm-bar"><small class="nm-{status}">● {h(t(status))}</small>
+          <a class="quiet-link" href="{link}/diagnostics">{h(t('map_diag'))}</a></div></div>
+          <div class="nm-lans">{branches}</div></div>'''))
+    rows.sort(key=lambda pair: pair[0])
+    result = ''
+    if target:
+        if not addr:
+            result = h(t('map_invalid'))
+        elif str(addr) == host:
+            result = h(t('selected_server')) + ' · ' + h(state['interface'])
+        elif not matches:
+            result = h(t('map_none'))
+        elif len(matches) > 1:
+            result = h(t('map_overlap'))
+        else:
+            peer = matches[0]
+            text = 'map_found' if state['running'] and peer['enabled'] else 'map_inactive'
+            result = (f'<span><strong>{h(t(text))}</strong><small>{h(t("map_scope"))}</small></span>'
+                      f'<span class="mono">{h(state["interface"])} → {h(peer["name"])} → {addr}</span>'
+                      + map_link(scoped_client(request, peer['name']), t('map_open'), 'server'))
+    elif only:
+        result = h(only)
+    if result:
+        result = f'<div role="status" class="nm-bar nm-result">{result}<a class="quiet-link" href="{prefix}/network">{h(t("map_reset"))}</a></div>'
+    body = ''.join(row for _, row in rows) or f'<div class="nm-branch"><p class="nm-sub">{h(t("no_matching_clients"))}</p></div>'
+    content = f'''<section class="card nm-card nm-stack" id="nm-topology">
+      <form class="nm-bar" method="get" action="{prefix}/network">
+        <div class="nm-row"><input type="search" name="ip" aria-label="{h(t('map_destination'))}" placeholder="{h(t('map_destination'))}" value="{h(target)}" maxlength="48">
+        <button class="btn btn-primary">{icon('search',16)}{h(t('map_find'))}</button></div>
+        <div class="nm-row"><select name="show" aria-label="{h(t('status'))}">{options}</select>
+        <button class="btn btn-secondary" name="filter" value="1">{icon('settings',15)}{h(t('map_filter'))}</button>
+        <button class="btn btn-secondary" type="button" data-nm-zoom data-exit="{h(t('close_window'))}" aria-pressed="false">{h(t('map_fullscreen'))}</button></div>
+      </form>{result}
+      <div class="nm-board"><div class="nm-head"><b>{h(t('selected_server'))}</b><b>{h(t('clients'))} · {len(rows)} / {len(peers)}</b>
+      <b>{h(t('peer_routes_short'))}</b></div>
+      <div class="nm-tree"><div class="nm-root"><a class="nm-node nm-peer" href="{prefix}/overview">{icon('server',22)}
+      <span><strong>{h(state['interface'])}</strong><small class="mono">{h(host)}</small></span></a></div>
+      <div class="nm-branches">{body}</div></div></div></section>'''
+    return page(t('map_network'), content, request)
+
+
+def peer_checks(state, peer, t, lang):
+    stats = peer.get('stats') or {}
+    stamp = int(stats.get('handshake') or 0)
+    status = map_presence(state, peer)
+    live = bool(peer.get('live_peer'))
+    network = ipaddress.IPv4Network(state['subnet'])
+    current = (network.network_address < ipaddress.IPv4Address(peer['ip']) < network.broadcast_address
+               and peer['ip'] not in state.get('reserved_ips', []) and peer['ip'] != state.get('server_ip')
+               and sum(p['ip'] == peer['ip'] for p in state['clients']) == 1)
+    peers = [p for p in state['clients'] if p['name'] != peer['name'] and p['enabled']]
+    lans = map_lans(peer)
+    installed = state.get('interface_routes')
+    others = [net for p in peers for net in map_lans(p)]
+    route_rows = [(str(net), installed is not None and str(net) in installed
+                   and not any(net.overlaps(other) for other in others)) for net in lans]
+    count = sum(ok for _, ok in route_rows)
+    traffic = (f'↓ {human_size(stats.get("received"))} · ↑ {human_size(stats.get("sent"))}'
+               if live else t('map_no_stats'))
+    stale = peer.get('config_stale')
+    checks = [
+        ('map_interface', f'{state["interface"]} · UDP {state["port"]}', bool(state['running']), 'map_fix_server'),
+        ('map_unique', peer['ip'], current, 'map_fix_ip'),
+        ('map_handshake', t(status) + ' · ' + (ago_text(lang, time.time()-stamp) if stamp else t('never')),
+         status == 'online_now', 'map_fix_link' if peer['enabled'] else 'access_off'),
+        ('map_traffic', traffic, (bool(stats.get('received') or stats.get('sent')) if live else None), 'map_fix_traffic'),
+        ('map_routes', (f'{count} / {len(lans)}' if installed is not None else t('map_unknown')) if lans else t('map_empty'),
+         count == len(lans) if lans else None, 'map_fix_routes'),
+        ('map_config', t('config_stale') if stale else t('map_same' if peer.get('has_export') else 'map_unsent'),
+         False if stale else True if peer.get('has_export') else None, 'map_fix_config')]
+    return checks, route_rows
+
+
+@app.get('/client/{name}/diagnostics')
+@app.get('/servers/{interface}/clients/{name}/diagnostics')
+def peer_diagnostics(request: Request, name: str, interface: str = '', report: bool = False):
+    require_auth(request)
+    lang = lang_of(request)
+    t = lambda key: tr(lang, key)
+    try:
+        state = control(request, 'client-check', {'name': name})
+    except RuntimeError as exc:
+        return error_page(request, t('error'), exc)
+    peer = next((p for p in state['clients'] if p['name'] == name), None)
+    if not peer:
+        raise HTTPException(404)
+    checks, routes = peer_checks(state, peer, t, lang)
+    ts = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')
+    title = f'{t("map_diag")} · {name}'
+    notes = [t(fix) for _, _, ok, fix in checks if ok is False]
+    summary = t('map_summary').format(total=len(checks), count=len(notes))
+    def verdict(ok):
+        return t('map_attention' if ok is False else 'map_ok' if ok else 'map_na')
+    if report:
+        # Only the displayed checks and LANs. No configuration, endpoints, keys or tokens.
+        lines = [title, ts, summary] + [f'{t(key)} — {detail} ({verdict(ok)})' for key, detail, ok, _ in checks]
+        lines.extend(f'{net} — {verdict(ok)}' for net, ok in routes)
+        lines.extend(notes)
+        return Response('\n'.join(lines)+'\n', media_type='text/plain',
+                        headers={'Content-Disposition': 'attachment; filename="awg31-diagnostics.txt"', 'Cache-Control': 'no-store'})
+    rows = ''.join(f'<div class="nm-test {"nm-warn" if ok is False else "nm-pass" if ok else ""}">'
+                   f'{icon("alert" if ok is False else "check" if ok else "info",20)}'
+                   f'<div><h3>{h(t(key))}</h3><small>{h(detail)}</small></div><b>{h(verdict(ok))}</b></div>'
+                   for key, detail, ok, _ in checks)
+    advice = ''.join(f'<p>{h(note)}</p>' for note in notes) or f'<p>{h(t("map_clean"))}</p>'
+    lans = ''.join(f'<div class="nm-bar mono">{net}{icon("check" if ok else "alert",17)}</div>' for net, ok in routes)
+    link = scoped_client(request, name)
+    root = '/servers/' + selected_server(request)
+    content = client_map_nav(request, name, t, True) + f'''<div class="nm-layout">
+      <section class="card nm-card"><div class="nm-bar"><h2>{icon('activity')} {h(t('map_diag'))}</h2><span>{h(summary)}</span></div>
+      <p class="nm-sub">{ts}</p>{rows}<div class="nm-row nm-actions">
+      {map_link(link+'/diagnostics',t('map_repeat'),'restart',True)}
+      {map_link(link+'/diagnostics?report=true',t('map_report'),'download')}</div></section>
+      <aside class="nm-stack"><section class="card nm-card nm-stack"><h2>{h(t('map_next_steps'))}</h2>{advice}
+      {map_link(link,t('map_config_open' if is_admin(request) else 'map_open'),'file',True)}</section>
+      <section class="card nm-card nm-stack"><h2>{icon('network')} {h(t('peer_routes_short'))}</h2>{lans or '—'}
+      {map_link(root+'/network?client='+quote(name,safe=''),t('map_show'),'network')}
+      {map_link(root+'/clients',t('map_back'),'chevron-left')}</section></aside></div>'''
+    return page(title, content, request)

@@ -24,6 +24,14 @@
 
 Screenshots show demo data.
 
+## IP addresses, network map and client diagnostics
+
+Select an IP in the **IP addresses** grid or list. Assigned addresses show the client and its LANs. Selecting a free address opens the option to add a client with that IP prefilled. Leave the address blank for automatic assignment.
+
+Administrators can reserve a single IP or an inclusive range per server. Release a reservation before assigning the address. Reservations also apply to batch creation, imports and moves. The whole range is validated before saving. The server, network and broadcast addresses and existing clients' addresses are unavailable.
+
+The **Network map** shows configured paths. Search for an IPv4 address to match a VPN address or a routed LAN. A match does not establish reachability. Open **Diagnostics** from the map or client page to inspect the interface, address, handshake, transfer counters, routes and the last exported configuration's status. Running again and downloading a report both fetch fresh data. The report includes the name and internal addresses but excludes keys and tokens.
+
 ## Light and dark theme
 
 The button in the top bar switches the theme round: **as the system** (the default: light on a device with a light appearance, dark with a dark one), **light**, **dark**. The choice is remembered in the browser. All text passes the WCAG AA contrast check in both themes; the panel is tested in Chromium, Firefox and WebKit (Safari's engine).

@@ -26,6 +26,8 @@
   "Адрес клиента должен быть IPv4": "Client address must be IPv4",
   "Адрес не найден": "Address not found",
   "Адрес уже назначен другому клиенту": "Address is already assigned to another client",
+  "Адрес в резерве. Сначала снимите резерв на вкладке IP-адреса": "Address reserved. Release it on the IP addresses tab first",
+  "Укажите диапазон адресов внутри VPN-подсети по возрастанию": "Enter a range of addresses within the VPN subnet in ascending order",
   "Библиотека маршрутизации повреждена: {path}": "The routing library is damaged: {path}",
   "В наборе нужен хотя бы один сайт или список сетей": "A service set needs at least one site or network list",
   "В поле домена нужно имя, а не IP-адрес": "The domain field needs a name, not an IP address",

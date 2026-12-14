@@ -962,7 +962,30 @@ const awgChart = {
   window.setInterval(()=>refreshHistory(currentWindow),60000);
 })();
 
-// Modal dialogs for adding clients (single and batch)
+// Keep the current server tab in view and let the route map use the entire viewport.
+(function(){
+  const bar = document.querySelector('.server-tabs');
+  const active = bar?.querySelector('.active');
+  if (active && bar.scrollWidth > bar.clientWidth) {
+    bar.scrollLeft = active.offsetLeft - bar.offsetLeft - (bar.clientWidth - active.offsetWidth) / 2;
+  }
+  const map = document.getElementById('nm-topology');
+  const zoom = map?.querySelector('[data-nm-zoom]');
+  if (!zoom) return;
+  const label = zoom.textContent;
+  function expand(on) {
+    map.classList.toggle('nm-zoom', on);
+    zoom.textContent = on ? zoom.dataset.exit : label;
+    zoom.setAttribute('aria-pressed', String(on));
+    zoom.focus();
+  }
+  zoom.addEventListener('click', () => expand(!map.classList.contains('nm-zoom')));
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && map.classList.contains('nm-zoom')) expand(false);
+  });
+})();
+
+// Modal dialogs for adding clients (single and batch) and reserving IPs.
 (function(){
   const modals = {};
   for (const dialog of document.querySelectorAll('dialog.awg-modal')) {
@@ -980,6 +1003,10 @@ const awgChart = {
         if (firstInput) firstInput.focus();
       }
     });
+  }
+  const params = new URLSearchParams(location.search);
+  if (params.has('new_ip') && modals['add-client-modal'] && !document.body.classList.contains('role-viewer')) {
+    document.querySelector('[data-modal-open="add-client-modal"]')?.click();
   }
   // Close on backdrop click and close button
   for (const dialog of Object.values(modals)) {
