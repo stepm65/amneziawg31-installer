@@ -979,6 +979,29 @@ grep -q 'deny all;' /etc/nginx/conf.d/awg31-panel.conf || fail 'deny all missing
 echo '{"interface":"awg0"}' | panel_mgr port-status | python3 -c 'import json,sys
 s = json.load(sys.stdin)
 assert s["https"] == sys.argv[1] and "198.51.100.7/32" in s["nets"], s' "$NGX_PORT"
+# Check the panel's narrow operations without changing the runner's INPUT.
+if [[ -z "${AWG31_SMOKE_FROM:-}" && -f /etc/os-release ]] && grep -q '^ID=ubuntu' /etc/os-release; then
+    step 'Firewall trial, real systemd timer and exact rollback in an isolated network namespace'
+    unshare --net bash -eu -o pipefail <<'FWTEST'
+mgr=/usr/local/sbin/awg31mgr
+[[ "$(readlink /proc/self/ns/net)" != "$(readlink /proc/1/ns/net)" ]]
+call(){ runuser -u awgpanel -- sudo -n "$mgr" "firewall-$1"; }
+iptables -w -P INPUT DROP
+iptables -w -A INPUT -i lo -j ACCEPT
+iptables -w -A INPUT -j DROP
+before="$(iptables -w -S INPUT)"
+preview="$(call preview <<<'{"interface":"awg0","choice":"panel"}')"
+digest="$(python3 -c 'import json,sys; p=json.load(sys.stdin); assert len(p["changes"])==2 and all(r["protocol"]=="tcp" for r in p["changes"]); print(p["digest"])' <<<"$preview")"
+trial="$(printf '{"interface":"awg0","choice":"panel","digest":"%s"}' "$digest" | call apply)"
+key="$(python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])' <<<"$trial")"
+systemctl is-active --quiet "awg31-firewall-$key.timer"
+[[ "$(iptables -w -S INPUT | grep -c awg31-managed-v1)" == 2 ]]
+printf '{"interface":"awg0","id":"%s"}' "$key" | call revert
+systemctl stop "awg31-firewall-$key.timer"
+[[ "$(iptables -w -S INPUT)" == "$before" && ! -e /run/awg31-firewall-pending.json ]]
+[[ ! -e /etc/awg31-panel/firewall.json ]]
+FWTEST
+fi
 codes="$(for _ in $(seq 1 14); do https -o /dev/null -w '%{http_code}\n' https://203.0.113.10:$NGX_PORT/login; done | sort | uniq -c)"
 echo "$codes"
 grep -q ' 429$' <<<"$codes" || fail 'sign-in requests are not rate limited'

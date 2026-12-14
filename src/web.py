@@ -530,7 +530,7 @@ def language_picker(request):
                       for lang in ('ru', 'en')) + '</nav>')
 
 
-def page(title, content, request):
+def page(title, content, request, *, heading_action=''):
     lang = lang_of(request)
     authenticated = logged(request)
     path = request.url.path
@@ -540,6 +540,7 @@ def page(title, content, request):
     context = selected_server(request) if authenticated else 'awg0'
     section = request.path_params.get('section', 'overview')
     if '/clients/' in path: section = 'clients'
+    if '/ports/' in path: section = 'ports'
     if '/settings/' in path or '/routing-templates/' in path or '/routing-services/' in path: section = 'settings'
     if '/profile/' in path: section = 'maintenance'
     if path.startswith('/maintenance'): section = 'maintenance'
@@ -660,7 +661,7 @@ def page(title, content, request):
     <div class="topbar-right">{language_picker(request)}{theme_button(request)}{refresh_button}{status_link}</div></header>
     {nav_overlay}<div class="shell {'shell-auth' if not authenticated else ''}">{sidebar}<main class="main {'main-login' if not authenticated else ''}">
     <div class="page-heading"><div><div class="eyebrow">{h((('СЕРВЕРЫ / ' if lang=='ru' else 'SERVERS / ')+context.upper()) if scoped else ('AWG CONSOLE / SYSTEM' if is_maintenance else 'AWG CONSOLE'))}</div>
-    <h1>{h(title)}</h1>{f'<p class="heading-subtitle">{h(subtitle)}</p>' if subtitle else ''}{login_intro}</div></div>
+    <h1>{h(title)}</h1>{f'<p class="heading-subtitle">{h(subtitle)}</p>' if subtitle else ''}{login_intro}</div>{heading_action}</div>
     {viewer_note}{server_tabs}{scope_content(request, content)}</main></div></body></html>'''
     return HTMLResponse(body, headers={
         'Cache-Control': 'no-store',

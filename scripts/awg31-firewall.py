@@ -2,17 +2,20 @@
 """Root-only, opt-in IPv4 INPUT rules for hosts managed directly with iptables."""
 import argparse
 import fcntl
+import hashlib
 import ipaddress
 import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shlex
 import shutil
 import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 
 BASE = Path('/var/lib/awg31-panel')
 STATE = Path('/etc/awg31-panel/firewall.json')
@@ -24,6 +27,9 @@ PANEL_UNIT = Path('/etc/systemd/system/awg31-panel.service')
 TAG = 'awg31-managed-v1'
 BACKENDS = ('iptables-nft', 'iptables-legacy', 'iptables')
 RU = os.environ.get('AWG31_LANG', 'ru') != 'en'
+LOCK = Path('/run/lock/awg31-firewall.lock')
+PENDING = Path('/run/awg31-firewall-pending.json')
+WAIT = 180
 
 
 def msg(ru, en):
@@ -96,10 +102,12 @@ def port(raw):
     return str(value)
 
 
-def servers():
+def servers(selected=None):
     result = []
     for conf in sorted(CONF.glob('awg*.conf')):
         name = conf.stem
+        if selected is not None and name not in selected:
+            continue
         if not re.fullmatch(r'awg(?:0|[1-9][0-9]?)', name):
             continue
         db = BASE / ('state.sqlite3' if name == 'awg0' else f'servers/{name}.sqlite3')
@@ -141,7 +149,7 @@ def site():
                 nets.append(str(ipaddress.IPv4Network(match[1], strict=False)))
         if not nets:
             raise ValueError('No external addresses in Nginx ACL')
-    return port(listen[0]), nets, acme
+    return port(listen[0]), list(dict.fromkeys(nets)), acme
 
 
 def desired(vpns, https, nets, acme, public):
@@ -271,7 +279,7 @@ def input_report(tool, policy, rules, device, number, https, nets):
     return report
 
 
-def port_status(server):
+def port_status(server, snapshot=None):
     """Read-only report for one managed server. Keep partial results when a probe fails."""
     number = port(server['port'])
     device = server['uplink']
@@ -295,6 +303,8 @@ def port_status(server):
     try:
         tool, policy, rules = detect(include_empty=True)
         report = input_report(tool, policy, rules, device, number, https, nets)
+        if snapshot is not None:
+            snapshot['rules'] = rules
     except (OSError, ValueError, subprocess.SubprocessError):
         report = input_report(None, '', [], device, number, https, nets)
     report.update(port=number, live=live, device=device, https=https, nets=nets, local=local)
@@ -330,6 +340,12 @@ def apply(tool, rules, wanted):
     ops = plan(rules, wanted)
     if not ops:
         return
+    transaction(tool, rules, ops)
+    if plan(read_chain(tool)[1], wanted):
+        raise RuntimeError(msg('Проверьте порядок правил INPUT.', 'Check INPUT rule order.'))
+
+
+def transaction(tool, rules, ops):
     # Only generated, tagged rules belong in restore input. Reject any unexpected syntax.
     if any(not re.fullmatch(r'[a-zA-Z0-9./:_-]+', arg) for op in ops for arg in op):
         raise ValueError('Unexpected rule syntax')
@@ -337,8 +353,6 @@ def apply(tool, rules, wanted):
     if read_chain(tool)[1] != rules:
         raise ValueError(msg('INPUT изменился. Повторите проверку.', 'INPUT changed. Check again.'))
     run(tool + '-restore', '-w', '5', '--noflush', text=text)
-    if plan(read_chain(tool)[1], wanted):
-        raise RuntimeError(msg('Проверьте порядок правил INPUT.', 'Check INPUT rule order.'))
 
 
 def describe(tool, policy, rules, vpns, https, nets, acme, public):
@@ -373,14 +387,204 @@ def confirm(prompt):
 
 
 def save(tool, public):
-    with tempfile.NamedTemporaryFile('w', dir=STATE.parent, delete=False) as out:
-        json.dump({'tool': tool, 'public': public}, out)
-    os.replace(out.name, STATE)
+    write_json(STATE, {'tool': tool, 'public': public})
+
+
+def write_json(path, data):
+    with tempfile.NamedTemporaryFile('w', dir=path.parent, delete=False) as out:
+        json.dump(data, out)
+        out.flush()
+        os.fsync(out.fileno())
+    os.replace(out.name, path)
+
+
+def web_plan(server, payload, report, saved, rules):
+    """Derive every argument locally. Never accept ports, networks or restore text from HTTP."""
+    choice = payload.get('choice')
+    if choice not in ('vpn', 'panel', 'both'):
+        raise ValueError('Invalid firewall selection')
+    tool = report['tool']
+    if tool not in BACKENDS or (saved and saved['tool'] != tool):
+        raise ValueError('Firewall unavailable')
+    dev, number = report['device'], report['port']
+    iface = server['interface']
+    wanted = []
+    if choice in ('vpn', 'both'):
+        if (not re.fullmatch(r'[A-Za-z0-9_.:][A-Za-z0-9_.:-]{0,14}', dev)
+                or dev == 'lo' or report['live'] != number):
+            raise ValueError('Check the live VPN port')
+        wanted += desired([(iface, dev, number, number)], '', [], False, False)
+    if choice in ('panel', 'both'):
+        nets = report['nets']
+        if (not report['https'] or not nets or '0.0.0.0/0' in nets or saved.get('public')
+                or report['https'] == report['local'] or (BASE/'panel-allow-pending.json').exists()):
+            raise ValueError('Check the panel access list')
+        wanted += desired([], report['https'], nets, False, False)
+
+    index = insertion(rules)
+    new = []
+    for rule in wanted:
+        proto, dest = option(rule, '-p'), option(rule, '--dport')
+        args = (proto, dest, option(rule, '-i'), option(rule, '-s') or '0.0.0.0/0')
+        verdict = input_verdict(rules, report['policy'], *args)
+        if verdict in ('accept', 'policy'):
+            continue
+        if (verdict == 'unknown' or rule in rules or
+                input_verdict(rules[:index] + [rule], 'DROP', *args) != 'accept'):
+            raise ValueError('Review earlier INPUT rules')
+        new.append(rule)
+    if not new:
+        raise ValueError('No new rules')
+    digest = hashlib.sha256(json.dumps([iface, choice, report, rules, saved], sort_keys=True).encode()).hexdigest()
+    return digest, new
+
+
+def pending_info(trial):
+    return {'id': trial['id'], 'interface': trial['interface'],
+            'left': max(0, int(trial['until'] - time.monotonic())),
+            'ports': sorted({option(r, '-p').upper() + ' ' + option(r, '--dport') for r in trial['rules']})}
+
+
+def audit_admin():
+    # The independent systemd timer does not go through awg31mgr.
+    sys.path.insert(0, '/usr/local/sbin')
+    import awg31admin
+    return awg31admin
+
+
+def record(trial, event, reason='', admin=None):
+    admin = admin or audit_admin()
+    target = ' '.join([trial['interface'], *pending_info(trial)['ports'], reason]).strip()
+    admin.audit({'event': 'firewall_' + event, 'target': target})
+
+
+def rollback(trial, reason, admin=None):
+    # A crash after the atomic confirmation must not undo the committed change.
+    try:
+        committed = STATE.exists() and json.loads(STATE.read_text()).get('confirmed') == trial['id']
+    except (OSError, ValueError):
+        committed = False
+    if committed:
+        PENDING.unlink(missing_ok=True)
+        return
+    tool = trial['tool']
+    rules = read_chain(tool)[1]
+    ops = [['-D', 'INPUT', *r] for r in trial['rules'] if r in rules and owned(r)]
+    if ops:
+        transaction(tool, rules, ops)
+        remaining = read_chain(tool)[1]
+        if any(r in remaining for r in trial['rules']):
+            raise RuntimeError('Check firewall rollback')
+    PENDING.unlink(missing_ok=True)
+    record(trial, 'reverted', reason, admin)
+
+
+def start_trial(server, report, saved, rules, new, admin):
+    tool = report['tool']
+    index = insertion(rules)
+    expected = rules[:index] + new + rules[index:]
+    key = secrets.token_hex(16)
+    trial = {'id': key, 'interface': server['interface'], 'tool': tool, 'until': time.monotonic() + WAIT,
+             'rules': new, 'saved': saved, 'policy': report['policy'], 'https': report['https'],
+             'nets': report['nets'], 'port': report['port'], 'device': report['device']}
+    write_json(PENDING, trial)
+    try:
+        # Arm before changing INPUT. The root-only record in /run is never restored on boot.
+        run('systemd-run', '--quiet', '--collect', '--unit=awg31-firewall-' + key,
+            f'--on-active={WAIT}s', '--timer-property=AccuracySec=1s', '--property=Restart=on-failure',
+            '--property=RestartSec=5s', '/usr/bin/python3', '/usr/local/libexec/awg31/scripts/awg31-firewall.py',
+            'timeout', '--trial', key)
+        transaction(tool, rules, [['-I', 'INPUT', str(index + 1), *r] for r in reversed(new)])
+        if read_chain(tool) != (report['policy'], expected):
+            raise RuntimeError('INPUT changed')
+        record(trial, 'applied', admin=admin)
+    except Exception:
+        rollback(trial, 'failed', admin)
+        raise
+    return pending_info(trial)
+
+
+def confirm_trial(trial, report, saved, rules, admin):
+    vpn = any(option(r, '-p') == 'udp' for r in trial['rules'])
+    panel = any(option(r, '-p') == 'tcp' for r in trial['rules'])
+    if (saved != trial['saved'] or report['tool'] != trial['tool'] or report['policy'] != trial['policy']
+            or not all(r in rules for r in trial['rules'])
+            or (vpn and (report['port'] != trial['port'] or report['device'] != trial['device']
+                         or report['live'] != trial['port'] or report['udp'] != 'accept'))
+            or (panel and (report['https'] != trial['https'] or report['nets'] != trial['nets']
+                           or any(x not in ('accept', 'policy') for x in report['access'])))):
+        raise ValueError('Firewall settings changed')
+    state = saved.copy() or {'tool': trial['tool'], 'public': False, 'interfaces': [], 'panel': False}
+    if 'interfaces' in state:
+        if vpn:
+            state['interfaces'] = sorted(set(state['interfaces']) | {trial['interface']})
+        if panel:
+            state['panel'] = True
+    if time.monotonic() >= trial['until']:
+        raise ValueError('Firewall confirmation expired')
+    run('systemctl', 'enable', UNIT)
+    if time.monotonic() >= trial['until'] or read_chain(trial['tool']) != (trial['policy'], rules):
+        raise ValueError('Firewall settings changed')
+    write_json(STATE, dict(state, confirmed=trial['id']))
+    PENDING.unlink(missing_ok=True)
+    record(trial, 'confirmed', admin=admin)
+    return {'ok': True}
+
+
+def web_operation(op, server, payload, admin):
+    with LOCK.open('a') as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        trial = json.loads(PENDING.read_text()) if PENDING.exists() else None
+        if op == 'firewall-revert':
+            if not trial or trial['id'] != payload.get('id') or trial['interface'] != server['interface']:
+                raise ValueError('Firewall trial changed')
+            rollback(trial, 'manual', admin)
+            return {'ok': True}
+        snapshot = {}
+        report = port_status(server, snapshot)
+        if op == 'port-status':
+            report['panel_eligible'] = (not (BASE/'panel-allow-pending.json').exists()
+                                        and not (STATE.exists() and json.loads(STATE.read_text()).get('public'))
+                                        and report['local'] != report['https'])
+            if trial:
+                report['pending'] = pending_info(trial)
+            return report
+        saved = json.loads(STATE.read_text()) if STATE.exists() else {}
+        rules = snapshot.get('rules', [])
+        if op == 'firewall-confirm':
+            if not trial or trial['id'] != payload.get('id') or trial['interface'] != server['interface']:
+                raise ValueError('Firewall trial changed')
+            try:
+                return confirm_trial(trial, report, saved, rules, admin)
+            except Exception:
+                rollback(trial, 'confirmation failed', admin)
+                raise
+        if trial:
+            raise ValueError('Pending firewall confirmation')
+        digest, new = web_plan(server, payload, report, saved, rules)
+        if op == 'firewall-preview':
+            return {'digest': digest, 'status': report, 'changes': [
+                {'protocol': option(r, '-p'), 'number': option(r, '--dport'),
+                 'device': option(r, '-i'), 'source': option(r, '-s') or '0.0.0.0/0'} for r in new]}
+        if op != 'firewall-apply' or digest != payload.get('digest'):
+            raise ValueError('Firewall settings changed')
+        return start_trial(server, report, saved, rules, new, admin)
 
 
 def main(args):
     command = args.command
+    if command == 'timeout':
+        if PENDING.exists():
+            trial = json.loads(PENDING.read_text())
+            if trial['id'] == args.trial:
+                rollback(trial, 'timeout')
+        return
     saved = json.loads(STATE.read_text()) if STATE.exists() else {}
+    if command not in ('detect', 'preview', 'check') and PENDING.exists():
+        if command in ('sync', 'remove'):
+            rollback(json.loads(PENDING.read_text()), 'sync')
+        else:
+            raise ValueError('Pending firewall confirmation')
     if command in ('sync', 'remove') and not saved:
         return
     if command == 'remove':
@@ -407,12 +611,26 @@ def main(args):
         nets = [str(ipaddress.IPv4Network(x, strict=False)) for x in args.allow.split(',') if x]
         describe(tool, policy, rules, [(name, dev, number, None)], args.https, nets, args.acme, args.public)
         return
-    vpns = servers()
-    https, nets, acme = site()
     public = saved.get('public', False)
     if command == 'sync':
+        if 'interfaces' in saved:
+            # A web opt-in is scoped. Legacy console/installer opt-ins still cover all services.
+            vpns = servers(saved['interfaces'])
+            https, nets, _ = site() if saved['panel'] else ('', [], False)
+            if not nets or '0.0.0.0/0' in nets:
+                https = ''
+            acme = False
+            # Deleting an instance must not opt in a future server reusing its name.
+            remaining = sorted(v[0] for v in vpns)
+            if remaining != saved['interfaces']:
+                write_json(STATE, dict(saved, interfaces=remaining))
+        else:
+            vpns = servers()
+            https, nets, acme = site()
         apply(tool, rules, desired(vpns, https, nets, acme, public))
         return
+    vpns = servers()
+    https, nets, acme = site()
     if command == 'install':
         if tool != args.backend:
             raise ValueError('Firewall backend changed')
@@ -434,7 +652,7 @@ def main(args):
         apply(tool, rules, wanted)
     except Exception:
         if saved:
-            save(saved['tool'], saved['public'])
+            write_json(STATE, saved)
         else:
             STATE.unlink(missing_ok=True)
             run('systemctl', 'disable', UNIT, check=False)
@@ -444,7 +662,8 @@ def main(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['detect','preview','configure','install','sync','check','remove'])
+    parser.add_argument('command', choices=['detect','preview','configure','install','sync','check','remove','timeout'])
+    parser.add_argument('--trial')
     parser.add_argument('--backend', choices=BACKENDS)
     parser.add_argument('--public', action='store_true')
     parser.add_argument('--dev')
@@ -457,7 +676,7 @@ if __name__ == '__main__':
         if options.command in ('detect', 'preview', 'check'):
             main(options)
         else:
-            with open('/run/lock/awg31-firewall.lock', 'a') as lock:
+            with LOCK.open('a') as lock:
                 fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
                 main(options)
     except (OSError, EOFError, ValueError, RuntimeError, sqlite3.Error, subprocess.SubprocessError) as exc:
