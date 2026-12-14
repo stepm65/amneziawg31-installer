@@ -38,6 +38,12 @@ def ui(tmp_path,monkeypatch):
         if op=='add':return {'name':data['name']}
         if op=='diagnostics':return {'kernel':{'ok':True,'output':'7.0.0-43'},'loaded_module':{'ok':True,'output':'3.1.20260812'}}
         if op=='history':return {'points':[]}
+        if op == 'port-status':
+            number = '51821' if iface == 'awg1' else '45678'
+            return {'port': number, 'live': number, 'device': 'ens3', 'tool': 'iptables-nft',
+                    'policy': 'DROP', 'udp': 'restricted', 'other': ['34567'], 'tail': ['LOG', 'DROP'],
+                    'https': '8443', 'local': '8080', 'nets': ['192.0.2.9/32', '198.51.100.0/24'],
+                    'access': ['accept', 'blocked']}
         if op=='backup-list':return {'backups':[
             {'name':'awg31-20261112T030000Z-0123456789.tar.gz','size':1024},
             {'name':'awg31-20261113T030000Z-0123456789.tar.gz','size':2048}]}

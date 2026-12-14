@@ -20,6 +20,7 @@ SITE = Path('/etc/nginx/conf.d/awg31-panel.conf')
 ACME = SITE.with_name('awg31-acme.conf')
 CONF = Path('/etc/amnezia/amneziawg')
 UNIT = 'awg31-firewall.service'
+PANEL_UNIT = Path('/etc/systemd/system/awg31-panel.service')
 TAG = 'awg31-managed-v1'
 BACKENDS = ('iptables-nft', 'iptables-legacy', 'iptables')
 RU = os.environ.get('AWG31_LANG', 'ru') != 'en'
@@ -188,6 +189,109 @@ def covers(rule, wanted):
         elif key not in ('--comment', '-j'):
             return False
     return True
+
+
+def input_verdict(rules, policy, proto, number, device='', source='0.0.0.0/0'):
+    """Inspect simple INPUT rules for new IPv4 packets in order, without following custom chains."""
+    network = ipaddress.IPv4Network(source)
+    partial = False
+    for rule in rules:
+        target = option(rule, '-j')
+        if target in ('LOG', 'NFLOG'):
+            continue
+        if '!' in rule:
+            return 'unknown'
+        if option(rule, '-p') not in ('', 'all', proto):
+            continue
+        incoming = option(rule, '-i')
+        if incoming and not incoming.endswith('+') and (incoming == 'lo' or (device and incoming != device)):
+            continue
+        dest = option(rule, '--dport')
+        if dest.isdigit() and dest != number:
+            continue
+        states = option(rule, '--ctstate') or option(rule, '--state')
+        if states and not set(states.split(',')) & {'NEW', 'DNAT', 'SNAT', 'UNTRACKED'}:
+            continue
+        subnet = ipaddress.IPv4Network(option(rule, '-s') or '0.0.0.0/0')
+        if not network.overlaps(subnet):
+            continue
+        if target not in ('ACCEPT', 'DROP', 'REJECT', 'RETURN') or len(rule) % 2:
+            return 'unknown'
+        if any(key not in ('-s', '-i', '-p', '-m', '--dport', '--comment', '--reject-with',
+                           '--ctstate', '--state', '-j') for key in rule[::2]):
+            return 'unknown'
+        if any(key == '-m' and value not in (proto, 'comment', 'conntrack', 'state')
+               for key, value in zip(rule[::2], rule[1::2])):
+            return 'unknown'
+        if (dest and not dest.isdigit()) or (incoming and incoming != device) or (states and 'NEW' not in states.split(',')):
+            return 'unknown'
+        if not network.subnet_of(subnet):
+            if target != 'ACCEPT':
+                return 'unknown'
+            partial = True
+            continue
+        if target == 'ACCEPT':
+            return 'accept'
+        if target != 'RETURN':
+            return 'restricted' if partial else 'blocked'
+        break
+    if policy == 'ACCEPT':
+        return 'policy'
+    return 'restricted' if partial else 'missing'
+
+
+def input_report(tool, policy, rules, device, number, https, nets):
+    report = {'tool': tool, 'policy': policy, 'udp': 'unknown', 'other': [], 'tail': [], 'access': []}
+    if tool not in BACKENDS:
+        return report
+    report['udp'] = input_verdict(rules, policy, 'udp', number, device)
+    # Report only simple UDP ports allowed on this uplink, never raw firewall lines.
+    ports = {option(rule, '--dport') for rule in rules if option(rule, '-p') == 'udp'
+             and option(rule, '-j') == 'ACCEPT' and option(rule, '--dport').isdigit()}
+    for other in sorted(ports - {number}, key=int):
+        if input_verdict(rules, policy, 'udp', other, device) == 'accept':
+            report['other'].append(other)
+            if len(report['other']) == 8:
+                break
+    index = insertion(rules)
+    for rule in rules[index:index + 2]:
+        target = option(rule, '-j')
+        if target in ('LOG', 'DROP', 'REJECT', 'RETURN'):
+            report['tail'].append(target)
+    if https:
+        report['access'] = [input_verdict(rules, policy, 'tcp', https, source=net)
+                            for net in nets or ['0.0.0.0/0']]
+    return report
+
+
+def port_status(server):
+    """Read-only report for one managed server. Keep partial results when a probe fails."""
+    number = port(server['port'])
+    device = server['uplink']
+    live = ''
+    if server['running']:
+        try:
+            live = port(run('awg', 'show', server['interface'], 'listen-port').stdout.strip())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            live = None
+    try:
+        https, nets, _ = site()
+    except (OSError, ValueError):
+        https, nets = None, []
+    local = ''
+    try:
+        match = re.search(r'^ExecStart=.* --host 127\.0\.0\.1 --port (\d+)\b', PANEL_UNIT.read_text(), re.M)
+        if match:
+            local = port(match[1])
+    except (OSError, ValueError):
+        pass
+    try:
+        tool, policy, rules = detect()
+        report = input_report(tool, policy, rules, device, number, https, nets)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        report = input_report(None, '', [], device, number, https, nets)
+    report.update(port=number, live=live, device=device, https=https, nets=nets, local=local)
+    return report
 
 
 def insertion(rules):

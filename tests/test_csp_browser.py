@@ -12,7 +12,7 @@ from test_workflows import ui  # noqa: F401  (pytest fixture)
 
 playwright = pytest.importorskip('playwright.sync_api')
 
-PAGES = ['/', '/servers', '/servers/awg0/overview', '/servers/awg0/clients', '/servers/awg0/clients/alpha',
+PAGES = ['/', '/servers', '/servers/awg0/overview', '/servers/awg0/ports', '/servers/awg0/clients', '/servers/awg0/clients/alpha',
          '/servers/awg0/monitoring', '/servers/awg0/settings', '/servers/awg1/profile/import', '/routing/services/new', '/routing/templates/new', '/maintenance?tab=lists', '/maintenance?tab=templates', '/maintenance?tab=service-sets',
          *(f'/maintenance?tab={tab}' for tab in ('diagnostics', 'backups', 'restore', 'profiles', 'security',
                                                   'telegram', 'logs', 'audit', 'system', 'update'))]
@@ -79,7 +79,7 @@ def test_every_page_runs_clean_under_the_csp(ui, engine):
 def test_phone_width_pages_run_clean(ui, engine):
     app, client, _ = ui
     assert crawl(client, ['/', '/servers/awg0/clients', '/servers/awg0/clients/alpha', '/servers/awg0/settings',
-                          '/maintenance?tab=update', '/maintenance?tab=telegram', '/maintenance?tab=logs'],
+                          '/servers/awg0/ports', '/maintenance?tab=update', '/maintenance?tab=telegram', '/maintenance?tab=logs'],
                  {'width': 390, 'height': 844}, engine) == []
 
 

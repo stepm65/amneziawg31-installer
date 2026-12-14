@@ -87,6 +87,40 @@ def test_check_and_consent(tmp_path, monkeypatch):
     assert not fw.STATE.exists() and calls[-1] == []
 
 
+def test_report_distinguishes_rules_from_policy_and_restrictions():
+    report = fw.input_report('iptables-nft', 'DROP', BASE, 'ens3', '35476', '8443', ACL)
+    assert report['udp'] == 'restricted' and report['other'] == ['34567']
+    assert report['tail'] == ['LOG', 'DROP'] and report['access'] == ['accept', 'blocked']
+    assert fw.input_verdict([], 'ACCEPT', 'udp', '35476') == 'policy'
+    assert fw.input_verdict([], 'DROP', 'udp', '35476') == 'missing'
+    assert fw.input_verdict([['-j','custom']], 'DROP', 'udp', '35476') == 'unknown'
+    allow = BASE[0]
+    assert fw.input_verdict([['-j','DROP'], allow], 'ACCEPT', 'udp', '34567', 'ens3') == 'blocked'
+    assert fw.input_verdict([allow], 'DROP', 'udp', '34567', 'ens4') == 'missing'
+    assert fw.input_verdict([allow], 'DROP', 'udp', '34567', 'ens3') == 'accept'
+    assert fw.input_report('ufw', '', [], 'ens3', '35476', '443', ACL)['udp'] == 'unknown'
+
+
+def test_report_reads_only_selected_server_and_keeps_mismatch(tmp_path, monkeypatch):
+    monkeypatch.setattr(fw, 'PANEL_UNIT', tmp_path/'panel.service')
+    fw.PANEL_UNIT.write_text('ExecStart=/bin/uvicorn web:app --host 127.0.0.1 --port 18080')
+    monkeypatch.setattr(fw, 'site', lambda: ('8443', ACL, False))
+    monkeypatch.setattr(fw, 'detect', lambda: ('iptables-legacy', 'DROP', BASE))
+    called = []
+
+    def fake(*args):
+        called.append(args)
+        return subprocess.CompletedProcess(args, 0, stdout='34567')
+
+    monkeypatch.setattr(fw, 'run', fake)
+    server = {'interface': 'awg1', 'uplink': 'ens3', 'port': 35476, 'running': True}
+    report = fw.port_status(server)
+    assert report['live'] == '34567' and report['port'] == '35476' and report['local'] == '18080'
+    server['running'] = False
+    assert fw.port_status(server)['live'] == ''
+    assert called == [('awg', 'show', 'awg1', 'listen-port')]
+
+
 @pytest.mark.parametrize('tool', ['iptables-nft','iptables-legacy'])
 def test_real_iptables_in_private_namespace(tool):
     if not hasattr(os, 'geteuid') or os.geteuid() or not shutil.which(tool):
@@ -102,9 +136,13 @@ def isolated(tool, original):
         fw.run(tool,'-A','INPUT',*row)
     policy, baseline = fw.read_chain(tool)
     assert policy == 'DROP'
+    before = fw.input_report(tool, policy, baseline, 'ens3', '35476', '8443', ACL)
+    assert before['udp'] == 'restricted' and before['other'] == ['34567']
     wanted = fw.desired(VPN, '8443', ACL, True, False)
     fw.apply(tool, baseline, wanted)
     current = fw.read_chain(tool)[1]
+    after = fw.input_report(tool, policy, current, 'ens3', '35476', '8443', ACL)
+    assert after['udp'] == 'accept' and after['access'] == ['accept', 'accept']
     assert [r for r in current if not fw.owned(r)] == baseline
     assert sum(map(fw.owned, current)) == 2 and current[-2:] == baseline[-2:]
     assert fw.plan(current, wanted) == []

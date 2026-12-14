@@ -96,6 +96,8 @@ step 'The panel runs on Python 3.11 or newer, with the pinned packages'
 
 step 'Firewall rules of a full-tunnel server'
 input_before="$(iptables -w -S INPUT)"
+echo '{"interface":"awg0"}' | runuser -u awgpanel -- sudo -n "$MGR" port-status \
+    | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["live"] == s["port"] and s["local"] == "18080", s'
 firewall_report="$(awg31 firewall --check)"
 printf '%s\n' "$firewall_report"
 [[ "$firewall_report" == *"awg0 · "*"UDP $(awg show awg0 listen-port)"* ]] || fail 'firewall check missed the live VPN port'
