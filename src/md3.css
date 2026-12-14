@@ -2315,6 +2315,95 @@ body:has(.nm-zoom){overflow:hidden}
   .ports-notice{padding:13px;gap:8px}
 }
 
+/* Scoped firewall wizard */
+.page-heading:has(>.btn){display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}
+#fw-flow{--a:var(--warn-ink,var(--amber));--g:var(--ok-ink,var(--ok));font-size:15px;line-height:1.5}
+#fw-flow .nm-card{padding:26px 30px;margin:0}
+#fw-flow .row,#fw-flow .tools,#fw-flow .phases,#fw-flow .phase,#fw-flow .actions,#fw-flow .lead{display:flex;align-items:center;gap:12px}
+#fw-flow .row,#fw-flow .tools,#fw-flow .actions{justify-content:space-between}
+#fw-flow .lead{gap:9px;font-weight:650;font-size:17px}
+#fw-flow .lead svg{color:var(--a)}
+#fw-flow .mut,#fw-flow .desc{font-size:14px;color:var(--muted)}
+#fw-flow .desc{margin:5px 0}
+#fw-flow .mono{font-size:14px}
+#fw-flow .phases{gap:14px;font-size:14px;color:var(--muted);font-weight:550}
+#fw-flow .phase{gap:8px;white-space:nowrap}
+#fw-flow .phase b{border:1px solid var(--line);border-radius:50%;width:26px;height:26px;display:grid;place-items:center;font-size:13px}
+#fw-flow .phase.now{color:var(--a)}
+#fw-flow .now b{background:var(--amber);color:#17120b;border-color:transparent}
+#fw-flow .done b{color:var(--g);border-color:currentColor}
+#fw-flow .phases i{height:1px;background:var(--line);width:38px}
+#fw-flow .tools{padding:0 6px 3px}
+#fw-flow .back{display:flex;align-items:center;gap:6px;border:0;background:none;color:var(--muted);font-size:14px;padding:4px 0;cursor:pointer;font-weight:550}
+#fw-flow .back:hover{color:var(--a)}
+#fw-flow h2{font-size:22px}
+#fw-flow .pick{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:start;gap:14px;padding:21px 20px;margin-top:16px;border:1px solid var(--line);border-radius:14px;cursor:pointer;color:var(--text);font-weight:400}
+#fw-flow .pick:has(:checked){border-color:color-mix(in srgb,var(--amber) 55%,var(--line));background:color-mix(in srgb,var(--amber) 4%,transparent)}
+#fw-flow .pick input{appearance:auto;width:20px;height:20px;margin:3px 0 0;padding:0;accent-color:var(--amber)}
+#fw-flow .badge{display:flex;gap:6px;align-items:center;border-radius:20px;padding:4px 11px;background:var(--warn-soft);color:var(--a);font-size:13px;font-weight:600;white-space:nowrap}
+#fw-flow .ip{min-width:0;display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding:10px 0;color:var(--text);gap:10px;font-size:14px}
+#fw-flow .ip:last-child{padding-bottom:0}
+#fw-flow .ips{grid-column:2/-1;display:grid}
+#fw-flow .ip strong{display:flex;align-items:center;gap:7px;font-weight:600}
+#fw-flow .actions{margin:22px 0 0;gap:16px;flex-wrap:wrap}
+#fw-flow .buttons{display:flex;align-items:center;gap:12px}
+#fw-flow .changes{margin:22px 0;border:1px solid var(--line);border-radius:14px;overflow:hidden}
+#fw-flow .line{display:grid;grid-template-columns:1fr 1.15fr 1.3fr .8fr;align-items:center;gap:14px;padding:16px 21px;font-weight:550}
+#fw-flow .line+.line{border-top:1px solid var(--line)}
+#fw-flow .line.head{background:color-mix(in srgb,var(--muted) 6%,transparent);font-size:13px;color:var(--muted);font-weight:500;padding-block:12px}
+#fw-flow .add{display:flex;gap:7px;color:var(--g);align-items:center;font-weight:650}
+#fw-flow .line small{font-weight:400;margin:4px 0 0}
+#fw-flow .unchanged{display:flex;align-items:start;gap:10px;font-size:14px;margin:16px 0 22px}
+#fw-flow .unchanged svg{flex-shrink:0;color:var(--muted);margin-top:2px}
+#fw-flow .clockbox{display:flex;align-items:center;gap:28px;padding:8px 0 26px}
+#fw-flow .dial{width:132px;height:132px;flex-shrink:0;border-radius:50%;display:grid;place-items:center;background:conic-gradient(var(--amber) var(--progress,100%),var(--line) 0)}
+#fw-flow .face{width:122px;height:122px;display:grid;place-content:center;background:var(--panel);border-radius:50%;text-align:center;line-height:1.3}
+#fw-flow .face .mono{font-weight:650;font-size:30px;color:var(--a)}
+#fw-flow .face small{font-size:12px}
+#fw-flow .pending .ip{padding:16px 2px}
+#fw-flow .pending .ip:has(+form){border-bottom:1px solid var(--line)}
+#fw-flow .pending .ip strong{color:var(--g)}
+#fw-flow .pending p{max-width:660px;font-size:15px}
+#fw-flow .pending .actions{justify-content:flex-end}
+#fw-flow .ports-notice p{margin-bottom:0}
+#fw-flow .nm-sub{padding:0 4px}
+#fw-flow button:disabled{opacity:.5;cursor:default}
+@media(min-width:651px) and (max-width:980px){
+#fw-flow .line{grid-template-columns:1fr 1.15fr 1.3fr .8fr;gap:8px;padding:14px 12px}
+#fw-flow .line .mono{font-size:13px}
+}
+@media(max-width:365px){#fw-flow .phases{gap:3px}#fw-flow .phase{font-size:11px}}
+@media(max-width:980px){
+#fw-flow .tools{align-items:flex-start;flex-direction:column}
+#fw-flow .phases{width:100%;justify-content:space-between;gap:6px}
+#fw-flow .phases i{flex:1}
+}
+@media(max-width:650px){
+#fw-flow .nm-card{padding:18px 16px}
+#fw-flow .head{display:none}
+#fw-flow .tools{padding:0}
+#fw-flow .phase{flex-direction:column;font-size:12px;gap:4px}
+#fw-flow .phases i{margin-bottom:22px;min-width:0}
+#fw-flow .row{align-items:flex-start;flex-direction:column;gap:3px}
+#fw-flow h2{font-size:19px}
+#fw-flow .pick{grid-template-columns:20px minmax(0,1fr);padding:15px;gap:10px}
+#fw-flow .pick .desc{display:block}
+#fw-flow .badge{grid-column:2;width:fit-content}
+#fw-flow .ip{min-width:0;align-items:flex-start;flex-direction:column;gap:4px}
+#fw-flow .ips{grid-column:1/-1}
+#fw-flow .lead{font-size:16px;flex-wrap:wrap}
+#fw-flow .actions,#fw-flow .buttons{width:100%;flex-direction:column;align-items:stretch}
+#fw-flow .buttons{flex-direction:column-reverse}
+#fw-flow .line{grid-template-columns:1fr auto;padding:14px;gap:7px;font-size:14px}
+#fw-flow .line>:nth-child(2){grid-column:1/-1;grid-row:2}
+#fw-flow .line>:nth-child(3){grid-column:1/-1;grid-row:3}
+#fw-flow .line small{display:inline;margin-left:6px}
+#fw-flow .clockbox{flex-direction:column;gap:16px;text-align:center}
+#fw-flow .ports-notice{padding:14px;gap:9px}
+#fw-flow .ports-notice strong{font-size:15px}
+#fw-flow .changes{margin:16px 0}
+}
+
 /* ==== light theme: generated by scripts/light-theme.py, do not edit below ==== */
 :root{--bg:#edf0f5;--sidebar:#edf1f8;--top:#eef1f6;--surface:#feffff;--raised:#f7faff;--floating:#eef4fd;--line:#dae0ea;--line-soft:#e3e8f0;--text:#101214;--muted:#565d67;--muted2:#6c7680;--amber:#f3a51e;--amber-ink:#7a510d;--amber-bright:#ffb737;--amber-bright-ink:#78530a;--amber-subtle:rgba(243,165,30,.11);--teal:#47c491;--teal-ink:#006c49;--red:#ee7a7a;--red-ink:#9e2b33;--blue:#93aac2;--blue-ink:#475d74;--shadow:0 10px 32px rgba(20,24,30,0.059)}
 body{background:var(--bg);color:var(--text)}

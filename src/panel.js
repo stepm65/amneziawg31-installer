@@ -1,5 +1,39 @@
 /* Progressive enhancements. No external dependencies; no browser storage or secrets. */
 
+// Server-rendered forms work without JS. Only the server can commit or revert a trial.
+(() => {
+  const total = document.querySelector('[data-fw-count]');
+  if (total) {
+    const form = total.closest('form');
+    const boxes = Array.from(form.querySelectorAll('input[data-rules]'));
+    const nets = Array.from(form.querySelectorAll('[data-fw-add]'));
+    const missing = nets[0]?.textContent;
+    function update() {
+      const count = boxes.reduce((n, box) => n + (box.checked ? Number(box.dataset.rules) : 0), 0);
+      total.textContent = count ? total.dataset.fwCount + ' · ' + count : total.dataset.empty;
+      form.querySelector('button').disabled = !count;
+      for (const net of nets) net.textContent = form.elements.panel.checked ? net.dataset.fwAdd : missing;
+    }
+    form.addEventListener('change', update);
+    window.addEventListener('pageshow', update);
+    update();
+  }
+  const clock = document.querySelector('[data-fw-clock]');
+  if (!clock) return;
+  const end = Date.now() + Number(clock.dataset.fwClock) * 1000;
+  function tick() {
+    const left = Math.max(0, Math.ceil((end - Date.now()) / 1000));
+    clock.textContent = [Math.floor(left / 60), left % 60].map(n => String(n).padStart(2, '0')).join(':');
+    clock.closest('.dial').style.setProperty('--progress', (left / 1.8) + '%');
+    if (left) setTimeout(tick, 500);
+    else {
+      document.querySelector('#fw-flow button[formaction]').disabled = true;
+      if (Number(clock.dataset.fwClock)) setTimeout(() => location.reload(), 2200);
+    }
+  }
+  tick();
+})();
+
 // Traffic charts: speeds in bits per second (as the speed limits), a "nice" top of the scale.
 const awgChart = {
   units(frame) {

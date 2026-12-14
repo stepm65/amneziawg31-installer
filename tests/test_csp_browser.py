@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from browsers import CONTRAST_AUDIT, ENGINES, LAYOUT_AUDIT, launch
 from test_workflows import ui  # noqa: F401  (pytest fixture)
+from test_firewall_web import host  # noqa: F401
 
 playwright = pytest.importorskip('playwright.sync_api')
 
@@ -31,6 +32,52 @@ def serve_from(client):
             headers['location'] = reply.headers['location']
         route.fulfill(status=reply.status_code, headers=headers, body=reply.content)
     return handler
+
+
+def test_firewall_forms_under_csp(ui, host):
+    from test_firewall_web import connect
+    client = connect(ui, host)
+    serve = serve_from(client)
+    issues = []
+
+    def handle(route):
+        if route.request.method == 'GET':
+            return serve(route)
+        reply = client.post(urlsplit(route.request.url).path, content=route.request.post_data,
+                            headers={'content-type': route.request.headers['content-type']}, follow_redirects=True)
+        headers = {k:v for k,v in reply.headers.items() if k.lower() in KEEP_HEADERS or k == 'location'}
+        route.fulfill(status=reply.status_code, headers=headers, body=reply.content)
+
+    with playwright.sync_playwright() as runtime:
+        browser = launch(runtime, 'chromium')
+        page = browser.new_page(viewport={'width': 390, 'height': 844})
+        page.route('http://panel.test/**', handle)
+        page.on('pageerror', lambda e: issues.append(str(e)))
+        page.on('console', lambda m: issues.append(m.text) if m.type == 'error' else None)
+        page.set_default_timeout(6000)
+        for width, theme in ((390, 'light'), (1440, 'dark')):
+            client.cookies.set('awg31_theme', theme)
+            page.set_viewport_size({'width':width,'height':900})
+            page.goto('http://panel.test/servers/awg0/ports')
+            page.locator('.page-heading a.btn').click()
+            page.locator('#fw-flow button:disabled').wait_for()
+            page.locator('input[name=panel]').check()
+            page.locator('input[name=vpn]').check()
+            for step in (1, 2, 3):
+                page.locator(f'#fw-flow .phase.now b:text-is("{step}")').wait_for()
+                page.evaluate('document.fonts.ready')
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+                if step == 2:
+                    assert page.locator('.changes .line:not(.head)').count() == 2
+                if step == 3:
+                    assert page.locator('[data-fw-clock]').is_visible()
+                    page.locator('#fw-flow button.btn-secondary').click()
+                else:
+                    page.locator('#fw-flow button.btn-primary').click()
+            page.locator('.page-heading a.btn').wait_for()
+            page.wait_for_load_state()
+        browser.close()
+    assert not issues
 
 
 def crawl(client, paths, viewport, engine='chromium', audit=False, scheme='light'):

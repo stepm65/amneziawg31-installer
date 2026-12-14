@@ -152,6 +152,19 @@ def isolated(tool, original):
     assert [fw.option(r, '--dport') for r in updated if fw.owned(r)] == ['35477']
     fw.apply(tool, updated, [])
     assert fw.read_chain(tool) == ('DROP',baseline)
+    # Test the web delta and its exact inverse with the real restore binary.
+    import tempfile
+    from types import SimpleNamespace
+    with tempfile.TemporaryDirectory() as td:
+        fw.PENDING, fw.STATE = Path(td)/'pending', Path(td)/'state'
+        report = dict(before, port='35476', device='ens3', https='8443', nets=ACL, local='8080', live='35476')
+        _, new = fw.web_plan({'interface':'awg0'}, {'choice':'both'}, report, {}, baseline)
+        index = fw.insertion(baseline)
+        fw.transaction(tool, baseline, [['-I','INPUT',str(index+1),*r] for r in reversed(new)])
+        assert fw.read_chain(tool)[1] == baseline[:index] + new + baseline[index:]
+        fw.rollback({'tool':tool,'rules':new,'id':'test','interface':'awg0','until':0}, 'test',
+                    SimpleNamespace(audit=lambda event: None))
+        assert fw.read_chain(tool) == ('DROP', baseline)
 
 
 if __name__ == '__main__':

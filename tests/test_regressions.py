@@ -47,6 +47,8 @@ def test_sudoers_allowlist_covers_every_command_the_panel_calls():
     web = web_source()
     called = set(re.findall(r"\bctl\(\s*'([a-z-]+)'", web)) | set(re.findall(r"\bcontrol\(\s*request\s*,\s*'([a-z-]+)'", web))
     called.discard('server-')  # dynamic: 'server-' + action
+    called.discard('firewall-')
+    called |= {'firewall-preview', 'firewall-apply', 'firewall-confirm', 'firewall-revert'}
     called |= {'server-start', 'server-stop', 'server-restart', 'server-delete', 'enable', 'disable', 'delete'}
     assert called <= allowed, sorted(called - allowed)
     # Regression: these were missing after a fresh install.

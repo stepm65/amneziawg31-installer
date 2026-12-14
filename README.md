@@ -140,6 +140,8 @@ sudo awg31 logs             panel logs
 
 ### IPv4 filtering with iptables
 
+In **Server → Ports → Configure rules**, select the active VPN listener (UDP from any IPv4 on the uplink) or the shared HTTPS panel (only the managed Nginx allow list), or both. Review the additions, apply temporarily and check access from a new connection. Confirm within three minutes to keep the selection across reboots. Otherwise systemd removes the temporary rules even if the browser closes. The panel leaves existing installer and console opt-ins in effect. If a port or access list changes during the trial, check Ports again. Public HTTPS subscriptions and TCP 80 remain console options.
+
 After upgrading, run `sudo awg31 firewall --check`. Verify each VPN UDP port and the public Nginx HTTPS port. Run `sudo awg31 firewall` to review and confirm changes. With a panel address list, allow HTTPS from all IPv4 addresses only if you need public subscriptions. Nginx still restricts sign-in. Let's Encrypt uses TCP 80 for validation and renewal. The panel backend stays local.
 
 AWG31 inserts missing allowances before the final LOG/DROP and updates its rules tagged `awg31-managed-v1` on port changes and boot. Earlier restrictions and provider filters may still block traffic. If UFW or firewalld is active, use that manager. For unattended installs, opt into direct iptables management with `AWG31_OPEN_FIREWALL=yes` and public subscriptions with `AWG31_PUBLIC_SUBSCRIPTIONS=yes`.

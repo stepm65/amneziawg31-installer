@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.8.0] — 2026-12-14
+
+- **Firewall setup in Ports.** Administrators can review and add missing IPv4 INPUT rules for one VPN listener and the shared HTTPS panel by Nginx allow list. Checks run again before applying the plan.
+- **Three-minute trial.** Confirm access or roll back immediately. A server timer removes unconfirmed additions. Confirmed scopes persist across restarts. Apply, confirmation and rollback are audited.
+
 ## [1.7.0] — 2026-12-14
 
 - **Ports and firewall.** The new Ports tab lets administrators compare the configured UDP port with the live listener and inspect IPv4 INPUT rules and policy. The panel flags mismatched ports, source restrictions and rules requiring manual review.
