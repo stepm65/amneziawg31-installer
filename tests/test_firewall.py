@@ -28,6 +28,7 @@ def test_distinguish_backends(monkeypatch):
     monkeypatch.setattr(fw.shutil, 'which', lambda k: '/bin/'+k if k != 'iptables' else '')
     monkeypatch.setattr(fw, 'read_chain', lambda k: ('ACCEPT', []))
     assert fw.detect()[0] == ''
+    assert fw.detect(include_empty=True)[1:] == ('ACCEPT', [])
     for selected in ('iptables-nft','iptables-legacy'):
         monkeypatch.setattr(fw, 'read_chain', lambda k: ('DROP', []) if k == selected else ('ACCEPT', []))
         assert fw.detect()[0] == selected
@@ -105,7 +106,7 @@ def test_report_reads_only_selected_server_and_keeps_mismatch(tmp_path, monkeypa
     monkeypatch.setattr(fw, 'PANEL_UNIT', tmp_path/'panel.service')
     fw.PANEL_UNIT.write_text('ExecStart=/bin/uvicorn web:app --host 127.0.0.1 --port 18080')
     monkeypatch.setattr(fw, 'site', lambda: ('8443', ACL, False))
-    monkeypatch.setattr(fw, 'detect', lambda: ('iptables-legacy', 'DROP', BASE))
+    monkeypatch.setattr(fw, 'detect', lambda **kw: ('iptables-legacy', 'DROP', BASE))
     called = []
 
     def fake(*args):

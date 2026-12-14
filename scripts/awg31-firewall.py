@@ -50,12 +50,13 @@ def read_chain(tool):
     return lines[0].split()[-1], [shlex.split(line)[2:] for line in lines[1:] if line.startswith('-A INPUT ')]
 
 
-def detect(saved=''):
+def detect(saved='', *, include_empty=False):
     """An installed binary alone does not mean INPUT is filtered."""
     manager = frontend()
     if manager:
         return manager, '', []
     active = {}
+    empty = {}
     seen = set()
     failed = []
     for tool in BACKENDS:
@@ -70,6 +71,8 @@ def detect(saved=''):
         seen.add(os.path.realpath(path))
         if policy == 'DROP' or rules or tool == saved:
             active[tool] = (policy, rules)
+        else:
+            empty[os.path.realpath(path)] = tool
     if len(active) > 1:
         raise ValueError(msg('Активны два набора правил iptables. Проверьте вручную.',
                              'Two iptables backends are active. Review manually.'))
@@ -80,6 +83,9 @@ def detect(saved=''):
         return tool, policy, rules
     if failed or saved:
         raise ValueError('INPUT unavailable: ' + ', '.join(failed or [saved]))
+    if include_empty and empty:
+        primary = os.path.realpath(shutil.which('iptables') or 'iptables')
+        return empty.get(primary, next(iter(empty.values()))), 'ACCEPT', []
     return '', '', []
 
 
@@ -247,8 +253,9 @@ def input_report(tool, policy, rules, device, number, https, nets):
     report['udp'] = input_verdict(rules, policy, 'udp', number, device)
     # Report only simple UDP ports allowed on this uplink, never raw firewall lines.
     ports = {option(rule, '--dport') for rule in rules if option(rule, '-p') == 'udp'
-             and option(rule, '-j') == 'ACCEPT' and option(rule, '--dport').isdigit()}
-    for other in sorted(ports - {number}, key=int):
+             and option(rule, '-i') in ('', device) and option(rule, '-j') == 'ACCEPT'
+             and option(rule, '--dport').isdigit()}
+    for other in sorted(ports - {number}, key=int)[:32]:
         if input_verdict(rules, policy, 'udp', other, device) == 'accept':
             report['other'].append(other)
             if len(report['other']) == 8:
@@ -286,7 +293,7 @@ def port_status(server):
     except (OSError, ValueError):
         pass
     try:
-        tool, policy, rules = detect()
+        tool, policy, rules = detect(include_empty=True)
         report = input_report(tool, policy, rules, device, number, https, nets)
     except (OSError, ValueError, subprocess.SubprocessError):
         report = input_report(None, '', [], device, number, https, nets)

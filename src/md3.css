@@ -2287,7 +2287,7 @@ body:has(.nm-zoom){overflow:hidden}
 .ports .ports-metrics{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:4px 0}
 .ports-metrics>div+div{padding-left:22px;border-left:1px solid var(--line)}
 .ports-metrics dt{color:var(--muted)}
-.ports-metrics dd{font-size:20px}
+.ports .ports-metrics dd{font-size:20px}
 .ports .ports-list{margin:15px 0}
 .ports-list>div{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;border-bottom:1px solid var(--line);padding:13px 0}
 .ports-ok{color:var(--ok-ink,var(--ok))}
@@ -2311,7 +2311,7 @@ body:has(.nm-zoom){overflow:hidden}
   .ports .nm-card h2{font-size:18px}
   .ports .ports-metrics{grid-template-columns:1fr;gap:10px}
   .ports .ports-metrics>div{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;border:0;padding:0}
-  .ports-metrics dd{font-size:16px}
+  .ports .ports-metrics dd{font-size:16px}
   .ports-notice{padding:13px;gap:8px}
 }
 
