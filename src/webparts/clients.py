@@ -73,7 +73,7 @@ def detail(request: Request, name: str, interface: str = ''):
         <section class="cfgx-tab-panel" role="tabpanel" id="cfgx-panel-vpn" aria-labelledby="cfgx-tab-vpn" hidden>{link_contents}</section>
         <p class="sr-only" aria-live="polite" id="copy-status" data-copy-ok="{h(t('copy_ok'))}" data-copy-failed="{h(t('copy_failed'))}"></p>
         </section>'''
-    network_form = f'''<section class="card detail-card client-options">
+    network_form = f'''<section class="card detail-card client-options" id="client-network">
         <div class="section-title"><h2>{icon('network',20)}{h(t('client_options'))}</h2></div>
         <form method="post" action="/client/{name_url}/network" data-confirm="{h(t('routes_apply_warning'))}">
           {csrf(request)}
@@ -112,7 +112,7 @@ def detail(request: Request, name: str, interface: str = ''):
         contents = (f'<section class="card detail-card"><div class="section-title"><h2>{icon("lock",20)}{h(t("share_config"))}: '
                     f'<span class="mono">{safe_name}</span></h2></div><p class="info-line">{h(t("viewer_no_config"))}</p></section>')
     return page(t('client') + ' ' + name,
-                '<div class="client-detail">' + rekeyed + contents + network_form + policy_form + routing_card(request, name, obj, t, lang)
+                client_map_nav(request, name, t) + '<div class="client-detail">' + rekeyed + contents + network_form + policy_form + routing_card(request, name, obj, t, lang)
                 + (access_card(request, name, obj, t) if is_admin(request) else '')
                 + client_traffic_section(request, name, t, lang) + sessions_section(request, name, t, lang) + '</div>', request)
 
@@ -202,7 +202,14 @@ def qr(request: Request, name: str, mode: str = 'conf', download: bool = False, 
     require_auth(request)
     if mode not in ('conf', 'vpn'):
         raise HTTPException(404)
-    obj = client_export(request, name)
+    # Rendering the inline QR preview must not clear a stale configuration warning.
+    if download:
+        obj = client_export(request, name)
+    else:
+        try:
+            obj = control(request, 'download', {'name': name})
+        except RuntimeError:
+            raise HTTPException(404, detail=tr(lang_of(request), 'not_available')) from None
     if mode == 'vpn':
         try:
             payload = build_client_link(obj, name)

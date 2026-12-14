@@ -2400,10 +2400,49 @@ def client_policy_update(con):
     return {'ok':True,'name':name,**policy}
 
 
-def insert_client(con, cfg, name, data, routes='', routing=('', '')):
-    used = {x['ip'] for x in peer_rows(con)}
+def reserved_ips(cfg):
+    return set(cfg.get('reserved_ips', '').split())
+
+
+def reserve_ips(con):
+    # Under the same interface lock as allocation. Validate the entire range before writing.
+    data = read_json()
+    cfg = get_settings(con)
     net = parse_network(cfg['subnet'])
-    address = next((str(h) for h in list(net.hosts())[1:] if str(h) not in used), None)
+    try:
+        start = ipaddress.IPv4Address(str(data.get('start', '')).strip())
+        end = ipaddress.IPv4Address(str(data.get('end') or start).strip())
+    except ValueError:
+        raise ValueError('Адрес клиента должен быть IPv4') from None
+    if not net.network_address < start <= end < net.broadcast_address:
+        raise ValueError('Укажите диапазон адресов внутри VPN-подсети по возрастанию')
+    block = {str(ipaddress.IPv4Address(i)) for i in range(int(start), int(end) + 1)}
+    if cfg['server_ip'] in block:
+        raise ValueError('Адрес зарезервирован сервером')
+    reserved = reserved_ips(cfg)
+    if data.get('action') == 'reserve':
+        if block.intersection(row['ip'] for row in peer_rows(con)):
+            raise ValueError('Адрес уже назначен другому клиенту')
+        reserved.update(block)
+    elif data.get('action') == 'release':
+        reserved.difference_update(block)
+    else:
+        raise ValueError('Неподдерживаемая команда')
+    put_settings(con, {'reserved_ips': ' '.join(sorted(reserved, key=ipaddress.IPv4Address))})
+    con.commit()
+    return {'start': str(start), 'end': str(end), 'action': data['action']}
+
+
+def free_client_ips(cfg, rows):
+    used = {row['ip'] for row in rows} | reserved_ips(cfg) | {cfg['server_ip']}
+    net = parse_network(cfg['subnet'])
+    return (str(host) for host in net.hosts() if str(host) not in used)
+
+
+def insert_client(con, cfg, name, data, routes='', routing=('', '')):
+    requested = str(data.get('ip', '')).strip()
+    address = (validate_client_address(requested, cfg, con, '') if requested
+               else next(free_client_ips(cfg, peer_rows(con)), None))
     if address is None: raise ValueError('Свободных адресов нет')
     private = keygen(); public = pubkey(private); psk = pskgen()
     cps = validate_i_fields(data)
@@ -2573,6 +2612,8 @@ def validate_client_address(raw, cfg, con, owner):
         raise ValueError('Адрес должен быть свободным хостом в VPN-подсети')
     if address == ipaddress.ip_address(cfg['server_ip']):
         raise ValueError('Адрес зарезервирован сервером')
+    if str(address) in reserved_ips(cfg):
+        raise ValueError('Адрес в резерве. Сначала снимите резерв на вкладке IP-адреса')
     conflict = con.execute('SELECT name FROM clients WHERE ip=? AND name<>?', (str(address), owner)).fetchone()
     if conflict:
         raise ValueError('Адрес уже назначен другому клиенту')
@@ -3220,8 +3261,7 @@ def client_import_row(con):
     routes = parse_routes(row['routed_subnets'], cfg, con, owner=name)
     cps = validate_i_fields({'i_enabled': str(int(row['i_enabled'])), **{k: row[k] for k in I_KEYS}})
     extra = validate_extra_lines(row['extra_lines'])
-    used = {x['ip'] for x in peer_rows(con)}
-    address = next((str(h) for h in list(parse_network(cfg['subnet']).hosts())[1:] if str(h) not in used), None)
+    address = next(free_client_ips(cfg, peer_rows(con)), None)
     if address is None: raise ValueError(f'На сервере {IFACE} нет свободных адресов')
     values = {**row, 'ip': address, 'routed_subnets': routes, 'extra_lines': extra, **cps}
     columns = (*MOVE_KEEP, 'ip')
@@ -3259,7 +3299,7 @@ def import_batch(con):
     names = {r['name'].lower() for r in rows}
     keys = {r['public_key'] for r in rows}
     used = {r['ip'] for r in rows} | {cfg['server_ip']}
-    free = [str(h) for h in list(net.hosts())[1:]]
+    free = list(free_client_ips(cfg, rows))
     created, skipped = [], {}
     now = datetime.now(timezone.utc)
     for item in items:
@@ -3599,17 +3639,38 @@ def get_status(con, with_clients=False):
     result['rotation'] = {'days': int(cfg.get('rotate_days') or 0), 'parts': str(cfg.get('rotate_parts') or 'port,obfuscation').split(','),
                           'rotated_at': cfg.get('rotated_at', ''), 'since': cfg.get('rotate_since', '')}
     if with_clients:
+        result['reserved_ips'] = sorted(reserved_ips(cfg), key=ipaddress.IPv4Address)
         stats = live_stats()
         peers = peer_rows(con)
         result['clients'] = [
             {k:p[k] for k in ('name','ip','public_key','enabled','created_at','routed_subnets','i_enabled','comment','expires_at','traffic_limit_bytes','used_bytes','disabled_reason','last_handshake','telegram_id','owner_export','speed_limit_mbit','speed_up_mbit','quota_period','group_name','owner_id','schedule','routing','shared_at','share_ok')}
             | {'extra_lines': bool(p.get('extra_lines')), 'subscription': bool(p.get('sub_hash')),
+               'live_peer': p['public_key'] in stats, 'has_export': bool(p.get('exported_hash')),
                'sub_last_fetch': p.get('sub_last_fetch', ''),
                'stats': (stats.get(p['public_key']) or {'handshake':p['last_handshake'],'received':p['last_rx'],'sent':p['last_tx']}),
                # True when the configuration handed out earlier no longer matches the server.
                'config_stale': bool(p.get('exported_hash')) and p['exported_hash'] != config_fingerprint(client_config(cfg,p,peers))}
             for p in peers]
     return result
+
+
+def client_check(con):
+    name = str(read_json().get('name', ''))
+    state = get_status(con, with_clients=True)
+    peer = next((p for p in state['clients'] if p['name'] == name), None)
+    if peer is None:
+        raise ValueError('Клиент не найден')
+    # One local routing-table read, regardless of the number of peer subnets.
+    routes = None
+    if peer['routed_subnets']:
+        try:
+            table = json.loads(run('ip', '-j', '-4', 'route', 'show', 'dev', IFACE))
+            routes = [str(ipaddress.IPv4Network(r['dst'], strict=False)) for r in table
+                      if r.get('dst') and r['dst'] != 'default']
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+            pass
+    state['interface_routes'] = routes
+    return state
 
 
 def main():
@@ -3620,7 +3681,7 @@ def main():
                                                     'client-export','client-import','watch-set','owner-sync','import-batch','client-history',
                                                     'once-link','once-fetch','db-maintain','metrics',
                                                     'client-routing','routing-refresh','share-set','routing-check',
-                                                    'routing-templates','routing-batch','routing-services','overview'):
+                                                    'routing-templates','routing-batch','routing-services','overview','reserve-ips','client-check'):
         raise ValueError('Неподдерживаемая команда')
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     if sys.argv[1] == 'probe':
@@ -3643,6 +3704,8 @@ def main():
                 if op in LIBRARY_OPS: library_migrate(con)
                 if op == 'status': result = get_status(con)
                 elif op == 'list': result = get_status(con, True)
+                elif op == 'reserve-ips': result = reserve_ips(con)
+                elif op == 'client-check': result = client_check(con)
                 elif op == 'add': result = clients_add(con)
                 elif op == 'add-batch': result = clients_add_batch(con)
                 elif op == 'client-network': result = client_network_update(con)
