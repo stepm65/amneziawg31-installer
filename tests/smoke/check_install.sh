@@ -95,6 +95,12 @@ step 'The panel runs on Python 3.11 or newer, with the pinned packages'
 /opt/awg31-panel/.venv/bin/python3 -m pip check --disable-pip-version-check || fail 'the panel packages do not fit together'
 
 step 'Firewall rules of a full-tunnel server'
+input_before="$(iptables -w -S INPUT)"
+firewall_report="$(awg31 firewall --check)"
+printf '%s\n' "$firewall_report"
+[[ "$firewall_report" == *"awg0 · "*"UDP $(awg show awg0 listen-port)"* ]] || fail 'firewall check missed the live VPN port'
+[[ "$(iptables -w -S INPUT)" == "$input_before" ]] || fail 'firewall check modified INPUT'
+[[ ! -e /etc/awg31-panel/firewall.json ]] || fail 'automatic iptables management was not requested'
 forward
 forward | grep -q -- '-d 169.254.0.0/16 -i awg0 -j DROP' || fail 'metadata service is not blocked'
 forward | grep -q -- '-i awg0 -o awg0 -j ACCEPT' || fail 'client-to-client rule missing'

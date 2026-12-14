@@ -295,6 +295,12 @@ def restore(name, take_snapshot=True):
 
 def replace_program(members, staging):
     # The program is replaced as a whole: files a newer version added are removed.
+    firewall = 'usr/local/libexec/awg31/scripts/awg31-firewall.py'
+    if (ROOT == Path('/') and (ROOT / firewall).is_file()
+            and (ROOT / 'etc/awg31-panel/firewall.json').exists()
+            and not any(m.name == firewall for m in members)):
+        say('Removing AWG31-managed INPUT rules before returning to a version without firewall support')
+        subprocess.run([sys.executable, str(ROOT / firewall), 'remove'], check=True)
     app = ROOT / APP
     if app.is_dir():
         for entry in app.iterdir():

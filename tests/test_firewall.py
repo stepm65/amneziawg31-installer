@@ -63,6 +63,30 @@ def test_nginx_read_only(tmp_path, monkeypatch):
     assert fw.site() == ('8443', ACL, True)
 
 
+def test_check_and_consent(tmp_path, monkeypatch):
+    from argparse import Namespace
+    monkeypatch.setattr(fw, 'STATE', tmp_path/'firewall.json')
+    monkeypatch.setattr(fw, 'servers', lambda: VPN)
+    monkeypatch.setattr(fw, 'site', lambda: ('8443', ACL, True))
+    monkeypatch.setattr(fw, 'detect', lambda saved: ('iptables-nft','DROP',BASE))
+    calls = []
+    monkeypatch.setattr(fw, 'run', lambda *args, **kw: calls.append(args))
+    monkeypatch.setattr(fw, 'apply', lambda tool, rules, wanted: calls.append(wanted))
+    fw.main(Namespace(command='check'))
+    monkeypatch.setattr(fw, 'confirm', lambda question: False)
+    fw.main(Namespace(command='configure'))
+    assert not calls and not fw.STATE.exists()
+    answers = iter([False, True])
+    monkeypatch.setattr(fw, 'confirm', lambda question: next(answers))
+    fw.main(Namespace(command='configure'))
+    assert calls == [('systemctl', 'enable', fw.UNIT), fw.desired(VPN, '8443', ACL, True, False)]
+    fw.main(Namespace(command='sync'))
+    assert calls[-1] == calls[1] and len(calls) == 3
+    monkeypatch.setattr(fw, 'read_chain', lambda tool: ('DROP', BASE))
+    fw.main(Namespace(command='remove'))
+    assert not fw.STATE.exists() and calls[-1] == []
+
+
 @pytest.mark.parametrize('tool', ['iptables-nft','iptables-legacy'])
 def test_real_iptables_in_private_namespace(tool):
     if not hasattr(os, 'geteuid') or os.geteuid() or not shutil.which(tool):

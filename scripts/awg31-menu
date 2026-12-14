@@ -36,7 +36,8 @@ if s.get("pending"): print("A change from the panel waits for its confirmation:"
     fi
     payload="$(python3 -c 'import json, sys; print(json.dumps({"list": sys.argv[1]}))' "$2")"
     if out="$(printf '%s' "$payload" | /usr/local/sbin/awg31mgr panel-allow-console 2>&1)"; then
-      echo "The panel now opens for: $(printf '%s' "$out" | python3 -c 'import json, sys; print(json.load(sys.stdin)["summary"])') (subscription links for routers keep working from anywhere)"
+      echo "Nginx panel access: $(printf '%s' "$out" | python3 -c 'import json, sys; print(json.load(sys.stdin)["summary"])')"
+      echo 'For subscription access, check the firewall with sudo awg31 firewall --check'
     else
       echo "$out" >&2; exit 1
     fi

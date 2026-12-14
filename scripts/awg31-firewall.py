@@ -157,7 +157,15 @@ def desired(vpns, https, nets, acme, public):
 
 
 def owned(rule):
-    return rule[-6:] == ['-m', 'comment', '--comment', TAG, '-j', 'ACCEPT']
+    if rule[-6:] != ['-m', 'comment', '--comment', TAG, '-j', 'ACCEPT']:
+        return False
+    proto = option(rule, '-p')
+    if proto not in ('tcp', 'udp') or not option(rule, '--dport').isdigit():
+        return False
+    prefix = rule[:-12]
+    return (rule[-12:-7] == ['-p', proto, '-m', proto, '--dport']
+            and ((proto == 'tcp' and not prefix)
+                 or (len(prefix) == 2 and prefix[0] == ('-i' if proto == 'udp' else '-s'))))
 
 
 def option(rule, key):
@@ -309,16 +317,15 @@ def main(args):
         return
     if vpns != servers() or (https, nets, acme) != site():
         raise ValueError('Settings changed. Run sudo awg31 firewall again.')
-    if not saved:
-        run('systemctl', 'enable', UNIT)
-    save(tool, public)
+    run('systemctl', 'enable', UNIT)
     try:
+        save(tool, public)
         apply(tool, rules, wanted)
     except Exception:
         if saved:
             save(saved['tool'], saved['public'])
         else:
-            STATE.unlink()
+            STATE.unlink(missing_ok=True)
             run('systemctl', 'disable', UNIT, check=False)
         raise
     print(msg('Правила AWG31 проверены. Автозагрузка включена.', 'AWG31 rules checked. Boot restore enabled.'))
