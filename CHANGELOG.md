@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.6.0] — 2026-12-14
+
+- **Firewall detection.** The wizard checks IPv4 INPUT rules and policy in iptables-nft and iptables-legacy. Active UFW and firewalld keep priority.
+- **Port review and repair.** Use `sudo awg31 firewall --check` to preview and `sudo awg31 firewall` to opt in on an existing server. AWG31 manages its own UDP and Nginx rules, preserves other rules and restores its rules at boot. Upgrading alone does not open ports.
+- **Panel access.** The wizard shows the full address list in a separate scrollable window and distinguishes public HTTPS from the local panel port.
+
 ## [1.5.0] — 2026-12-14
 
 - **Client network.** Pick a free IP in the client editor, see who holds an assigned address and check for reservations and overlapping routes before saving.

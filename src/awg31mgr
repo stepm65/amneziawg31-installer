@@ -744,6 +744,29 @@ def allow_follow_servers(admin):
     except (OSError,ValueError,RuntimeError,sqlite3.Error) as exc: print(f'panel addresses: {exc}',file=sys.stderr)
 
 
+def sync_firewall(op, result):
+    """Run after successful commits, including scheduled rotations and access-list rollback."""
+    if not Path('/etc/awg31-panel/firewall.json').exists():
+        return
+    if op == 'sample-all':
+        changed = any(item.get('rotated') or (item.get('watch') or {}).get('rotated')
+                      for item in result.get('servers', {}).values())
+        if not changed:
+            return
+    elif op not in ('settings', 'server-create', 'server-delete', 'server-start', 'server-restart',
+                    'rotate', 'mask-apply', 'profile-apply', 'profile-import', 'profile-undo',
+                    'panel-allow-set', 'panel-allow-confirm', 'panel-allow-console', 'panel-allow-refresh',
+                    'panel-allow-timeout', 'panel-allow-revert'):
+        return
+    try:
+        subprocess.run([sys.executable, '/usr/local/libexec/awg31/scripts/awg31-firewall.py', 'sync'],
+                       check=True, timeout=25, stdout=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError) as exc:
+        # Never retry an already committed port change or key rotation.
+        print(f'Check sudo awg31 firewall: {exc}', file=sys.stderr)
+        result['firewall_warning'] = 'sudo awg31 firewall'
+
+
 def cli():
     """The command line: one operation, JSON on stdout, {"error": ...} on stderr. awg31helper calls this too."""
     try:
@@ -754,7 +777,9 @@ def cli():
             return
         with open(BASE/'manager.lock','a+') as lock:
             fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
-            print(json.dumps(main(),ensure_ascii=False))
+            result = main()
+            sync_firewall(sys.argv[1], result)
+            print(json.dumps(result,ensure_ascii=False))
     except (OSError,RuntimeError,ValueError,sqlite3.Error,subprocess.TimeoutExpired,subprocess.CalledProcessError) as exc:
         print(json.dumps({'error':str(exc)},ensure_ascii=False),file=sys.stderr)
         sys.exit(1)

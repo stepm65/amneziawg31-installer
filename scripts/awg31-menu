@@ -6,6 +6,14 @@ case "${1:-menu}" in
   status) systemctl --no-pager status awg31-panel.service; echo "Control helper: $(systemctl is-active awg31-helper.service 2>/dev/null)"; /usr/local/sbin/awg31mgr servers ;;
   restart-panel) systemctl restart awg31-panel.service; systemctl --no-pager status awg31-panel.service ;;
   logs) journalctl -u awg31-panel.service -n 100 --no-pager ;;
+  firewall)
+    case "${2:-}" in
+      '') action=configure ;;
+      --check) action=check ;;
+      *) echo 'Usage: sudo awg31 firewall [--check]' >&2; exit 2 ;;
+    esac
+    exec python3 /usr/local/libexec/awg31/scripts/awg31-firewall.py "$action"
+    ;;
   nginx)
     [[ -f /usr/local/libexec/awg31/scripts/setup-nginx.sh ]] || { echo 'Nginx wizard is not installed' >&2; exit 1; }
     bash /usr/local/libexec/awg31/scripts/setup-nginx.sh --interactive
@@ -378,6 +386,7 @@ AmneziaWG 3.1 local management
   sudo awg31 restore NAME    Restore after confirmation (VPN downtime)
   sudo awg31 import [--server awgN] [--new-keys] FILE...  Bring clients over from wg-easy, 3x-ui, AmneziaVPN or a .conf
   sudo awg31 doctor          Check kernel/DKMS and interface
+  sudo awg31 firewall [--check] Review and confirm direct iptables rules (--check only reports)
   sudo awg31 module-update   Update the AmneziaWG kernel module (VPN pauses a few seconds)
   sudo awg31 update [VER]    Update panel and controller (latest release, vX.Y.Z or dev-latest)
   sudo awg31 rollback [list|NAME]  Return to the version before the last update

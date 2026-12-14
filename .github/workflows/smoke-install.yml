@@ -14,6 +14,8 @@ jobs:
         include:
           - name: fresh
             from: ''
+          - name: from-v1.5.0
+            from: v1.5.0
           # An installation many releases old is updated straight to this one, then every check runs on it.
           - name: from-v0.32.0
             from: v0.32.0

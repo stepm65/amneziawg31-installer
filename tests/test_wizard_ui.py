@@ -69,7 +69,17 @@ def test_grouped_settings_change_values_and_check_before_the_summary(tmp_path):
     assert 'Сеть: 10.55.66.0/24 · только сеть VPN' in main[-1]
     assert 'Панель: admin · HTTPS Nginx + самоподписанный сертификат' in main[-1]
     assert '← Назад' in calls
-    assert 'HTTPS для панели: Nginx + самоподписанный сертификат · только 203.0.113.7, 198.51.100.0/24' in calls
+    assert 'HTTPS для панели: Nginx + самоподписанный сертификат · TCP 8443' in calls
+    assert 'Адресов и сетей: 2' in calls and '127.0.0.1:8080' in calls
+
+
+def test_long_acl_has_a_scrollable_screen(tmp_path):
+    entries = [f'192.0.2.{i}' for i in range(1, 41)]
+    script = f'NGINX_MODE=letsencrypt NGINX_ALLOW={",".join(entries)}\nui_group panel\nui_group_items panel\n'
+    out, calls = run(tmp_path, script, ['allow', '!', 'back'])
+    assert out.returncode == 0, out.stderr
+    assert 'Адресов и сетей: 40' in out.stdout and entries[0] not in out.stdout
+    assert '--scrolltext' in calls and all(f'{i}    {addr}' in calls for i, addr in enumerate(entries, 1))
 
 
 def test_cancel_asks_and_leaves(tmp_path):
