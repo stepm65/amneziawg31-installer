@@ -26,6 +26,10 @@ Screenshots show demo data.
 
 ## IP addresses, network map and client diagnostics
 
+Open **Network** on a client page. Type a VPN address or pick a free one. The panel checks the address and routed networks. **Review changes** shows added and removed routes and whose `.conf` will change. In Split mode other clients receive the enabled client's networks. In Full mode the comparison accounts for individual routing rules.
+
+**Back to editing** retains the form values. Only **Apply changes** writes settings. The panel stops if an address has been taken or the affected clients have changed. After an address change, update the configuration on the device. Check IPv4 forwarding and return routes for networks behind a router.
+
 Select an IP in the **IP addresses** grid or list. Assigned addresses show the client and its LANs. Selecting a free address opens the option to add a client with that IP prefilled. Leave the address blank for automatic assignment.
 
 Administrators can reserve a single IP or an inclusive range per server. Release a reservation before assigning the address. Reservations also apply to batch creation, imports and moves. The whole range is validated before saving. The server, network and broadcast addresses and existing clients' addresses are unavailable.

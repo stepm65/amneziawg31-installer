@@ -1894,8 +1894,10 @@ def apply(cfg, con, initial=False, restart=False, reroute=False):
 
 
 def read_json():
-    # An import carries up to 500 client records; everything else fits in 32 KiB.
-    raw = sys.stdin.read(1 << 20 if sys.argv[1:2] == ['import-batch'] else 1 << 18 if sys.argv[1:2] in (['client-routing'], ['routing-refresh']) else 32768)
+    # Network edits may include five packet fields and JSON-escaped [Interface] lines.
+    op = sys.argv[1] if len(sys.argv) > 1 else ''
+    large = ('client-routing', 'routing-refresh', 'client-network', 'client-network-preview')
+    raw = sys.stdin.read(1 << 20 if op == 'import-batch' else 1 << 18 if op in large else 32768)
     if not raw.strip(): raise ValueError('Пустой JSON запрос')
     data = json.loads(raw)
     if not isinstance(data, dict): raise ValueError('Нужен JSON объект')
@@ -2519,14 +2521,18 @@ def clients_action(con, which):
     cfg = get_settings(con)
     if which == 'download':
         # Disabled peers remain editable/exportable to the authenticated admin.
-        exported = client_config(cfg,dict(row),peer_rows(con))
+        peers = peer_rows(con)
+        exported = client_config(cfg,dict(row),peers)
         if request.get('mark') is True:
             # The admin took the file, QR or link: remember what was handed out,
             # so the panel can tell when the client needs a fresh configuration.
             con.execute('UPDATE clients SET exported_hash=? WHERE name=?',(config_fingerprint(exported),name))
             con.commit()
         return {'name':name,'ip':row['ip'],'config':exported,
-                'link_config':client_config(cfg,dict(row),peer_rows(con),extra=False),
+                'link_config':client_config(cfg,dict(row),peers,extra=False),
+                **({'free_ips': list(free_client_ips(cfg, peers))[:4],
+                    'reserved_ips': sorted(reserved_ips(cfg), key=ipaddress.IPv4Address),
+                    'network_revision': network_revision(row)} if request.get('edit_network') else {}),
                 'extra_lines':row['extra_lines'],
                 'routed_subnets':row['routed_subnets'],
                 'server_ip':cfg['server_ip'], 'subnet':cfg['subnet'],
@@ -3355,13 +3361,64 @@ def import_batch(con):
     return {'ok': True, 'created': created, 'skipped': skipped, 'interface': IFACE}
 
 
-def client_network_update(con):
+def network_revision(peer):
+    fields = ('name', 'public_key', 'ip', 'routed_subnets', 'i_enabled', *I_KEYS, 'extra_lines')
+    return config_fingerprint(json.dumps([peer[k] for k in fields]))
+
+
+def network_impact(cfg, peers, old, new):
+    """Compare the configuration fields affected by this edit, without exporting any key material."""
+    before = [str(n) for n in string_routes(old['routed_subnets'])]
+    after = [str(n) for n in string_routes(new['routed_subnets'])]
+    reasons = []
+    if old['ip'] != new['ip']: reasons.append('address')
+    if i_lines(old) != i_lines(new): reasons.append('packets')
+    if old['extra_lines'] != new['extra_lines']: reasons.append('extra')
+    affected = []
+    if reasons:
+        affected.append({'name': new['name'], 'ip': new['ip'], 'reasons': reasons})
+    if before != after and new['enabled']:
+        trial = [new if p['name'] == new['name'] else p for p in peers]
+        for peer in peers:
+            if peer['name'] == new['name'] or (cfg['mode'] == 'full' and not peer.get('routing')):
+                continue
+            # Individual routing may already cover the new LAN. Compare what the generator emits.
+            if client_allowed_ips(cfg, peer, peers) != client_allowed_ips(cfg, peer, trial):
+                affected.append({'name': peer['name'], 'ip': peer['ip'], 'reasons': ['allowed']})
+    result = {'mode': cfg['mode'], 'enabled': bool(new['enabled']), 'affected': affected,
+              'old_ip': old['ip'], 'ip': new['ip'], 'routes_changed': before != after,
+              'added': [n for n in after if n not in before], 'removed': [n for n in before if n not in after],
+              'packets': any(old[k] != new[k] for k in ('i_enabled', *I_KEYS)),
+              'extra': old['extra_lines'] != new['extra_lines']}
+    result['review'] = config_fingerprint(json.dumps([IFACE, network_revision(old), network_revision(new), result]))
+    return result
+
+
+def client_network_update(con, preview=False):
     data = read_json()
     name = str(data.get('name', ''))
     if not NAME_RE.fullmatch(name): raise ValueError('Invalid client name')
     row = con.execute('SELECT * FROM clients WHERE name=?', (name,)).fetchone()
     if not row: raise ValueError('Client not found')
     cfg = get_settings(con)
+    if 'revision' in data and data['revision'] != network_revision(row):
+        raise ValueError('Client settings changed. Reload the page before editing.')
+    if preview and data.get('check_only'):
+        # Inline validation uses exactly the same checks as saving, including other servers and host routes.
+        check = {}
+        try:
+            validate_client_address(data.get('ip', ''), cfg, con, name)
+        except ValueError as exc:
+            check['ip_error'] = str(exc)
+            owner = con.execute('SELECT name FROM clients WHERE ip=?', (str(data.get('ip', '')).strip(),)).fetchone()
+            if owner: check['owner'] = owner['name']
+        try:
+            routes = parse_routes(data.get('routed_subnets', ''), cfg, con, owner=name)
+            before, after = set(string_routes(row['routed_subnets'])), set(string_routes(routes))
+            check.update(added=len(after-before), removed=len(before-after))
+        except ValueError as exc:
+            check['route_error'] = str(exc)
+        return check
     address = validate_client_address(data.get('ip', row['ip']), cfg, con, name)
     routes = parse_routes(data.get('routed_subnets',''),cfg,con,owner=name)
     cps = validate_i_fields(data,dict(row))
@@ -3369,6 +3426,16 @@ def client_network_update(con):
     routes_changed = row['routed_subnets'] != routes
     cps_changed = any(row[key] != cps[key] for key in I_KEYS) or int(row['i_enabled']) != cps['i_enabled']
     extra = validate_extra_lines(data['extra_lines']) if 'extra_lines' in data else row['extra_lines']
+    if preview or 'review' in data:
+        new = dict(row, ip=address, routed_subnets=routes, extra_lines=extra, **cps)
+        impact = network_impact(cfg, peer_rows(con), dict(row), new)
+        if preview:
+            # An empty enabled I1 is generated once. Keep it identical on confirmation.
+            if cps['i_enabled'] and not str(data.get('i1', '')).strip():
+                impact['generated_i1'] = cps['i1']
+            return impact
+        if data['review'] != impact['review']:
+            raise ValueError('Network impact changed. Review the changes again.')
     if address_changed or routes_changed or cps_changed or extra != row['extra_lines']:
         peer_backup(con, name)
     con.execute('''UPDATE clients SET ip=?, routed_subnets=?, i_enabled=?,
@@ -3681,7 +3748,7 @@ def main():
                                                     'client-export','client-import','watch-set','owner-sync','import-batch','client-history',
                                                     'once-link','once-fetch','db-maintain','metrics',
                                                     'client-routing','routing-refresh','share-set','routing-check',
-                                                    'routing-templates','routing-batch','routing-services','overview','reserve-ips','client-check'):
+                                                    'routing-templates','routing-batch','routing-services','overview','reserve-ips','client-check','client-network-preview'):
         raise ValueError('Неподдерживаемая команда')
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     if sys.argv[1] == 'probe':
@@ -3709,6 +3776,7 @@ def main():
                 elif op == 'add': result = clients_add(con)
                 elif op == 'add-batch': result = clients_add_batch(con)
                 elif op == 'client-network': result = client_network_update(con)
+                elif op == 'client-network-preview': result = client_network_update(con, preview=True)
                 elif op == 'client-extra': result = client_extra_update(con)
                 elif op == 'client-rekey': result = client_rekey(con)
                 elif op == 'client-batch': result = client_batch(con)

@@ -188,7 +188,7 @@ TG_SCHEDULES = (('0 * * * *', 'tg_s_hourly'), ('0 */6 * * *', 'tg_s_6h'), ('0 */
 READ_ONLY_OPS = frozenset({'servers', 'list', 'owners', 'status', 'diagnostics', 'history', 'host-history', 'backup-list',
                            'backup-policy', 'backup-encryption', 'backup-remote', 'telegram-status', 'audit-list',
                            'audit-search', 'logging-status', 'logs-read', 'sessions', 'db-status', 'metrics',
-                           'geo-status', 'profile-undo-info', 'client-check'})
+                           'geo-status', 'profile-undo-info', 'client-check', 'client-network-preview'})
 _REQUEST_CACHE = contextvars.ContextVar('awg31_ctl_cache', default=None)
 
 

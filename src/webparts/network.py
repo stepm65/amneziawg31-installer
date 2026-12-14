@@ -16,6 +16,47 @@ def client_map_nav(request, name, t, diagnostic=False):
         for url, key in links) + '</nav>'
 
 
+def network_review(result, t, interface):
+    """Render only validated deltas. Keep commands, packet contents and keys out of the review."""
+    changes = []
+    def delta(label, content):
+        changes.append(f'<div class="net-delta"><span>{h(t(label))}</span><div class="nm-row">{content}</div></div>')
+    changed_ip = result['old_ip'] != result['ip']
+    if changed_ip:
+        delta('net_ip', f'<code>{h(result["old_ip"])}</code>{icon("arrow",16)}<code class="net-good">{h(result["ip"])}</code>')
+    if result['routes_changed']:
+        tags = ''.join(f'<code class="{kind}">{sign} {h(net)}</code>'
+                       for key, sign, kind in [('removed','−','net-bad'), ('added','+','net-good')]
+                       for net in result[key])
+        delta('peer_routes_short', tags or h(t('net_order')))
+    for key in ('packets', 'extra'):
+        if result[key]:
+            delta('cps_label' if key == 'packets' else 'extra_title', h(t('net_changed')))
+    rows = []
+    for peer in result['affected']:
+        reason = ' · '.join(t('net_why_' + key) for key in peer['reasons'])
+        rows.append(f'''<div class="nm-test">{icon("network",18)}<div><h3>{h(peer["name"])}</h3>
+            <small>{h(reason)}</small></div><span class="mono">{h(peer["ip"])}</span></div>''')
+    note = ''
+    if result['routes_changed']:
+        key = 'net_disabled' if not result['enabled'] else 'net_split' if result['mode'] == 'split' else 'net_full'
+        note = f'<p class="net-info">{icon("info",16)}{h(t(key))}</p>'
+    warning = 'net_disconnect' if changed_ip else 'net_reimport' if any(
+        'allowed' not in peer['reasons'] for peer in result['affected']) else 'net_keep'
+    apply = (f'<button type="button" class="btn btn-primary" id="net-apply">{icon("check",16)}{h(t("net_apply"))}</button>'
+             if changes else '')
+    return f'''<div class="net-layout"><section class="card nm-card nm-stack">
+        <div class="nm-bar"><h2>{icon('eye')}{h(t('net_review'))}</h2>
+        <span class="net-good">{icon("check",16)}{h(t("net_clear"))}</span></div>
+        {''.join(changes) or h(t('net_unchanged'))}
+        <div class="net-affected"><h2>{icon("file")}{h(t("net_affected"))}<span>{len(rows)}</span></h2>
+        {''.join(rows) or f'<p class="nm-sub">{h(t("net_none"))}</p>'}</div>{note}</section>
+        <aside class="card nm-card nm-stack"><h2>{icon("server")}{h(t("net_on").format(server=interface))}</h2>
+        <p class="nm-sub">{h(t("net_pending"))}</p>
+        <p class="net-info {'net-warn' if changed_ip else ''}">{icon('alert' if changed_ip else 'info',18)}{h(t(warning))}</p>
+        {apply}<button type="button" id="net-back" class="btn btn-secondary">{h(t('net_back'))}</button></aside></div>'''
+
+
 def map_presence(state, peer):
     if not peer.get('enabled'):
         return 'disabled'
