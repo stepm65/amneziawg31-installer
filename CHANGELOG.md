@@ -3,6 +3,13 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.4.0] — 2026-12-14
+
+- **IP addresses.** The grid and list show free, assigned, reserved and system addresses. Pick or enter a client IP, or leave it blank for automatic assignment. Single-address and range reservations also apply to batch creation, imports and client moves.
+- **Network map.** Search by IPv4 address to see which client has a configured route to the destination. This lookup does not probe the remote host.
+- **Client diagnostics.** From the client page or map, review the interface, VPN address, latest handshake, traffic counters, routes and last exported configuration. The downloadable text report excludes keys and tokens.
+- Previewing a QR code on the client page no longer clears the stale configuration warning.
+
 ## [1.3.0] — 2026-12-12
 
 - **Traffic and end date for subscription apps.** The router subscription link now answers with the usual `Subscription-Userinfo` header (upload, download, limit, end date), plus `Profile-Update-Interval` and `Profile-Title`, so apps can show a traffic card. The headers come with `304` too, and with `403` when the client is switched off by its end date or limit, so the card says why. When an owner's shared limit or end date runs out sooner, the card shows it. The body of the answer and the router script do not change.
