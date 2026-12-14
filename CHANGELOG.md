@@ -3,6 +3,10 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.6.1] — 2026-12-14
+
+- The panel reloads the current tab as soon as the AmneziaWG module update finishes and displays the result.
+
 ## [1.6.0] — 2026-12-14
 
 - **Firewall detection.** The wizard checks IPv4 INPUT rules and policy in iptables-nft and iptables-legacy. Active UFW and firewalld keep priority.
