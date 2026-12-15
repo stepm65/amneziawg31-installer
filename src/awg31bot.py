@@ -164,6 +164,8 @@ TEXT = {
         'n_down': '🔴 Сервер <b>{iface}</b> остановлен.', 'n_up': '🟢 Сервер <b>{iface}</b> снова работает.',
         'n_allow_missing': '⚠️ <b>{service}</b> · Файрвол больше не разрешает прежний доступ к {port}. Проверьте раздел «Порты».',
         'n_udp_diff': '⚠️ <b>{iface}</b> · В настройках UDP {port}, интерфейс слушает UDP {live}.',
+        'n_udp_match': '🟢 <b>{iface}</b> · Интерфейс снова слушает настроенный порт UDP {port}.',
+        'n_allow_back': '🟢 <b>{service}</b> · Файрвол снова разрешает прежний доступ к {port}.',
         'n_fw_undo': '↩️ <b>{iface}</b> · Время подтверждения истекло. Изменения правил отменены ({ports}).',
         'n_module_bad': '🔴 Модуль ядра AmneziaWG недоступен ({detail}). После обновления ядра запустите установщик ещё раз: он пересоберёт модуль.',
         'n_module_ok': '🟢 Модуль ядра AmneziaWG снова загружен.',
@@ -338,6 +340,8 @@ TEXT = {
         'n_down': '🔴 Server <b>{iface}</b> is stopped.', 'n_up': '🟢 Server <b>{iface}</b> is running again.',
         'n_allow_missing': '⚠️ <b>{service}</b> · The firewall no longer permits the previous access to {port}. Check Ports.',
         'n_udp_diff': '⚠️ <b>{iface}</b> · Configured for UDP {port}, listening on UDP {live}.',
+        'n_udp_match': '🟢 <b>{iface}</b> · Listening on the configured UDP port {port} again.',
+        'n_allow_back': '🟢 <b>{service}</b> · The firewall allows the previous access to {port} again.',
         'n_fw_undo': '↩️ <b>{iface}</b> · Confirmation timed out. Firewall changes reverted ({ports}).',
         'n_module_bad': '🔴 The AmneziaWG kernel module is unavailable ({detail}). After a kernel update run the installer again: it rebuilds the module.',
         'n_module_ok': '🟢 The AmneziaWG kernel module is loaded again.',
@@ -1802,7 +1806,7 @@ class Bot:
         previous = self.state.get('port_watch', {})
         current = {}
         notified = set()
-        def permitted(key, verdict):
+        def lost_permission(key, verdict):
             if verdict in ('accept', 'policy'):
                 current[key] = True
             elif verdict in ('missing', 'blocked', 'restricted'):
@@ -1811,6 +1815,24 @@ class Bot:
                 current[key] = previous[key]
             return previous.get(key) is True and current.get(key) is False
 
+        # Track only incidents we announced. An initial denied baseline is not an incident.
+        def access_event(prefix, verdicts, service, port):
+            if prefix in notified:
+                return
+            notified.add(prefix)
+            pending = set(previous.get(prefix+'alert', []))
+            lost = [i for i, verdict in enumerate(verdicts) if lost_permission(prefix+str(i), verdict)]
+            pending.update(lost)
+            if lost:
+                self.notify(self.t('n_allow_missing', service=service, port=port))
+            if pending:
+                if all(i < len(verdicts) and verdicts[i] in ('accept', 'policy') for i in pending):
+                    self.notify(self.t('n_allow_back', service=service, port=port))
+                else:
+                    current[prefix+'alert'] = sorted(pending)
+
+        # A second VPN on the same device may have no sample. It cannot restore an old HTTPS alert.
+        measured = {s.get('uplink', '') for s in servers if (s.get('port_health') or {}).get('https')}
         for server in servers:
             running = server.get('running')
             iface = server['interface']
@@ -1820,7 +1842,9 @@ class Bot:
             base = f'{iface}/{dev}/{port}'
             if not sample:
                 for key, value in previous.items():
-                    if (running and key.startswith(base+'/')) or key.startswith('https/'+dev+'/'):
+                    if ((running and key.startswith(base+'/') and
+                         self.on('udp_diff' if key.endswith('/listen') else 'allow_missing'))
+                            or (dev not in measured and self.on('allow_missing') and key.startswith('https/'+dev+'/'))):
                         current.setdefault(key, value)
                 continue
             live = sample.get('live')
@@ -1829,25 +1853,25 @@ class Bot:
                 current[key] = live
                 if live != port and previous.get(key) != live:
                     self.notify(self.t('n_udp_diff', iface=iface, port=port, live=live))
+                elif live == port and previous.get(key) and previous[key] != port:
+                    self.notify(self.t('n_udp_match', iface=iface, port=port))
+            elif running and self.on('udp_diff') and base+'/listen' in previous:
+                current[base+'/listen'] = previous[base+'/listen']
             if not self.on('allow_missing'):
                 continue
 
-            if running and permitted(base+'/udp', sample.get('udp')):
-                self.notify(self.t('n_allow_missing', service=iface, port='UDP '+port))
+            if running:
+                access_event(base+'/udp/', [sample.get('udp')], iface, 'UDP '+port)
             https = sample.get('https')
             if not https:
-                if sample.get('udp') == 'unknown':
+                if dev not in measured and sample.get('udp') == 'unknown':
                     for key, value in previous.items():
                         if key.startswith('https/'+dev+'/'):
                             current.setdefault(key, value)
                 continue
             # One notification for a shared HTTPS port, even on multi-server hosts.
             prefix = f'https/{dev}/{https}/{sample["scope"]}/'
-            losses = [permitted(prefix+str(idx), value)
-                      for idx, value in enumerate(sample['access'])]
-            if any(losses) and prefix not in notified:
-                self.notify(self.t('n_allow_missing', service='Nginx · '+dev, port='TCP '+https))
-                notified.add(prefix)
+            access_event(prefix, sample['access'], 'Nginx · '+dev, 'TCP '+https)
         self.state['port_watch'] = current
 
     def check_servers(self):

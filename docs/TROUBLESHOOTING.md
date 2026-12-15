@@ -1,5 +1,13 @@
 # What to do if…
 
+## VPN connects but large packets are lost
+
+As an administrator, open Clients → Diagnostics → Tunnel MTU and select Test MTU. The connected client must answer ping. Minimal systems may need the `iputils-ping` (Ubuntu) or `iputils` (Rocky Linux) package after an upgrade.
+
+The server sends three ICMP requests per size to this client's VPN address. Sizes include IPv4 and ICMP headers. The inner packets have DF set. The test stops at the smaller of the configured and active MTU. On loss it narrows the interval to at most 8 bytes and retests both sides. Congestion can also cause losses. This does not measure the outer path MTU or the path from the client to a website.
+
+Expand the MTU row or download the report within ten minutes. Settings stay unchanged. The two TCP MSS rules apply to forwarded TCP connections and have no effect on ICMP probes.
+
 Short recipes for common trouble. Every command runs on the server itself as root (`sudo`). Русский: [TROUBLESHOOTING.ru.md](TROUBLESHOOTING.ru.md).
 
 If nothing helps, make a **support report** (Maintenance → Logs → Debugging and report). Keys, tokens and public addresses are replaced in it, but look through it before you send it.

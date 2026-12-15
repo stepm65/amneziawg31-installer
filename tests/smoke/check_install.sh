@@ -300,6 +300,20 @@ if [[ "$mss" == on ]]; then
 elif iptables -w -t mangle -S FORWARD | grep -q TCPMSS; then
     fail 'MSS clamping is off but a rule is there'
 fi
+step 'MTU diagnostics, offline peer and local ICMP probe'
+echo '{"interface":"awg0","name":"team-03"}' | panel_mgr client-check | python3 -c 'import json,sys
+s=json.load(sys.stdin)
+assert s["live_mtu"] == int(s["mtu"]) and s["live_mss"] == s["mss_clamp"], (s["live_mtu"],s["live_mss"])'
+echo '{"interface":"awg0","name":"team-03"}' | panel_mgr client-mtu | python3 -c 'import json,sys
+assert json.load(sys.stdin)["status"] == "offline"'
+if command -v ping >/dev/null; then
+    python3 - <<'PY'
+import runpy
+probe=runpy.run_path('/usr/local/sbin/awg31ctl')['mtu_search']
+probe.__globals__['IFACE']='lo'
+assert probe('127.0.0.1',1280)['status']=='pass'
+PY
+fi
 SUB="$(echo '{"interface":"awg0","name":"team-03"}' | panel_mgr sub-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
 # 1.2: the link is kept for "Show the link" only in the clients database, which only root can read
 # (it holds the clients' private keys anyway); routers are still found by its digest.

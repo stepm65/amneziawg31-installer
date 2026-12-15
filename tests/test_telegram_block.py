@@ -114,19 +114,27 @@ def test_ports_opt_in_and_deduplication(env):
     assert len(notifications(api, 0)) == 6 and 'timed out' in notifications(api, 0)[-1]
     sample.update(udp='accept', live='45670')
     bot.check_ports(servers)
+    bot.check_ports(servers)
+    assert len(notifications(api, 0)) == 10
+    assert all('again' in msg for msg in notifications(api, 0)[-4:])
     sample.update(udp='blocked')
     bot.check_ports(servers)
-    assert len(notifications(api, 0)) == 8
+    assert len(notifications(api, 0)) == 12
     # HTTPS remains independent of VPN state, even with one unavailable sample.
     for server in servers:
         server['running'] = False
     servers[1].pop('port_health')
-    sample.update(access=['accept'], live='45671')
+    sample.update(access=['accept','unknown'], live='45671')
     bot.check_ports(servers)
-    sample.update(access=['blocked'])
+    assert len(notifications(api, 0)) == 12
+    sample.update(access=['accept','policy'])
     bot.check_ports(servers)
     bot.check_ports(servers)
-    assert len(notifications(api, 0)) == 9 and 'TCP 8443' in notifications(api, 0)[-1]
+    assert len(notifications(api, 0)) == 13 and 'again' in notifications(api, 0)[-1]
+    sample.update(access=['blocked','policy'])
+    bot.check_ports(servers)
+    bot.check_ports(servers)
+    assert len(notifications(api, 0)) == 14 and 'TCP 8443' in notifications(api, 0)[-1]
 
 
 def test_each_event_has_its_own_switch(env):
