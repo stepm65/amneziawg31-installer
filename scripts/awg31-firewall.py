@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Root-only, opt-in IPv4 INPUT rules for hosts managed directly with iptables."""
+"""Root-only, opt-in IPv4 rules for iptables, UFW and firewalld."""
 import argparse
 import fcntl
 import hashlib
@@ -16,6 +16,11 @@ import subprocess
 import sys
 import tempfile
 import time
+import importlib.util
+
+_spec = importlib.util.spec_from_file_location('awg31native', Path(__file__).with_name('awg31native.py'))
+native = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(native)
 
 BASE = Path('/var/lib/awg31-panel')
 STATE = Path('/etc/awg31-panel/firewall.json')
@@ -42,11 +47,14 @@ def run(*args, check=True, text=None):
 
 
 def frontend():
-    if shutil.which('ufw') and run('ufw', 'status', check=False).stdout.startswith('Status: active'):
-        return 'ufw'
-    if shutil.which('firewall-cmd') and not run('systemctl', 'is-active', '--quiet', 'firewalld', check=False).returncode:
-        return 'firewalld'
-    return ''
+    status = run('ufw', 'status').stdout if shutil.which('ufw') else 'Status: inactive'
+    if not status.startswith(('Status: active', 'Status: inactive')):
+        raise ValueError(native.ERROR)
+    ufw = status.startswith('Status: active')
+    fire = bool(shutil.which('firewall-cmd') and not run('systemctl', 'is-active', '--quiet', 'firewalld', check=False).returncode)
+    if ufw and fire:
+        return 'conflict'
+    return 'ufw' if ufw else 'firewalld' if fire else ''
 
 
 def read_chain(tool):
@@ -308,6 +316,15 @@ def port_status(server, snapshot=None):
     except (OSError, ValueError, subprocess.SubprocessError):
         report = input_report(None, '', [], device, number, https, nets)
     report.update(port=number, live=live, device=device, https=https, nets=nets, local=local)
+    if report['tool'] in native.TOOLS:
+        try:
+            view = native.inspect(run, report['tool'], device)
+            native.describe(report, view)
+            if snapshot is not None:
+                snapshot['view'] = view
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            report['shared'] = isinstance(exc, native.SharedZone)
+            report['native'] = False
     return report
 
 
@@ -439,7 +456,80 @@ def web_plan(server, payload, report, saved, rules):
     return digest, new
 
 
+def trial_path():
+    return STATE.with_name('firewall-trial.json')
+
+
+def current_trial():
+    path = trial_path() if trial_path().exists() else PENDING
+    return json.loads(path.read_text()) if path.exists() else None
+
+
+def arm_timer(key):
+    run('systemd-run', '--quiet', '--collect', '--unit=awg31-firewall-' + key,
+        f'--on-active={WAIT}s', '--timer-property=AccuracySec=1s', '--property=Restart=on-failure',
+        '--property=RestartSec=5s', '/usr/bin/python3', '/usr/local/libexec/awg31/scripts/awg31-firewall.py',
+        'timeout', '--trial', key)
+
+
+def start_native(server, report, saved, changes, admin):
+    tool = report['tool']
+    trial = dict(id=secrets.token_hex(16), interface=server['interface'], tool=tool,
+                 until=time.monotonic()+WAIT, saved=saved, port=report['port'], device=report['device'],
+                 https=report['https'], nets=report['nets'], zone=report['zone'],
+                 entries=[dict(e, tag=native.tag(tool), layers=[]) for e in changes])
+    # UFW writes persistent configuration immediately. Journal the inverse across reboot.
+    run('systemctl', 'enable', UNIT)
+    arm_timer(trial['id'])
+    write_json(trial_path(), trial)
+    try:
+        native.apply_layer(run, trial, 'live', lambda data: write_json(trial_path(), data))
+        native.verify(native.inspect(run, tool, trial['device']), trial['entries'])
+        if time.monotonic() >= trial['until']:
+            raise ValueError('Firewall confirmation expired')
+        record(trial, 'applied', admin=admin)
+    except Exception:
+        rollback(trial, 'failed', admin)
+        raise
+    return pending_info(trial)
+
+
+def confirm_native(trial, report, saved, view, admin):
+    tool = trial['tool']
+    vpn = any(e['protocol'] == 'udp' for e in trial['entries'])
+    panel = any(e['protocol'] == 'tcp' for e in trial['entries'])
+    if (trial['saved'] != saved or report['tool'] != tool or not view or report['device'] != trial['device']
+            or (vpn and (report['live'] != trial['port'] or report['port'] != trial['port']))
+            or (panel and (not report['panel_eligible'] or report['https'] != trial['https']
+                           or report['nets'] != trial['nets']))):
+        raise ValueError('Firewall settings changed')
+    if time.monotonic() >= trial['until']:
+        raise ValueError('Firewall confirmation expired')
+    native.verify(view, trial['entries'])
+    if tool == 'firewalld':
+        native.apply_layer(run, trial, 'saved', lambda data: write_json(trial_path(), data))
+        native.verify(native.inspect(run, tool, trial['device']), trial['entries'], confirmed=True)
+    state = saved or dict(tool=tool, interfaces=[], panel='', owned=[], zones={})
+    state['zones'][trial['device']] = trial['zone']
+    if vpn:
+        state['interfaces'] = sorted(set(state['interfaces']) | {trial['interface']})
+    if panel:
+        state['panel'] = trial['device']
+    state['owned'].extend(trial['entries'])
+    if time.monotonic() >= trial['until']:
+        raise ValueError('Firewall confirmation expired')
+    write_json(STATE, dict(state, confirmed=trial['id']))
+    trial_path().unlink(missing_ok=True)
+    record(trial, 'confirmed', admin=admin)
+    return {'ok': True}
+
+
 def pending_info(trial):
+    if 'entries' in trial:
+        ports = {e['protocol'].upper()+' '+e['number'] for e in trial['entries']}
+        return dict(id=trial['id'], interface=trial['interface'], ports=sorted(ports),
+                    left=max(0, int(trial['until']-time.monotonic())),
+                    entries=[dict(protocol=e['protocol'], mode=e['mode']) for e in trial['entries']])
     return {'id': trial['id'], 'interface': trial['interface'],
             'left': max(0, int(trial['until'] - time.monotonic())),
             'ports': sorted({option(r, '-p').upper() + ' ' + option(r, '--dport') for r in trial['rules']})}
@@ -454,7 +544,7 @@ def audit_admin():
 
 def record(trial, event, reason='', admin=None):
     admin = admin or audit_admin()
-    target = ' '.join([trial['interface'], *pending_info(trial)['ports'], reason]).strip()
+    target = ' '.join([trial['interface'], trial['tool'], *pending_info(trial)['ports'], reason]).strip()
     admin.audit({'event': 'firewall_' + event, 'target': target})
 
 
@@ -464,6 +554,13 @@ def rollback(trial, reason, admin=None):
         committed = STATE.exists() and json.loads(STATE.read_text()).get('confirmed') == trial['id']
     except (OSError, ValueError):
         committed = False
+    if 'entries' in trial:
+        if not committed:
+            native.undo(run, trial)
+        trial_path().unlink(missing_ok=True)
+        if not committed:
+            record(trial, 'reverted', reason, admin)
+        return
     if committed:
         PENDING.unlink(missing_ok=True)
         return
@@ -490,10 +587,7 @@ def start_trial(server, report, saved, rules, new, admin):
     write_json(PENDING, trial)
     try:
         # Arm before changing INPUT. The root-only record in /run is never restored on boot.
-        run('systemd-run', '--quiet', '--collect', '--unit=awg31-firewall-' + key,
-            f'--on-active={WAIT}s', '--timer-property=AccuracySec=1s', '--property=Restart=on-failure',
-            '--property=RestartSec=5s', '/usr/bin/python3', '/usr/local/libexec/awg31/scripts/awg31-firewall.py',
-            'timeout', '--trial', key)
+        arm_timer(key)
         transaction(tool, rules, [['-I', 'INPUT', str(index + 1), *r] for r in reversed(new)])
         if read_chain(tool) != (report['policy'], expected):
             raise RuntimeError('INPUT changed')
@@ -534,7 +628,7 @@ def confirm_trial(trial, report, saved, rules, admin):
 def web_operation(op, server, payload, admin):
     with LOCK.open('a') as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        trial = json.loads(PENDING.read_text()) if PENDING.exists() else None
+        trial = current_trial()
         if op == 'firewall-revert':
             if not trial or trial['id'] != payload.get('id') or trial['interface'] != server['interface']:
                 raise ValueError('Firewall trial changed')
@@ -542,25 +636,38 @@ def web_operation(op, server, payload, admin):
             return {'ok': True}
         snapshot = {}
         report = port_status(server, snapshot)
+        saved = json.loads(STATE.read_text()) if STATE.exists() else {}
+        report['panel_eligible'] = (not (BASE/'panel-allow-pending.json').exists()
+                                    and not saved.get('public') and report['local'] != report['https'])
+        if report['tool'] in native.TOOLS:
+            report['panel_eligible'] &= saved.get('panel') in (None, '', report['device'])
+            if saved and (saved['tool'] != report['tool'] or
+                          saved.get('zones', {}).get(report['device'], report.get('zone')) != report.get('zone')):
+                report['native'] = False
         if op == 'port-status':
-            report['panel_eligible'] = (not (BASE/'panel-allow-pending.json').exists()
-                                        and not (STATE.exists() and json.loads(STATE.read_text()).get('public'))
-                                        and report['local'] != report['https'])
             if trial:
                 report['pending'] = pending_info(trial)
             return report
-        saved = json.loads(STATE.read_text()) if STATE.exists() else {}
         rules = snapshot.get('rules', [])
         if op == 'firewall-confirm':
             if not trial or trial['id'] != payload.get('id') or trial['interface'] != server['interface']:
                 raise ValueError('Firewall trial changed')
             try:
+                if 'entries' in trial:
+                    return confirm_native(trial, report, saved, snapshot.get('view'), admin)
                 return confirm_trial(trial, report, saved, rules, admin)
             except Exception:
                 rollback(trial, 'confirmation failed', admin)
                 raise
         if trial:
             raise ValueError('Pending firewall confirmation')
+        if report['tool'] in native.TOOLS:
+            digest, changes = native.plan(server, report, snapshot.get('view'), payload.get('choice'), saved)
+            if op == 'firewall-preview':
+                return dict(digest=digest, changes=changes, status=report)
+            if op != 'firewall-apply' or digest != payload.get('digest'):
+                raise ValueError('Firewall settings changed')
+            return start_native(server, report, saved, changes, admin)
         digest, new = web_plan(server, payload, report, saved, rules)
         if op == 'firewall-preview':
             return {'digest': digest, 'status': report, 'changes': [
@@ -571,21 +678,63 @@ def web_operation(op, server, payload, admin):
         return start_trial(server, report, saved, rules, new, admin)
 
 
+def follow_port(args, saved):
+    """Legacy rotations can follow an explicit UDP grant, never delete an unowned rule."""
+    name = args.interface
+    if name in saved.get('interfaces', []) or (saved and saved['tool'] not in native.TOOLS):
+        return
+    tool = frontend()
+    if tool not in native.TOOLS or tool != saved.get('tool', tool):
+        return
+    selected = servers([name])
+    if not selected:
+        return
+    _, device, number, live = selected[0]
+    if live != number or number != port(args.udp):
+        return
+    view = native.inspect(run, tool, device)
+    if view['zone'] != saved.get('zones', {}).get(device, view['zone']):
+        return
+    for layer in (view['live'], view.get('saved', view['live'])):
+        old = port(args.previous)
+        if not any(r[:4] == ('udp', old, native.ANY, 'ALLOW') for r in layer['rules']):
+            return
+        if native.verdict(layer, 'udp', old, native.ANY) != 'accept':
+            return
+        if native.verdict(layer, 'udp', number, native.ANY) != 'missing':
+            return
+    state = saved or dict(tool=tool, interfaces=[], panel='', owned=[], zones={})
+    state['zones'][device] = view['zone']
+    state['interfaces'].append(name)
+    run('systemctl', 'enable', UNIT)
+    native.reconcile(run, state, servers(state['interfaces']), site, lambda data: write_json(STATE, data))
+    print(tool)
+
+
 def main(args):
     command = args.command
     if command == 'timeout':
-        if PENDING.exists():
-            trial = json.loads(PENDING.read_text())
-            if trial['id'] == args.trial:
-                rollback(trial, 'timeout')
+        trial = current_trial()
+        if trial and trial['id'] == args.trial:
+            rollback(trial, 'timeout')
         return
     saved = json.loads(STATE.read_text()) if STATE.exists() else {}
-    if command not in ('detect', 'preview', 'check') and PENDING.exists():
+    if command not in ('detect', 'preview', 'check') and current_trial():
         if command in ('sync', 'remove'):
-            rollback(json.loads(PENDING.read_text()), 'sync')
+            rollback(current_trial(), 'sync')
         else:
             raise ValueError('Pending firewall confirmation')
+    if command == 'follow-port':
+        return follow_port(args, saved)
     if command in ('sync', 'remove') and not saved:
+        return
+    if command in ('sync', 'remove') and saved['tool'] in native.TOOLS:
+        if frontend() != saved['tool']:
+            raise ValueError('Firewall backend changed')
+        native.reconcile(run, saved, servers(saved['interfaces']) if command == 'sync' else [],
+                         site, lambda data: write_json(STATE, data), remove=command == 'remove')
+        if command == 'remove':
+            STATE.unlink()
         return
     if command == 'remove':
         tool = saved['tool']
@@ -598,11 +747,24 @@ def main(args):
     if command == 'detect':
         print(tool, policy, sep=':')
         return
+    if saved and saved.get('tool') != tool:
+        raise ValueError('Firewall backend changed')
     if tool not in BACKENDS:
         print(tool or msg('Фильтрация INPUT через iptables не обнаружена.', 'No iptables INPUT filter detected.'))
         if command in ('check','configure'):
             for name, dev, number, live in servers():
                 print(f'{name} · {dev} · UDP {number} · live {live or "—"}')
+                if tool in native.TOOLS:
+                    view = native.inspect(run, tool, dev)
+                    https, nets, _ = site()
+                    report = dict(port=number, https=https, nets=nets)
+                    native.describe(report, view)
+                    print(f'{tool} {view["zone"]} · UDP {report["udp"]} · HTTPS {https} {report["access"]}')
+                    if 'saved' in report:
+                        print(f'permanent · UDP {report["saved"]["udp"]} · HTTPS {report["saved"]["access"]}')
+            if tool in native.TOOLS:
+                print(msg('Настройка в панели → Порты.', 'Configure in the panel → Ports.'))
+                return
             print(msg('Изменений нет. Проверьте правила вручную.', 'No changes. Check rules manually.'))
             return
         raise ValueError('Direct iptables management unavailable')
@@ -662,7 +824,9 @@ def main(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['detect','preview','configure','install','sync','check','remove','timeout'])
+    parser.add_argument('command', choices=['detect','preview','configure','install','sync','check','remove','timeout','follow-port'])
+    parser.add_argument('--interface')
+    parser.add_argument('--previous')
     parser.add_argument('--trial')
     parser.add_argument('--backend', choices=BACKENDS)
     parser.add_argument('--public', action='store_true')

@@ -10,7 +10,7 @@ APP=/opt/awg31-panel
 CTR=/usr/local/sbin/awg31ctl
 MGR=/usr/local/sbin/awg31mgr
 SUD=/etc/sudoers.d/awg31-panel
-[[ ! -e /run/awg31-firewall-pending.json ]] || die 'Confirm or revert temporary firewall rules before updating'
+[[ ! -e /run/awg31-firewall-pending.json && ! -e /etc/awg31-panel/firewall-trial.json ]] || die 'Confirm or revert temporary firewall rules before updating'
 # Do not require awg0: it may have been deleted while other servers remain.
 # The installed application and controller are checked below.
 [[ -f "$APP/web.py" && -x "$APP/.venv/bin/python3" && -f "$CTR" ]] || die 'Existing panel/controller missing'
@@ -124,6 +124,7 @@ trap - EXIT
 rm -rf "$APP/.venv.old"
 install -d -o root -g root -m 755 /usr/local/libexec/awg31/scripts
 install -o root -g root -m 755 "$DIR/scripts/setup-nginx.sh" /usr/local/libexec/awg31/scripts/setup-nginx.sh
+install -o root -g root -m 644 "$DIR/scripts/awg31native.py" /usr/local/libexec/awg31/scripts/
 install -o root -g root -m 755 "$DIR/scripts/awg31-firewall.py" /usr/local/libexec/awg31/scripts/
 install -o root -g root -m 644 "$DIR/scripts/awg31-firewall.service" /etc/systemd/system/
 if [[ -f /etc/nginx/conf.d/awg31-panel.conf ]] && command -v nginx >/dev/null 2>&1; then

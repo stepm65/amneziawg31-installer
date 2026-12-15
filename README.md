@@ -146,7 +146,9 @@ In **Server → Ports → Configure rules**, select the active VPN listener (UDP
 
 After upgrading, run `sudo awg31 firewall --check`. Verify each VPN UDP port and the public Nginx HTTPS port. Run `sudo awg31 firewall` to review and confirm changes. With a panel address list, allow HTTPS from all IPv4 addresses only if you need public subscriptions. Nginx still restricts sign-in. Let's Encrypt uses TCP 80 for validation and renewal. The panel backend stays local.
 
-AWG31 inserts missing allowances before the final LOG/DROP and updates its rules tagged `awg31-managed-v1` on port changes and boot. Earlier restrictions and provider filters may still block traffic. If UFW or firewalld is active, use that manager. For unattended installs, opt into direct iptables management with `AWG31_OPEN_FIREWALL=yes` and public subscriptions with `AWG31_PUBLIC_SUBSCRIPTIONS=yes`.
+**UFW and firewalld.** Ports checks the uplink, UFW defaults and rules, or the active firewalld zone and its runtime and permanent permissions. Changes use the active manager. UFW writes immediately, so AWG31 keeps a rollback journal across reboots. The firewalld preview distinguishes saving a runtime permission from activating a permanent one. Changes leave other zones and existing administrator rules in place. Review old untagged ports after rotation. Explicit denials, shared zones, conflicting managers and unrecognised rules require manual review. Local checks cannot verify provider filters or end-to-end connectivity.
+
+**Direct iptables.** AWG31 inserts missing allowances before the final LOG/DROP and updates its rules tagged `awg31-managed-v1` on port changes and boot. For unattended installs, opt into direct iptables management with `AWG31_OPEN_FIREWALL=yes` and public subscriptions with `AWG31_PUBLIC_SUBSCRIPTIONS=yes`.
 
 ## Update
 

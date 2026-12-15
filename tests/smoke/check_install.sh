@@ -1047,6 +1047,18 @@ done
 ((proxied)) || fail 'HTTPS proxy lost the panel after the port change'
 grep -q '127.0.0.1:18083;' /etc/nginx/conf.d/awg31-panel.conf || fail 'Nginx site still points to the old port'
 
+if [[ "${CI:-}" == true && -z "${AWG31_SMOKE_FROM:-}" ]] && command -v ufw >/dev/null; then
+    step 'Real UFW in isolated network and mount namespaces'
+    unshare --net --mount --propagation private python3 "$ROOT/tests/smoke/check_native.py" ufw
+fi
+# Run only inside the disposable Rocky VM after the remaining connectivity tests.
+if [[ "${CI:-}" == true && "$ROOT" == /root/src && -f /etc/rocky-release ]]; then
+    step 'Real firewalld on an unused dummy interface in the Rocky test VM'
+    if ! command -v firewall-cmd >/dev/null; then dnf -y -q install firewalld; fi
+    systemctl start firewalld
+    python3 "$ROOT/tests/smoke/check_native.py" firewalld
+fi
+
 bash /usr/local/libexec/awg31/scripts/uninstall.sh --purge --yes
 [[ ! -e /etc/nginx/conf.d/awg31-panel.conf ]] || fail 'Nginx site left behind'
 nginx -t

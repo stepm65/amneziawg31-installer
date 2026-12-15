@@ -704,6 +704,7 @@ step 88 timers
 # Keep optional Nginx wizard installed even if user skips it initially.
 install -d -o root -g root -m 755 /usr/local/libexec/awg31/scripts
 install -o root -g root -m 755 "$DIR/scripts/setup-nginx.sh" /usr/local/libexec/awg31/scripts/setup-nginx.sh
+install -o root -g root -m 644 "$DIR/scripts/awg31native.py" /usr/local/libexec/awg31/scripts/
 install -o root -g root -m 755 "$DIR/scripts/awg31-firewall.py" /usr/local/libexec/awg31/scripts/
 install -o root -g root -m 644 "$DIR/scripts/awg31-firewall.service" /etc/systemd/system/
 install -o root -g root -m 644 "$DIR/scripts/os-support.sh" /usr/local/libexec/awg31/scripts/os-support.sh
@@ -735,6 +736,7 @@ systemctl enable --now awg31-sampler.timer awg31-kernel-check.timer
 # Asked with the questions; done before Nginx, because Let's Encrypt checks the domain on TCP/80.
 FIREWALL_NOTE="$(L "Откройте UDP $PORT в firewall провайдера и сервера." "Open UDP $PORT in the provider and server firewalls.")"
 open_ports() {
+    [[ "$WIZ_FIREWALL" != conflict && "$WIZ_POLICY" != unknown ]] || return 0
     local tool="$1" ports done_ok=1 rule
     ports="$(wiz_fw_ports)"
     if [[ "${AWG31_OPEN_FIREWALL:-yes}" == no ]]; then

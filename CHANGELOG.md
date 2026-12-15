@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.8.1] — 2026-12-15
+
+- **Server → Ports** checks UFW input rules and firewalld zones. Compare current and permanent UDP and HTTPS permissions, including individual Nginx allow-list entries.
+- Preview missing IPv4 permissions, test access and confirm within three minutes. Rollback removes only the new AWG31 rules. The panel refuses ambiguous zones, conflicting managers and explicit denials.
+- Track confirmed rules across restarts and port changes. Legacy port rotations leave existing administrator rules intact.
+
 ## [1.8.0] — 2026-12-14
 
 - **Firewall setup in Ports.** Administrators can review and add missing IPv4 INPUT rules for one VPN listener and the shared HTTPS panel by Nginx allow list. Checks run again before applying the plan.

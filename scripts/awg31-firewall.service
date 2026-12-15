@@ -2,7 +2,8 @@
 Description=Restore approved AWG31 IPv4 input rules
 After=netfilter-persistent.service iptables.service nftables.service ufw.service firewalld.service network-online.target
 Wants=network-online.target
-ConditionPathExists=/etc/awg31-panel/firewall.json
+ConditionPathExists=|/etc/awg31-panel/firewall.json
+ConditionPathExists=|/etc/awg31-panel/firewall-trial.json
 
 [Service]
 Type=oneshot
