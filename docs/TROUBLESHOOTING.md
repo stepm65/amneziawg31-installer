@@ -4,7 +4,11 @@
 
 As an administrator, open Clients → Diagnostics → Tunnel MTU and select Test MTU. The connected client must answer ping. Minimal systems may need the `iputils-ping` (Ubuntu) or `iputils` (Rocky Linux) package after an upgrade.
 
-The server sends three ICMP requests per size to this client's VPN address. Sizes include IPv4 and ICMP headers. The inner packets have DF set. The test stops at the smaller of the configured and active MTU. On loss it narrows the interval to at most 8 bytes and retests both sides. Congestion can also cause losses. This does not measure the outer path MTU or the path from the client to a website.
+The server sends three ICMP requests per size. Sizes include IPv4 and ICMP headers. The inner packets have DF set. Congestion can also cause losses. This does not measure the outer path MTU or the path from the client to a website.
+
+- Quick testing starts with a small packet and the upper bound. On loss it narrows the interval to at most 8 bytes.
+- Extended testing shows intermediate sizes, loss and mean round-trip times. Leave the address blank for the VPN client, or enter one IPv4 host in a network routed through that client. The host needs to answer ping and have a return route.
+- Find optimal MTU checks both sides of the loss boundary down to one byte. Repeat inconsistent tests. Selection is capped by the active interface MTU and the panel maximum of 1420 bytes. Quick and extended tests also respect the configured MTU. Success at an interface limit of 1280 gives no assurance that 1380 will work.
 
 Expand the MTU row or download the report within ten minutes. Settings stay unchanged. The two TCP MSS rules apply to forwarded TCP connections and have no effect on ICMP probes.
 

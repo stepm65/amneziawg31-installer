@@ -1362,6 +1362,13 @@ const awgChart = {
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });
   }
+  for (const form of document.querySelectorAll('.mtu-options form.nm-stack')) {
+    form.addEventListener('submit', () => {
+      form.querySelector('[role="status"]').hidden = false;
+      // Keep the submitter enabled until its mode has been included in the POST.
+      setTimeout(() => { for (const button of form.querySelectorAll('button')) button.disabled = true; }, 0);
+    });
+  }
   for (const btn of document.querySelectorAll('button[data-busy-text]')) {
     const form = btn.form;
     if (!form) continue;

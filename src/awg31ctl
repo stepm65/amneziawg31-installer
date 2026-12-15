@@ -3744,10 +3744,14 @@ def mss_status():
 
 
 def mtu_target(con, data):
-    if set(data) != {'name'} or not isinstance(data['name'], str) or not NAME_RE.fullmatch(data['name']):
+    mode = data.get('mode', 'quick')
+    host = data.get('host', '')
+    if (set(data) - {'name', 'mode', 'host'} or not isinstance(data.get('name'), str)
+            or not NAME_RE.fullmatch(data['name']) or mode not in ('quick', 'extended', 'optimize')
+            or not isinstance(host, str) or len(host) > 15 or (host and mode == 'quick')):
         raise ValueError('Invalid MTU request')
     cfg = get_settings(con)
-    peer = con.execute('SELECT ip,public_key,enabled FROM clients WHERE name=?', (data['name'],)).fetchone()
+    peer = con.execute('SELECT ip,public_key,enabled,routed_subnets FROM clients WHERE name=?', (data['name'],)).fetchone()
     if not peer:
         raise ValueError('Клиент не найден')
     net = parse_network(cfg['subnet'])
@@ -3755,7 +3759,19 @@ def mtu_target(con, data):
     if (not net.network_address < address < net.broadcast_address or str(address) == cfg['server_ip']
             or str(address) in reserved_ips(cfg)):
         raise ValueError('Invalid VPN address')
-    return dict(peer), valid_mtu(cfg['mtu'])
+    target = dict(peer, mode=mode, target=peer['ip'], route=peer['ip']+'/32')
+    if host:
+        try:
+            ip = ipaddress.IPv4Address(host)
+        except ValueError:
+            raise ValueError('Invalid MTU destination') from None
+        routes = [r for r in string_routes(peer['routed_subnets']) if ip in r]
+        if (len(routes) != 1 or routes[0].prefixlen < 8 or routes[0].overlaps(net)
+                or any(routes[0].overlaps(b) for b in ROUTE_BLOCKLIST)
+                or (routes[0].prefixlen < 31 and ip in (routes[0].network_address, routes[0].broadcast_address))):
+            raise ValueError('Invalid MTU destination')
+        target.update(target=str(ip), route=str(routes[0]))
+    return target, valid_mtu(cfg['mtu'])
 
 
 def mtu_ping(address, size):
@@ -3763,40 +3779,56 @@ def mtu_ping(address, size):
     cp = subprocess.run(['ping', '-4', '-n', '-I', IFACE, '-M', 'do', '-c', '3', '-i', '0.2',
                          '-W', '1', '-s', str(size - 28), address],
                         env={**os.environ, 'LC_ALL':'C'}, text=True, capture_output=True, timeout=3)
-    counts = re.search(r'3 packets transmitted, ([0-3]) received', cp.stdout)
+    counts = re.search(r'^3 packets transmitted, ([0-3]) received\b', cp.stdout, re.M)
     if cp.returncode not in (0, 1) or not counts:
         raise RuntimeError('MTU probe unavailable')
-    return int(counts[1])
+    avg = re.search(r'^(?:rtt|round-trip) min/avg/max/(?:mdev|stddev) = [\d.]+/(\d+(?:\.\d+)?)/', cp.stdout, re.M)
+    return int(counts[1]), float(avg[1]) if avg and counts[1] != '0' else None
 
 
-def mtu_search(address, limit):
-    """Bound the search, recheck both sides of a loss boundary and never infer MTU from silence."""
-    samples = []
+def mtu_search(address, limit, mode='quick'):
+    """Test inner packets only. No MTU changes or attempts to exceed the active interface."""
+    samples, latency = [], []
     deadline = _time.monotonic() + 21
 
     def measure(size):
         if _time.monotonic() >= deadline:
             raise TimeoutError
-        replies = mtu_ping(address, size)
+        replies, avg = mtu_ping(address, size)
         samples.append([size, replies])
+        latency.append(avg)
         return replies
 
     def result(status, candidate=None):
-        return dict(status=status, samples=samples, candidate=candidate)
+        return dict(status=status, samples=samples, latency=latency, candidate=candidate)
 
     try:
         baseline = measure(128)
         if baseline != 3:
             return result('unstable' if baseline else 'silent')
         high = limit
-        count = measure(high)
-        if count == 3:
-            return result('pass', high)
-        low = 576
-        if high == low or measure(low) != 3:
-            return result('unstable')
-        # At most seven refinement steps in the supported 576..1420 range.
-        while high - low > 8:
+        if mode == 'quick':
+            if measure(high) == 3:
+                return result('pass', high)
+            low = 576
+            if high == low or measure(low) != 3:
+                return result('unstable')
+        else:
+            # Include several points even for low MTUs. Only a consistent loss boundary
+            # justifies refinement. Small packet loss or recovery above a loss is ambiguous.
+            sizes = sorted({limit, 576, limit*3//4, limit*7//8, limit-32, limit-8})
+            series = [(size, measure(size)) for size in sizes]
+            if all(count == 3 for _, count in series):
+                if mode == 'optimize' and measure(limit) != 3:
+                    return result('unstable')
+                return result('pass', limit)
+            high = next(size for size, count in series if count < 3)
+            if high <= 576 or any(size > high and count == 3 for size, count in series):
+                return result('unstable')
+            low = max(size for size, count in series if count == 3)
+            if mode == 'extended':
+                return result('loss')
+        while high - low > (1 if mode == 'optimize' else 8):
             mid = (low + high) // 2
             if measure(mid) == 3:
                 low = mid
@@ -3811,10 +3843,35 @@ def mtu_search(address, limit):
         return result('error')
 
 
+def mtu_route_active(peer):
+    """Check the actual tunnel peer and reject a different or more specific live route."""
+    dest = ipaddress.IPv4Address(peer['target'])
+    allowed = run('awg', 'show', IFACE, 'allowed-ips')
+    owned = set()
+    for line in allowed.splitlines():
+        fields = line.replace(',', ' ').split()
+        if not fields:
+            continue
+        if fields[0] == peer['public_key']:
+            owned.update(fields[1:])
+        for cidr in fields[1:]:
+            if '/' in cidr and ':' not in cidr and dest in ipaddress.IPv4Network(cidr):
+                if fields[0] != peer['public_key'] or cidr != peer['route']:
+                    return False
+    if not {peer['ip']+'/32', peer['route']} <= owned:
+        return False
+    if peer['target'] != peer['ip']:
+        route = json.loads(run('ip', '-j', '-4', 'route', 'get', peer['target']))
+        return bool(route and route[0].get('dev') == IFACE and route[0].get('type', 'unicast') == 'unicast')
+    return True
+
+
 def client_mtu(peer, configured):
     # Separate lock: neither the manager nor normal controller operations wait for ping.
     live = interface_mtu()
+    mode = peer['mode']
     result = dict(status='offline', live=live, configured=configured, ip=peer['ip'],
+                  mode=mode, target=peer['target'], route=peer['route'],
                   peer_id=hashlib.sha256(peer['public_key'].encode()).hexdigest()[:16])
     if not peer['enabled'] or not live or live < 576:
         return result
@@ -3823,14 +3880,15 @@ def client_mtu(peer, configured):
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             return dict(result, status='busy')
-        # The configured /32 must still belong to this live peer.
         if not live_stats().get(peer['public_key'], {}).get('endpoint'):
             return result
-        allowed = run('awg', 'show', IFACE, 'allowed-ips')
-        if not any(row and row[0] == peer['public_key'] and peer['ip']+'/32' in row[1:]
-                   for row in (line.replace(',', ' ').split() for line in allowed.splitlines())):
-            return dict(result, status='error')
-        result.update(mtu_search(peer['ip'], min(configured, live)))
+        try:
+            if not mtu_route_active(peer):
+                return dict(result, status='route')
+        except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
+            return dict(result, status='route')
+        limit = min(live, 1420 if mode == 'optimize' else configured)
+        result.update(mtu_search(peer['target'], limit, mode))
         return result
 
 

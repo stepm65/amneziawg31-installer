@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.10.1] — 2026-12-15
+
+- **Diagnostics → Tunnel MTU.** Choose a quick test, an extended test or MTU selection. Enter a single routed IPv4 host behind the selected client or leave the field blank for the client's VPN address.
+- The table and downloadable report show packet sizes, replies, loss and mean round-trip time. Selection rechecks both sides of a loss boundary. The interface MTU limits the test. Settings stay unchanged.
+- Separated the results heading from the test summary.
+
 ## [1.10.0] — 2026-12-15
 
 - **Client diagnostics.** The eighth check compares configured and active MTU and checks TCP MSS rules. Administrators can test IPv4 packets to a connected VPN client. Repeated losses at larger sizes yield a suggested size to retest. Reports include the measurements. Settings stay unchanged.

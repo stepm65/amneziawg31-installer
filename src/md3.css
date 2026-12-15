@@ -2233,8 +2233,16 @@ body:has(.nm-zoom){overflow:hidden}
 .nm-test>div{flex:1;min-width:0}
 .nm-test>b{font-size:13px;font-weight:550}
 #mtu.nm-test{scroll-margin-top:90px;align-items:flex-start}
-#mtu.nm-test details{margin-top:6px}
-#mtu.nm-test .ports-list>div{padding-block:6px}
+#mtu.nm-test small{display:block;overflow-wrap:anywhere}
+#mtu.nm-test details{display:block;margin-top:10px;font-size:13px}
+#mtu.nm-test summary{cursor:pointer;line-height:1.55}
+#mtu.nm-test table{width:100%;min-width:0;margin:6px 0 12px;border-collapse:collapse;font-variant-numeric:tabular-nums}
+#mtu.nm-test th,#mtu.nm-test td{text-align:right;white-space:normal;padding:6px 3px;border-bottom:1px solid var(--stroke);font-size:12px}
+#mtu.nm-test th:first-child,#mtu.nm-test td:first-child{text-align:left}
+#mtu .mtu-options form{margin-top:12px;gap:8px}
+#mtu .mtu-options input{display:block;width:100%;margin-top:6px}
+#mtu .mtu-options .btn{max-width:100%;white-space:normal;height:auto;min-height:40px}
+#mtu.nm-test [hidden]{display:none}
 @media(max-width:600px){#mtu.nm-test{display:grid;grid-template-columns:20px minmax(0,1fr);gap:10px}#mtu.nm-test form{grid-column:2}}
 .nm-actions{margin-top:20px}
 @container(max-width:600px){.nm-grid{grid-template-columns:repeat(8,minmax(0,1fr))}.nm-cell{min-height:34px}.nm-test>b{display:none}}
@@ -3363,6 +3371,7 @@ select:not([multiple]):not([size]):disabled{background-image:url("data:image/svg
 .nm-match .nm-node,.nm-highlight,.nm-node:hover,.nm-lan:hover{border-color:var(--amber);color:var(--warn-ink,var(--amber-ink,var(--amber)));background:color-mix(in srgb,var(--amber) 9%,var(--panel))}
 .nm-match:after,.nm-match .nm-lans:not(:empty):before,.nm-highlight:before,.nm-tree:has(.nm-match) .nm-root:before{background:var(--amber)}
 .nm-test{border-bottom:1px solid var(--stroke)}
+#mtu.nm-test th,#mtu.nm-test td{border-bottom:1px solid var(--stroke)}
 .net-layout .net-info{background:var(--panel-2);color:var(--muted)}
 .net-layout .net-warn,.net-affected h2 span{background:var(--warn-soft);color:var(--warn-ink,var(--amber-ink,var(--amber)))}
 .net-pair{color:var(--muted)}
