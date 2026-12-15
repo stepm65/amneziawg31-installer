@@ -87,6 +87,48 @@ def test_summary_follows_the_schedule_and_names_the_period(env, monkeypatch):
 
 
 # ------------------------------------------------------------------ per-event switches and thresholds
+def test_ports_opt_in_and_deduplication(env):
+    bot, api, ctl, _ = env
+    sample = dict(udp='accept', live='45670', https='8443', scope='one', access=['accept', 'policy'])
+    servers = [dict(interface=name, uplink='ens3', running=True, port=45670, port_health=sample)
+               for name in ('awg0', 'awg1')]
+    assert not any(bot.on(e) for e in ('allow_missing','udp_diff','fw_undo'))
+    bot.config['events'] = dict(allow_missing=True, udp_diff=True, fw_undo=True)
+    bot.check_ports(servers)
+    assert not notifications(api, 0)
+    sample.update(udp='unknown', access=['unknown', 'policy'])
+    bot.check_ports(servers)
+    assert not notifications(api, 0)
+    sample.update(udp='missing', live='45671', access=['blocked', 'missing'])
+    bot.check_ports(servers)
+    bot.check_ports(servers)
+    sent = notifications(api, 0)
+    assert len(sent) == 5 and sum('TCP 8443' in s for s in sent) == 1
+    assert sum('UDP 45671' in s for s in sent) == 2
+    bot.check_audit()
+    for reason in ('manual', 'sync', 'timeout'):
+        ctl.audit.append(dict(event='firewall_reverted', timestamp=ctl.stamp(),
+                              target='awg0 iptables-nft TCP 8443 UDP 45670 '+reason))
+    bot.check_audit()
+    bot.check_audit()
+    assert len(notifications(api, 0)) == 6 and 'timed out' in notifications(api, 0)[-1]
+    sample.update(udp='accept', live='45670')
+    bot.check_ports(servers)
+    sample.update(udp='blocked')
+    bot.check_ports(servers)
+    assert len(notifications(api, 0)) == 8
+    # HTTPS remains independent of VPN state, even with one unavailable sample.
+    for server in servers:
+        server['running'] = False
+    servers[1].pop('port_health')
+    sample.update(access=['accept'], live='45671')
+    bot.check_ports(servers)
+    sample.update(access=['blocked'])
+    bot.check_ports(servers)
+    bot.check_ports(servers)
+    assert len(notifications(api, 0)) == 9 and 'TCP 8443' in notifications(api, 0)[-1]
+
+
 def test_each_event_has_its_own_switch(env):
     bot, api, controller, _ = env
     bot.config['events'] = {key: key == 'login_failed' for key in bot_module.EVENTS}
@@ -152,6 +194,7 @@ def test_older_settings_keep_their_meaning(tmp_path):
     config = bot_module.load_config(path)
     assert config['digest'] == '0 9 * * 1' and config['backup_file'] is False
     assert not config['events']['server_state'] and not config['events']['backup_created'] and config['events']['cpu']
+    assert not any(config['events'][key] for key in ('allow_missing','udp_diff','fw_undo'))
     path.write_text(json.dumps({'token': '123456789:' + 'A' * 35, 'admins': [ADMIN], 'digest': 'every day please',
                                 'thresholds': {'cpu': 'x', 'disk': 3, 'memory': 500}}))
     config = bot_module.load_config(path)

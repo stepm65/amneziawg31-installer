@@ -26,7 +26,7 @@ def host(tmp_path, monkeypatch):
     monkeypatch.setattr(fw, 'detect', lambda *a, **k: ('iptables-nft', 'DROP', host.rules.copy()))
     monkeypatch.setattr(fw, 'site', lambda: ('8443', host.nets, True))
     host.vpns = VPN + [('awg1','ens3','45678','45678')]
-    monkeypatch.setattr(fw, 'servers', lambda selected=None:
+    monkeypatch.setattr(fw, 'servers', lambda selected=None, *, sampling=False:
                         [s for s in host.vpns if selected is None or s[0] in selected])
 
     def run(*args, text=None, **kw):

@@ -34,6 +34,7 @@ BACKENDS = ('iptables-nft', 'iptables-legacy', 'iptables')
 RU = os.environ.get('AWG31_LANG', 'ru') != 'en'
 LOCK = Path('/run/lock/awg31-firewall.lock')
 PENDING = Path('/run/awg31-firewall-pending.json')
+HEALTH = Path('/run/awg31-port-health.json')
 WAIT = 180
 
 
@@ -110,7 +111,7 @@ def port(raw):
     return str(value)
 
 
-def servers(selected=None):
+def servers(selected=None, *, sampling=False):
     result = []
     for conf in sorted(CONF.glob('awg*.conf')):
         name = conf.stem
@@ -128,8 +129,14 @@ def servers(selected=None):
         if not re.fullmatch(r'[A-Za-z0-9_.:][A-Za-z0-9_.:-]{0,14}', device):
             raise ValueError(f'{name}: invalid uplink')
         live = ''
-        if not run('ip', 'link', 'show', 'dev', name, check=False).returncode:
-            live = port(run('awg', 'show', name, 'listen-port').stdout.strip())
+        try:
+            if not run('ip', 'link', 'show', 'dev', name, check=False).returncode:
+                live = port(run('awg', 'show', name, 'listen-port').stdout.strip())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            if not sampling:
+                raise
+            # An interface can disappear between the two probes.
+            live = None
         result.append((name, device, configured, live))
     return result
 
@@ -711,8 +718,56 @@ def follow_port(args, saved):
     print(tool)
 
 
+def monitor():
+    """One read-only sample per minute, outside the manager lock. Never sample trial rules."""
+    if current_trial():
+        return
+    try:
+        tool, policy, rules = detect(include_empty=True)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        tool, policy, rules = None, '', []
+    try:
+        https, nets, _ = site()
+    except (OSError, ValueError):
+        https, nets = None, []
+    views, samples = {}, {}
+    for name, dev, number, live in servers(sampling=True):
+        if not live and not https:
+            continue
+        row = dict(port=number, device=dev, live=live, tool=tool, udp='unknown')
+        samples[name] = row
+        try:
+            if tool in native.TOOLS:
+                if dev not in views:
+                    views[dev] = None
+                    views[dev] = native.inspect(run, tool, dev)
+                if not views[dev]:
+                    continue
+                view = views[dev]['live']
+                if live:
+                    row['udp'] = native.verdict(view, 'udp', number, native.ANY)
+                access = [native.verdict(view, 'tcp', https, net) for net in nets or [native.ANY]] if https else []
+            elif tool in BACKENDS:
+                if live:
+                    row['udp'] = input_verdict(rules, policy, 'udp', number, dev)
+                access = [input_verdict(rules, policy, 'tcp', https, source=net)
+                          for net in nets or [native.ANY]] if https else []
+            else:
+                continue
+            if https and access:
+                # A changed ACL is a new baseline. Do not copy addresses to the bot.
+                scope = hashlib.sha256(json.dumps(nets).encode()).hexdigest()[:16]
+                row.update(https=https, scope=scope, access=access)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+    if not current_trial():
+        write_json(HEALTH, samples)
+
+
 def main(args):
     command = args.command
+    if command == 'monitor':
+        return monitor()
     if command == 'timeout':
         trial = current_trial()
         if trial and trial['id'] == args.trial:
@@ -824,7 +879,7 @@ def main(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['detect','preview','configure','install','sync','check','remove','timeout','follow-port'])
+    parser.add_argument('command', choices=['detect','preview','configure','install','sync','check','remove','timeout','follow-port','monitor'])
     parser.add_argument('--interface')
     parser.add_argument('--previous')
     parser.add_argument('--trial')
@@ -837,7 +892,7 @@ if __name__ == '__main__':
     parser.add_argument('--acme', action='store_true')
     options = parser.parse_args()
     try:
-        if options.command in ('detect', 'preview', 'check'):
+        if options.command in ('detect', 'preview', 'check', 'monitor'):
             main(options)
         else:
             with LOCK.open('a') as lock:

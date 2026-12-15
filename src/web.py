@@ -181,6 +181,7 @@ TG_EVENT_GROUPS = (
     ('security', 'shield', ('login', 'login_failed', 'password', 'owner_export', 'totp_recovery')),
     ('backups', 'archive', ('backup_created', 'backup_failed', 'upload_failed', 'verify_failed')),
     ('system', 'cpu', ('cpu', 'memory', 'disk')),
+    ('ports', 'shield', ('allow_missing', 'udp_diff', 'fw_undo')),
 )
 TG_THRESHOLD_EVENTS = ('cpu', 'memory', 'disk')
 TG_SCHEDULES = (('0 * * * *', 'tg_s_hourly'), ('0 */6 * * *', 'tg_s_6h'), ('0 */12 * * *', 'tg_s_12h'),

@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.9.0] — 2026-12-15
+
+- **Overview.** The existing summary and running server cards warn administrators about mismatched UDP ports, missing permissions or denied access. Select the warning to open Ports.
+- **Client diagnostics.** The administrator's checklist and report now cover the incoming UDP port. Expand the history under Ports to see AWG31 rule trials, confirmations and rollbacks.
+- **Telegram.** Three optional port and firewall events appear in the existing Notifications section. All three default to off.
+
 ## [1.8.1] — 2026-12-15
 
 - **Server → Ports** checks UFW input rules and firewalld zones. Compare current and permanent UDP and HTTPS permissions, including individual Nginx allow-list entries.

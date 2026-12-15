@@ -121,6 +121,8 @@ def _interface_uptime(name):
 @app.get('/api/overview/telemetry')
 def fleet_telemetry(request: Request):
     require_auth(request)
+    admin = is_admin(request)
+    lang = lang_of(request)
     instances=[]
     total_rx=total_tx=total_connected=0
     for server in server_list():
@@ -142,6 +144,8 @@ def fleet_telemetry(request: Request):
         except (RuntimeError,ValueError,TypeError,KeyError):
             # A stopped/unavailable peer must not blank all other servers.
             pass
+        if admin:
+            stats['port_warning'] = fleet_port_warning(server, lang)
         if stats['running']:stats['uptime']=_interface_uptime(name)
         instances.append(stats)
     return Response(json.dumps({'rx':total_rx,'tx':total_tx,'connected':total_connected,

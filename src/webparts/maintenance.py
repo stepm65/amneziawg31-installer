@@ -372,7 +372,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                     tg_row(t('tg_api'),t('tg_api_hint'),f'<input name="api_base" value="{h(api_value)}" placeholder="https://api.telegram.org" spellcheck="false" autocomplete="off">'),
                 ))
                 groups=bot.get('notify') or {}
-                chosen=bot.get('events') or {e:bool(groups.get(g,True)) for g,_,events in TG_EVENT_GROUPS for e in events}
+                chosen=bot.get('events') or {e:bool(groups.get(g,g!='ports')) for g,_,events in TG_EVENT_GROUPS for e in events}
                 limits=bot.get('thresholds') or {}
                 presets=dict(TG_SCHEDULES)
                 current={'daily':'0 9 * * *','weekly':'0 9 * * 1'}.get(bot.get('digest','off'),bot.get('digest','off'))
@@ -397,7 +397,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                         items+=check
                     count=sum(1 for e in events if chosen.get(e))
                     title=h(t('tg_g_'+group))
-                    cards+=(f'<fieldset class="tg-card" data-tg-group><legend class="tg-legend">{title}</legend>'
+                    cards+=(f'<fieldset class="tg-card" data-tg-group="{h(group)}"><legend class="tg-legend">{title}</legend>'
                             f'<div class="tg-card-head" aria-hidden="false">{icon(glyph,17)}<strong aria-hidden="true">{title}</strong>'
                             f'<span class="tg-count" data-tg-count>{count}/{len(events)}</span>'
                             f'<input type="checkbox" class="tg-group-toggle" data-tg-all aria-label="{h(t("tg_all"))}: {title}"'

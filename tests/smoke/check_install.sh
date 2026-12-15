@@ -98,6 +98,12 @@ step 'Firewall rules of a full-tunnel server'
 input_before="$(iptables -w -S INPUT)"
 echo '{"interface":"awg0"}' | runuser -u awgpanel -- sudo -n "$MGR" port-status \
     | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["live"] == s["port"] and s["local"] == "18080", s'
+step 'Read-only firewall sample and dashboard inventory'
+systemctl cat awg31-sampler.service | grep -q 'awg31-firewall.py monitor' || fail 'missing port sampler'
+python3 /usr/local/libexec/awg31/scripts/awg31-firewall.py monitor
+"$MGR" servers | python3 -c 'import json,sys
+s = next(s for s in json.load(sys.stdin)["servers"] if s["interface"] == "awg0")
+assert s["port_health"]["live"] == str(s["port"]), s'
 firewall_report="$(awg31 firewall --check)"
 printf '%s\n' "$firewall_report"
 [[ "$firewall_report" == *"awg0 · "*"UDP $(awg show awg0 listen-port)"* ]] || fail 'firewall check missed the live VPN port'
