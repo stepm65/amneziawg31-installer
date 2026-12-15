@@ -3867,7 +3867,7 @@ def main():
         raise ValueError('Неподдерживаемая команда')
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     if sys.argv[1] in ('probe', 'client-mtu'):
-        # Only the settings are read under the lock: the panel stays usable while the check listens.
+        # Read settings and the selected peer under the lock, release it before the network test.
         data = read_json()
         with open(LOCK, 'a+') as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)

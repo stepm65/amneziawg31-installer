@@ -314,6 +314,34 @@ probe.__globals__['IFACE']='lo'
 assert probe('127.0.0.1',1280)['status']=='pass'
 PY
 fi
+if [[ -z "${AWG31_SMOKE_FROM:-}" ]]; then
+    step 'MTU through a real local AmneziaWG peer in a separate network namespace'
+    (
+        # The client interface keeps its original namespace for the outer UDP socket.
+        # Only its inner address goes into the isolated namespace. No external traffic.
+        ip netns add mtu-client
+        trap 'ip netns del mtu-client' EXIT
+        ip link add mtupeer type amneziawg
+        ip link set mtupeer netns mtu-client
+        peer='{"interface":"awg0","name":"team-03"}'
+        addr="$(echo "$peer" | panel_mgr download | python3 -c 'import json,sys; print(json.load(sys.stdin)["ip"])')"
+        listen="$(awg show awg0 listen-port)"
+        echo "$peer" | panel_mgr download | python3 -c '
+import json,sys
+for line in json.load(sys.stdin)["config"].splitlines():
+    if line.startswith(("Address =", "DNS =", "MTU =")): continue
+    print("Endpoint = 127.0.0.1:"+sys.argv[1] if line.startswith("Endpoint =") else line)' "$listen" \
+            | ip netns exec mtu-client awg setconf mtupeer /dev/stdin
+        ip -n mtu-client addr add "$addr/32" dev mtupeer
+        ip -n mtu-client link set mtupeer mtu 1420 up
+        ip -n mtu-client route add default dev mtupeer
+        gateway="$(ip -4 -o addr show dev awg0 | awk 'NR==1 {split($4,a,"/");print a[1]}')"
+        ip netns exec mtu-client ping -4 -n -c 5 -W 2 "$gateway" >/dev/null
+        echo "$peer" | panel_mgr client-mtu | python3 -c 'import json,sys
+s=json.load(sys.stdin)
+assert s["status"]=="pass" and s["samples"][-1]==[s["live"],3], (s["status"],s.get("samples"))'
+    )
+fi
 SUB="$(echo '{"interface":"awg0","name":"team-03"}' | panel_mgr sub-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
 # 1.2: the link is kept for "Show the link" only in the clients database, which only root can read
 # (it holds the clients' private keys anyway); routers are still found by its digest.
