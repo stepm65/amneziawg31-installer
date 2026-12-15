@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.10.2] — 2026-12-15
+
+- **Diagnostics → Tunnel MTU** adds an optional test above the current MTU. After explicit confirmation, the server temporarily sets the running interface to 1420. All clients on that interface can be affected. Set the test client to 1420 manually and restore it afterwards.
+- Ten probes per measurement, repeated boundary checks and a tested suggestion with a margin. Stop early or let the server restore and verify its original MTU. An independent systemd timer provides a fallback if the worker exits. Saved settings and the existing tests are unchanged.
+
 ## [1.10.1] — 2026-12-15
 
 - **Diagnostics → Tunnel MTU.** Choose a quick test, an extended test or MTU selection. Enter a single routed IPv4 host behind the selected client or leave the field blank for the client's VPN address.

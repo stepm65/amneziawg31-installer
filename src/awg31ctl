@@ -3774,12 +3774,12 @@ def mtu_target(con, data):
     return target, valid_mtu(cfg['mtu'])
 
 
-def mtu_ping(address, size):
+def mtu_ping(address, size, count=3):
     # size is the whole inner IPv4 packet, including the IPv4 and ICMP headers.
-    cp = subprocess.run(['ping', '-4', '-n', '-I', IFACE, '-M', 'do', '-c', '3', '-i', '0.2',
+    cp = subprocess.run(['ping', '-4', '-n', '-I', IFACE, '-M', 'do', '-c', str(count), '-i', '0.2',
                          '-W', '1', '-s', str(size - 28), address],
                         env={**os.environ, 'LC_ALL':'C'}, text=True, capture_output=True, timeout=3)
-    counts = re.search(r'^3 packets transmitted, ([0-3]) received\b', cp.stdout, re.M)
+    counts = re.search(rf'^{count} packets transmitted, ([0-{count}]) received\b', cp.stdout, re.M)
     if cp.returncode not in (0, 1) or not counts:
         raise RuntimeError('MTU probe unavailable')
     avg = re.search(r'^(?:rtt|round-trip) min/avg/max/(?:mdev|stddev) = [\d.]+/(\d+(?:\.\d+)?)/', cp.stdout, re.M)
@@ -3866,6 +3866,212 @@ def mtu_route_active(peer):
     return True
 
 
+# A short state lock coordinates the web request, the detached probe and a separate
+# systemd timer. Neither the global controller lock nor this lock is held during ping.
+TRIAL_RUN = Path('/run')
+TRIAL_ACTIVE = ('starting', 'running')
+
+
+def trial_path(suffix):
+    return TRIAL_RUN / ('awg31-mtu-' + IFACE + suffix)
+
+
+def trial_read():
+    try:
+        return json.loads(trial_path('.json').read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def trial_write(state):
+    atomic_write(trial_path('.json'), json.dumps(state))
+
+
+def trial_index():
+    try:
+        return int((Path('/sys/class/net') / IFACE / 'ifindex').read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def trial_matches(state, peer):
+    return state.get('ip') == peer['ip'] and state.get('key') == peer['public_key']
+
+
+def trial_view(state):
+    if not state:
+        return {}
+    result = {k: state[k] for k in ('id', 'status', 'original', 'size', 'sent', 'best', 'candidate',
+                                   'restored', 'samples', 'latency', 'ts') if k in state}
+    result['remaining'] = max(0, int(state['deadline'] - _time.monotonic()))
+    return result
+
+
+def trial_change(size):
+    subprocess.run(['ip', 'link', 'set', 'dev', IFACE, 'mtu', str(size)],
+                   check=True, capture_output=True, timeout=3)
+
+
+def trial_finish(token, status, candidate=None):
+    with trial_path('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        state = trial_read()
+        if state.get('id') != token or state['status'] not in (*TRIAL_ACTIVE, 'restore_failed'):
+            return {}
+        original = state['original']
+        # Never change a replacement interface or overwrite an administrator's new MTU.
+        if (state['status'] != 'starting' and trial_index() == state['index']
+                and interface_mtu() == 1420):
+            try:
+                trial_change(original)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        restored = trial_index() == state['index'] and interface_mtu() == original
+        state.update(restored=restored, status=status if restored else 'restore_failed',
+                     candidate=candidate if restored else None, ts=_time.time())
+        trial_write(state)
+        return trial_view(state)
+
+
+def trial_unit(token, timer):
+    job = 'mtu-timeout' if timer else 'mtu-worker'
+    options = (['--on-active=120s', '--timer-property=AccuracySec=1s',
+                '--property=Restart=on-failure', '--property=RestartSec=5s']
+               if timer else ['--property=RuntimeMaxSec=110s'])
+    subprocess.run(['systemd-run', '--quiet', '--collect', '--unit=awg31-' + job + '-' + token,
+                    '--setenv=AWG31_INTERFACE=' + IFACE, '--setenv=AWG31_LOCK=' + str(LOCK),
+                    *options, '/usr/bin/python3', '/usr/local/sbin/awg31ctl', job, token],
+                   check=True, capture_output=True, timeout=5)
+
+
+def trial_start(data, peer, configured):
+    if (set(data) != {'name', 'trial', 'confirmed', 'original', 'peer_id', 'ip'}
+            or data['confirmed'] is not True or data['original'] != configured or configured >= 1420
+            or data['ip'] != peer['ip'] or not peer['enabled']
+            or data['peer_id'] != hashlib.sha256(peer['public_key'].encode()).hexdigest()[:16]):
+        raise ValueError('Invalid MTU request')
+    if not live_stats().get(peer['public_key'], {}).get('endpoint') or not mtu_route_active(peer):
+        return {'status': 'offline'}
+    with trial_path('.lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if trial_read().get('status') in TRIAL_ACTIVE:
+            return {'status': 'busy'}
+        index = trial_index()
+        if not index or interface_mtu() != configured:
+            return {'status': 'offline'}
+        token = secrets.token_hex(16)
+        state = dict(id=token, status='starting', name=data['name'], key=peer['public_key'],
+                     ip=peer['ip'], original=configured, index=index, deadline=_time.monotonic()+120,
+                     ts=_time.time(), samples=[], latency=[], sent=0)
+        # No worker can raise the MTU until the independent rollback timer is armed.
+        try:
+            trial_unit(token, True)
+            trial_write(state)
+            trial_unit(token, False)
+        except (OSError, subprocess.SubprocessError):
+            state.update(status='error', restored=interface_mtu() == configured)
+            trial_write(state)
+        return trial_view(state)
+
+
+def trial_control(data):
+    op = data['trial']
+    if (op not in ('status', 'stop') or set(data) != {'trial', 'id', 'name'}
+            or not isinstance(data['id'], str) or not re.fullmatch('[a-f0-9]{32}', data['id'])):
+        raise ValueError('Invalid MTU request')
+    state = trial_read()
+    if data['id'] != state.get('id') or data['name'] != state.get('name'):
+        return {}
+    if op == 'stop':
+        return trial_finish(data['id'], 'stopped') or trial_view(state)
+    return trial_view(state)
+
+
+def trial_measure(state):
+    token = state['id']
+    def progress():
+        with trial_path('.lock').open('a') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            current = trial_read()
+            if (current.get('id') != token or current['status'] != 'running'
+                    or trial_index() != state['index'] or interface_mtu() != 1420):
+                raise InterruptedError
+            if _time.monotonic() >= state['deadline'] - 18:
+                raise TimeoutError
+            trial_write(state)
+
+    def test(size):
+        state.update(size=size, sent=0)
+        progress()
+        received, total = 0, 0
+        complete = True
+        for _ in range(5):
+            n, avg = mtu_ping(state['ip'], size, 2)
+            received += n
+            total += (avg or 0) * n
+            complete &= not n or avg is not None
+            state['sent'] += 2
+            progress()
+        state['samples'].append([size, received])
+        state['latency'].append(total / received if received and complete else None)
+        if received == 10:
+            state['best'] = max(size, state.get('best', 0))
+        progress()
+        return received == 10
+
+    low, high = state['original'], 1420
+    if not test(low):
+        return 'unstable', None
+    if test(high):
+        low = high
+    else:
+        while high - low > 1:
+            mid = (low + high) // 2
+            if test(mid):
+                low = mid
+            else:
+                high = mid
+        if test(high):
+            return 'unstable', None
+    if not test(low):
+        return 'unstable', None
+    # Keep at least ten bytes in reserve when suggesting an increase. Verify it too.
+    candidate = max(state['original'], (low - 10) // 10 * 10)
+    if candidate != state['original'] and not test(candidate):
+        return 'unstable', None
+    return 'complete', candidate
+
+
+def trial_worker(token):
+    status, candidate = 'error', None
+    try:
+        with LOCK.with_name(IFACE + '-mtu.lock').open('a') as probe:
+            fcntl.flock(probe, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            state = trial_read()
+            if state.get('id') != token or state['status'] != 'starting':
+                return
+            peer = dict(ip=state['ip'], target=state['ip'], route=state['ip']+'/32', public_key=state['key'])
+            if not mtu_route_active(peer):
+                return
+            with trial_path('.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                current = trial_read()
+                if (current.get('id') != token or current['status'] != 'starting'
+                        or _time.monotonic() >= state['deadline'] - 30
+                        or trial_index() != state['index'] or interface_mtu() != state['original']):
+                    return
+                state.update(status='running')
+                trial_write(state)
+                trial_change(1420)
+            status, candidate = trial_measure(state)
+    except TimeoutError:
+        status = 'timeout'
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        pass
+    finally:
+        trial_finish(token, status, candidate)
+
+
 def client_mtu(peer, configured):
     # Separate lock: neither the manager nor normal controller operations wait for ping.
     live = interface_mtu()
@@ -3879,6 +4085,8 @@ def client_mtu(peer, configured):
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            return dict(result, status='busy')
+        if trial_read().get('status') in TRIAL_ACTIVE or interface_mtu() != live:
             return dict(result, status='busy')
         if not live_stats().get(peer['public_key'], {}).get('endpoint'):
             return result
@@ -3909,12 +4117,30 @@ def client_check(con):
             pass
     state['interface_routes'] = routes
     state['live_mtu'] = interface_mtu() if state['running'] else None
+    trial = trial_read()
+    if trial.get('name') == name and trial_matches(trial, peer) and (
+            trial['status'] in TRIAL_ACTIVE or 0 <= _time.time() - trial['ts'] < 600):
+        state['mtu_trial'] = trial_view(trial)
+        if trial['status'] == 'restore_failed' and state['live_mtu'] == trial['original']:
+            state['mtu_trial'].update(status='stopped', restored=True)
     state['live_mss'] = mss_status() if state['running'] else 'unknown'
     return state
 
 
 def main():
     if os.geteuid() != 0: raise PermissionError('Контроллер требует root')
+    if len(sys.argv) == 3 and re.fullmatch('[a-f0-9]{32}', sys.argv[2]):
+        if sys.argv[1] == 'mtu-timeout':
+            result = trial_finish(sys.argv[2], 'timeout')
+            if result.get('status') == 'restore_failed':
+                state = trial_read()
+                if (state.get('id') == sys.argv[2] and state['index'] == trial_index()
+                        and interface_mtu() == 1420 and _time.monotonic() < state['deadline'] + 30):
+                    sys.exit(1)  # let systemd retry a transient ip failure
+            return
+        if sys.argv[1] == 'mtu-worker':
+            trial_worker(sys.argv[2])
+            return
     if len(sys.argv) != 2 or sys.argv[1] not in ('init','status','list','add','download','enable','disable','delete','delete-batch','client-network','client-extra','client-policy','settings','sample','history','add-batch','sessions',
                                                     'client-rekey','client-batch','client-invite','invite-redeem',
                                                     'sub-token','sub-fetch','rotate','rotate-schedule','mask-apply','probe',
@@ -3927,16 +4153,23 @@ def main():
     if sys.argv[1] in ('probe', 'client-mtu'):
         # Read settings and the selected peer under the lock, release it before the network test.
         data = read_json()
+        trial = sys.argv[1] == 'client-mtu' and 'trial' in data
+        if trial and data['trial'] != 'start':
+            print(json.dumps(trial_control(data)))
+            return
         with open(LOCK, 'a+') as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             con = get_conn()
             try:
                 if sys.argv[1] == 'client-mtu':
-                    target = mtu_target(con, data)
+                    target = mtu_target(con, {'name': data.get('name')} if trial else data)
                 else:
                     cfg = get_settings(con)
             finally: con.close()
-        result = client_mtu(*target) if sys.argv[1] == 'client-mtu' else probe_port(cfg, data)
+        if trial:
+            result = trial_start(data, *target)
+        else:
+            result = client_mtu(*target) if sys.argv[1] == 'client-mtu' else probe_port(cfg, data)
         print(json.dumps(result, ensure_ascii=False))
         return
     with open(LOCK,'a+') as lock:

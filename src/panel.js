@@ -1029,6 +1029,97 @@ const awgChart = {
   });
 })();
 
+// The controller owns the trial and rollback. This dialog only observes or stops it.
+(function () {
+  const dialog = document.getElementById('trial-dialog');
+  if (!dialog) return;
+  const find = selector => dialog.querySelector(selector);
+  const confirm = find('#trial-confirm'), start = find('#trial-start'), stop = find('#trial-stop');
+  const alert = find('[role=alert]'), data = dialog.dataset;
+  let token = data.token, timer, sequence = 0;
+  function show() {
+    if (!dialog.open) dialog.showModal();
+  }
+  function progress(state) {
+    for (const el of dialog.querySelectorAll('[data-before]')) el.hidden = true;
+    for (const el of dialog.querySelectorAll('[data-during]')) el.hidden = false;
+    find('#trial-size').textContent = state.size ? data.testing.replace('{size}', state.size) : '…';
+    find('progress').value = state.sent || 0;
+    find('#trial-sent').textContent = data.of.replace('{n}', state.sent || 0);
+    find('#trial-best').textContent = state.best ? data.upto.replace('{size}', state.best) : '—';
+    const seconds = state.remaining;
+    find('#trial-clock').textContent = Number.isFinite(seconds)
+      ? [Math.floor(seconds / 60), seconds % 60].map(n => String(n).padStart(2, '0')).join(':') : '—';
+  }
+  function warn(message) {
+    alert.hidden = false;
+    alert.textContent = message;
+  }
+  async function send(trial) {
+    clearTimeout(timer);
+    const current = ++sequence;
+    const body = new URLSearchParams({trial, token, csrf: find('[name=csrf]').value});
+    if (trial === 'start') {
+      if (!confirm.checked || token) return;
+      start.disabled = confirm.disabled = true;
+      body.set('confirmed', 'yes');
+      body.set('original', start.dataset.original);
+      body.set('ip', start.dataset.ip);
+      body.set('peer_id', start.dataset.peer);
+    }
+    if (trial === 'stop') stop.disabled = true;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 15000);
+    try {
+      const response = await fetch(data.path, {method: 'POST', body, signal: controller.signal, cache: 'no-store'});
+      const state = await response.json();
+      if (sequence !== current) return;
+      if (trial === 'start' && ['busy', 'offline'].includes(state.status)) {
+        confirm.disabled = confirm.checked = false;
+        warn(data[state.status]);
+        return;
+      }
+      if (!response.ok || !state.id || (token && token !== state.id)) throw new Error();
+      token = state.id;
+      alert.hidden = true;
+      stop.disabled = false;
+      if (!['starting', 'running'].includes(state.status)) {
+        const url = new URL(location.href);
+        url.hash = 'mtu';
+        history.replaceState(null, '', url);
+        location.reload();
+        return;
+      }
+      progress(state);
+      timer = setTimeout(() => send('status'), 1000);
+    } catch {
+      if (sequence !== current) return;
+      warn(data.unknown);
+      stop.disabled = false;
+      find('#trial-clock').textContent = '—';
+      if (token) timer = setTimeout(() => send('status'), 3000);
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  for (const button of document.querySelectorAll('[data-trial-open]')) {
+    button.addEventListener('click', show);
+  }
+  confirm.checked = false;
+  confirm.addEventListener('change', () => { start.disabled = !confirm.checked; });
+  dialog.addEventListener('close', () => {
+    confirm.checked = false;
+    start.disabled = true;
+  });
+  start.addEventListener('click', () => send('start'));
+  stop.addEventListener('click', () => send('stop'));
+  if (token) {
+    progress({});
+    show();
+    send('status');
+  }
+})();
+
 // Modal dialogs for adding clients (single and batch) and reserving IPs.
 (function(){
   const modals = {};
