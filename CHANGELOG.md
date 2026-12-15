@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.10.0] — 2026-12-15
+
+- **Client diagnostics.** The eighth check compares configured and active MTU and checks TCP MSS rules. Administrators can test IPv4 packets to a connected VPN client. Repeated losses at larger sizes yield a suggested size to retest. Reports include the measurements. Settings stay unchanged.
+- **Ports and Telegram.** Ports shows the UTC time of the firewall check. Existing opt-in alerts now include recovery of firewall permissions and resolution of UDP listener mismatches.
+- **Maintenance.** Updated FastAPI to 0.168.1 and Uvicorn to 0.57.0 on Python 3.11 and newer.
+
 ## [1.9.0] — 2026-12-15
 
 - **Overview.** The existing summary and running server cards warn administrators about mismatched UDP ports, missing permissions or denied access. Select the warning to open Ports.

@@ -26,7 +26,7 @@ CTL = os.environ.get('AWG31_CTL_PATH', '/usr/local/sbin/awg31ctl')
 VALID = re.compile(r'^awg(?:0|[1-9][0-9]?)$')
 OPTIONAL_PROFILE = ('client_to_client', 'private_access', 'ipv6_block', 'host_access', 'mss_clamp', 'endpoint_domain', 'use_domain')
 OPS = {'status', 'list', 'add', 'add-batch', 'download', 'enable', 'disable', 'delete', 'delete-batch', 'settings', 'client-network', 'client-extra', 'client-policy', 'history', 'sessions',
-       'client-rekey', 'client-batch', 'client-invite', 'invite-redeem', 'reserve-ips', 'client-check', 'client-network-preview',
+       'client-rekey', 'client-batch', 'client-invite', 'invite-redeem', 'reserve-ips', 'client-check', 'client-mtu', 'client-network-preview',
        'sub-token', 'sub-fetch', 'rotate', 'rotate-schedule', 'mask-apply', 'probe', 'watch-set', 'client-history', 'once-link', 'once-fetch',
        'share-set', 'routing-check', 'routing-templates', 'routing-batch', 'client-routing', 'routing-services', 'overview'}
 ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop', 'server-restart', 'server-delete',
@@ -803,8 +803,8 @@ def cli():
     """The command line: one operation, JSON on stdout, {"error": ...} on stderr. awg31helper calls this too."""
     try:
         BASE.mkdir(parents=True,exist_ok=True)
-        if len(sys.argv)==2 and sys.argv[1]=='probe':
-            # The packet check only listens for up to 30 seconds: other requests need not wait for it.
+        if len(sys.argv)==2 and sys.argv[1] in ('probe', 'client-mtu'):
+            # Bounded network tests must not block other requests.
             print(json.dumps(main(),ensure_ascii=False))
             return
         with open(BASE/'manager.lock','a+') as lock:

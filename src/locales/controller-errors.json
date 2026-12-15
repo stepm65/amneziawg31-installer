@@ -184,6 +184,9 @@
   "пустой список": "empty list"
  },
  "ru": {
+  "Invalid MTU request": "Некорректный запрос проверки MTU",
+  "Invalid VPN address": "Некорректный VPN-адрес клиента",
+  "MTU probe unavailable": "Не удалось выполнить проверку MTU",
   "A different backup with this name is already on the server": "На сервере уже есть другая копия с таким именем",
   "A module update is already running": "Обновление модуля уже идёт",
   "API server: https://host[:port][/path], or http:// only for 127.0.0.1": "Сервер API: https://host[:port][/path], http:// только для 127.0.0.1",

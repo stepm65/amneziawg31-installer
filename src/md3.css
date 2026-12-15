@@ -2232,6 +2232,10 @@ body:has(.nm-zoom){overflow:hidden}
 .nm-test{border-bottom:1px solid var(--stroke);padding:16px 0;gap:14px}
 .nm-test>div{flex:1;min-width:0}
 .nm-test>b{font-size:13px;font-weight:550}
+#mtu.nm-test{scroll-margin-top:90px;align-items:flex-start}
+#mtu.nm-test details{margin-top:6px}
+#mtu.nm-test .ports-list>div{padding-block:6px}
+@media(max-width:600px){#mtu.nm-test{display:grid;grid-template-columns:20px minmax(0,1fr);gap:10px}#mtu.nm-test form{grid-column:2}}
 .nm-actions{margin-top:20px}
 @container(max-width:600px){.nm-grid{grid-template-columns:repeat(8,minmax(0,1fr))}.nm-cell{min-height:34px}.nm-test>b{display:none}}
 @container(max-width:780px){.nm-board{padding:14px;max-height:none}.nm-head,.nm-lan:after,.nm-lan:before,.nm-branch:before,.nm-branch:after,.nm-root:before,.nm-lans:before{display:none}.nm-tree,.nm-branch,.nm-branches{display:block}.nm-root{padding:0 0 10px}.nm-branches{border-left:2px solid var(--stroke);padding-left:12px}.nm-lans:not(:empty){margin:10px 0 0 14px}.nm-lan{min-height:38px;padding:9px 12px}}

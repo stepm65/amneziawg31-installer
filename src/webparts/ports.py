@@ -209,9 +209,12 @@ def ports_page(request):
                'mono ports-error' if message == 'mismatch' else 'mono')
                + row(t('nf_access').format(tool=manager_name(report)) if managed else t('ports_rule').format(port=number),
                      labels[verdict], 'ports-' + tone))
+    stamp = report.get('checked_at')
+    checked = datetime.fromtimestamp(stamp, timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if stamp else ''
     vpn = f'''<section class="card nm-card nm-stack">
         <div class="nm-bar"><h2>{icon('activity')}VPN · {h(iface)}</h2>
-        <span class="nm-sub">{h(t('server_uplink'))} · {h(device or '—')}</span></div>
+        <span class="nm-sub">{h(t('server_uplink'))} · {h(device or '—')}
+        {h(' · '+t('fw_checked')+' '+checked) if checked else ''}</span></div>
         <dl class="ports-metrics">{metrics}</dl>
         <div class="ports-notice ports-{notice}">{icon('check' if notice == 'ok' else 'alert', 20)}
         <div><strong>{h(summary)}</strong><p>{h(hint)}</p></div></div></section>'''

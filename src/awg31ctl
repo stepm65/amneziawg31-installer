@@ -3722,6 +3722,118 @@ def get_status(con, with_clients=False):
     return result
 
 
+def interface_mtu():
+    try:
+        return int((Path('/sys/class/net') / IFACE / 'mtu').read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def mss_status():
+    """Check both rules installed by firewall_lines, without changing counters or rules."""
+    try:
+        codes = [subprocess.run(
+            ['iptables', '-w', '1', '-t', 'mangle', '-C', 'FORWARD', direction, IFACE,
+             '-p', 'tcp', '--tcp-flags', 'SYN,RST', 'SYN', '-j', 'TCPMSS', '--clamp-mss-to-pmtu'],
+            capture_output=True, timeout=2).returncode for direction in ('-o', '-i')]
+    except (OSError, subprocess.TimeoutExpired):
+        return 'unknown'
+    if any(code not in (0, 1) for code in codes):
+        return 'unknown'
+    return ('off', 'partial', 'on')[codes.count(0)]
+
+
+def mtu_target(con, data):
+    if set(data) != {'name'} or not isinstance(data['name'], str) or not NAME_RE.fullmatch(data['name']):
+        raise ValueError('Invalid MTU request')
+    cfg = get_settings(con)
+    peer = con.execute('SELECT ip,public_key,enabled FROM clients WHERE name=?', (data['name'],)).fetchone()
+    if not peer:
+        raise ValueError('Клиент не найден')
+    net = parse_network(cfg['subnet'])
+    address = ipaddress.IPv4Address(peer['ip'])
+    if (not net.network_address < address < net.broadcast_address or str(address) == cfg['server_ip']
+            or str(address) in reserved_ips(cfg)):
+        raise ValueError('Invalid VPN address')
+    return dict(peer), valid_mtu(cfg['mtu'])
+
+
+def mtu_ping(address, size):
+    # size is the whole inner IPv4 packet, including the IPv4 and ICMP headers.
+    cp = subprocess.run(['ping', '-4', '-n', '-I', IFACE, '-M', 'do', '-c', '3', '-i', '0.2',
+                         '-W', '1', '-s', str(size - 28), address],
+                        env={**os.environ, 'LC_ALL':'C'}, text=True, capture_output=True, timeout=3)
+    counts = re.search(r'3 packets transmitted, ([0-3]) received', cp.stdout)
+    if cp.returncode not in (0, 1) or not counts:
+        raise RuntimeError('MTU probe unavailable')
+    return int(counts[1])
+
+
+def mtu_search(address, limit):
+    """Bound the search, recheck both sides of a loss boundary and never infer MTU from silence."""
+    samples = []
+    deadline = _time.monotonic() + 21
+
+    def measure(size):
+        if _time.monotonic() >= deadline:
+            raise TimeoutError
+        replies = mtu_ping(address, size)
+        samples.append([size, replies])
+        return replies
+
+    def result(status, candidate=None):
+        return dict(status=status, samples=samples, candidate=candidate)
+
+    try:
+        baseline = measure(128)
+        if baseline != 3:
+            return result('unstable' if baseline else 'silent')
+        high = limit
+        count = measure(high)
+        if count == 3:
+            return result('pass', high)
+        low = 576
+        if high == low or measure(low) != 3:
+            return result('unstable')
+        # At most seven refinement steps in the supported 576..1420 range.
+        while high - low > 8:
+            mid = (low + high) // 2
+            if measure(mid) == 3:
+                low = mid
+            else:
+                high = mid
+        if measure(high) == 3 or measure(low) != 3:
+            return result('unstable')
+        return result('lower', low)
+    except FileNotFoundError:
+        return result('missing')
+    except (OSError, RuntimeError, subprocess.TimeoutExpired):
+        return result('error')
+
+
+def client_mtu(peer, configured):
+    # Separate lock: neither the manager nor normal controller operations wait for ping.
+    live = interface_mtu()
+    result = dict(status='offline', live=live, configured=configured, ip=peer['ip'],
+                  peer_id=hashlib.sha256(peer['public_key'].encode()).hexdigest()[:16])
+    if not peer['enabled'] or not live or live < 576:
+        return result
+    with LOCK.with_name(IFACE + '-mtu.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return dict(result, status='busy')
+        # The configured /32 must still belong to this live peer.
+        if not live_stats().get(peer['public_key'], {}).get('endpoint'):
+            return result
+        allowed = run('awg', 'show', IFACE, 'allowed-ips')
+        if not any(row and row[0] == peer['public_key'] and peer['ip']+'/32' in row[1:]
+                   for row in (line.replace(',', ' ').split() for line in allowed.splitlines())):
+            return dict(result, status='error')
+        result.update(mtu_search(peer['ip'], min(configured, live)))
+        return result
+
+
 def client_check(con):
     name = str(read_json().get('name', ''))
     state = get_status(con, with_clients=True)
@@ -3738,6 +3850,8 @@ def client_check(con):
         except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
             pass
     state['interface_routes'] = routes
+    state['live_mtu'] = interface_mtu() if state['running'] else None
+    state['live_mss'] = mss_status() if state['running'] else 'unknown'
     return state
 
 
@@ -3749,18 +3863,23 @@ def main():
                                                     'client-export','client-import','watch-set','owner-sync','import-batch','client-history',
                                                     'once-link','once-fetch','db-maintain','metrics',
                                                     'client-routing','routing-refresh','share-set','routing-check',
-                                                    'routing-templates','routing-batch','routing-services','overview','reserve-ips','client-check','client-network-preview'):
+                                                    'routing-templates','routing-batch','routing-services','overview','reserve-ips','client-check','client-mtu','client-network-preview'):
         raise ValueError('Неподдерживаемая команда')
     LOCK.parent.mkdir(parents=True, exist_ok=True)
-    if sys.argv[1] == 'probe':
-        # Only the settings are read under the lock: the panel stays usable while the check listens.
+    if sys.argv[1] in ('probe', 'client-mtu'):
+        # Read settings and the selected peer under the lock, release it before the network test.
         data = read_json()
         with open(LOCK, 'a+') as lock:
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             con = get_conn()
-            try: cfg = get_settings(con)
+            try:
+                if sys.argv[1] == 'client-mtu':
+                    target = mtu_target(con, data)
+                else:
+                    cfg = get_settings(con)
             finally: con.close()
-        print(json.dumps(probe_port(cfg, data), ensure_ascii=False))
+        result = client_mtu(*target) if sys.argv[1] == 'client-mtu' else probe_port(cfg, data)
+        print(json.dumps(result, ensure_ascii=False))
         return
     with open(LOCK,'a+') as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_EX)

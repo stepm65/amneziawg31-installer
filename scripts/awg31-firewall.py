@@ -652,6 +652,7 @@ def web_operation(op, server, payload, admin):
                           saved.get('zones', {}).get(report['device'], report.get('zone')) != report.get('zone')):
                 report['native'] = False
         if op == 'port-status':
+            report['checked_at'] = int(time.time())
             if trial:
                 report['pending'] = pending_info(trial)
             return report
