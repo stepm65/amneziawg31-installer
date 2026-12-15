@@ -57,6 +57,7 @@ EVENTS = {
     'totp_recovery': 'security', 'invite': 'clients', 'owner_limit': 'clients', 'shared': 'clients', 'update': 'server', 'rotation': 'server', 'blocking': 'server',
     'backup_created': 'backups', 'backup_failed': 'backups', 'upload_failed': 'backups', 'verify_failed': 'backups',
     'cpu': 'system', 'memory': 'system', 'disk': 'system',
+    'allow_missing': 'ports', 'udp_diff': 'ports', 'fw_undo': 'ports',
 }
 THRESHOLDS = {'cpu': 90, 'memory': 90, 'disk': 90}     # percent; the panel lets each be changed
 LOAD_MINUTES = 3         # CPU must stay above its threshold this many checks in a row
@@ -161,6 +162,9 @@ TEXT = {
                  'Удаление сервера, восстановление из бэкапа, настройки сервера и пароль панели доступны только в веб-панели и консоли.\n\n'
                  'Команды: /menu /servers /clients /status /backup /help'),
         'n_down': '🔴 Сервер <b>{iface}</b> остановлен.', 'n_up': '🟢 Сервер <b>{iface}</b> снова работает.',
+        'n_allow_missing': '⚠️ <b>{service}</b> · Файрвол больше не разрешает прежний доступ к {port}. Проверьте раздел «Порты».',
+        'n_udp_diff': '⚠️ <b>{iface}</b> · В настройках UDP {port}, интерфейс слушает UDP {live}.',
+        'n_fw_undo': '↩️ <b>{iface}</b> · Время подтверждения истекло. Изменения правил отменены ({ports}).',
         'n_module_bad': '🔴 Модуль ядра AmneziaWG недоступен ({detail}). После обновления ядра запустите установщик ещё раз: он пересоберёт модуль.',
         'n_module_ok': '🟢 Модуль ядра AmneziaWG снова загружен.',
         'n_panel_bad': '🔴 Веб-панель не работает (служба awg31-panel: {detail}).', 'n_panel_ok': '🟢 Веб-панель снова работает.',
@@ -332,6 +336,9 @@ TEXT = {
                  'Deleting a server, restoring a backup, server settings and the panel password are available only in the web panel and the console.\n\n'
                  'Commands: /menu /servers /clients /status /backup /help'),
         'n_down': '🔴 Server <b>{iface}</b> is stopped.', 'n_up': '🟢 Server <b>{iface}</b> is running again.',
+        'n_allow_missing': '⚠️ <b>{service}</b> · The firewall no longer permits the previous access to {port}. Check Ports.',
+        'n_udp_diff': '⚠️ <b>{iface}</b> · Configured for UDP {port}, listening on UDP {live}.',
+        'n_fw_undo': '↩️ <b>{iface}</b> · Confirmation timed out. Firewall changes reverted ({ports}).',
         'n_module_bad': '🔴 The AmneziaWG kernel module is unavailable ({detail}). After a kernel update run the installer again: it rebuilds the module.',
         'n_module_ok': '🟢 The AmneziaWG kernel module is loaded again.',
         'n_panel_bad': '🔴 The web panel is down (service awg31-panel: {detail}).', 'n_panel_ok': '🟢 The web panel is running again.',
@@ -557,7 +564,7 @@ def load_config(path=CONFIG):
     groups = {key: bool((data.get('notify') or {}).get(key, True)) for key in ('server', 'clients', 'security', 'backups')}
     chosen = data.get('events') if isinstance(data.get('events'), dict) else {}
     # Older settings had one switch per group: each event starts from its group's switch.
-    events = {key: bool(chosen.get(key, groups.get(group, True))) for key, group in EVENTS.items()}
+    events = {key: bool(chosen.get(key, groups.get(group, group != 'ports'))) for key, group in EVENTS.items()}
     limits = data.get('thresholds') if isinstance(data.get('thresholds'), dict) else {}
     thresholds = {}
     for key, default in THRESHOLDS.items():
@@ -1667,7 +1674,7 @@ class Bot:
         self._save_state()
 
     def on(self, event):
-        return bool(self.config.get('events', {}).get(event, True))
+        return bool(self.config.get('events', {}).get(event, EVENTS.get(event) != 'ports'))
 
     def check_audit(self):
         entries = self.ctl('audit-list').get('entries', [])
@@ -1700,6 +1707,10 @@ class Bot:
             who = str(entry.get('actor', ''))
             if event == 'login_success' and self.on('login'):
                 self.notify(self.t('n_login', target=target) + (self.t('n_by', who=html.escape(who)) if who else ''))
+            elif event == 'firewall_reverted' and self.on('fw_undo'):
+                match = re.fullmatch(r'(awg[0-9]{1,2}) [\w-]+ ((?:UDP|TCP) \d+(?: (?:UDP|TCP) \d+)?) timeout', target)
+                if match:
+                    self.notify(self.t('n_fw_undo', iface=match[1], ports=match[2]))
             elif event in ('panel_updated', 'panel_update_failed', 'panel_rolled_back') and self.on('update'):
                 key = {'panel_updated': 'n_updated', 'panel_update_failed': 'n_update_failed', 'panel_rolled_back': 'n_rolled_back'}[event]
                 self.notify(self.t(key, target=target or '?'))
@@ -1783,8 +1794,64 @@ class Bot:
                     else self.t('n_user_owner_unblocked'))
             self.tell_owner({'telegram_id': owner['telegram_id'], 'name': name}, text)
 
+    def check_ports(self, servers):
+        """Compare consecutive known observations. A failed probe is not a denied port."""
+        if not (self.on('udp_diff') or self.on('allow_missing')):
+            self.state.pop('port_watch', None)
+            return
+        previous = self.state.get('port_watch', {})
+        current = {}
+        notified = set()
+        def permitted(key, verdict):
+            if verdict in ('accept', 'policy'):
+                current[key] = True
+            elif verdict in ('missing', 'blocked', 'restricted'):
+                current[key] = False
+            elif key in previous:
+                current[key] = previous[key]
+            return previous.get(key) is True and current.get(key) is False
+
+        for server in servers:
+            if not server.get('running'):
+                continue
+            iface = server['interface']
+            sample = server.get('port_health') or {}
+            port = str(server.get('port', ''))
+            dev = server.get('uplink', '')
+            base = f'{iface}/{dev}/{port}'
+            if not sample:
+                current.update((k, v) for k, v in previous.items() if k.startswith((base+'/', 'https/'+dev+'/')))
+                continue
+            live = sample.get('live')
+            if self.on('udp_diff') and live:
+                key = base + '/listen'
+                current[key] = live
+                if live != port and previous.get(key) != live:
+                    self.notify(self.t('n_udp_diff', iface=iface, port=port, live=live))
+            if not self.on('allow_missing'):
+                continue
+
+            if permitted(base+'/udp', sample.get('udp')):
+                self.notify(self.t('n_allow_missing', service=iface, port='UDP '+port))
+            https = sample.get('https')
+            if not https:
+                if sample.get('udp') == 'unknown':
+                    for key, value in previous.items():
+                        if key.startswith('https/'+dev+'/'):
+                            current.setdefault(key, value)
+                continue
+            # One notification for a shared HTTPS port, even on multi-server hosts.
+            prefix = f'https/{dev}/{https}/{sample["scope"]}/'
+            losses = [permitted(prefix+str(idx), value)
+                      for idx, value in enumerate(sample['access'])]
+            if any(losses) and prefix not in notified:
+                self.notify(self.t('n_allow_missing', service='Nginx · '+dev, port='TCP '+https))
+                notified.add(prefix)
+        self.state['port_watch'] = current
+
     def check_servers(self):
         servers = self.servers()
+        self.check_ports(servers)
         known = self.state.setdefault('running', {})
         for s in servers:
             iface, running = s['interface'], bool(s.get('running'))

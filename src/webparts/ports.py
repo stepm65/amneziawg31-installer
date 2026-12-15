@@ -84,6 +84,66 @@ def native_diagnostics(t, report, row, labels, message):
     return summary, hint, rules, networks
 
 
+def udp_check(t, report):
+    """Short warning, diagnostic text and tri-state result for the live IPv4 port."""
+    port, live = report.get('port'), report.get('live')
+    tool = manager_name(report) if report.get('tool') else ''
+    if not live:
+        return '', t('ports_stopped' if live == '' else 'ports_unknown'), None
+    if live != port:
+        return t('port_diff'), t('ports_summary_mismatch').format(
+            port=port, live=live, iface=report.get('interface', 'VPN')), False
+    verdict = report.get('udp')
+    if verdict in ('missing', 'blocked'):
+        key = 'port_absent' if verdict == 'missing' else 'port_denied'
+        return t(key).format(tool=tool), t(key+'_detail').format(tool=tool, port=port), False
+    if verdict in ('accept', 'policy'):
+        key = 'port_allow_detail' if verdict == 'accept' else 'port_policy_detail'
+        return '', t(key).format(tool=tool, port=port), True
+    if verdict == 'restricted':
+        return '', t('ports_summary_restricted').format(port=port), None
+    return '', t('ports_unknown'), None
+
+
+def fleet_port_warning(server, lang):
+    report = server.get('port_health')
+    if not server.get('running') or not report:
+        return None
+    label, detail, _ = udp_check(lambda key: tr(lang, key), dict(report, interface=server['interface']))
+    if label:
+        return {'label': label, 'detail': server['interface']+' · '+detail}
+    return None
+
+
+def firewall_history(t, iface):
+    rows = []
+    try:
+        entries = ctl('audit-list', {}).get('entries', [])
+    except RuntimeError:
+        entries = None
+    for entry in reversed(entries or []):
+        event = entry.get('event')
+        if event not in ('firewall_applied', 'firewall_confirmed', 'firewall_reverted'):
+            continue
+        match = re.fullmatch(r'(awg[0-9]{1,2}) [\w-]+ ((?:UDP|TCP) \d+(?: (?:UDP|TCP) \d+)?)(?: (.*))?',
+                             str(entry.get('target', '')))
+        if not match or match[1] != iface:
+            continue
+        key = event.removeprefix('firewall_')
+        if key == 'reverted':
+            key = {'timeout':'timeout', 'manual':'manual', 'sync':'sync', 'failed':'failed',
+                   'confirmation failed':'failed'}.get(match[3], 'reverted')
+        ports = match[2]
+        stamp = str(entry.get('timestamp', ''))[:19].replace('T', ' ')
+        style = 'ports-warn' if event == 'firewall_reverted' else ''
+        rows.append(f'<div><dt>{h(stamp)} UTC · {h(ports)}</dt><dd class="{style}">{h(t("fw_history_"+key))}</dd></div>')
+    body = ('<dl class="ports-list">'+''.join(rows)+'</dl>' if rows else
+            '<p class="nm-sub">'+h(t('fw_history_error' if entries is None else 'fw_history_none'))+'</p>')
+    return f'''<details class="card nm-card"><summary class="nm-bar"><h2>{icon('clock',19)} {h(t('fw_history'))}</h2>
+        <span class="nm-sub">{h(iface)} · {h(t('fw_history_count').format(count=len(rows)))} {icon('chevron-right',15)}</span>
+        </summary>{body}</details>'''
+
+
 def ports_page(request):
     lang = lang_of(request)
     t = lambda key: tr(lang, key)
@@ -211,6 +271,7 @@ def ports_page(request):
         <div class="nm-bar"><h2>{icon('lock')}{h(t('ports_panel'))}</h2><span class="nm-sub">Nginx</span></div>
         <dl class="ports-list">{rows}</dl>{details}</section>'''
     return page(title, f'''<div class="nm-stack ports">{notice_html}{vpn}<div class="ports-columns">{rules}{panel}</div>
+        {firewall_history(t, iface)}
         <p class="nm-sub">{h(t('nf_scope' if managed else 'ports_scope'))}</p></div>''', request, heading_action=action)
 
 

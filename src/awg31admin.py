@@ -804,6 +804,7 @@ TELEGRAM_EVENTS={
     'totp_recovery':'security','invite':'clients','owner_limit':'clients','shared':'clients','update':'server','rotation':'server','blocking':'server',
     'backup_created':'backups','backup_failed':'backups','upload_failed':'backups','verify_failed':'backups',
     'cpu':'system','memory':'system','disk':'system',
+    'allow_missing':'ports','udp_diff':'ports','fw_undo':'ports',
 }
 TELEGRAM_THRESHOLDS={'cpu':90,'memory':90,'disk':90}
 TELEGRAM_API='https://api.telegram.org'
@@ -963,7 +964,7 @@ def telegram_status():
             'viewers':[int(x) for x in config.get('viewers',[])],'lang':config.get('lang','ru'),
             'requests':_requests_or_default(config.get('requests')),
             'notify':groups,
-            'events':{key:bool(chosen.get(key,groups.get(group,True))) for key,group in TELEGRAM_EVENTS.items()},
+            'events':{key:bool(chosen.get(key,groups.get(group,group!='ports'))) for key,group in TELEGRAM_EVENTS.items()},
             'thresholds':thresholds,'digest':digest,
             'backup_file':bool(config.get('backup_file',groups['backups'])),
             'encrypted_backups':backup_key_file().is_file(),
@@ -1192,7 +1193,7 @@ def telegram_set(data):
     digest=telegram_schedule(data.get('digest',config.get('digest','off')))
     old_groups={g:bool((config.get('notify') or {}).get(g,True)) for g in NOTIFY_GROUPS}
     events=config.get('events') if isinstance(config.get('events'),dict) else {}
-    events={key:bool(events.get(key,old_groups.get(group,True))) for key,group in TELEGRAM_EVENTS.items()}
+    events={key:bool(events.get(key,old_groups.get(group,group!='ports'))) for key,group in TELEGRAM_EVENTS.items()}
     if 'events' in data:
         if not isinstance(data['events'],dict): raise ValueError('Invalid notification settings')
         events={key:bool(data['events'].get(key,False)) for key in TELEGRAM_EVENTS}

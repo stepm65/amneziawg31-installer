@@ -284,6 +284,13 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
     if not peer:
         raise HTTPException(404)
     checks, routes = peer_checks(state, peer, t, lang)
+    if is_admin(request):
+        try:
+            status_report = control(request, 'port-status')
+            _, detail, ok = udp_check(t, dict(status_report, interface=state['interface']))
+        except RuntimeError:
+            detail, ok = t('ports_unknown'), None
+        checks.append(('port_check', detail, ok, 'port_fix'))
     ts = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')
     title = f'{t("map_diag")} · {name}'
     notes = [t(fix) for _, _, ok, fix in checks if ok is False]
@@ -297,9 +304,13 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
         lines.extend(notes)
         return Response('\n'.join(lines)+'\n', media_type='text/plain',
                         headers={'Content-Disposition': 'attachment; filename="awg31-diagnostics.txt"', 'Cache-Control': 'no-store'})
+    def result_link(key, ok):
+        if key == 'port_check' and not ok:
+            return f'<a class="quiet-link ports-warn" href="{h(scoped_prefix(request))}/ports">{h(t("port_go"))} {icon("chevron-right",15)}</a>'
+        return f'<b>{h(verdict(ok))}</b>'
     rows = ''.join(f'<div class="nm-test {"nm-warn" if ok is False else "nm-pass" if ok else ""}">'
                    f'{icon("alert" if ok is False else "check" if ok else "info",20)}'
-                   f'<div><h3>{h(t(key))}</h3><small>{h(detail)}</small></div><b>{h(verdict(ok))}</b></div>'
+                   f'<div><h3>{h(t(key))}</h3><small>{h(detail)}</small></div>{result_link(key, ok)}</div>'
                    for key, detail, ok, _ in checks)
     advice = ''.join(f'<p>{h(note)}</p>' for note in notes) or f'<p>{h(t("map_clean"))}</p>'
     lans = ''.join(f'<div class="nm-bar mono">{net}{icon("check" if ok else "alert",17)}</div>' for net, ok in routes)

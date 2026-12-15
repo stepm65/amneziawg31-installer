@@ -34,6 +34,7 @@ BACKENDS = ('iptables-nft', 'iptables-legacy', 'iptables')
 RU = os.environ.get('AWG31_LANG', 'ru') != 'en'
 LOCK = Path('/run/lock/awg31-firewall.lock')
 PENDING = Path('/run/awg31-firewall-pending.json')
+HEALTH = Path('/run/awg31-port-health.json')
 WAIT = 180
 
 
@@ -711,8 +712,54 @@ def follow_port(args, saved):
     print(tool)
 
 
+def monitor():
+    """One read-only sample per minute, outside the manager lock. Never sample trial rules."""
+    if current_trial():
+        return
+    try:
+        tool, policy, rules = detect(include_empty=True)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        tool, policy, rules = None, '', []
+    try:
+        https, nets, _ = site()
+    except (OSError, ValueError):
+        https, nets = None, []
+    views, samples = {}, {}
+    for name, dev, number, live in servers():
+        if not live:
+            continue
+        row = dict(port=number, device=dev, live=live, tool=tool, udp='unknown')
+        samples[name] = row
+        try:
+            if tool in native.TOOLS:
+                if dev not in views:
+                    views[dev] = None
+                    views[dev] = native.inspect(run, tool, dev)
+                if not views[dev]:
+                    continue
+                view = views[dev]['live']
+                row['udp'] = native.verdict(view, 'udp', number, native.ANY)
+                access = [native.verdict(view, 'tcp', https, net) for net in nets or [native.ANY]] if https else []
+            elif tool in BACKENDS:
+                row['udp'] = input_verdict(rules, policy, 'udp', number, dev)
+                access = [input_verdict(rules, policy, 'tcp', https, source=net)
+                          for net in nets or [native.ANY]] if https else []
+            else:
+                continue
+            if https and access:
+                # A changed ACL is a new baseline. Do not copy addresses to the bot.
+                scope = hashlib.sha256(json.dumps(nets).encode()).hexdigest()[:16]
+                row.update(https=https, scope=scope, access=access)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            continue
+    if not current_trial():
+        write_json(HEALTH, samples)
+
+
 def main(args):
     command = args.command
+    if command == 'monitor':
+        return monitor()
     if command == 'timeout':
         trial = current_trial()
         if trial and trial['id'] == args.trial:
@@ -824,7 +871,7 @@ def main(args):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('command', choices=['detect','preview','configure','install','sync','check','remove','timeout','follow-port'])
+    parser.add_argument('command', choices=['detect','preview','configure','install','sync','check','remove','timeout','follow-port','monitor'])
     parser.add_argument('--interface')
     parser.add_argument('--previous')
     parser.add_argument('--trial')
@@ -837,7 +884,7 @@ if __name__ == '__main__':
     parser.add_argument('--acme', action='store_true')
     options = parser.parse_args()
     try:
-        if options.command in ('detect', 'preview', 'check'):
+        if options.command in ('detect', 'preview', 'check', 'monitor'):
             main(options)
         else:
             with LOCK.open('a') as lock:

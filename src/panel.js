@@ -862,6 +862,7 @@ const awgChart = {
       if (el && value !== null && el.textContent !== value) el.textContent = value;
     }
   }
+  const portWarnings = new Map();
   function updateStatus() {
     if (!strip || failures >= 3) return;
     const total = Number(strip.dataset.serversTotal);
@@ -877,13 +878,14 @@ const awgChart = {
       load.dataset.level = worst.level;
       load.textContent = worst.level === 'ok' ? (translate?'Normal':'В норме') : `${worst.name} ${Math.round(worst.pct)}%`;
     }
-    if (!worst && !down.length) return;
+    if (!worst && !down.length && !portWarnings.size) return;
     const parts = [];
     if (down.length) parts.push((translate?'Stopped: ':'Остановлен: ') + down.join(', ') + '.');
     if (worst && worst.level !== 'ok') parts.push(`${worst.name}: ${Math.round(worst.pct)}%.`);
+    if (portWarnings.size) parts.push(portWarnings.values().next().value);
     const level = worst ? worst.level : 'ok';
     if (level === 'crit') setStatus('crit', translate?'Critical load':'Критическая нагрузка', parts.join(' '));
-    else if (level === 'warn' || down.length) setStatus('warn', translate?'Needs attention':'Нужно внимание', parts.join(' '));
+    else if (level === 'warn' || down.length || portWarnings.size) setStatus('warn', translate?'Needs attention':'Нужно внимание', parts.join(' '));
     else setStatus('ok', translate?'All good':'Всё работает',
       translate?'All servers are running, load is normal.':'Все серверы запущены, нагрузка в норме.');
   }
@@ -956,6 +958,14 @@ const awgChart = {
         const name=value.interface;
         if(!live.has(name))continue;
         running.set(name,Boolean(value.running));
+        const warning = main.querySelector(`[data-awg-instance="${name}"] [data-port-warning]`);
+        if (warning) {
+          const issue = value.running && value.port_warning;
+          warning.hidden = !issue;
+          warning.querySelector('b').textContent = issue ? issue.label : '';
+          if (issue) portWarnings.set(name,issue.detail);
+          else portWarnings.delete(name);
+        }
         if(value.running)upCount++;
         if(Number.isFinite(value.connected)){online+=value.connected;known+=value.clients;}
         if(Number.isFinite(value.rx))text(name+'-rx-total',formatBytes(value.rx));

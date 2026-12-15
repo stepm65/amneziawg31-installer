@@ -830,12 +830,16 @@ def infrastructure_overview(request: Request):
     traffic=_dashboard_plot('wan','Трафик внешнего интерфейса' if ru else 'Uplink traffic',
                             'WAN · RX / TX',174,ru=ru,toolbar=False)
     down=[x['interface'] for x in servers if not x.get('running')]
+    warnings = {s['interface']: fleet_port_warning(s, lang) for s in servers} if is_admin(request) else {}
+    first_warning = next((w for w in warnings.values() if w), None)
     if not servers:
         state,status_title,status_sub=('idle','Серверов пока нет' if ru else 'No servers yet',
             'Создайте первый сервер на странице «Серверы».' if ru else 'Create the first server on the Servers page.')
     elif down:
         state,status_title,status_sub=('warn','Нужно внимание' if ru else 'Needs attention',
             ('Остановлен: ' if ru else 'Stopped: ')+', '.join(down)+'.')
+    elif first_warning:
+        state,status_title,status_sub=('warn','Нужно внимание' if ru else 'Needs attention',first_warning['detail'])
     else:
         state,status_title,status_sub=('ok','Всё работает' if ru else 'All good',
             'Все серверы запущены.' if ru else 'All servers are running.')
@@ -894,11 +898,18 @@ def infrastructure_overview(request: Request):
         stop_confirm=('Остановить '+iface+'? Все его клиенты потеряют VPN-соединение.' if ru else 'Stop '+iface+'? Its clients will disconnect.')
         action=('stop' if running else 'start')
         action_label=('Остановить' if running else 'Запустить') if ru else ('Stop' if running else 'Start')
+        warning = warnings.get(iface)
+        port_link = ''
+        if iface in warnings:
+            label = warning['label'] if warning else ''
+            port_link = (f'<a href="/servers/{iface}/ports" class="ports-warn" data-port-warning'
+                         f' title="{h(t("port_go"))}"{"" if label else " hidden"}>'
+                         f'{icon("alert",12)} <b>{h(label)}</b></a>')
         card=f'''<article class="instance-dashboard" data-awg-instance="{h(iface)}">
           <header class="instance-dash-heading"><div class="instance-heading-main">
             <span class="instance-emblem">{icon('server',22)}</span>
             <div><h3>{h(iface)}</h3><p class="instance-dash-meta"><span>{h(info.get('subnet',''))}</span>
-              <span>UDP {h(info.get('port',''))}</span></p></div></div>
+              <span>UDP {h(info.get('port',''))}</span>{port_link}</p></div></div>
             <span class="instance-state {'up' if running else 'down'}" data-instance-state><i></i>{'Запущен' if running and ru else 'Running' if running else 'Остановлен' if ru else 'Stopped'}</span></header>
           <div class="instance-speed-row">
             <div><small><i class="dash-dot rx"></i>{'Получение' if ru else 'Download'}</small><strong id="{iface}-rx-rate">—</strong></div>

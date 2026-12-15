@@ -15,11 +15,13 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+import time
 from importlib.machinery import SourceFileLoader
 from datetime import datetime, timezone
 
 BASE = Path(os.environ.get('AWG31_ROOT', '/var/lib/awg31-panel'))
 CONFIG_DIR = Path(os.environ.get('AWG31_CONFIG_DIR', '/etc/amnezia/amneziawg'))
+PORT_HEALTH = Path('/run/awg31-port-health.json')
 CTL = os.environ.get('AWG31_CTL_PATH', '/usr/local/sbin/awg31ctl')
 VALID = re.compile(r'^awg(?:0|[1-9][0-9]?)$')
 OPTIONAL_PROFILE = ('client_to_client', 'private_access', 'ipv6_block', 'host_access', 'mss_clamp', 'endpoint_domain', 'use_domain')
@@ -87,6 +89,26 @@ def info(iface):
     active = subprocess.run(['ip','link','show',iface], capture_output=True).returncode == 0
     return {'interface':iface,'subnet':config['subnet'],'port':int(config['port']),
             'mtu':int(config['mtu']),'mode':config['mode'],'uplink':config.get('uplink',''),'running':active,'clients':count}
+
+
+def server_inventory():
+    rows = [info(x) for x in interfaces()]
+    try:
+        # The sampler atomically replaces this root-only file under /run.
+        with PORT_HEALTH.open() as stream:
+            age = time.time() - os.fstat(stream.fileno()).st_mtime
+            if not 0 <= age < 150:
+                return rows
+            samples = json.load(stream)
+    except (OSError, ValueError):
+        return rows
+    if isinstance(samples, dict):
+        for row in rows:
+            sample = samples.get(row['interface'])
+            if (row['running'] and isinstance(sample, dict) and sample.get('port') == str(row['port'])
+                    and sample.get('device') == row['uplink']):
+                row['port_health'] = sample
+    return rows
 
 
 def random_subnet(iface, data):
@@ -437,7 +459,7 @@ def main():
     if caller=='awgpanel' and isinstance(actor,str) and re.fullmatch(r'[a-z][a-z0-9_.-]{1,31}',actor):
         os.environ['AWG31_ACTOR']=actor
     admin=load_source('awg31admin',Path(__file__).with_name('awg31admin.py'))
-    if op=='servers': return {'servers':[info(x) for x in interfaces()]}
+    if op=='servers': return {'servers':server_inventory()}
     me=sys.modules[__name__]
     if op=='owners': return admin.owners_list(me,data)
     if op=='owner-set': return admin.owner_set(me,data)

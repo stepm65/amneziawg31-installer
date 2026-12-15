@@ -36,6 +36,8 @@ A new token, other administrators or viewers, another API server and **Clear** a
 
 When backup encryption is on (`sudo awg31 backup-encryption on`) and **backups as files** is on, every new backup is sent to the administrators as a `.gpg` file. Unencrypted archives are never sent.
 
+**Ports and firewall** offers three independent alerts for loss of VPN or panel access, a UDP listener mismatch and firewall trial timeouts. All three default to off. The server samples local rules about once per minute. A loss alert requires previously observed permission. Manual cancellation does not trigger a timeout alert.
+
 ## Client owners
 
 The easiest way is an **invitation**. On the client page, in the block “Access: invitation and key” (or with the **Invite** button of the client in the bot), create a one-time link like `https://t.me/<bot>?start=<code>` and forward it to the person. They open it, press **Start** and become the owner of the client at once; there is no need to learn their ID. The link is valid for 1, 7 or 30 days and only once, a new link for the same client cancels the previous one, and a valid one can be revoked. The panel keeps only a fingerprint of the code, so the link is shown only when it is created. You can allow the owner to get the configuration in the bot right there. The administrators are told who used the invitation (event “Invitation used”), and the audit log keeps a record. Guessing is limited to five attempts in ten minutes per person.
