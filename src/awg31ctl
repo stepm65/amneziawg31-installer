@@ -3053,17 +3053,18 @@ def pick_port(current):
 
 
 def host_firewall_port(new, old):
-    """Open the new UDP port in an active ufw or firewalld (and close the old one). A cloud firewall stays the admin's job."""
-    if new == old: return ''
-    if shutil.which('ufw') and 'Status: active' in subprocess.run(['ufw', 'status'], capture_output=True, text=True).stdout:
-        subprocess.run(['ufw', 'allow', f'{new}/udp'], capture_output=True, check=False)
-        subprocess.run(['ufw', 'delete', 'allow', f'{old}/udp'], capture_output=True, check=False)
-        return 'ufw'
-    if shutil.which('firewall-cmd') and subprocess.run(['systemctl', 'is-active', '--quiet', 'firewalld']).returncode == 0:
-        subprocess.run(['firewall-cmd', '--permanent', f'--add-port={new}/udp'], capture_output=True, check=False)
-        subprocess.run(['firewall-cmd', '--permanent', f'--remove-port={old}/udp'], capture_output=True, check=False)
-        subprocess.run(['firewall-cmd', '--reload'], capture_output=True, check=False)
-        return 'firewalld'
+    """Keep legacy rotations scoped. Managed installations are synced by awg31mgr."""
+    helper = Path('/usr/local/libexec/awg31/scripts/awg31-firewall.py')
+    if new == old or not helper.is_file():
+        return ''
+    try:
+        result = subprocess.run([sys.executable, str(helper), 'follow-port', '--interface', IFACE,
+                                 '--previous', str(old), '--udp', str(new)],
+                                capture_output=True, text=True, timeout=25)
+        if not result.returncode:
+            return result.stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        pass
     return ''
 
 

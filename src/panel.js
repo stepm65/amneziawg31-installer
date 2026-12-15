@@ -7,12 +7,12 @@
     const form = total.closest('form');
     const boxes = Array.from(form.querySelectorAll('input[data-rules]'));
     const nets = Array.from(form.querySelectorAll('[data-fw-add]'));
-    const missing = nets[0]?.textContent;
+    for (const net of nets) net.dataset.original = net.textContent;
     function update() {
       const count = boxes.reduce((n, box) => n + (box.checked ? Number(box.dataset.rules) : 0), 0);
       total.textContent = count ? total.dataset.fwCount + ' · ' + count : total.dataset.empty;
       form.querySelector('button').disabled = !count;
-      for (const net of nets) net.textContent = form.elements.panel.checked ? net.dataset.fwAdd : missing;
+      for (const net of nets) net.textContent = form.elements.panel.checked ? net.dataset.fwAdd : net.dataset.original;
     }
     form.addEventListener('change', update);
     window.addEventListener('pageshow', update);

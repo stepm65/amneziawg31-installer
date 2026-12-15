@@ -1,6 +1,89 @@
 # Diagnostics and scoped, temporary IPv4 INPUT rules.
 
 
+def manager_name(report):
+    return 'UFW' if report['tool'] == 'ufw' else report['tool']
+
+
+def manager_title(t, report):
+    if not report.get('native'):
+        return str(report['tool']) + ' · IPv4 · INPUT'
+    scope = t('nf_zone_tag').format(zone=report['zone']) if report['zone'] else t('nf_incoming')
+    return f'{manager_name(report)} · {scope} · IPv4'
+
+
+def native_status(current, saved):
+    if 'blocked' in (current, saved) or 'unknown' in (current, saved):
+        return 'blocked'
+    if current in ('accept','policy'):
+        return 'accept' if saved in ('accept','policy') else 'save'
+    return 'activate' if saved in ('accept','policy') else current
+
+
+def native_statuses(report):
+    saved = report.get('saved', report)
+    return (native_status(report['udp'], saved['udp']),
+            [native_status(k, v) for k,v in zip(report['access'], saved['access'])])
+
+
+def native_diagnostics(t, report, row, labels, message):
+    name, device = manager_name(report), report['device']
+    status, access = native_statuses(report)
+    zone = report['zone']
+    params = dict(tool=name, device=device, zone=zone, port=report['port'])
+    special = {'save': 'temporary', 'activate': 'disabled', 'missing': 'missing'}
+    if message in ('stopped', 'mismatch', 'unreadable'):
+        summary = hint = ''
+    elif status in special:
+        key = 'nf_'+special[status]
+        summary, hint = t(key).format(**params), t(key+'_hint').format(**params)
+    elif status == 'blocked':
+        summary, hint = t('nf_complex'), t('nf_blocked')
+    else:
+        summary = t('ports_summary_'+status).format(**params)
+        hint = t('nf_restricted_hint' if status == 'restricted' else 'nf_allowed_hint').format(**params)
+
+    def state(value, compact=False):
+        if value in ('policy', 'accept'):
+            return t('nf_yes' if compact else 'nf_allow'), 'ports-ok'
+        if value == 'missing' and compact:
+            return t('nf_no'), 'ports-warn'
+        return labels[value], 'ports-warn'
+
+    def table(title, names, live, stored):
+        if not names:
+            return ''
+        if not zone:
+            values = ''.join(row(label, *state(v)) for label,v in zip(names,live))
+            return f'<div class="nf-rows"><strong>{h(title)}</strong><dl class="ports-list">{values}</dl></div>'
+        items = []
+        for label, now, after in zip(names,live,stored):
+            cells = ''
+            for value in (now, after):
+                text, style = state(value, True)
+                cells += f'<span class="{style}">{h(text)}</span>'
+            items.append(f'<div><span class="mono">{h(label)}</span>{cells}</div>')
+        return (f'<div class="nf-grid"><div><span>{h(title)}</span><span>{h(t("nf_now"))}</span>'
+                f'<span>{h(t("nf_saved"))}</span></div>{"".join(items)}</div>')
+
+    link = row(t('server_uplink'), device)
+    if zone:
+        fields = link + row(t('nf_zone'), zone) + row(t('nf_zone_devs'), ', '.join(report['interfaces']))
+    else:
+        fields = row(t('nf_inbound'), t('nf_'+report['policy']), '') + row(t('nf_outbound'), t('nf_'+report['outgoing']), '') + link
+    stored = report.get('saved', report)
+    ports = table(t('nf_ports'), ['UDP '+p for p in [report['port'], *report['other']]],
+                  [report['udp'], *report['others']], [stored['udp'], *stored['others']])
+    rules = f'''<section class="card nm-card"><div class="nm-bar"><h2>{icon('shield')}{h(name)}</h2>
+        <span class="nf-active">{h(t('nf_active'))}</span></div><dl class="ports-list">{fields}</dl>{ports}</section>'''
+    nets = report['nets']
+    title = t('nf_nets') if nets else t('ports_public')
+    if nets and not zone:
+        title += ' · ' + t('ports_coverage').format(count=sum(v in ('accept','policy') for v in report['access']), total=len(nets))
+    networks = table(title, nets or ['0.0.0.0/0'], report['access'], stored['access']) if report['https'] else ''
+    return summary, hint, rules, networks
+
+
 def ports_page(request):
     lang = lang_of(request)
     t = lambda key: tr(lang, key)
@@ -19,10 +102,18 @@ def ports_page(request):
     if pending and pending['interface'] == iface:
         return firewall_pending(request, t, path, pending, report)
     action = notice_html = ''
+    managed = report.get('native', False)
+    if managed:
+        udp, access = native_statuses(report)
+        if 'blocked' in (udp, *access):
+            notice_html = f'<div class="ports-notice ports-warn">{icon("alert")}{h(t("nf_blocked"))}</div>'
+    elif report['tool'] in ('ufw', 'firewalld', 'conflict'):
+        reason = 'nf_conflict' if report['tool']=='conflict' else 'nf_shared' if report.get('shared') else 'nf_complex_hint'
+        notice_html = f'<div class="ports-notice ports-warn">{icon("alert")}{h(t(reason))}</div>'
     if pending:
         target = h(pending['interface'])
         action = f'<a class="btn btn-secondary" href="/servers/{target}/ports">{h(t("fw_other").format(iface=target))}</a>'
-    elif report['tool'] in ('iptables', 'iptables-nft', 'iptables-legacy'):
+    elif report['tool'] in ('iptables', 'iptables-nft', 'iptables-legacy') or (managed and not notice_html):
         if request.query_params.get('configure') == '1':
             return firewall_pick(request, t, path, report)
         action = f'<a class="btn btn-primary" href="{path}?configure=1">{icon("shield",18)}{h(t("fw_manage"))}</a>'
@@ -31,8 +122,13 @@ def ports_page(request):
         notice_html = f'<div role="status" class="ports-notice ports-ok">{icon("check")}{h(t("fw_"+result))}</div>'
     number, live, device = report['port'], report['live'], report['device']
     verdict = report['udp']
+    if managed:
+        verdict = native_statuses(report)[0]
     labels = {'accept': 'ACCEPT', 'policy': t('ports_policy_accept'), 'missing': t('ports_missing'),
               'blocked': t('ports_blocked'), 'restricted': t('ports_restricted'), 'unknown': t('ports_unknown')}
+    labels.update(save=t('nf_runtime'), activate=t('nf_permanent'))
+    if managed:
+        labels['accept'] = t('nf_allow')
     tone = 'ok' if verdict in ('accept', 'policy') else 'warn'
     message = verdict
     if not live:
@@ -40,15 +136,19 @@ def ports_page(request):
     elif live != number:
         message = 'mismatch'
     notice = 'error' if message == 'mismatch' else 'warn' if message != verdict else tone
-    summary = t('ports_summary_' + message).format(port=number, live=live, iface=iface)
-    hint = t('ports_hint_' + message)
+    if managed:
+        summary, hint, native_rules, native_networks = native_diagnostics(t, report, row, labels, message)
+    if not managed or message != verdict:
+        summary = t('ports_summary_' + message).format(port=number, live=live, iface=iface)
+        hint = t('ports_hint_' + message)
     if verdict == 'unknown' and report['tool'] in ('ufw', 'firewalld') and message == verdict:
-        hint = t('ports_manager').format(tool=report['tool'])
+        summary, hint = t('nf_complex'), t('ports_manager').format(tool=manager_name(report))
     listening = f'UDP {live}' if live else t('ports_stopped' if live == '' else 'ports_unknown')
     udp = f'UDP {number}'
     metrics = (row(t('ports_config'), udp) + row(t('ports_live').format(iface=iface), listening,
                'mono ports-error' if message == 'mismatch' else 'mono')
-               + row(t('ports_rule').format(port=number), labels[verdict], 'ports-' + tone))
+               + row(t('nf_access').format(tool=manager_name(report)) if managed else t('ports_rule').format(port=number),
+                     labels[verdict], 'ports-' + tone))
     vpn = f'''<section class="card nm-card nm-stack">
         <div class="nm-bar"><h2>{icon('activity')}VPN · {h(iface)}</h2>
         <span class="nm-sub">{h(t('server_uplink'))} · {h(device or '—')}</span></div>
@@ -75,6 +175,12 @@ def ports_page(request):
         <p class="nm-sub" id="copy-status" aria-live="polite" data-copy-ok="{h(t('copy_ok'))}"
            data-copy-failed="{h(t('copy_failed'))}"></p></section>'''
 
+    if managed:
+        rules = native_rules
+    elif tool in ('ufw', 'firewalld', 'conflict'):
+        name = manager_name(report) if tool != 'conflict' else 'UFW + firewalld'
+        rules = f'''<section class="card nm-card"><h2>{icon('shield')}{h(name)}</h2>
+            <p class="nm-sub">{h(t(reason))}</p></section>'''
     https, local, nets = report['https'], report['local'], report['nets']
     access = report['access']
     rows = row(t('ports_https'), f'TCP {https}' if https else '—')
@@ -95,14 +201,17 @@ def ports_page(request):
             confirmed = bool(access and access[0] in ('accept', 'policy'))
         if not access or (nets and all(item == 'unknown' for item in access)):
             coverage = labels['unknown']
-        rows += row(t('ports_input'), coverage, 'ports-ok' if confirmed else 'ports-warn')
+        if managed:
+            details = native_networks
+        else:
+            rows += row(t('ports_input'), coverage, 'ports-ok' if confirmed else 'ports-warn')
     else:
         details = f'<p class="nm-sub">{h(t("ports_site_error" if https is None else "ports_local"))}</p>'
     panel = f'''<section class="card nm-card">
         <div class="nm-bar"><h2>{icon('lock')}{h(t('ports_panel'))}</h2><span class="nm-sub">Nginx</span></div>
         <dl class="ports-list">{rows}</dl>{details}</section>'''
     return page(title, f'''<div class="nm-stack ports">{notice_html}{vpn}<div class="ports-columns">{rules}{panel}</div>
-        <p class="nm-sub">{h(t('ports_scope'))}</p></div>''', request, heading_action=action)
+        <p class="nm-sub">{h(t('nf_scope' if managed else 'ports_scope'))}</p></div>''', request, heading_action=action)
 
 
 def firewall_step(request, t, path, step, content):
@@ -115,7 +224,7 @@ def firewall_step(request, t, path, step, content):
             if step < 3 else '<span></span>')
     return page(t('ports_title'), f'''<div id="fw-flow" class="nm-stack ports">
         <div class="tools">{back}<div class="phases">{'<i></i>'.join(phases)}</div></div>
-        {content}<p class="nm-sub">{h(t('ports_scope'))}</p></div>''', request)
+        {content}<p class="nm-sub">{h(t('nf_scope'))}</p></div>''', request)
 
 
 def firewall_pick(request, t, path, report):
@@ -129,12 +238,15 @@ def firewall_pick(request, t, path, report):
             <span><span class="lead">{h(label)}</span><span class="desc">{h(desc)}</span></span>
             <span class="badge">{h(badge)}</span>{details}</label>''')
 
-    missing = ('missing', 'restricted', 'blocked')
-    if report['device'] and report['live'] == report['port'] and report['udp'] in missing:
+    managed = report.get('native')
+    missing = ('missing', 'restricted', 'save', 'activate') if managed else ('missing', 'restricted', 'blocked')
+    udp, access = native_statuses(report) if managed else (report['udp'], report['access'])
+    if report['device'] and report['live'] == report['port'] and udp in missing:
+        desc = t('nf_'+udp+'_vpn') if udp in ('save','activate') else t('fw_udp')
+        badge = {'save':'nf_runtime','activate':'nf_permanent'}.get(udp,'ports_'+udp)
         pick('vpn', 'VPN · '+selected_server(request),
-             t('fw_udp').format(port=report['port'], device=report['device']), t('ports_'+report['udp']), 1)
+             desc.format(port=report['port'], device=report['device'], zone=report.get('zone')), t(badge), 1)
     nets = report['nets']
-    access = report['access']
     if (report['https'] and nets and len(nets) == len(access) and 'unknown' not in access
             and '0.0.0.0/0' not in nets and any(v in missing for v in access) and report.get('panel_eligible', True)):
         rows = []
@@ -145,69 +257,89 @@ def firewall_pick(request, t, path, report):
             style = 'warn' if absent else 'ok'
             label = t('fw_missing' if absent else 'fw_already')
             attrs = f' data-fw-add="{h(t("fw_add"))}"' if absent else ''
+            if verdict in ('save', 'activate'):
+                label = t('nf_runtime' if verdict=='save' else 'nf_permanent')
+                attrs = f' data-fw-add="{h(t("nf_"+verdict))}"'
             rows.append(f'<span class="ip"><span class="mono">{h(net)}</span><strong class="ports-{style}">'
                         f'{icon("plus" if absent else "check",16)}<span{attrs}>{h(label)}</span></strong></span>')
         pick('panel', t('fw_web')+' · HTTPS', t('fw_tcp').format(port=report['https']),
              t('ports_coverage').format(count=len(nets)-count, total=len(nets)), count,
              f'<span class="ips">{"".join(rows)}</span>')
-    actions = (f'''<div class="actions"><span class="mut" aria-live="polite" data-fw-count="{h(t('fw_total'))}"
+    intro = t('nf_pick_'+report['tool']).format(**report) if managed else t('fw_pick')
+    actions = (f'''<div class="actions"><span class="mut" aria-live="polite" data-fw-count="{h(t('nf_total' if managed else 'fw_total'))}"
         data-empty="{h(t('fw_none'))}"></span><button class="btn btn-primary" type="submit">{h(t('fw_check'))}
         {icon('arrow',18)}</button></div>''' if parts else f'<p class="desc">{h(t("fw_unavailable"))}</p>')
     return firewall_step(request, t, path, 1, f'''<form class="card nm-card" method="post" action="{path}/preview">
         {csrf(request)}<div class="row"><h2>{icon('shield')}{h(t('fw_title'))}</h2>
-        <span class="mut">{h(report['tool'])} · IPv4 · INPUT</span></div>
-        <p class="desc">{h(t('fw_pick')) if parts else ''}</p>{''.join(parts)}{actions}</form>''')
+        <span class="mut">{h(manager_title(t,report))}</span></div>
+        <p class="desc">{h(intro) if parts else ''}</p>{''.join(parts)}{actions}</form>''')
 
 
 def firewall_review(request, t, path, choice, plan):
     report = plan['status']
+    managed = report.get('native')
+    only_save = all(e.get('mode') == 'save' for e in plan['changes'])
     rows = []
     for item in plan['changes']:
         vpn = item['protocol'] == 'udp'
         label = 'VPN · '+selected_server(request) if vpn else t('fw_web')
         detail = item['device'] if vpn else 'HTTPS · Nginx'
+        mode = item.get('mode','allow')
+        if mode == 'save':
+            detail = t('nf_unchanged')
+        action = t('nf_'+('add' if mode=='allow' else mode)) if managed else 'ACCEPT'
         rows.append(f'''<div class="line"><span class="mono">{h(item['protocol'].upper())} {h(item['number'])}</span>
             <span>{h(label)}<small>{h(detail)}</small></span><span class="mono">{h(item['source'])}
             <small>{h(t('fw_any' if vpn else 'fw_list'))}</small></span>
-            <span class="mono add">{icon('plus',16)} ACCEPT</span></div>''')
+            <span class="mono add">{icon('archive' if mode=='save' else 'plus',16)} {h(action)}</span></div>''')
     heading = ''.join(f'<span>{h(t("fw_"+key))}</span>' for key in ('port','purpose','source','action'))
     tail = ' → '.join(report['tail'])
     position = t('fw_insert' if tail else 'fw_end').format(tail=tail, policy=report['policy'])
+    if managed:
+        position = t('nf_review_'+report['tool']).format(**report)
+    timer = report['tool'] == 'firewalld'
     keep = [t('fw_existing')] + ['UDP '+p for p in report['other']]
     if report['local']:
         keep.append('127.0.0.1:'+report['local'])
-    keep += [net for net, verdict in zip(report['nets'], report['access']) if verdict == 'accept']
+    access = native_statuses(report)[1] if managed else report['access']
+    keep += [net for net, verdict in zip(report['nets'], access) if verdict == 'accept']
     return firewall_step(request, t, path, 2, f'''<form class="card nm-card" method="post" action="{path}/apply">
         {csrf(request)}<input type="hidden" name="digest" value="{h(plan['digest'])}">
         <input type="hidden" name="choice" value="{choice}">
         <div class="row"><h2>{icon('list')}{h(t('fw_preview'))}</h2>
-        <span class="mut">{h(report['tool'])} · IPv4 · INPUT</span></div>
+        <span class="mut">{h(manager_title(t,report))}</span></div>
         <p class="desc">{h(position)}</p><div class="changes"><div class="line head">{heading}</div>{''.join(rows)}</div>
         <div class="unchanged">{icon('lock',18)}<span><b>{h(t('fw_keep'))}</b> · {h(', '.join(keep))}</span></div>
-        <div class="ports-notice ports-warn">{icon('clock')}<div><strong>{h(t('fw_warning'))}</strong>
-        <p>{h(t('fw_hint'))}</p></div></div><div class="actions">
+        <div class="ports-notice ports-warn">{icon('clock')}<div><strong>{h(t('nf_timer' if timer else 'fw_warning'))}</strong>
+        <p>{h(t('nf_timer_hint' if timer else 'fw_hint'))}</p></div></div><div class="actions">
         <a class="btn btn-secondary" href="{path}?configure=1&amp;choice={choice}">{icon('chevron-left',18)}{h(t('fw_choose'))}</a>
-        <button class="btn btn-primary" type="submit">{icon('shield',18)}{h(t('fw_apply'))}</button></div></form>''')
+        <button class="btn btn-primary" type="submit">{icon('shield',18)}{h(t('nf_to_confirm' if only_save else 'fw_apply'))}</button></div></form>''')
 
 
 def firewall_pending(request, t, path, trial, report):
     left = trial['left']
+    entries = trial.get('entries', [])
+    only_save = entries and all(e['mode']=='save' for e in entries)
+    tag = f'<p class="nm-sub">{h(manager_title(t,report))}</p>' if entries else ''
+    instructions = t('nf_verify_hint' if entries else 'fw_verify') if left else t('fw_expired')
     rows = []
     for port in trial['ports']:
         vpn = port.startswith('UDP')
         label = 'VPN' if vpn else t('fw_web')
         detail = report['device'] if vpn else 'Nginx'
+        matching = [e for e in entries if e['protocol']==('udp' if vpn else 'tcp')]
+        added = t('nf_unchanged' if matching and all(e['mode']=='save' for e in matching) else 'fw_added')
         rows.append(f'<div class="ip"><span>{h(label)} · <b class="mono">{h(port)}</b> · {h(detail)}</span>'
-                    f'<strong>{icon("check",16)}{h(t("fw_added"))}</strong></div>')
+                    f'<strong>{icon("check",16)}{h(added)}</strong></div>')
     return firewall_step(request, t, path, 3, f'''<section class="card nm-card pending">
         <div class="clockbox"><div class="dial"><div class="face">
-        <span class="mono" data-fw-clock="{left}">{left//60:02}:{left%60:02}</span><small>{h(t('fw_left'))}</small></div></div>
-        <div><h2>{h(t('fw_temporary'))}</h2><p class="desc">{h(t('fw_verify' if left else 'fw_expired'))}</p></div></div>
+        <span class="mono" data-fw-clock="{left}">{left//60:02}:{left%60:02}</span><small>{h(t('nf_remaining' if only_save else 'fw_left'))}</small></div></div>
+        <div>{tag}<h2>{h(t('nf_verify' if entries else 'fw_temporary'))}</h2><p class="desc">{h(instructions)}</p></div></div>
         {''.join(rows)}<div class="ip"><span>{h(t('fw_session'))} · <b class="mono">{h(client_address(request))}</b></span>
         <strong>{icon('activity',18)}{h(t('fw_responding'))}</strong></div>
         <form class="actions" method="post" action="{path}/revert">{csrf(request)}
         <input type="hidden" name="id" value="{h(trial['id'])}"><div class="buttons">
-        <button class="btn btn-secondary" type="submit">{icon('restart',18)}{h(t('fw_revert'))}</button>
+        <button class="btn btn-secondary" type="submit">{icon('restart',18)}{h(t('nf_cancel' if only_save else 'fw_revert'))}</button>
         <button class="btn btn-primary" type="submit" formaction="{path}/confirm" {'' if left else 'disabled'}>
         {icon('check',18)}{h(t('fw_save'))}</button></div></form></section>''')
 
@@ -234,6 +366,7 @@ async def firewall_action(request: Request, interface: str, action: str):
         result = control(request, 'firewall-'+action, data)
     except RuntimeError as exc:
         key = {'Review earlier INPUT rules': 'fw_blocked', 'Check the panel access list': 'fw_acl',
+               'Check native firewall rules': 'nf_complex_hint',
                'Pending firewall confirmation': 'fw_pending', 'Firewall confirmation expired': 'fw_expired',
                'Firewall settings changed': 'fw_changed', 'Firewall trial changed': 'fw_changed',
                'No new rules': 'fw_changed', 'Check the live VPN port': 'fw_changed'}.get(str(exc))

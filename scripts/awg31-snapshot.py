@@ -297,10 +297,13 @@ def replace_program(members, staging):
     # The program is replaced as a whole: files a newer version added are removed.
     firewall = 'usr/local/libexec/awg31/scripts/awg31-firewall.py'
     if ROOT == Path('/') and (ROOT / firewall).is_file():
-        if (ROOT / 'run/awg31-firewall-pending.json').exists():
+        if (ROOT / 'run/awg31-firewall-pending.json').exists() or (ROOT / 'etc/awg31-panel/firewall-trial.json').exists():
             raise SystemExit('Confirm or revert temporary firewall rules before rolling back the panel.')
         state = ROOT / 'etc/awg31-panel/firewall.json'
         older = staging / firewall
+        if (state.exists() and json.loads(state.read_text()).get('tool') in ('ufw', 'firewalld')
+                and not older.with_name('awg31native.py').is_file()):
+            raise SystemExit('This snapshot cannot manage native firewall rules. Review them before downgrading.')
         # A pre-1.8 helper treats any firewall.json as consent for ALL servers and TCP 80.
         if (state.exists() and 'interfaces' in json.loads(state.read_text()) and older.is_file()
                 and 'def web_plan(' not in older.read_text()):

@@ -750,7 +750,8 @@ def allow_follow_servers(admin):
 
 def sync_firewall(op, result):
     """Run after successful commits, including scheduled rotations and access-list rollback."""
-    if not (Path('/etc/awg31-panel/firewall.json').exists() or Path('/run/awg31-firewall-pending.json').exists()):
+    pending = Path('/run/awg31-firewall-pending.json').exists() or Path('/etc/awg31-panel/firewall-trial.json').exists()
+    if not (Path('/etc/awg31-panel/firewall.json').exists() or pending):
         return
     if op == 'sample-all':
         changed = any(item.get('rotated') or (item.get('watch') or {}).get('rotated')
@@ -762,7 +763,7 @@ def sync_firewall(op, result):
                     'panel-allow-set', 'panel-allow-confirm', 'panel-allow-console', 'panel-allow-refresh',
                     'panel-allow-timeout', 'panel-allow-revert', 'server-stop'):
         return
-    if op == 'server-stop' and not Path('/run/awg31-firewall-pending.json').exists():
+    if op == 'server-stop' and not pending:
         return
     try:
         subprocess.run([sys.executable, '/usr/local/libexec/awg31/scripts/awg31-firewall.py', 'sync'],

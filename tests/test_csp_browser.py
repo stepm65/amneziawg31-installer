@@ -34,8 +34,12 @@ def serve_from(client):
     return handler
 
 
-def test_firewall_forms_under_csp(ui, host):
+@pytest.mark.parametrize('kind', ['iptables', 'ufw', 'firewalld'])
+def test_firewall_forms_under_csp(ui, host, monkeypatch, kind):
     from test_firewall_web import connect
+    if kind != 'iptables':
+        from test_native_firewall import mock_native
+        mock_native(host, monkeypatch, kind)
     client = connect(ui, host)
     serve = serve_from(client)
     issues = []
