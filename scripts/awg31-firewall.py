@@ -111,7 +111,7 @@ def port(raw):
     return str(value)
 
 
-def servers(selected=None):
+def servers(selected=None, *, sampling=False):
     result = []
     for conf in sorted(CONF.glob('awg*.conf')):
         name = conf.stem
@@ -129,8 +129,14 @@ def servers(selected=None):
         if not re.fullmatch(r'[A-Za-z0-9_.:][A-Za-z0-9_.:-]{0,14}', device):
             raise ValueError(f'{name}: invalid uplink')
         live = ''
-        if not run('ip', 'link', 'show', 'dev', name, check=False).returncode:
-            live = port(run('awg', 'show', name, 'listen-port').stdout.strip())
+        try:
+            if not run('ip', 'link', 'show', 'dev', name, check=False).returncode:
+                live = port(run('awg', 'show', name, 'listen-port').stdout.strip())
+        except (OSError, ValueError, subprocess.SubprocessError):
+            if not sampling:
+                raise
+            # An interface can disappear between the two probes.
+            live = None
         result.append((name, device, configured, live))
     return result
 
@@ -725,8 +731,8 @@ def monitor():
     except (OSError, ValueError):
         https, nets = None, []
     views, samples = {}, {}
-    for name, dev, number, live in servers():
-        if not live:
+    for name, dev, number, live in servers(sampling=True):
+        if not live and not https:
             continue
         row = dict(port=number, device=dev, live=live, tool=tool, udp='unknown')
         samples[name] = row
@@ -738,10 +744,12 @@ def monitor():
                 if not views[dev]:
                     continue
                 view = views[dev]['live']
-                row['udp'] = native.verdict(view, 'udp', number, native.ANY)
+                if live:
+                    row['udp'] = native.verdict(view, 'udp', number, native.ANY)
                 access = [native.verdict(view, 'tcp', https, net) for net in nets or [native.ANY]] if https else []
             elif tool in BACKENDS:
-                row['udp'] = input_verdict(rules, policy, 'udp', number, dev)
+                if live:
+                    row['udp'] = input_verdict(rules, policy, 'udp', number, dev)
                 access = [input_verdict(rules, policy, 'tcp', https, source=net)
                           for net in nets or [native.ANY]] if https else []
             else:

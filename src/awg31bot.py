@@ -1812,18 +1812,19 @@ class Bot:
             return previous.get(key) is True and current.get(key) is False
 
         for server in servers:
-            if not server.get('running'):
-                continue
+            running = server.get('running')
             iface = server['interface']
             sample = server.get('port_health') or {}
             port = str(server.get('port', ''))
             dev = server.get('uplink', '')
             base = f'{iface}/{dev}/{port}'
             if not sample:
-                current.update((k, v) for k, v in previous.items() if k.startswith((base+'/', 'https/'+dev+'/')))
+                for key, value in previous.items():
+                    if (running and key.startswith(base+'/')) or key.startswith('https/'+dev+'/'):
+                        current.setdefault(key, value)
                 continue
             live = sample.get('live')
-            if self.on('udp_diff') and live:
+            if running and self.on('udp_diff') and live:
                 key = base + '/listen'
                 current[key] = live
                 if live != port and previous.get(key) != live:
@@ -1831,7 +1832,7 @@ class Bot:
             if not self.on('allow_missing'):
                 continue
 
-            if permitted(base+'/udp', sample.get('udp')):
+            if running and permitted(base+'/udp', sample.get('udp')):
                 self.notify(self.t('n_allow_missing', service=iface, port='UDP '+port))
             https = sample.get('https')
             if not https:

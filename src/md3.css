@@ -1163,6 +1163,7 @@ body {background:var(--bg);font-size:14px;line-height:1.48;}
 .tg-card-head strong {font-size:13.5px;font-weight:650;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .tg-count {margin-left:auto;padding:1px 8px;border-radius:6px;background:#262c34;border:1px solid #363d47;color:#b9c1cb;font:600 11.5px/1.6 var(--font-mono)}
 .tg-card.is-off .tg-count {color:#7d8792}
+.tg-card.is-off[data-tg-group="ports"] .tg-count {color:var(--muted2)}
 .tg-group-toggle,.tg-check input {width:17px;height:17px;margin:0;flex:none;accent-color:var(--amber);cursor:pointer}
 .tg-card-body {display:grid;gap:9px;padding:12px 13px 14px}
 .tg-check {display:flex;align-items:flex-start;gap:10px;color:#d6dbe1;font-size:13px;line-height:1.35;cursor:pointer}
@@ -2951,6 +2952,7 @@ body.nav-open .nav-scrim{background:rgba(20,24,30,0.35);border:0}
 .tg-card-head .icon{color:var(--amber-ink,var(--amber))}
 .tg-count{background:#e4ecf7;border:1px solid #cad2df;color:#2e343c}
 .tg-card.is-off .tg-count{color:#5e6872}
+.tg-card.is-off[data-tg-group="ports"] .tg-count{color:var(--muted2)}
 .tg-group-toggle,.tg-check input{accent-color:var(--amber)}
 .tg-check{color:#1c2024}
 .tg-threshold{color:#464e59}

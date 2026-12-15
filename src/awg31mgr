@@ -105,9 +105,12 @@ def server_inventory():
     if isinstance(samples, dict):
         for row in rows:
             sample = samples.get(row['interface'])
-            if (row['running'] and isinstance(sample, dict) and sample.get('port') == str(row['port'])
+            if (isinstance(sample, dict) and sample.get('port') == str(row['port'])
                     and sample.get('device') == row['uplink']):
-                row['port_health'] = sample
+                if row['running'] and sample.get('live'):
+                    row['port_health'] = sample
+                elif sample.get('https'):
+                    row['port_health'] = dict(sample, udp='unknown', live=None)
     return rows
 
 

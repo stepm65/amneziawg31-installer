@@ -20,7 +20,9 @@ def test_read_only_snapshot(host, monkeypatch, tmp_path, tool):
     host.vpns += [('awg2', 'ens3', '50000', '')]
     fw.monitor()
     samples = json.loads(fw.HEALTH.read_text())
-    assert set(samples) == {'awg0', 'awg1'}
+    assert set(samples) == {'awg0', 'awg1', 'awg2'}
+    assert samples['awg2']['udp'] == 'unknown'
+    assert samples['awg2']['access'] == samples['awg0']['access']
     first = samples['awg0']
     assert first['tool'] == tool and first['live'] == '35476'
     assert first['udp'] == {'ufw':'missing', 'firewalld':'accept', 'iptables-nft':'restricted'}[tool]
@@ -36,6 +38,10 @@ def test_read_only_snapshot(host, monkeypatch, tmp_path, tool):
     monkeypatch.setattr(mgr, 'interfaces', lambda: ['awg0'])
     monkeypatch.setattr(mgr, 'info', lambda name: dict(host.server))
     assert mgr.server_inventory()[0]['port_health'] == first
+    host.server['running'] = False
+    stopped = mgr.server_inventory()[0]['port_health']
+    assert not stopped['live'] and stopped['udp'] == 'unknown' and stopped['access'] == first['access']
+    host.server['running'] = True
     host.server['port'] += 1
     assert 'port_health' not in mgr.server_inventory()[0]
     host.server['port'] -= 1

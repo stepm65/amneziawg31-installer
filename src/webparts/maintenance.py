@@ -397,7 +397,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                         items+=check
                     count=sum(1 for e in events if chosen.get(e))
                     title=h(t('tg_g_'+group))
-                    cards+=(f'<fieldset class="tg-card" data-tg-group><legend class="tg-legend">{title}</legend>'
+                    cards+=(f'<fieldset class="tg-card" data-tg-group="{h(group)}"><legend class="tg-legend">{title}</legend>'
                             f'<div class="tg-card-head" aria-hidden="false">{icon(glyph,17)}<strong aria-hidden="true">{title}</strong>'
                             f'<span class="tg-count" data-tg-count>{count}/{len(events)}</span>'
                             f'<input type="checkbox" class="tg-group-toggle" data-tg-all aria-label="{h(t("tg_all"))}: {title}"'
