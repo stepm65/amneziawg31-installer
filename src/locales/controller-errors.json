@@ -185,6 +185,7 @@
  },
  "ru": {
   "Invalid MTU request": "Некорректный запрос проверки MTU",
+  "Invalid MTU destination": "Укажите IPv4-адрес одного узла в подсети за этим клиентом. Адрес сети и широковещательный адрес не подходят.",
   "Invalid VPN address": "Некорректный VPN-адрес клиента",
   "MTU probe unavailable": "Не удалось выполнить проверку MTU",
   "A different backup with this name is already on the server": "На сервере уже есть другая копия с таким именем",

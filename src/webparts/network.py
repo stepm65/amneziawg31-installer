@@ -272,12 +272,16 @@ def peer_checks(state, peer, t, lang):
 
 @app.post('/client/{name}/diagnostics/mtu')
 @app.post('/servers/{interface}/clients/{name}/diagnostics/mtu')
-def client_mtu_test(request: Request, name: str, csrf: str = Form(...), interface: str = ''):
+def client_mtu_test(request: Request, name: str, csrf: str = Form(...), interface: str = '',
+                    mode: str = Form('quick'), host: str = Form('')):
     require_admin(request)
     require_csrf(request, csrf)
     iface = selected_server(request)
     try:
-        result = ctl('client-mtu', {'interface': iface, 'name': name})
+        payload = {'interface': iface, 'name': name}
+        if mode != 'quick' or host.strip():
+            payload.update(mode=mode, host=host.strip())
+        result = ctl('client-mtu', payload)
     except RuntimeError as exc:
         return error_page(request, tr(lang_of(request), 'map_diag'), exc)
     # One short-lived result per signed session. No keys, endpoint or packet contents.
@@ -296,16 +300,24 @@ def mtu_diagnostic(request, state, peer, t):
     mismatch = live and live != configured
     mss_warning = mss != 'unknown' and mss != expected
     test = request.session.get('mtu_test', {})
+    lans = [str(net) for net in map_lans(peer)]
     peer_id = hashlib.sha256(peer.get('public_key', '').encode()).hexdigest()[:16]
     if not (test.get('iface') == state['interface'] and test.get('name') == peer['name']
             and test.get('ip') == peer['ip'] and test.get('peer_id') == peer_id
             and test.get('live') == live and test.get('configured') == configured
+            and (test.get('target', peer['ip']) == peer['ip'] or test.get('route') in lans)
             and 0 <= time.time()-test.get('ts', 0) < 600):
         test = {}
     ready = bool(peer['enabled'] and live and live >= 576 and peer.get('live_peer'))
+    if not ready:
+        test = {}
+    mode = test.get('mode', 'quick')
+    target = test.get('target', peer['ip'])
+    if test:
+        facts.append(t('mtu_'+mode)+' · '+target)
     status = test.get('status', 'idle') if ready else 'offline'
     ok = True if status == 'pass' else None
-    if mismatch or mss_warning or status == 'lower':
+    if mismatch or mss_warning or status in ('lower', 'loss', 'route', 'unstable'):
         ok = False
     advice = []
     if mismatch:
@@ -318,18 +330,55 @@ def mtu_diagnostic(request, state, peer, t):
         facts.append(t('mtu_lower').format(size=test['candidate']))
     elif status == 'pass':
         facts.append(t('mtu_pass').format(size=test['candidate']))
+        if test['candidate'] == live:
+            advice.append(t('mtu_ceiling').format(size=live))
+        elif mode == 'optimize':
+            advice.append(t('mtu_cap').format(size=test['candidate']))
+        else:
+            advice.append(t('mtu_room').format(size=live))
     else:
         facts.append(t('mtu_'+status))
     samples = test.get('samples', []) if ready else []
     stamp = datetime.fromtimestamp(test['ts'], timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if test and ready else ''
-    return dict(detail=' · '.join(facts), ok=ok, advice=advice, ready=ready, stamp=stamp, samples=samples)
+    return dict(detail=' · '.join(facts), ok=ok, advice=advice, ready=ready, stamp=stamp, samples=samples,
+                latency=test.get('latency', []), mode=mode, lans=lans, ip=peer['ip'],
+                host=target if target != peer['ip'] else '')
 
 
 def mtu_action(request, name, test, t):
     path = scoped_client(request, name) + '/diagnostics/mtu'
     text = t('mtu_again' if test['stamp'] else 'mtu_run')
     return f'''<form method="post" action="{h(path)}">{csrf(request)}
+        <input type="hidden" name="mode" value="{h(test['mode'])}">
+        <input type="hidden" name="host" value="{h(test['host'])}">
         <button type="submit" class="btn btn-secondary btn-small" data-busy-text="{h(t('mtu_busy'))}">{h(text)}</button></form>'''
+
+
+def mtu_options(request, name, test, t):
+    path = scoped_client(request, name) + '/diagnostics/mtu'
+    host = ''
+    if test['lans']:
+        host = f'''<label class="field">{h(t('mtu_host'))}
+            <input name="host" type="text" inputmode="decimal" maxlength="15" autocomplete="off"
+            placeholder="{h(t('mtu_client').format(ip=test['ip']))}" value="{h(test['host'])}"></label>
+            <small>{h(t('mtu_scope'))} {h(', '.join(test['lans']))}</small>'''
+    quick = ''
+    if test['mode'] != 'quick':
+        quick = f'''<form method="post" action="{h(path)}">{csrf(request)}
+            <button type="submit" class="quiet-link" data-busy-text="{h(t('mtu_busy'))}">{h(t('mtu_quick_client'))}</button></form>'''
+    return f'''<details class="mtu-options"><summary>{h(t('mtu_options'))}</summary>
+        <form method="post" action="{h(path)}" class="nm-stack">{csrf(request)}
+        {host}<small>{h(t('mtu_help'))}</small>
+        <div class="nm-row">
+        <button type="submit" class="btn btn-secondary btn-small" name="mode" value="extended">{h(t('mtu_extended'))}</button>
+        <button type="submit" class="btn btn-secondary btn-small" name="mode" value="optimize">{h(t('mtu_optimize'))}</button>
+        </div><small role="status" hidden>{h(t('mtu_busy'))}</small></form>{quick}</details>'''
+
+
+def mtu_table_rows(test):
+    for i, (size, count) in enumerate(test['samples']):
+        avg = test['latency'][i] if i < len(test['latency']) else None
+        yield [str(size), f'{count}/3', f'{(3-count)*100/3:.0f}%', f'{avg:.2f}' if avg is not None else '—']
 
 
 def mtu_samples(test, t):
@@ -338,9 +387,14 @@ def mtu_samples(test, t):
     stamp = h(test['stamp'])
     if not test['samples']:
         return f'<small>{stamp}</small>'
-    rows = ''.join(f'<div><dt>{size}</dt><dd>{replies}/3</dd></div>' for size, replies in test['samples'])
-    return f'''<details><summary>{h(t('mtu_samples'))} · {stamp}</summary>
-        <dl class="ports-list">{rows}</dl></details>'''
+    headings = ''.join(f'<th scope="col">{h(t(key))}</th>' for key in MTU_COLUMNS)
+    rows = ''.join('<tr>'+''.join(f'<td>{h(cell)}</td>' for cell in row)+'</tr>' for row in mtu_table_rows(test))
+    opened = ' open' if test['mode'] != 'quick' else ''
+    return f'''<details class="mtu-results"{opened}><summary>{h(t('mtu_samples'))} · {stamp}</summary>
+        <table aria-label="{h(t('mtu_samples'))}"><thead><tr>{headings}</tr></thead><tbody>{rows}</tbody></table></details>'''
+
+
+MTU_COLUMNS = ('mtu_bytes', 'mtu_replies', 'mtu_losses', 'mtu_avg')
 
 
 @app.get('/client/{name}/diagnostics')
@@ -379,8 +433,8 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
         if mtu and mtu['stamp']:
             lines.append(mtu['stamp'])
             if mtu['samples']:
-                lines.append(t('mtu_samples'))
-                lines.extend(f'{size} — {count}/3' for size, count in mtu['samples'])
+                lines.append(' — '.join(t(key) for key in MTU_COLUMNS))
+                lines.extend(' — '.join(row) for row in mtu_table_rows(mtu))
         if mtu:
             lines.extend(mtu['advice'])
         lines.extend(f'{net} — {verdict(ok)}' for net, ok in routes)
@@ -396,9 +450,11 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
     def render_check(key, detail, ok, _):
         anchor = ' id="mtu"' if key == 'mtu_check' else ''
         extra = mtu_samples(mtu, t) if key == 'mtu_check' else ''
+        if key == 'mtu_check' and mtu['ready']:
+            extra += mtu_options(request, name, mtu, t)
         return (f'<div{anchor} class="nm-test {"nm-warn" if ok is False else "nm-pass" if ok else ""}">'
                    f'{icon("alert" if ok is False else "check" if ok else "info",20)}'
-                   f'<div><h3>{h(t(key))}</h3><small>{h(detail)}</small>{extra}</div>{result_link(key, ok)}</div>')
+                   f'<div><h3>{h(t(key))}</h3><small>{h(detail)}</small>\n{extra}</div>{result_link(key, ok)}</div>')
     rows = ''.join(render_check(*check) for check in checks)
     # The UDP row already links to Ports. Keep existing next steps when other checks fail.
     advice = ''.join(f'<p>{h(t(note))}</p>' for note in notes if len(notes) == 1 or note != 'port_fix')

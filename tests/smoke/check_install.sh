@@ -324,6 +324,7 @@ if [[ -z "${AWG31_SMOKE_FROM:-}" ]]; then
         ip link add mtupeer type amneziawg
         ip link set mtupeer netns mtu-client
         peer='{"interface":"awg0","name":"team-03"}'
+        echo '{"interface":"awg0","name":"team-03","routed_subnets":"192.0.2.8/29"}' | panel_mgr client-network >/dev/null
         addr="$(echo "$peer" | panel_mgr download | python3 -c 'import json,sys; print(json.load(sys.stdin)["ip"])')"
         listen="$(awg show awg0 listen-port)"
         echo "$peer" | panel_mgr download | python3 -c '
@@ -333,6 +334,8 @@ for line in json.load(sys.stdin)["config"].splitlines():
     print("Endpoint = 127.0.0.1:"+sys.argv[1] if line.startswith("Endpoint =") else line)' "$listen" \
             | ip netns exec mtu-client awg setconf mtupeer /dev/stdin
         ip -n mtu-client addr add "$addr/32" dev mtupeer
+        ip -n mtu-client link set lo up
+        ip -n mtu-client addr add 192.0.2.9/32 dev lo
         ip -n mtu-client link set mtupeer mtu 1420 up
         ip -n mtu-client route add default dev mtupeer
         gateway="$(ip -4 -o addr show dev awg0 | awk 'NR==1 {split($4,a,"/");print a[1]}')"
@@ -340,6 +343,16 @@ for line in json.load(sys.stdin)["config"].splitlines():
         echo "$peer" | panel_mgr client-mtu | python3 -c 'import json,sys
 s=json.load(sys.stdin)
 assert s["status"]=="pass" and s["samples"][-1]==[s["live"],3], (s["status"],s.get("samples"))'
+        step 'Extended and adaptive MTU measurements for a routed address'
+        for mode in extended optimize; do
+            printf '{"interface":"awg0","name":"team-03","mode":"%s","host":"192.0.2.9"}\n' "$mode" | panel_mgr client-mtu \
+                | python3 -c 'import json,sys
+s=json.load(sys.stdin)
+assert s["status"]=="pass" and s["target"]=="192.0.2.9" and len(s["samples"])>=5, s
+assert all(ms is not None and ms >= 0 for ms in s["latency"]),s
+assert s["candidate"]==s["live"] and s["samples"][-1]==[s["live"],3],s'
+        done
+        echo '{"interface":"awg0","name":"team-03","routed_subnets":""}' | panel_mgr client-network >/dev/null
     )
 fi
 SUB="$(echo '{"interface":"awg0","name":"team-03"}' | panel_mgr sub-token | python3 -c 'import json,sys; print(json.load(sys.stdin)["token"])')"
