@@ -12,6 +12,14 @@ The server sends three ICMP requests per size. Sizes include IPv4 and ICMP heade
 
 Expand the MTU row or download the report within ten minutes. Settings stay unchanged. The two TCP MSS rules apply to forwarded TCP connections and have no effect on ICMP probes.
 
+### Testing above the current MTU
+
+Use the separate option under Extended test and MTU selection. It requires a running interface with matching saved and active MTU below 1420 and a connected client. Only the client's VPN address is tested. The optional routed host field is ignored.
+
+1. Arrange access outside the VPN. All clients on this interface may lose connectivity briefly. Record the client's MTU, set it to 1420 manually and confirm in the dialog.
+2. The server arms a two-minute systemd timer before raising the live MTU to 1420. The worker sends ten probes per measurement and rechecks the boundary. The suggestion leaves at least ten bytes of margin for an increase. A clean 1420 is the test ceiling. Compare multiple clients before changing any shared settings.
+3. Stop early or wait for completion. Closing the tab leaves the test running. Reopen diagnostics to check progress and rollback. If rollback is unconfirmed, check the interface with `ip link show dev awg0` using your actual interface name. Restore the client's original MTU manually even if the test failed. The trial never saves an MTU or restarts the interface.
+
 Short recipes for common trouble. Every command runs on the server itself as root (`sudo`). Русский: [TROUBLESHOOTING.ru.md](TROUBLESHOOTING.ru.md).
 
 If nothing helps, make a **support report** (Maintenance → Logs → Debugging and report). Keys, tokens and public addresses are replaced in it, but look through it before you send it.

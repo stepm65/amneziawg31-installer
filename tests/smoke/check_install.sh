@@ -352,6 +352,30 @@ assert s["status"]=="pass" and s["target"]=="192.0.2.9" and len(s["samples"])>=5
 assert all(ms is not None and ms >= 0 for ms in s["latency"]),s
 assert s["candidate"]==s["live"] and s["samples"][-1]==[s["live"],3],s'
         done
+        step 'Temporary MTU above the current limit with systemd rollback'
+        initial=$(cat /sys/class/net/awg0/mtu)
+        config_hash=$(sha256sum /etc/amnezia/amneziawg/awg0.conf)
+        request=$(echo "$peer" | panel_mgr client-check | python3 -c '
+import hashlib,json,sys
+s=json.load(sys.stdin)
+p=next(x for x in s["clients"] if x["name"]=="team-03")
+print(json.dumps(dict(interface="awg0",name=p["name"],trial="start",original=s["mtu"],confirmed=True,
+                      ip=p["ip"],peer_id=hashlib.sha256(p["public_key"].encode()).hexdigest()[:16])))')
+        poll=$(echo "$request" | panel_mgr client-mtu | python3 -c '
+import json,sys
+s=json.load(sys.stdin)
+assert s["status"]=="starting",s
+print(json.dumps(dict(interface="awg0",name="team-03",trial="status",id=s["id"])))')
+        for _ in {1..65}; do
+            sleep 1
+            result=$(echo "$poll" | panel_mgr client-mtu)
+            if ! grep -Eq '"status": *"(starting|running)"' <<<"$result"; then break; fi
+        done
+        python3 -c 'import json,sys
+s=json.load(sys.stdin)
+assert s["status"]=="complete" and s["restored"] and s["best"]==1420 and [1420,10] in s["samples"],s' <<<"$result"
+        [[ $(cat /sys/class/net/awg0/mtu) == "$initial" ]] || fail 'MTU not restored'
+        [[ $(sha256sum /etc/amnezia/amneziawg/awg0.conf) == "$config_hash" ]] || fail 'MTU trial changed config'
         echo '{"interface":"awg0","name":"team-03","routed_subnets":""}' | panel_mgr client-network >/dev/null
     )
 fi

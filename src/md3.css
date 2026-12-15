@@ -2242,6 +2242,58 @@ body:has(.nm-zoom){overflow:hidden}
 #mtu .mtu-options form{margin-top:12px;gap:8px}
 #mtu .mtu-options input{display:block;width:100%;margin-top:6px}
 #mtu .mtu-options .btn{max-width:100%;white-space:normal;height:auto;min-height:40px}
+css="""
+#mtu .trial-launch-area{border-top:1px solid var(--stroke);display:grid;justify-items:start;gap:5px;margin-top:15px;padding-top:14px}
+#mtu #trial-launch{margin:0;padding:0;display:flex;align-items:center;gap:6px;line-height:1.55;white-space:normal;text-align:left;width:fit-content;border:0;background:transparent;color:var(--warn-ink,var(--amber));font:inherit;font-weight:600;cursor:pointer}
+#mtu .trial-launch-area small{font-size:12px}
+#trial-dialog .modal-close:focus{outline:none;box-shadow:none}
+#trial-dialog .modal-body .trial-help{margin-top:6px}
+#trial-dialog .trial-info b{font-weight:550}
+#trial-dialog .modal-header{padding-block:14px}
+#trial-dialog .trial-confirm{font-weight:500}
+#trial-dialog .trial-confirm span{font-weight:500}
+#trial-dialog .modal-body .trial-info div span{font-size:13px}
+#trial-dialog .modal-header .modal-close{margin:0}
+#trial-dialog .modal-header .modal-close:focus-visible{outline:2px solid var(--amber)}
+#trial-dialog .modal-body .ports-notice{margin:0}
+#mtu .mtu-end .ports-warn{padding-top:10px;border-top:1px solid var(--stroke)}
+#mtu .mtu-end .ports-warn svg{vertical-align:middle}
+#mtu .mtu-end .ports-warn b{font-weight:600}
+#trial-launch .icon{flex-shrink:0}
+#trial-dialog{width:min(548px,calc(100vw - 28px));max-height:calc(100dvh - 32px);font-size:14px;line-height:1.5}
+#trial-dialog .modal-body{display:grid;gap:17px}
+#trial-dialog p{margin:0;line-height:1.5}
+#trial-dialog .ports-notice{padding:13px 15px;gap:10px;font-size:13px}
+#trial-dialog .ports-notice strong{font-size:14px;display:block;margin-bottom:3px}
+#trial-dialog .modal-header h2{line-height:1.3}
+#trial-dialog .modal-header h2 .icon{flex-shrink:0}
+#trial-dialog .modal-footer{position:static;margin:0;flex-wrap:wrap}
+#trial-dialog .trial-info{display:grid;gap:9px}
+#trial-dialog .trial-info div{display:flex;gap:8px;align-items:baseline;justify-content:space-between;flex-wrap:wrap}
+#trial-dialog .trial-info span,#trial-dialog .trial-help{color:var(--md-sys-color-on-surface-variant)}
+#trial-dialog .trial-help{font-size:13px}
+#trial-dialog b{font-weight:620}
+#trial-dialog .trial-confirm{display:flex;align-items:flex-start;gap:10px;font-size:14px;cursor:pointer}
+#trial-dialog .trial-confirm input{accent-color:var(--amber);width:18px;height:18px;margin:2px 0 0;flex-shrink:0}
+#trial-dialog progress{display:block;width:100%;height:6px;accent-color:var(--amber);margin:12px 0 9px}
+#trial-dialog [hidden]{display:none!important}
+#trial-dialog .trial-view{display:contents}
+#trial-dialog .modal-body{min-height:0}
+#trial-dialog .modal-footer .btn{white-space:normal;height:auto;min-height:40px}
+#trial-dialog .trial-info .mono,.mtu-end .mono{font-size:13px}
+#trial-dialog .trial-section{border-top:1px solid var(--stroke);padding-top:16px}
+#trial-dialog .trial-timer{display:flex;align-items:center;gap:7px;flex-wrap:wrap;font-weight:600}
+#mtu .mtu-end{margin-top:12px;display:grid;gap:7px;font-size:13px}
+#mtu .mtu-end b{font-weight:650}
+#mtu .mtu-end .ports-ok{display:flex;align-items:center;gap:5px}
+#mtu .mtu-end .ports-ok svg{flex-shrink:0}
+#mtu .mtu-end .detail-row{display:flex;justify-content:space-between;gap:6px;flex-wrap:wrap}
+#mtu .mtu-end .detail-row span{color:var(--md-sys-color-on-surface-variant)}
+#mtu .mtu-end .detail-row b{white-space:nowrap}
+#mtu .mtu-end .ports-ok{padding-top:9px;border-top:1px solid var(--stroke)}
+#mtu .mtu-end+.mtu-results{margin-top:12px}
+@media(max-width:550px){#trial-dialog .modal-footer{padding:14px;gap:8px}#trial-dialog .modal-body{padding:16px;gap:14px}#trial-dialog .modal-footer .btn{font-size:13px;padding:0 12px}#trial-dialog .modal-header{padding:15px 16px}#trial-dialog .trial-info div{font-size:13px}}
+"""
 #mtu.nm-test [hidden]{display:none}
 @media(max-width:600px){#mtu.nm-test{display:grid;grid-template-columns:20px minmax(0,1fr);gap:10px}#mtu.nm-test form{grid-column:2}}
 .nm-actions{margin-top:20px}
@@ -3372,6 +3424,18 @@ select:not([multiple]):not([size]):disabled{background-image:url("data:image/svg
 .nm-match:after,.nm-match .nm-lans:not(:empty):before,.nm-highlight:before,.nm-tree:has(.nm-match) .nm-root:before{background:var(--amber)}
 .nm-test{border-bottom:1px solid var(--stroke)}
 #mtu.nm-test th,#mtu.nm-test td{border-bottom:1px solid var(--stroke)}
+css="""
+#mtu .trial-launch-area{border-top:1px solid var(--stroke)}
+#mtu #trial-launch{border:0;background:transparent;color:var(--warn-ink,var(--amber-ink,var(--amber)))}
+#trial-dialog .modal-close:focus{outline:none;box-shadow:none}
+#trial-dialog .modal-header .modal-close:focus-visible{outline:2px solid var(--amber-ink,var(--amber))}
+#mtu .mtu-end .ports-warn{border-top:1px solid var(--stroke)}
+#trial-dialog .trial-info span,#trial-dialog .trial-help{color:var(--md-sys-color-on-surface-variant)}
+#trial-dialog .trial-confirm input{accent-color:var(--amber)}
+#trial-dialog progress{accent-color:var(--amber)}
+#trial-dialog .trial-section{border-top:1px solid var(--stroke)}
+#mtu .mtu-end .detail-row span{color:var(--md-sys-color-on-surface-variant)}
+#mtu .mtu-end .ports-ok{border-top:1px solid var(--stroke)}
 .net-layout .net-info{background:var(--panel-2);color:var(--muted)}
 .net-layout .net-warn,.net-affected h2 span{background:var(--warn-soft);color:var(--warn-ink,var(--amber-ink,var(--amber)))}
 .net-pair{color:var(--muted)}

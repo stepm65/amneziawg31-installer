@@ -285,8 +285,111 @@ def client_mtu_test(request: Request, name: str, csrf: str = Form(...), interfac
     except RuntimeError as exc:
         return error_page(request, tr(lang_of(request), 'map_diag'), exc)
     # One short-lived result per signed session. No keys, endpoint or packet contents.
-    request.session['mtu_test'] = dict(result, iface=iface, name=name, ts=int(time.time()))
+    request.session['mtu_test'] = dict(result, iface=iface, name=name, ts=time.time())
     return RedirectResponse(f'/servers/{iface}/clients/{quote(name, safe="")}/diagnostics#mtu', status_code=303)
+
+
+@app.post('/client/{name}/diagnostics/mtu-trial')
+@app.post('/servers/{interface}/clients/{name}/diagnostics/mtu-trial')
+def client_mtu_trial(request: Request, name: str, csrf: str = Form(...), interface: str = '',
+                     trial: str = Form(...), token: str = Form(''), confirmed: str = Form(''),
+                     original: int = Form(0), ip: str = Form(''), peer_id: str = Form('')):
+    require_admin(request)
+    require_csrf(request, csrf)
+    payload = dict(name=name, trial=trial)
+    if trial == 'start' and confirmed == 'yes':
+        payload.update(confirmed=True, original=original, ip=ip, peer_id=peer_id)
+    elif trial in ('status', 'stop') and re.fullmatch('[a-f0-9]{32}', token):
+        payload.update(id=token)
+    else:
+        raise HTTPException(400)
+    try:
+        result = control(request, 'client-mtu', payload)
+    except RuntimeError:
+        raise HTTPException(409) from None
+    if trial == 'start' and result.get('id'):
+        request.session.pop('mtu_test', None)
+    return JSONResponse(result, headers={'Cache-Control': 'no-store'})
+
+
+def trial_dialog(request, name, test, t):
+    if not test.get('launch') and not test.get('active'):
+        return ''
+    iface, size = selected_server(request), test['original']
+    def label(key, **params):
+        return h(t('trial_' + key).format(**params))
+    path = scoped_client(request, name) + '/diagnostics/mtu-trial'
+    return f'''<dialog id="trial-dialog" class="awg-modal" aria-labelledby="trial-title"
+        data-path="{h(path)}" data-token="{h(test.get('active', ''))}" data-unknown="{label('unknown')}"
+        data-busy="{h(t('mtu_tip_busy'))}" data-offline="{h(t('mtu_tip_offline'))}"
+        data-of="{h(t('trial_of'))}" data-upto="{h(t('trial_upto'))}" data-testing="{h(t('trial_testing'))}">
+        <div class="modal-header"><h2 id="trial-title">{icon('activity',20)}
+        <span data-before>{label('title',size=size)}</span><span data-during hidden>{label('progress')}</span></h2>
+        <button class="icon-btn modal-close" type="button" aria-label="{label('close')}">{icon('x')}</button></div>
+        <div class="modal-body">
+        <div class="trial-info">
+        <div><span>{h(t('client'))}</span><b>{h(name)} · {h(test['ip'])}</b></div>
+        <div data-before><span>{label('current',iface=iface)}</span><b class="mono">{size} → {label('bytes',size=1420)}</b></div>
+        <div data-before><span>{label('return',size=size)}</span><b>{label('time')}</b></div>
+        <div data-during hidden><span>{label('temporary',iface=iface)}</span><b class="mono">{label('bytes',size=1420)}</b></div>
+        </div>
+        <div data-before class="trial-view">
+        <div class="ports-notice ports-warn">{icon('alert',19)}<div><strong>{label('warning',iface=iface)}</strong>
+        {label('access')}</div></div><p>{label('timer',size=size)}</p>
+        <label class="trial-confirm"><input type="checkbox" autocomplete="off" id="trial-confirm">
+        <span>{label('confirm',name=name)}</span></label></div>
+        <div data-during class="trial-view" hidden>
+        <div class="trial-section">
+        <div class="nm-bar"><b id="trial-size" aria-live="polite"></b><span class="update-state is-running">{label('running')}</span></div>
+        <progress value="0" max="10" aria-label="{label('sent')}"></progress>
+        <div class="trial-info"><div><span>{label('sent')}</span><b class="mono" id="trial-sent"></b></div>
+        <div><span>{label('passed')}</span><b class="mono" id="trial-best"></b></div></div></div>
+        <div class="trial-section"><div class="trial-timer ports-warn">{icon('clock',17)}
+        {label('countdown',size=size)} <span class="mono" id="trial-clock"></span></div>
+        <p class="trial-help">{label('timer',size=size)}</p></div></div>
+        <p role="alert" class="ports-warn" hidden></p></div>
+        <div class="modal-footer">{csrf(request)}
+        <button type="button" data-before class="btn btn-secondary modal-close">{label('cancel')}</button>
+        <button type="button" data-before class="btn btn-primary" id="trial-start" disabled
+        data-ip="{h(test['ip'])}" data-original="{size}" data-peer="{test['peer_id']}">{label('start')}</button>
+        <button type="button" data-during hidden class="btn btn-secondary" id="trial-stop">{label('stop',size=size)}</button>
+        </div></dialog>'''
+
+
+def trial_result(test, trial, state, peer, t, facts, advice):
+    iface, size, status = state['interface'], trial['original'], trial['status']
+    test.update(original=size, host='', mode='quick', advice=advice, ok=None)
+    if status in ('starting', 'running'):
+        test.update(active=trial['id'], ready=False, detail=' · '.join(facts + [t('trial_running')]))
+        advice.append(t('trial_timer').format(size=size))
+        return test
+    restored = trial['restored'] and state.get('live_mtu') == size
+    message = t('trial_restored' if restored else 'trial_failed').format(iface=iface, size=size)
+    advice.append(t('trial_reset').format(name=peer['name']) + ' ' + message)
+    test.update(count=10, ok=False, restore_message=message, failed=not restored,
+                stamp=datetime.fromtimestamp(trial['ts'], timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC'))
+    measured = sorted(zip(trial['samples'], trial['latency']), key=lambda pair: pair[0][0])
+    test.update(samples=[s for s, _ in measured], latency=[ms for _, ms in measured])
+    if status == 'complete' and restored and size == state['mtu'] and test['ready']:
+        candidate = trial['candidate']
+        test.update(ok=not advice[:-1], best=trial['best'], candidate=candidate)
+        if trial['best'] == 1420:
+            advice.append(t('trial_cap'))
+        advice.append(t('trial_advice').format(size=candidate, iface=iface) if candidate > size else t('trial_keep'))
+    elif status != 'restore_failed':
+        facts.append(t('trial_'+status) if status != 'complete' else t('mtu_sync'))
+    test['detail'] = ' · '.join(facts)
+    return test
+
+
+def trial_summary(test, t):
+    if 'restore_message' not in test:
+        return ''
+    rows = ''.join(f'<div class="detail-row"><span>{h(t("trial_"+k))}</span>'
+                   f'<b class="mono">{h(t("trial_bytes").format(size=test[k]))}</b></div>'
+                   for k in ('best', 'candidate') if k in test)
+    cls, glyph = ('ports-warn', 'alert') if test['failed'] else ('ports-ok', 'check')
+    return f'<div class="mtu-end">{rows}<div class="{cls}">{icon(glyph,17)} <b>{h(test["restore_message"])}</b></div></div>'
 
 
 def mtu_diagnostic(request, state, peer, t):
@@ -311,6 +414,12 @@ def mtu_diagnostic(request, state, peer, t):
     ready = bool(peer['enabled'] and live and live >= 576 and peer.get('live_peer'))
     if not ready:
         test = {}
+    trial = state.get('mtu_trial', {})
+    options = dict(launch=ready and live == configured and live < 1420, original=configured,
+                   peer_id=peer_id, ip=peer['ip'], lans=lans, ready=ready, stamp='', samples=[])
+    if trial and (trial['status'] in ('starting','running','restore_failed') or trial['ts'] >= test.get('ts', 0)):
+        advice = [t('mtu_rules')] if mss_warning else []
+        return trial_result(options, trial, state, peer, t, facts, advice)
     mode = test.get('mode', 'quick')
     target = test.get('target', peer['ip'])
     if test:
@@ -340,12 +449,17 @@ def mtu_diagnostic(request, state, peer, t):
         facts.append(t('mtu_'+status))
     samples = test.get('samples', []) if ready else []
     stamp = datetime.fromtimestamp(test['ts'], timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if test and ready else ''
-    return dict(detail=' · '.join(facts), ok=ok, advice=advice, ready=ready, stamp=stamp, samples=samples,
+    return dict(options, detail=' · '.join(facts), ok=ok, advice=advice, ready=ready, stamp=stamp, samples=samples,
                 latency=test.get('latency', []), mode=mode, lans=lans, ip=peer['ip'],
                 host=target if target != peer['ip'] else '')
 
 
 def mtu_action(request, name, test, t):
+    if test.get('active') or (test.get('launch') and 'restore_message' in test and not test.get('failed')):
+        key = 'trial_status' if test.get('active') else 'mtu_again'
+        return f'<button type="button" class="btn btn-secondary btn-small" data-trial-open>{h(t(key))}</button>'
+    if test.get('failed'):
+        return f'<a class="quiet-link" href="{h(scoped_client(request,name))}/diagnostics#mtu">{h(t("trial_status"))}</a>'
     path = scoped_client(request, name) + '/diagnostics/mtu'
     text = t('mtu_again' if test['stamp'] else 'mtu_run')
     return f'''<form method="post" action="{h(path)}">{csrf(request)}
@@ -363,22 +477,28 @@ def mtu_options(request, name, test, t):
             placeholder="{h(t('mtu_client').format(ip=test['ip']))}" value="{h(test['host'])}"></label>
             <small>{h(t('mtu_scope'))} {h(', '.join(test['lans']))}</small>'''
     quick = ''
-    if test['mode'] != 'quick':
+    if test['mode'] != 'quick' or 'restore_message' in test:
         quick = f'''<form method="post" action="{h(path)}">{csrf(request)}
             <button type="submit" class="quiet-link" data-busy-text="{h(t('mtu_busy'))}">{h(t('mtu_quick_client'))}</button></form>'''
+    trial = ''
+    if test['launch']:
+        trial = f'''<div class="trial-launch-area"><button type="button" class="quiet-link ports-warn" id="trial-launch"
+            data-trial-open>{icon('arrow-up',16)} {h(t('trial_launch').format(size=test['original']))} {icon('chevron-right',15)}</button>
+            <small>{h(t('trial_impact').format(iface=selected_server(request)))}</small></div>'''
     return f'''<details class="mtu-options"><summary>{h(t('mtu_options'))}</summary>
         <form method="post" action="{h(path)}" class="nm-stack">{csrf(request)}
         {host}<small>{h(t('mtu_help'))}</small>
         <div class="nm-row">
         <button type="submit" class="btn btn-secondary btn-small" name="mode" value="extended">{h(t('mtu_extended'))}</button>
         <button type="submit" class="btn btn-secondary btn-small" name="mode" value="optimize">{h(t('mtu_optimize'))}</button>
-        </div><small role="status" hidden>{h(t('mtu_busy'))}</small></form>{quick}</details>'''
+        </div><small role="status" hidden>{h(t('mtu_busy'))}</small></form>{quick}{trial}</details>'''
 
 
 def mtu_table_rows(test):
+    total = test.get('count', 3)
     for i, (size, count) in enumerate(test['samples']):
         avg = test['latency'][i] if i < len(test['latency']) else None
-        yield [str(size), f'{count}/3', f'{(3-count)*100/3:.0f}%', f'{avg:.2f}' if avg is not None else '—']
+        yield [str(size), f'{count}/{total}', f'{(total-count)*100/total:.0f}%', f'{avg:.2f}' if avg is not None else '—']
 
 
 def mtu_samples(test, t):
@@ -389,7 +509,7 @@ def mtu_samples(test, t):
         return f'<small>{stamp}</small>'
     headings = ''.join(f'<th scope="col">{h(t(key))}</th>' for key in MTU_COLUMNS)
     rows = ''.join('<tr>'+''.join(f'<td>{h(cell)}</td>' for cell in row)+'</tr>' for row in mtu_table_rows(test))
-    opened = ' open' if test['mode'] != 'quick' else ''
+    opened = ' open' if test['mode'] != 'quick' or test.get('count') else ''
     return f'''<details class="mtu-results"{opened}><summary>{h(t('mtu_samples'))} · {stamp}</summary>
         <table aria-label="{h(t('mtu_samples'))}"><thead><tr>{headings}</tr></thead><tbody>{rows}</tbody></table></details>'''
 
@@ -432,6 +552,9 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
         lines = [title, ts, summary] + [f'{t(key)} — {detail} ({verdict(ok)})' for key, detail, ok, _ in checks]
         if mtu and mtu['stamp']:
             lines.append(mtu['stamp'])
+            for key in ('best', 'candidate'):
+                if key in mtu:
+                    lines.append(t('trial_'+key) + ' — ' + t('trial_bytes').format(size=mtu[key]))
             if mtu['samples']:
                 lines.append(' — '.join(t(key) for key in MTU_COLUMNS))
                 lines.extend(' — '.join(row) for row in mtu_table_rows(mtu))
@@ -442,15 +565,15 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
         return Response('\n'.join(lines)+'\n', media_type='text/plain',
                         headers={'Content-Disposition': 'attachment; filename="awg31-diagnostics.txt"', 'Cache-Control': 'no-store'})
     def result_link(key, ok):
-        if key == 'mtu_check' and mtu['ready']:
+        if key == 'mtu_check' and (mtu['ready'] or mtu.get('active') or mtu.get('failed')):
             return mtu_action(request, name, mtu, t)
         if key == 'port_check' and not ok:
             return f'<a class="quiet-link ports-warn" href="{h(scoped_prefix(request))}/ports">{h(t("port_go"))} {icon("chevron-right",15)}</a>'
         return f'<b>{h(verdict(ok))}</b>'
     def render_check(key, detail, ok, _):
         anchor = ' id="mtu"' if key == 'mtu_check' else ''
-        extra = mtu_samples(mtu, t) if key == 'mtu_check' else ''
-        if key == 'mtu_check' and mtu['ready']:
+        extra = trial_summary(mtu, t) + mtu_samples(mtu, t) if key == 'mtu_check' else ''
+        if key == 'mtu_check' and mtu['ready'] and not mtu.get('failed'):
             extra += mtu_options(request, name, mtu, t)
         return (f'<div{anchor} class="nm-test {"nm-warn" if ok is False else "nm-pass" if ok else ""}">'
                    f'{icon("alert" if ok is False else "check" if ok else "info",20)}'
@@ -474,4 +597,6 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
       <section class="card nm-card nm-stack"><h2>{icon('network')} {h(t('peer_routes_short'))}</h2>{lans or '—'}
       {map_link(root+'/network?client='+quote(name,safe=''),t('map_show'),'network')}
       {map_link(root+'/clients',t('map_back'),'chevron-left')}</section></aside></div>'''
+    if mtu:
+        content += trial_dialog(request, name, mtu, t)
     return page(title, content, request)
