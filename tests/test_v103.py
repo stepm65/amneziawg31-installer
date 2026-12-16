@@ -60,7 +60,8 @@ def test_the_parts_share_web_namespace(tmp_path, monkeypatch):
     # A function of a part sees a replacement made on the module, as tests do with web.ctl.
     assert module.routing_card.__globals__ is vars(module) and module.maintenance.__globals__ is vars(module)
     assert module.__doc__.startswith('Bilingual')
-    assert module.routing_card.__code__.co_filename.endswith('webparts/routing.py')       # tracebacks name the part
+    assert Path(module.routing_card.__code__.co_filename).as_posix().endswith('webparts/routing.py')
+    assert Path(module.quality_row.__code__.co_filename).as_posix().endswith('webparts/diagnostics.py')
     paths = [getattr(r, 'path', '') for r in module.app.router.routes]
     generic = paths.index('/servers/{interface}/clients/{name}/{action}')
     assert paths.index('/servers/{interface}/clients/{name}/routing') < generic

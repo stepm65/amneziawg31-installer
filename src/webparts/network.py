@@ -419,6 +419,8 @@ def mtu_diagnostic(request, state, peer, t):
                    peer_id=peer_id, ip=peer['ip'], lans=lans, ready=ready, stamp='', samples=[])
     if trial and (trial['status'] in ('starting','running','restore_failed') or trial['ts'] >= test.get('ts', 0)):
         advice = [t('mtu_rules')] if mss_warning else []
+        if trial.get('history_error'):
+            advice.append(t('quality_save_error'))
         return trial_result(options, trial, state, peer, t, facts, advice)
     mode = test.get('mode', 'quick')
     target = test.get('target', peer['ip'])
@@ -429,6 +431,8 @@ def mtu_diagnostic(request, state, peer, t):
     if mismatch or mss_warning or status in ('lower', 'loss', 'route', 'unstable'):
         ok = False
     advice = []
+    if test.get('history_error'):
+        advice.append(t('quality_save_error'))
     if mismatch:
         advice.append(t('mtu_sync'))
     if mss_warning:
@@ -519,18 +523,29 @@ MTU_COLUMNS = ('mtu_bytes', 'mtu_replies', 'mtu_losses', 'mtu_avg')
 
 @app.get('/client/{name}/diagnostics')
 @app.get('/servers/{interface}/clients/{name}/diagnostics')
-def peer_diagnostics(request: Request, name: str, interface: str = '', report: bool = False):
+def peer_diagnostics(request: Request, name: str, interface: str = '', report: bool = False,
+                     view: str = '', index: int = 0, source: str = '', destination: str = ''):
     require_auth(request)
     lang = lang_of(request)
     t = lambda key: tr(lang, key)
     try:
-        state = control(request, 'client-check', {'name': name})
+        state = control(request, 'client-check', diagnostic_request(request,name,view,index,source,destination))
     except RuntimeError as exc:
         return error_page(request, t('error'), exc)
     peer = next((p for p in state['clients'] if p['name'] == name), None)
     if not peer:
         raise HTTPException(404)
     checks, routes = peer_checks(state, peer, t, lang)
+    path = f'/servers/{selected_server(request)}/clients/{quote(name,safe="")}/diagnostics'
+    dialog = ''
+    if view == 'path':
+        dialog = path_dialog(path,state,source or name,destination,t)
+    elif view == 'history':
+        dialog = history_dialog(path,peer,state['measurements'],index,t,lang,state.get('pinned'))
+    elif view == 'compare':
+        dialog = compare_dialog(path,peer,state['measurements'],t,lang,report)
+        if report:
+            return dialog
     mtu = None
     if is_admin(request):
         try:
@@ -541,6 +556,8 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
         checks.append(('port_check', detail, ok, 'port_fix'))
         mtu = mtu_diagnostic(request, state, peer, t)
         checks.append(('mtu_check', mtu['detail'], mtu['ok'], None))
+        quality = quality_data(request,state,peer,t,lang)
+        checks.append(('quality_title', quality[1], quality[2], None))
     ts = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')
     title = f'{t("map_diag")} · {name}'
     notes = [fix for _, _, ok, fix in checks if ok is False and fix]
@@ -560,6 +577,10 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
                 lines.extend(' — '.join(row) for row in mtu_table_rows(mtu))
         if mtu:
             lines.extend(mtu['advice'])
+            if quality[0]:
+                for key in (*QUALITY_KEYS, 'minimum', 'maximum'):
+                    lines.append(t('quality_'+key)+' — '+quality_value(key,quality[0][key],t,lang))
+                lines.extend(quality[3])
         lines.extend(f'{net} — {verdict(ok)}' for net, ok in routes)
         lines.extend(t(note) for note in notes)
         return Response('\n'.join(lines)+'\n', media_type='text/plain',
@@ -571,8 +592,12 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
             return f'<a class="quiet-link ports-warn" href="{h(scoped_prefix(request))}/ports">{h(t("port_go"))} {icon("chevron-right",15)}</a>'
         return f'<b>{h(verdict(ok))}</b>'
     def render_check(key, detail, ok, _):
+        if key == 'quality_title':
+            return quality_row(request,peer,quality,path,t,lang)
         anchor = ' id="mtu"' if key == 'mtu_check' else ''
         extra = trial_summary(mtu, t) + mtu_samples(mtu, t) if key == 'mtu_check' else ''
+        if key == 'map_routes' and mtu and len(state['clients']) > 1:
+            extra = f'<a class="quiet-link q-route" href="{h(path)}?view=path#quality">{h(t("quality_path"))} {icon("chevron-right",14)}</a>'
         if key == 'mtu_check' and mtu['ready'] and not mtu.get('failed'):
             extra += mtu_options(request, name, mtu, t)
         return (f'<div{anchor} class="nm-test {"nm-warn" if ok is False else "nm-pass" if ok else ""}">'
@@ -598,5 +623,5 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
       {map_link(root+'/network?client='+quote(name,safe=''),t('map_show'),'network')}
       {map_link(root+'/clients',t('map_back'),'chevron-left')}</section></aside></div>'''
     if mtu:
-        content += trial_dialog(request, name, mtu, t)
+        content += trial_dialog(request, name, mtu, t) + dialog
     return page(title, content, request)

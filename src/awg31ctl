@@ -339,6 +339,11 @@ def get_conn(create=False):
         con.execute('''CREATE TABLE IF NOT EXISTS endpoint_log (
            client TEXT NOT NULL, at INTEGER NOT NULL, address TEXT NOT NULL, shown TEXT NOT NULL DEFAULT '')''')
         con.execute('CREATE INDEX IF NOT EXISTS idx_endpoint_client ON endpoint_log(client, at)')
+        con.execute('''CREATE TABLE IF NOT EXISTS diagnostics (
+           id INTEGER PRIMARY KEY AUTOINCREMENT, client TEXT NOT NULL, identity TEXT NOT NULL,
+           ip TEXT NOT NULL, at REAL NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL)''')
+        con.execute('CREATE INDEX IF NOT EXISTS idx_diag_time ON diagnostics(at)')
+        con.execute('CREATE INDEX IF NOT EXISTS idx_diag_peer ON diagnostics(client,identity,ip,at)')
         con.commit()
     return con
 
@@ -2301,6 +2306,7 @@ def sample_usage(con, now=None, owners_blocked=None):
                 (instant,rx_delta,tx_delta))
     keep = logging_settings()
     con.execute('DELETE FROM traffic_samples WHERE measured_at<?',(instant-keep['traffic_days']*86400,))
+    con.execute('DELETE FROM diagnostics WHERE at<?', (instant-DIAG_PERIOD,))
     track_sessions(con, moved, instant)
     hour = instant - instant % 3600
     for name, (_, delta_r, delta_t) in moved.items():
@@ -2573,6 +2579,7 @@ def clients_action(con, which):
         con.execute('DELETE FROM clients WHERE name=?',(name,))
         con.execute('DELETE FROM sessions WHERE client=?',(name,))     # a later client of the same name starts clean
         con.execute('DELETE FROM client_traffic WHERE client=?',(name,))
+        con.execute('DELETE FROM diagnostics WHERE client=?',(name,))
     else: con.execute('UPDATE clients SET enabled=?, disabled_reason=? WHERE name=?',
                       (1 if which=='enable' else 0, '' if which=='enable' else 'manual', name))
     if which != 'disable':
@@ -2601,6 +2608,7 @@ def clients_delete_batch(con):
     con.executemany('DELETE FROM clients WHERE name=?', ((name,) for name in names))
     con.executemany('DELETE FROM sessions WHERE client=?', ((name,) for name in names))
     con.executemany('DELETE FROM client_traffic WHERE client=?', ((name,) for name in names))
+    con.executemany('DELETE FROM diagnostics WHERE client=?', ((name,) for name in names))
     apply(cfg, con)
     con.commit()
     return {'ok': True, 'deleted': names}
@@ -3902,7 +3910,7 @@ def trial_view(state):
     if not state:
         return {}
     result = {k: state[k] for k in ('id', 'status', 'original', 'size', 'sent', 'best', 'candidate',
-                                   'restored', 'samples', 'latency', 'ts') if k in state}
+                                   'restored', 'samples', 'latency', 'ts', 'history_error') if k in state}
     result['remaining'] = max(0, int(state['deadline'] - _time.monotonic()))
     return result
 
@@ -3910,6 +3918,162 @@ def trial_view(state):
 def trial_change(size):
     subprocess.run(['ip', 'link', 'set', 'dev', IFACE, 'mtu', str(size)],
                    check=True, capture_output=True, timeout=3)
+
+
+DIAG_PERIOD = 30 * 86400
+
+
+def diagnostic_key(peer):
+    return hashlib.sha256(peer['public_key'].encode()).hexdigest()
+
+
+def diagnostic_save(name, peer, entry):
+    """The probe can outlive a peer edit or deletion. Never associate it with a new owner."""
+    if not DB.is_file():
+        return False
+    try:
+        # The schema was provisioned by get_conn before launching the probe.
+        con = sqlite3.connect(DB, timeout=2)
+        try:
+            with con:
+                cur = con.execute('''INSERT INTO diagnostics(client,identity,ip,at,kind,summary)
+                    SELECT name,?,ip,?,?,? FROM clients WHERE name=? AND ip=? AND public_key=?''',
+                    (diagnostic_key(peer), _time.time(), entry['kind'], json.dumps(entry), name, peer['ip'], peer['public_key']))
+                return cur.rowcount == 1
+        finally:
+            con.close()
+    except (sqlite3.Error, OSError):
+        # A history write must never invalidate a completed measurement or delay rollback.
+        return False
+
+
+def diagnostic_history(con, peer, page=0, ids=(), latest=False):
+    params = [peer['name'], diagnostic_key(peer), peer['ip'], _time.time()-DIAG_PERIOD]
+    where = 'client=? AND identity=? AND ip=? AND at>=?'
+    if ids:
+        where += ' AND id IN (?,?)'
+        params.extend(ids)
+    if latest:
+        where += " AND kind='quality'"
+    limit = 1 if latest else 21
+    rows = con.execute(f'''SELECT id,at,summary FROM diagnostics WHERE {where}
+                       ORDER BY at DESC,id DESC LIMIT ? OFFSET ?''', (*params, limit, page*20))
+    return [dict(json.loads(summary), id=i, ts=stamp) for i, stamp, summary in rows]
+
+
+def record_mtu(name, peer, result):
+    if not result.get('samples'):
+        return
+    best = result.get('candidate') if result['status'] in ('pass', 'lower') else None
+    if result.get('mode') == 'trial':
+        best = result.get('best') if result['status'] == 'complete' else None
+    entry = dict(kind='mtu', target=peer['target'], mode=result['mode'], status=result['status'],
+                 best=best, limit=result['live'], candidate=result.get('candidate') if result['mode']=='trial' else None)
+    if not diagnostic_save(name, peer, entry):
+        result['history_error'] = True
+
+
+def quality_ping(address):
+    """One bounded IPv4 echo series. Missing replies leave gaps, including in the jitter calculation."""
+    cp = subprocess.run(['ping', '-4', '-n', '-I', IFACE, '-c', '20', '-i', '0.2', '-W', '1', '-w', '8', address],
+                        env={**os.environ, 'LC_ALL':'C'}, text=True, capture_output=True, timeout=10)
+    totals = re.search(r'^20 packets transmitted, (\d+) received\b', cp.stdout, re.M)
+    if cp.returncode not in (0, 1) or not totals:
+        raise RuntimeError('MTU probe unavailable')
+    values = [None] * 20
+    for line in cp.stdout.splitlines():
+        if not line.startswith('64 bytes from ' + address + ':'):
+            continue
+        match = re.search(r'\bicmp_seq=(\d+)\b.*?\btime[=<]([0-9.]+) ms', line)
+        if match and 1 <= int(match[1]) <= 20:
+            i = int(match[1])-1
+            if values[i] is None:
+                values[i] = float(match[2])
+    if sum(v is not None for v in values) != int(totals[1]):
+        raise RuntimeError('MTU probe unavailable')
+    return values
+
+
+def quality_summary(values):
+    replies = [v for v in values if v is not None]
+    diffs = [abs(b-a) for a,b in zip(values, values[1:]) if a is not None and b is not None]
+    return dict(received=len(replies), loss=5*(20-len(replies)),
+                avg=round(sum(replies)/len(replies), 2) if replies else None,
+                jitter=round(sum(diffs)/len(diffs), 2) if diffs else None,
+                minimum=min(replies, default=None), maximum=max(replies, default=None))
+
+
+def client_quality(name, peer):
+    if not peer['enabled'] or not interface_mtu():
+        return {'status': 'offline'}
+    with LOCK.with_name(IFACE + '-mtu.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {'status': 'busy'}
+        if trial_read().get('status') in TRIAL_ACTIVE:
+            return {'status': 'busy'}
+        if not live_stats().get(peer['public_key'], {}).get('endpoint'):
+            return {'status': 'offline'}
+        try:
+            if not mtu_route_active(peer):
+                return {'status': 'route'}
+            reference = None
+            if peer['target'] != peer['ip']:
+                reference = quality_summary(quality_ping(peer['ip']))['received']
+                if not mtu_route_active(peer):
+                    return {'status': 'route'}
+            values = quality_ping(peer['target'])
+        except FileNotFoundError:
+            return {'status': 'missing'}
+        except (ValueError, RuntimeError, OSError, subprocess.SubprocessError):
+            return {'status': 'error'}
+    result = dict(kind='quality', status='ok', target=peer['target'], values=values,
+                  reference=reference, **quality_summary(values))
+    if not diagnostic_save(name, peer, result):
+        return {'status':'history_error', 'measurement':result, 'identity':diagnostic_key(peer)[:16], 'ip':peer['ip']}
+    return {'status':'ok'}
+
+
+def peer_path(source, destination):
+    """Verify local forwarding and both kernel decisions, without sending a packet as another client."""
+    result = dict(forward=None, routes=None)
+    try:
+        result['forward'] = Path('/proc/sys/net/ipv4/ip_forward').read_text().strip() == '1'
+        for a,b in ((source,destination), (destination,source)):
+            peer = dict(b, target=b['ip'], route=b['ip']+'/32')
+            if not mtu_route_active(peer):
+                return dict(result, routes=False)
+            route = json.loads(run('ip', '-j', '-4', 'route', 'get', b['ip'], 'from', a['ip'], 'iif', IFACE))
+            if not route or route[0].get('dev') != IFACE or route[0].get('type','unicast') != 'unicast':
+                return dict(result, routes=False)
+        result['routes'] = True
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        pass
+    return result
+
+
+def diagnostic_data(con, state, peer, data):
+    state['quality'] = next(iter(diagnostic_history(con, peer, latest=True)), None)
+    if 'history' in data:
+        page, ids = data['history'], data.get('ids', [])
+        if (type(page) is not int or not 0 <= page <= 100000 or not isinstance(ids, list)
+                or (ids and (len(ids) != 2 or page or any(type(i) is not int or not 0 < i < 2**63 for i in ids)))):
+            raise ValueError('Invalid MTU request')
+        state['measurements'] = diagnostic_history(con, peer, page, ids)
+        if 'keep' in data:
+            keep = data['keep']
+            if type(keep) is not int or not 0 < keep < 2**63 or ids:
+                raise ValueError('Invalid MTU request')
+            pinned = diagnostic_history(con, peer, ids=(keep,keep))
+            if pinned:
+                state['pinned'] = pinned[0]
+    if 'destination' in data:
+        source = next((p for p in state['clients'] if p['name'] == data.get('source',peer['name'])), None)
+        target = next((p for p in state['clients'] if p['name'] == data['destination']), None)
+        if not source or not target or target is source:
+            raise ValueError('Invalid MTU request')
+        state['path'] = peer_path(source, target)
 
 
 def trial_finish(token, status, candidate=None):
@@ -3930,7 +4094,17 @@ def trial_finish(token, status, candidate=None):
         state.update(restored=restored, status=status if restored else 'restore_failed',
                      candidate=candidate if restored else None, ts=_time.time())
         trial_write(state)
-        return trial_view(state)
+    if state['status'] == 'complete':
+        peer = dict(public_key=state['key'], ip=state['ip'], target=state['ip'])
+        result = dict(state, mode='trial', live=state['original'])
+        record_mtu(state['name'], peer, result)
+        if result.get('history_error'):
+            with trial_path('.lock').open('a') as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                if trial_read().get('id') == token:
+                    state['history_error'] = True
+                    trial_write(state)
+    return trial_view(state)
 
 
 def trial_unit(token, timer):
@@ -3940,6 +4114,7 @@ def trial_unit(token, timer):
                if timer else ['--property=RuntimeMaxSec=110s'])
     subprocess.run(['systemd-run', '--quiet', '--collect', '--unit=awg31-' + job + '-' + token,
                     '--setenv=AWG31_INTERFACE=' + IFACE, '--setenv=AWG31_LOCK=' + str(LOCK),
+                    '--setenv=AWG31_DB=' + str(DB),
                     *options, '/usr/bin/python3', '/usr/local/sbin/awg31ctl', job, token],
                    check=True, capture_output=True, timeout=5)
 
@@ -4101,7 +4276,8 @@ def client_mtu(peer, configured):
 
 
 def client_check(con):
-    name = str(read_json().get('name', ''))
+    data = read_json()
+    name = str(data.get('name', ''))
     state = get_status(con, with_clients=True)
     peer = next((p for p in state['clients'] if p['name'] == name), None)
     if peer is None:
@@ -4116,6 +4292,7 @@ def client_check(con):
         except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired):
             pass
     state['interface_routes'] = routes
+    diagnostic_data(con, state, peer, data)
     state['live_mtu'] = interface_mtu() if state['running'] else None
     trial = trial_read()
     if trial.get('name') == name and trial_matches(trial, peer) and (
@@ -4154,6 +4331,11 @@ def main():
         # Read settings and the selected peer under the lock, release it before the network test.
         data = read_json()
         trial = sys.argv[1] == 'client-mtu' and 'trial' in data
+        quality = sys.argv[1] == 'client-mtu' and 'quality' in data
+        if quality:
+            if set(data) - {'name','host','quality'} or data['quality'] is not True:
+                raise ValueError('Invalid MTU request')
+            data = dict(name=data.get('name'), mode='extended', host=data.get('host',''))
         if trial and data['trial'] != 'start':
             print(json.dumps(trial_control(data)))
             return
@@ -4168,8 +4350,13 @@ def main():
             finally: con.close()
         if trial:
             result = trial_start(data, *target)
+        elif quality:
+            result = client_quality(data['name'], target[0])
+        elif sys.argv[1] == 'client-mtu':
+            result = client_mtu(*target)
+            record_mtu(data['name'], target[0], result)
         else:
-            result = client_mtu(*target) if sys.argv[1] == 'client-mtu' else probe_port(cfg, data)
+            result = probe_port(cfg, data)
         print(json.dumps(result, ensure_ascii=False))
         return
     with open(LOCK,'a+') as lock:

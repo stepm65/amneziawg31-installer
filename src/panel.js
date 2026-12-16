@@ -1029,6 +1029,75 @@ const awgChart = {
   });
 })();
 
+// Client diagnostics. The server validates the IP, ownership and selected measurement pair again.
+(function () {
+  const input = document.getElementById('q-ip');
+  if (input) {
+    const hint = document.getElementById('q-hint');
+    const initial = hint.textContent;
+    function ipv4(text) {
+      const parts = text.split('.');
+      if (parts.length !== 4 || parts.some(s => !/^(0|[1-9]\d{0,2})$/.test(s) || +s > 255)) return null;
+      return parts.reduce((value, s) => value * 256 + Number(s), 0);
+    }
+    function checkAddress() {
+      const raw = input.value.trim(), value = ipv4(raw);
+      const net = input.dataset.lans.split(',').find(cidr => {
+        const [addr, bits] = cidr.split('/');
+        const start = ipv4(addr), end = start + 2 ** (32 - Number(bits)) - 1;
+        return value !== null && +bits >= 8 && start !== null && value >= start && value <= end &&
+          (+bits >= 31 || (value !== start && value !== end));
+      });
+      input.setCustomValidity(!raw || net ? '' : input.dataset.outside);
+      hint.textContent = !raw ? initial : net ? input.dataset.inside.replace('{net}', net) : input.dataset.outside;
+    }
+    input.addEventListener('input', checkAddress);
+    checkAddress();
+  }
+  const dialog = document.getElementById('q-dialog');
+  if (!dialog || document.querySelector('#trial-dialog[data-token]:not([data-token=""])')) return;
+  const form = dialog.querySelector('#q-history');
+  if (form) {
+    const boxes = Array.from(form.querySelectorAll('input[type=checkbox]'));
+    const button = dialog.querySelector('[form=q-history]');
+    function choose() {
+      const checked = boxes.filter(item => item.checked);
+      button.disabled = checked.length !== 2;
+      for (const link of dialog.querySelectorAll('.q-pages a')) {
+        const url = new URL(link.href);
+        if (checked.length === 1) url.searchParams.set('keep', checked[0].value);
+        else url.searchParams.delete('keep');
+        link.href = url.href;
+      }
+      for (const box of boxes) {
+        box.disabled = !box.checked && (checked.length >= 2 ||
+          (checked.length === 1 && checked[0].dataset.group !== box.dataset.group));
+      }
+    }
+    form.addEventListener('change', choose);
+    choose();
+  }
+  const route = dialog.querySelector('#q-route');
+  if (route) {
+    const from = route.elements.source, to = route.elements.destination;
+    function updatePair() {
+      if (from.value === to.value) to.value = '';
+      for (const option of to.options) option.disabled = option.value === from.value;
+    }
+    updatePair();
+    route.addEventListener('change', () => {
+      updatePair();
+      dialog.querySelector('#q-route-results')?.remove();
+    });
+  }
+  dialog.addEventListener('close', () => {
+    const url = new URL(location.href);
+    for (const key of ['view','source','destination','pick','index','keep']) url.searchParams.delete(key);
+    history.replaceState(null, '', url);
+  });
+  dialog.showModal();
+})();
+
 // The controller owns the trial and rollback. This dialog only observes or stops it.
 (function () {
   const dialog = document.getElementById('trial-dialog');
