@@ -37,11 +37,26 @@ def serve_from(client):
 @pytest.mark.parametrize('engine', ENGINES)
 def test_quality_dialogs(ui,monkeypatch,engine):
     from test_diagnostics111 import quality_ui
-    _,client,calls,path = quality_ui(ui,monkeypatch)
+    from test_path1111 import sample_path
+    app,client,calls,path = quality_ui(ui,monkeypatch)
+    base = app.ctl
+    def fake(op,data=None):
+        if op=='client-mtu':
+            calls.append(data)
+            return sample_path()
+        return base(op,data)
+    monkeypatch.setattr(app,'ctl',fake)
+    serve = serve_from(client)
+    def handle(route):
+        if route.request.method=='GET':
+            return serve(route)
+        reply=client.post(urlsplit(route.request.url).path,content=route.request.post_data,
+                          headers={'content-type':route.request.headers['content-type']})
+        route.fulfill(status=reply.status_code,content_type='application/json',body=reply.content)
     with playwright.sync_playwright() as runtime:
         browser = launch(runtime,engine)
         page = browser.new_page(viewport={'width':390,'height':660})
-        page.route('**/*',serve_from(client))
+        page.route('**/*',handle)
         page.goto('http://panel.test'+path)
         page.locator('#quality summary').click()
         address = page.locator('#q-ip')
@@ -60,9 +75,13 @@ def test_quality_dialogs(ui,monkeypatch,engine):
         page.locator('.q-modal .modal-close').first.click()
         page.locator('.q-route').click()
         page.locator('#q-route [name=destination]').select_option('gamma')
-        page.locator('[form=q-route]').click()
-        page.locator('#q-route-results').wait_for()
         assert not calls
+        page.locator('[form=q-route]').click()
+        page.locator('#q-route-results .auto-stats').wait_for(timeout=6000)
+        assert 'двусторонний обмен' in page.locator('#q-route-results').inner_text()
+        assert calls[0]['source']=='alpha' and calls[0]['destination']=='gamma'
+        page.locator('#q-route [name=source]').select_option('gamma')
+        assert not page.locator('#q-route-results .auto-stats').count()
         browser.close()
 
 

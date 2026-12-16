@@ -3973,19 +3973,19 @@ def record_mtu(name, peer, result):
         result['history_error'] = True
 
 
-def quality_ping(address):
+def quality_ping(address, count=20):
     """One bounded IPv4 echo series. Missing replies leave gaps, including in the jitter calculation."""
-    cp = subprocess.run(['ping', '-4', '-n', '-I', IFACE, '-c', '20', '-i', '0.2', '-W', '1', '-w', '8', address],
+    cp = subprocess.run(['ping', '-4', '-n', '-I', IFACE, '-c', str(count), '-i', '0.2', '-W', '1', '-w', '8', address],
                         env={**os.environ, 'LC_ALL':'C'}, text=True, capture_output=True, timeout=10)
-    totals = re.search(r'^20 packets transmitted, (\d+) received\b', cp.stdout, re.M)
+    totals = re.search(rf'^{count} packets transmitted, (\d+) received\b', cp.stdout, re.M)
     if cp.returncode not in (0, 1) or not totals:
         raise RuntimeError('MTU probe unavailable')
-    values = [None] * 20
+    values = [None] * count
     for line in cp.stdout.splitlines():
         if not line.startswith('64 bytes from ' + address + ':'):
             continue
         match = re.search(r'\bicmp_seq=(\d+)\b.*?\btime[=<]([0-9.]+) ms', line)
-        if match and 1 <= int(match[1]) <= 20:
+        if match and 1 <= int(match[1]) <= count:
             i = int(match[1])-1
             if values[i] is None:
                 values[i] = float(match[2])
@@ -4053,6 +4053,185 @@ def peer_path(source, destination):
     return result
 
 
+def forward_decision(rules, source, destination):
+    """First matching unconditional verdict in IPv4 filter/FORWARD. Never guess past an opaque rule."""
+    import shlex
+    policy = 'unknown'
+    for line in rules.splitlines():
+        try:
+            words = shlex.split(line)
+        except ValueError:
+            return 'unknown'
+        if words[:2] == ['-P','FORWARD'] and len(words)==3:
+            policy = {'ACCEPT':'accept','DROP':'drop'}.get(words[2],'unknown')
+            continue
+        if words[:2] != ['-A','FORWARD']:
+            continue
+        matches, target, i = True, None, 2
+        while i < len(words):
+            option = words[i]
+            if i+1 >= len(words):
+                return 'unknown'
+            value = words[i+1]
+            i += 2
+            if option in ('-i','-o'):
+                matches &= IFACE.startswith(value[:-1]) if value.endswith('+') else IFACE == value
+            elif option in ('-s','-d'):
+                try:
+                    ip = source if option=='-s' else destination
+                    matches &= ipaddress.IPv4Address(ip) in ipaddress.IPv4Network(value,strict=False)
+                except ValueError:
+                    return 'unknown'
+            elif option == '-j':
+                target = value
+            elif (option,value) == ('-m','comment') or option == '--comment':
+                continue
+            elif option == '--reject-with' and target == 'REJECT':
+                continue
+            else:
+                # A conditional verdict, user chain, inversion or extension might decide this path.
+                if matches:
+                    return 'unknown'
+                break
+        if matches and target:
+            return {'ACCEPT':'accept','DROP':'drop','REJECT':'reject'}.get(target,'unknown')
+    return policy
+
+
+def path_firewall(peers):
+    try:
+        cp = subprocess.run(['iptables','-w','1','-t','filter','-S','FORWARD'], check=True,
+                            timeout=3, capture_output=True, text=True)
+        a,b = (p['ip'] for p in peers)
+        return [forward_decision(cp.stdout,a,b), forward_decision(cp.stdout,b,a)]
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return ['unknown','unknown']
+
+
+def path_observe(peers, deadline):
+    """Count only forwarded IPv4 egress on this tunnel. Do not retain headers or read payloads."""
+    import socket
+    import struct
+    a,b = (ipaddress.IPv4Address(p['ip']).packed for p in peers)
+    counts = [0,0]
+    try:
+        # ETH_P_ALL on bind includes PACKET_OUTGOING. Start with protocol 0 to avoid other devices.
+        with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, 0) as sock:
+            sock.bind((IFACE, 3))
+            sock.settimeout(0.25)
+            while _time.monotonic() < deadline:
+                try:
+                    header, addr = sock.recvfrom(20)
+                except socket.timeout:
+                    continue
+                if (addr[0] != IFACE or addr[1]!=0x0800 or addr[2]!=socket.PACKET_OUTGOING
+                        or len(header)!=20 or header[0] >> 4 != 4):
+                    continue
+                if header[12:20] == a+b:
+                    counts[0] += 1
+                elif header[12:20] == b+a:
+                    counts[1] += 1
+            # SOL_PACKET / PACKET_STATISTICS. An overrun is not evidence that the path was idle.
+            if struct.unpack('II',sock.getsockopt(263,6,8))[1]:
+                return None
+        return counts
+    except (AttributeError, OSError, struct.error):
+        return None
+
+
+def path_targets(con, data):
+    if (set(data) != {'path','source','destination','token'} or data['path'] != 'check'
+            or data['source'] == data['destination'] or not isinstance(data['token'],str)
+            or not re.fullmatch('[a-f0-9]{32}', data['token'])):
+        raise ValueError('Invalid MTU request')
+    return [dict(mtu_target(con,{'name':name})[0],name=name) for name in (data['source'],data['destination'])]
+
+
+def path_ping(peer, stats):
+    if not peer['enabled'] or not stats.get(peer['public_key'],{}).get('endpoint'):
+        return {'status':'offline'}
+    try:
+        if not mtu_route_active(peer):
+            return {'status':'route'}
+        values = [v for v in quality_ping(peer['ip'],10) if v is not None]
+        return dict(status='ok', received=len(values), avg=round(sum(values)/len(values),2) if values else None)
+    except FileNotFoundError:
+        return {'status':'missing'}
+    except (OSError,RuntimeError,ValueError,subprocess.SubprocessError):
+        return {'status':'error'}
+
+
+def path_progress(data):
+    if (set(data) != {'path','token'} or data['path']!='progress' or not isinstance(data['token'],str)
+            or not re.fullmatch('[a-f0-9]{32}',data['token'])):
+        raise ValueError('Invalid MTU request')
+    try:
+        entry = json.loads(trial_path('.path').read_text())
+        if entry['token']==data['token'] and 0 <= _time.monotonic()-entry['start'] <= 18:
+            return entry['result']
+    except (OSError,KeyError,ValueError):
+        pass
+    return {'status':'waiting'}
+
+
+def path_check(peers, token):
+    from concurrent.futures import ThreadPoolExecutor
+    with LOCK.with_name(IFACE + '-mtu.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {'status':'busy'}
+        if trial_read().get('status') in TRIAL_ACTIVE:
+            return {'status':'busy'}
+        index = trial_index()
+        if not index:
+            return {'status':'offline'}
+        stats = live_stats()
+        start = _time.monotonic()
+        result = dict(status='running', names=[p['name'] for p in peers], ips=[p['ip'] for p in peers])
+        progress = trial_path('.path')
+        try:
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                observed = pool.submit(path_observe,peers,start+15)
+                echoes = [pool.submit(path_ping,p,stats) for p in peers]
+                firewall = pool.submit(path_firewall,peers)
+                result.update(peer_path(*peers))
+                result.update(pings=[job.result() for job in echoes], firewall=firewall.result())
+                try:
+                    atomic_write(progress,json.dumps(dict(start=start,token=token,result=result)))
+                except OSError:
+                    pass  # The final response does not depend on progress updates.
+                result['counts'] = observed.result()
+        finally:
+            try:
+                progress.unlink()
+            except OSError:
+                pass
+        if trial_index()!=index:
+            return {'status':'changed'}
+        # A client may have moved, changed address or been replaced while the lock was released.
+        try:
+            con = sqlite3.connect(f'file:{DB.as_posix()}?mode=ro', uri=True, timeout=1)
+            try:
+                for p in peers:
+                    same = con.execute('''SELECT 1 FROM clients WHERE name=? AND ip=?
+                                          AND public_key=? AND enabled=?''',
+                                       (p['name'],p['ip'],p['public_key'],p['enabled'])).fetchone()
+                    if not same:
+                        return {'status':'changed'}
+            finally:
+                con.close()
+        except sqlite3.Error:
+            return {'status':'changed'}
+        stats = live_stats()
+        now = int(_time.time())
+        ages = []
+        for p in peers:
+            stamp = stats.get(p['public_key'],{}).get('handshake')
+            ages.append(now-stamp if stamp and stamp <= now else None)
+        return dict(result,status='done',ages=ages)
+
+
 def diagnostic_data(con, state, peer, data):
     state['quality'] = next(iter(diagnostic_history(con, peer, latest=True)), None)
     if 'history' in data:
@@ -4068,12 +4247,6 @@ def diagnostic_data(con, state, peer, data):
             pinned = diagnostic_history(con, peer, ids=(keep,keep))
             if pinned:
                 state['pinned'] = pinned[0]
-    if 'destination' in data:
-        source = next((p for p in state['clients'] if p['name'] == data.get('source',peer['name'])), None)
-        target = next((p for p in state['clients'] if p['name'] == data['destination']), None)
-        if not source or not target or target is source:
-            raise ValueError('Invalid MTU request')
-        state['path'] = peer_path(source, target)
 
 
 def trial_finish(token, status, candidate=None):
@@ -4330,6 +4503,12 @@ def main():
     if sys.argv[1] in ('probe', 'client-mtu'):
         # Read settings and the selected peer under the lock, release it before the network test.
         data = read_json()
+        path_test = sys.argv[1] == 'client-mtu' and 'path' in data
+        if path_test and data['path']=='progress':
+            print(json.dumps(path_progress(data)))
+            return
+        if path_test and ('trial' in data or 'quality' in data):
+            raise ValueError('Invalid MTU request')
         trial = sys.argv[1] == 'client-mtu' and 'trial' in data
         quality = sys.argv[1] == 'client-mtu' and 'quality' in data
         if quality:
@@ -4343,12 +4522,16 @@ def main():
             fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
             con = get_conn()
             try:
-                if sys.argv[1] == 'client-mtu':
+                if path_test:
+                    peers = path_targets(con,data)
+                elif sys.argv[1] == 'client-mtu':
                     target = mtu_target(con, {'name': data.get('name')} if trial else data)
                 else:
                     cfg = get_settings(con)
             finally: con.close()
-        if trial:
+        if path_test:
+            result = path_check(peers,data['token'])
+        elif trial:
             result = trial_start(data, *target)
         elif quality:
             result = client_quality(data['name'], target[0])

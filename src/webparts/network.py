@@ -539,7 +539,7 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
     path = f'/servers/{selected_server(request)}/clients/{quote(name,safe="")}/diagnostics'
     dialog = ''
     if view == 'path':
-        dialog = path_dialog(path,state,source or name,destination,t)
+        dialog = path_dialog(request,path,state,source or name,destination,t)
     elif view == 'history':
         dialog = history_dialog(path,peer,state['measurements'],index,t,lang,state.get('pinned'))
     elif view == 'compare':

@@ -6,7 +6,13 @@ Open Clients → Diagnostics as an administrator. Test connection sends 20 ICMP 
 
 The latest measurement appears for ten minutes. Open Measurement history for up to 30 days of results from this version onwards. Select two entries of the same type for the same address. An MTU test at an interface limit cannot establish whether a larger packet would pass. History is scoped to the interface and client identity. Removing a client removes its history.
 
-Route between clients inspects server state without sending packets on behalf of clients. Even when both routes look correct, firewall rules or a missing return route can block traffic. Verify the path by running the suggested ping from the source client.
+### Route between clients
+
+Select two clients on the same interface and press Test connection. The server sends ten pings to each VPN address in parallel and checks handshakes, AllowedIPs, both routing decisions and IPv4 forwarding. A router may filter ICMP even when the tunnel is active. The two round-trip times refer to separate server-to-client paths.
+
+For 15 seconds the server counts outgoing IPv4 packets on the tunnel with the two selected VPN addresses as source and destination, in each direction. Server probes and traffic between other addresses, including devices behind the routers, are excluded. The check reads only the first 20 bytes and stores no packets. Idle clients can produce zero counts. The counters show traffic leaving the server and cannot verify delivery to an application. A capture failure or dropped observations are reported separately.
+
+The FORWARD check only evaluates unambiguous rules in the IPv4 iptables filter chain, including the panel's isolation rules. Conditional rules or jumps that could change the decision can yield an unknown result. A local ACCEPT does not guarantee that another firewall layer will allow the packets. No configuration is changed.
 
 ## VPN connects but large packets are lost
 

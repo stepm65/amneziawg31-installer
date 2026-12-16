@@ -387,6 +387,37 @@ s=json.load(sys.stdin)
 q=s["quality"]
 assert q["reference"]==20 and q["received"]==20 and len(q["values"])==20 and q["jitter"]>=0,q
 assert q["target"]=="192.0.2.9" and any(m.get("mode")=="trial" and m["best"]==1420 for m in s["measurements"])'
+        step 'Automatic peer path, server pings and forwarded counters in both directions'
+        ip netns add path-client
+        trap 'ip netns del path-client; ip netns del mtu-client' EXIT
+        ip link add pathpeer type amneziawg
+        ip link set pathpeer netns path-client
+        other='{"interface":"awg0","name":"ci-client"}'
+        remote_ip="$(echo "$other" | panel_mgr download | python3 -c 'import json,sys; print(json.load(sys.stdin)["ip"])')"
+        echo "$other" | panel_mgr download | python3 -c '
+import json,sys
+for line in json.load(sys.stdin)["config"].splitlines():
+    if line.startswith(("Address =", "DNS =", "MTU =")): continue
+    print("Endpoint = 127.0.0.1:"+sys.argv[1] if line.startswith("Endpoint =") else line)' "$listen" \
+            | ip netns exec path-client awg setconf pathpeer /dev/stdin
+        ip -n path-client addr add "$remote_ip/32" dev pathpeer
+        ip -n path-client link set lo up
+        ip -n path-client link set pathpeer mtu 1420 up
+        ip -n path-client route add default dev pathpeer
+        ip netns exec path-client ping -4 -n -c 3 -W 2 "$gateway" >/dev/null
+        (
+            sleep 5
+            ip netns exec mtu-client ping -4 -n -c 4 -i 0.4 -W 2 "$remote_ip" >/dev/null
+        ) &
+        ping_pid=$!
+        echo '{"interface":"awg0","source":"team-03","destination":"ci-client","path":"check","token":"0123456789abcdef0123456789abcdef"}' \
+            | panel_mgr client-mtu | python3 -c '
+import json,sys
+s=json.load(sys.stdin)
+assert s["status"]=="done" and s["forward"] and s["routes"],s
+assert s["counts"]==[4,4] and [p["received"] for p in s["pings"]]==[10,10],s
+assert s["firewall"]==["accept","accept"],s'
+        wait "$ping_pid"
         echo '{"interface":"awg0","name":"team-03","routed_subnets":""}' | panel_mgr client-network >/dev/null
     )
 fi
