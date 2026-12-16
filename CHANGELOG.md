@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.11.0] — 2026-12-16
+
+- **Clients → Diagnostics** adds on-demand connection quality measurements. See 20 echo replies on a chart, round-trip times, jitter and loss. For a routed IPv4 host the server also measures the VPN client as a reference.
+- Compare two measurements of the same type and destination, including MTU results. Download a comparison as text. Each server keeps its own 30-day history for administrators.
+- Select two clients to check handshakes, live AllowedIPs, both local routing decisions and IPv4 forwarding. The dialog explains how to verify end-to-end reachability from the client.
+
 ## [1.10.2] — 2026-12-15
 
 - **Diagnostics → Tunnel MTU** adds an optional test above the current MTU. After explicit confirmation, the server temporarily sets the running interface to 1420. All clients on that interface can be affected. Set the test client to 1420 manually and restore it afterwards.

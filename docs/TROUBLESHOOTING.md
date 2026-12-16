@@ -1,5 +1,13 @@
 # What to do if…
 
+## Latency, loss and client routes
+
+Open Clients → Diagnostics as an administrator. Test connection sends 20 ICMP echo requests from the server through the selected tunnel. To test a single IPv4 host behind the peer, enter its address in the expanded row. The server first tests the peer, then the host. A missing reply can also mean ICMP filtering. Jitter here is the mean absolute difference between consecutive round-trip times. Gaps are skipped. A dash means there are too few replies.
+
+The latest measurement appears for ten minutes. Open Measurement history for up to 30 days of results from this version onwards. Select two entries of the same type for the same address. An MTU test at an interface limit cannot establish whether a larger packet would pass. History is scoped to the interface and client identity. Removing a client removes its history.
+
+Route between clients inspects server state without sending packets on behalf of clients. Even when both routes look correct, firewall rules or a missing return route can block traffic. Verify the path by running the suggested ping from the source client.
+
 ## VPN connects but large packets are lost
 
 As an administrator, open Clients → Diagnostics → Tunnel MTU and select Test MTU. The connected client must answer ping. Minimal systems may need the `iputils-ping` (Ubuntu) or `iputils` (Rocky Linux) package after an upgrade.

@@ -376,6 +376,17 @@ s=json.load(sys.stdin)
 assert s["status"]=="complete" and s["restored"] and s["best"]==1420 and [1420,10] in s["samples"],s' <<<"$result"
         [[ $(cat /sys/class/net/awg0/mtu) == "$initial" ]] || fail 'MTU not restored'
         [[ $(sha256sum /etc/amnezia/amneziawg/awg0.conf) == "$config_hash" ]] || fail 'MTU trial changed config'
+        step 'Connection quality and persisted MTU history through the isolated peer'
+        echo '{"interface":"awg0","name":"team-03","quality":true,"host":"192.0.2.9"}' | panel_mgr client-mtu | python3 -c '
+import json,sys
+s=json.load(sys.stdin)
+assert s["status"]=="ok",s'
+        echo '{"interface":"awg0","name":"team-03","history":0}' | panel_mgr client-check | python3 -c '
+import json,sys
+s=json.load(sys.stdin)
+q=s["quality"]
+assert q["reference"]==20 and q["received"]==20 and len(q["values"])==20 and q["jitter"]>=0,q
+assert q["target"]=="192.0.2.9" and any(m.get("mode")=="trial" and m["best"]==1420 for m in s["measurements"])'
         echo '{"interface":"awg0","name":"team-03","routed_subnets":""}' | panel_mgr client-network >/dev/null
     )
 fi

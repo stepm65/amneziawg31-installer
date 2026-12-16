@@ -34,6 +34,38 @@ def serve_from(client):
     return handler
 
 
+@pytest.mark.parametrize('engine', ENGINES)
+def test_quality_dialogs(ui,monkeypatch,engine):
+    from test_diagnostics111 import quality_ui
+    _,client,calls,path = quality_ui(ui,monkeypatch)
+    with playwright.sync_playwright() as runtime:
+        browser = launch(runtime,engine)
+        page = browser.new_page(viewport={'width':390,'height':660})
+        page.route('**/*',serve_from(client))
+        page.goto('http://panel.test'+path)
+        page.locator('#quality summary').click()
+        address = page.locator('#q-ip')
+        address.fill('127.0.0.1')
+        assert not address.evaluate('e=>e.checkValidity()')
+        address.fill('192.0.2.9')
+        assert address.evaluate('e=>e.checkValidity()')
+        page.locator('.q-meta a').click()
+        page.locator('#q-dialog[open]').wait_for()
+        page.locator('#q-3').check()
+        assert page.locator('#q-1').is_disabled()
+        page.locator('#q-2').check()
+        page.locator('[form=q-history]').click()
+        page.locator('.q-compare').wait_for()
+        assert page.locator('.q-modal .modal-body').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+        page.locator('.q-modal .modal-close').first.click()
+        page.locator('.q-route').click()
+        page.locator('#q-route [name=destination]').select_option('gamma')
+        page.locator('[form=q-route]').click()
+        page.locator('#q-route-results').wait_for()
+        assert not calls
+        browser.close()
+
+
 @pytest.mark.parametrize('kind', ['iptables', 'ufw', 'firewalld'])
 def test_firewall_forms_under_csp(ui, host, monkeypatch, kind):
     from test_firewall_web import connect
