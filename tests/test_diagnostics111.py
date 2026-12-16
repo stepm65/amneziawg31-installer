@@ -156,7 +156,10 @@ def test_admin_only_and_comparison(ui,monkeypatch):
     report = client.get(compare+'2&report=true')
     assert '+1,0 мс' in report.text and 'abc' not in report.text
     assert 'no-store' in report.headers['cache-control']
-    assert 'Связь между клиентами не подтверждена' in client.get(path+'?view=path&destination=gamma').text
+    before = len(calls)
+    dialog = client.get(path+'?view=path&destination=gamma').text
+    assert 'Автоматическая проверка' in dialog and 'Связь между клиентами не подтверждена' not in dialog
+    assert len(calls)==before
     assert client.get(path+'?view=path&destination=alpha').status_code==400
     client.cookies.set('awg31_lang','en')
     assert 'Compare measurements' in client.get(compare+'2').text

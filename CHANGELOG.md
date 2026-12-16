@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.11.1] — 2026-12-16
+
+- **Clients → Diagnostics → Route between clients** now runs a single 15-second check. The server pings both VPN addresses, checks handshakes, routes and IPv4 forwarding, and evaluates simple iptables FORWARD rules in order.
+- Separate counters show forwarded traffic between the two selected addresses. The server's own probes do not count. Idle paths, one-way traffic, missing ping replies and ambiguous firewall rules have separate explanations. No router commands or firewall changes are required.
+
 ## [1.11.0] — 2026-12-16
 
 - **Clients → Diagnostics** adds on-demand connection quality measurements. See 20 echo replies on a chart, round-trip times, jitter and loss. For a routed IPv4 host the server also measures the VPN client as a reference.

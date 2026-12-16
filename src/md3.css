@@ -2390,6 +2390,30 @@ css="""
 .q-modal .q-picker select{height:44px}
 .q-modal .q-picker .mono{font-size:13px}
 .q-modal .q-tick>span{display:inline-flex}
+#q-dialog .auto-stats{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+#q-dialog .auto-stats .q-tick{gap:7px}
+#q-dialog .auto-stats small{font-size:13px;font-variant-numeric:tabular-nums}
+#q-dialog .q-path{gap:15px}
+#q-dialog .q-tick>div{min-width:0}
+#q-dialog .q-tip>span{display:flex;flex-shrink:0;margin-top:2px}
+#q-dialog .q-tip.auto-progress{display:grid;gap:9px}
+#q-dialog .auto-progress b{font-weight:600}
+#q-dialog .auto-progress progress{width:100%;height:7px;display:block;accent-color:var(--amber)}
+#q-dialog .auto-progress .q-label{font-variant-numeric:tabular-nums}
+#q-dialog .q-tip strong{font-size:14px}
+#q-dialog .auto-stats .q-tick>span,#q-dialog .q-tick>span{flex-shrink:0}
+#q-dialog .auto-stats .q-tick>div small{margin-top:4px}
+#q-dialog .auto-stats .q-tick>div{min-width:0}
+#q-dialog .q-muted{color:var(--muted)}
+#q-dialog #q-route-results{align-content:start}
+#q-dialog .modal-body{overflow-y:auto}
+#q-route-results .auto-stats b{overflow-wrap:anywhere}
+@media(max-width:600px){
+  #q-dialog .auto-stats{grid-template-columns:1fr;gap:12px}
+  #q-dialog .q-path{gap:12px}
+  #q-dialog .auto-stats .q-tick{gap:10px}
+  #q-dialog .modal-footer .btn{min-width:0}
+}
 .q-modal .q-history small{overflow-wrap:anywhere}
 .q-modal .modal-footer a{display:inline-flex;align-items:center}
 .q-modal .modal-body{min-width:0;grid-template-columns:minmax(0,1fr)}
@@ -3555,6 +3579,8 @@ css="""
 .q-modal .q-compare td:first-child,.q-modal .q-compare th:first-child{border:0}
 }
 #quality .q-meta button.quiet-link{border:0;background:transparent}
+#q-dialog .auto-progress progress{accent-color:var(--amber)}
+#q-dialog .q-muted{color:var(--muted)}
 .net-layout .net-info{background:var(--panel-2);color:var(--muted)}
 .net-layout .net-warn,.net-affected h2 span{background:var(--warn-soft);color:var(--warn-ink,var(--amber-ink,var(--amber)))}
 .net-pair{color:var(--muted)}

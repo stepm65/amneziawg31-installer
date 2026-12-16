@@ -1084,10 +1084,79 @@ const awgChart = {
       if (from.value === to.value) to.value = '';
       for (const option of to.options) option.disabled = option.value === from.value;
     }
+    const button = dialog.querySelector('[form=q-route]');
+    const output = dialog.querySelector('#q-route-results');
+    const intro = output.firstElementChild.cloneNode(true);
+    const labels = route.dataset;
+    let active;
     updatePair();
     route.addEventListener('change', () => {
       updatePair();
-      dialog.querySelector('#q-route-results')?.remove();
+      output.replaceChildren(intro.cloneNode(true));
+      button.textContent = labels.start;
+    });
+    dialog.addEventListener('close', () => active?.abort());
+    route.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (active || !from.value || !to.value || from.value === to.value) return;
+      const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,'0')).join('');
+      const formData = new URLSearchParams(new FormData(route));
+      formData.set('token', token);
+      const controller = new AbortController();
+      active = controller;
+      from.disabled = to.disabled = button.disabled = true;
+      button.textContent = labels.busy;
+      const progress = dialog.querySelector('#q-progress').content.firstElementChild.cloneNode(true);
+      const ips = [from,to].map(s => s.selectedOptions[0].dataset.ip);
+      progress.querySelector('small').textContent = labels.only.replace('{a}', ips[0]).replace('{b}', ips[1]);
+      output.replaceChildren(progress);
+      const started = performance.now();
+      function tick() {
+        const elapsed = Math.min(15, Math.floor((performance.now() - started)/1000));
+        progress.querySelector('progress').value = elapsed;
+        progress.querySelector('.q-label').textContent = elapsed === 15 ? labels.finish : labels.wait.replace('{n}',15-elapsed);
+      }
+      tick();
+      const timer = setInterval(tick, 1000);
+      const timeout = setTimeout(() => controller.abort(), 35000);
+      async function request(phase) {
+        const body = new URLSearchParams(formData);
+        body.set('phase', phase);
+        const response = await fetch(route.action, {method:'POST', body, cache:'no-store', signal:controller.signal});
+        if (!response.ok) throw new Error();
+        return response.json();
+      }
+      function display(data, pending) {
+        const doc = new DOMParser().parseFromString(data.html, 'text/html');
+        output.replaceChildren(...Array.from(doc.body.children));
+        if (pending) output.append(progress);
+      }
+      let poll;
+      async function partial() {
+        try {
+          const data = await request('progress');
+          if (controller.signal.aborted) return;
+          if (data.status === 'running') {
+            display(data, true);
+            return;
+          }
+        } catch { /* The final response is independent of intermediate updates. */ }
+        if (!controller.signal.aborted && performance.now()-started < 14500) poll = setTimeout(partial, 1600);
+      }
+      poll = setTimeout(partial, 2400);
+      try {
+        display(await request('check'), false);
+      } catch {
+        output.textContent = labels.error;
+      } finally {
+        clearTimeout(poll);
+        clearInterval(timer);
+        clearTimeout(timeout);
+        controller.abort();
+        active = null;
+        from.disabled = to.disabled = button.disabled = false;
+        button.textContent = labels.again;
+      }
     });
   }
   dialog.addEventListener('close', () => {

@@ -135,39 +135,135 @@ def diagnostic_buttons(form, title, t):
         <button type="submit" form="{form}" class="btn btn-primary">{h(title)}</button>'''
 
 
-def path_dialog(path, state, source_name, destination, t):
+def path_line(title, detail, glyph='check', tip=False):
+    color = {'check':'q-good','info':'q-muted','alert':'q-warn'}[glyph]
+    cls, tag = ('q-tip','strong') if tip else ('q-tick','b')
+    text = h(detail) if tip else f'<small>{h(detail)}</small>'
+    return (f'<div class="{cls}"><span class="{color}">{icon(glyph,18)}</span>'
+            f'<div><{tag}>{h(title)}</{tag}>{text}</div></div>')
+
+
+def path_results(result, iface, t, lang):
+    names, ips = result['names'], result['ips']
+    pings, fw = result['pings'], result['firewall']
+    ok = True
+    missed = []
+    stats = []
+    for name,ping in zip(names,pings):
+        n = ping.get('received')
+        if n is None:
+            detail = t('path_offline' if ping['status']=='offline' else 'mtu_'+ping['status'])
+        elif n == 0:
+            missed.append(name)
+            detail = t('path_silent')
+        else:
+            detail = t('path_ping').format(n=n,avg=quality_number(ping['avg'],lang),loss=100-10*n)
+        stats.append(path_line(t('path_server').format(name=name),detail,'check' if n==10 else 'alert'))
+        ok &= n==10
+    rows = ['<div class="auto-stats">'+''.join(stats)+'</div>']
+    if 'ages' in result:
+        ages = result['ages']
+        recent = all(age is not None and age <= 180 for age in ages)
+        ok &= recent
+        if recent:
+            rows.append(path_line(t('path_active'),t('path_ages').format(iface=iface,a=ages[0],b=ages[1])))
+        else:
+            rows.append(path_line(t('path_stale'),t('quality_peers_bad'),'alert'))
+    issues = []
+    for key in ('routes','forward'):
+        if result[key] is not True:
+            issues.append(t('quality_'+key+('_unknown' if result[key] is None else '_bad')))
+    if issues:
+        ok = False
+        rows.append(path_line(t('path_route_issue'),' '.join(issues),'alert'))
+    else:
+        rows.append(path_line(t('path_routes'),t('path_verified')))
+    blocks = [t('path_blocked').format(action=v.upper(),a=ips[i],b=ips[1-i])
+              for i,v in enumerate(fw) if v in ('drop','reject')]
+    if blocks:
+        rows.append(path_line(t('path_block'),' '.join(blocks),'alert'))
+    elif fw==['accept','accept']:
+        rows.append(path_line(t('path_allow'),t('path_allowed')))
+    else:
+        ok = False
+        rows.append(path_line(t('path_unknown'),t('path_complex'),'info'))
+    if result['status']=='done':
+        counts = result.get('counts')
+        title, glyph, details = '', 'info', []
+        if blocks:
+            title, glyph = t('path_cause'), 'alert'
+            details.append(t('path_rule').format(iface=iface))
+        elif missed:
+            title, glyph = t('path_no_ping').format(name=', '.join(missed)), 'alert'
+            details.append(t('path_icmp'))
+        if counts is None:
+            title = title or t('path_unavailable')
+            details.append(t('path_unobserved'))
+        elif any(counts):
+            if not title:
+                title = t('path_exchange' if all(counts) else 'path_one')
+                glyph = 'check' if all(counts) else 'info'
+            details.append(t('path_counts').format(a=names[0],b=names[1],n=counts[0],m=counts[1]))
+        else:
+            title = title or t('path_quiet' if ok else 'path_partial')
+            details.append(t('path_idle'))
+        rows.append(path_line(title,' '.join(details),glyph,True))
+    return ''.join(rows)
+
+
+@app.post('/servers/{interface}/clients/{name}/diagnostics/path')
+def run_peer_path(request: Request, interface: str, name: str, csrf: str = Form(...),
+                  source: str = Form(...), destination: str = Form(...), token: str = Form(...),
+                  phase: str = Form('check')):
+    require_admin(request)
+    require_csrf(request,csrf)
+    if (source==destination or phase not in ('check','progress')
+            or not re.fullmatch('[a-f0-9]{32}',token)):
+        raise HTTPException(400)
+    payload = dict(path=phase,token=token)
+    if phase=='check':
+        payload.update(source=source,destination=destination)
+    try:
+        result = control(request,'client-mtu',payload)
+    except RuntimeError:
+        raise HTTPException(409) from None
+    lang = lang_of(request)
+    t = lambda key:tr(lang,key)
+    status = result['status']
+    if status in ('running','done'):
+        if result['names'] != [source,destination]:
+            raise HTTPException(409)
+        content = path_results(result,interface,t,lang)
+    elif status=='waiting':
+        content = ''
+    else:
+        key = {'offline':'path_off','busy':'mtu_tip_busy','changed':'path_changed'}.get(status,'path_error')
+        content = path_line(t('quality_path'),t(key),'alert',True)
+    return JSONResponse(dict(status=status,html=content),headers={'Cache-Control':'no-store'})
+
+
+def path_dialog(request, path, state, source_name, destination, t):
     peers = state['clients']
-    source = next((p for p in peers if p['name'] == source_name), None)
-    other = next((p for p in peers if p['name'] == destination), None)
-    if source is None or (destination and (other is None or other is source)):
+    if source_name not in {p['name'] for p in peers} or (destination and destination==source_name):
         raise HTTPException(400)
     def select(field,label,value):
-        options = ''.join(f'<option value="{h(p["name"])}"{" selected" if p["name"] == value else ""}>'
+        options = ''.join(f'<option value="{h(p["name"])}" data-ip="{h(p["ip"])}"{" selected" if p["name"] == value else ""}>'
                           f'{h(p["name"])} · {h(p["ip"])}</option>' for p in peers)
         return f'''<label class="field">{h(label)}<select name="{field}" required>
             <option value="">{h(t('quality_select'))}</option>{options}</select></label>'''
-    body = f'''<form id="q-route" method="get" action="{h(path)}#quality"><input type="hidden" name="view" value="path">
+    body = f'''<form id="q-route" method="post" action="{h(path)}/path"
+        data-wait="{h(t('path_wait'))}" data-finish="{h(t('path_finish'))}" data-only="{h(t('path_only'))}"
+        data-start="{h(t('quality_test'))}" data-busy="{h(t('mtu_busy'))}" data-again="{h(t('path_again'))}"
+        data-error="{h(t('path_error'))}">{csrf(request)}
         <div class="q-picker">{select('source',t('quality_from'),source_name)}
-        {select('destination',t('quality_to'),destination)}</div></form>'''
-    if other and 'path' in state:
-        def tick(key, status, detail):
-            glyph = 'check' if status else 'alert' if status is False else 'info'
-            title = t('quality_'+key) if status else t('quality_unknown')
-            return f'''<div class="q-tick"><span class="{'q-good' if status else 'q-warn'}">{icon(glyph,18)}</span>
-                <div><b>{h(title)}</b><small>{h(detail)}</small></div></div>'''
-        live = all(map_presence(state,p)=='online_now' for p in (source,other))
-        checks = [tick('peers', live, t('quality_peers_'+('ok' if live else 'bad')).format(iface=state['interface']))]
-        for key in ('routes','forward'):
-            status = state['path'][key]
-            detail = t('quality_'+key+'_'+('ok' if status else 'bad')) if status is not None else t('quality_'+key+'_unknown')
-            checks.append(tick(key, status, detail.format(iface=state['interface'],a=source['ip'],b=other['ip'])))
-        checks.append(f'''<div class="q-tick"><span class="q-warn">{icon('info',18)}</span><div>
-            <b>{h(t('quality_unconfirmed'))}</b><small>{h(t('quality_local'))}</small></div></div>''')
-        body += f'''<div id="q-route-results" class="q-path">{''.join(checks)}
-            <div class="q-tip">{icon('info',18)}<div><strong>{h(t('quality_verify'))}</strong>
-            {h(t('quality_ping').format(name=source['name'],ip=other['ip']))}</div></div></div>'''
+        {select('destination',t('quality_to'),destination)}</div></form>
+        <div id="q-route-results" class="q-path" aria-live="polite">
+        {path_line(t('path_intro'),t('path_help'),'info',True)}</div>
+        <template id="q-progress"><div class="q-tip auto-progress">
+        <div class="q-intro"><b>{h(t('path_watch'))}</b><span class="q-label"></span></div>
+        <progress value="0" max="15" aria-label="{h(t('path_watch'))}"></progress><small></small></div></template>'''
     return diagnostic_dialog(t('quality_path'), 'route', body,
-                             diagnostic_buttons('q-route',t('quality_recheck' if other else 'quality_check'),t),t)
+                             diagnostic_buttons('q-route',t('quality_test'),t),t)
 
 
 def measurement_text(m, t, lang):
@@ -272,10 +368,8 @@ def diagnostic_request(request, name, view, index, source, destination):
         return payload
     require_admin(request)
     if view == 'path':
-        if destination:
-            if (source or name) == destination:
-                raise HTTPException(400)
-            payload.update(source=source or name, destination=destination)
+        if destination and (source or name) == destination:
+            raise HTTPException(400)
     elif view == 'history' and 0 <= index <= 100000:
         payload['history'] = index
         keep = request.query_params.get('keep','')
