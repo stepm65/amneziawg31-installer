@@ -268,6 +268,7 @@
   "Invalid backup policy fields": "Неверные параметры резервного копирования",
   "Invalid backup policy file": "Файл настроек резервного копирования повреждён",
   "Invalid backup source": "Неверный источник копии",
+  "Invalid client address mask": "Неверная маска адреса клиента",
   "Invalid client name": "Неверное имя клиента",
   "Invalid client selection": "Неверный выбор клиентов",
   "Invalid counter": "Неверный счётчик",

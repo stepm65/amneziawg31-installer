@@ -71,6 +71,19 @@ def test_rename_keeps_identity_and_history(network, monkeypatch):
     assert calls == ['backup']
 
 
+def test_mask_controls_have_distinct_help(ui):
+    app, client, calls = ui
+    for lang in ('ru','en'):
+        assert 'Address' in app.tr(lang,'address_mask_hint')
+        assert app.tr(lang,'address_mask_hint') != app.tr(lang,'mask_hint')
+    page = client.get('/servers/awg0/clients/alpha')
+    assert 'Меняет Address' in page.text
+    assert 'name="address_mask"' in page.text
+    settings = client.get('/servers/awg0/settings')
+    assert 'name="client_subnet"' in settings.text
+    assert 'Маска подсети сервера (/24)' in settings.text
+
+
 def test_rename_scoped_post(ui, monkeypatch):
     app, client, calls = ui
     url = '/servers/awg1/clients'

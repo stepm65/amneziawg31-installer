@@ -62,7 +62,7 @@ def mask_field(state, t, server=False):
     options = ''.join(f'<option value="{value}"{" selected" if current == value else ""}>{h(label)}</option>'
                       for value, label in choices)
     title = t('mask_default' if server else 'mask_label')
-    hint = t('mask_default_hint' if server else 'mask_hint')
+    hint = t('mask_default_hint' if server else 'address_mask_hint')
     return (f'<label class="field"><span>{h(title)}</span><select name="{name}">{options}</select>'
             f'<small>{h(hint)}</small></label>')
 

@@ -10,7 +10,7 @@
  "mask_host": "Client address only (/32)",
  "mask_inherit": "Server default",
  "mask_subnet": "Server subnet mask",
- "mask_hint": "Changes Address in the client configuration. The server still assigns a /32 to this peer.",
+ "address_mask_hint": "Changes Address in the client configuration. The server still assigns a /32 to this peer.",
  "net_why_mask": "VPN address mask will change",
  "path_observed": "FORWARD · traffic observed both ways",
  "path_unattributed": "The server forwarded packets in both directions. The exact rule could not be identified.",
