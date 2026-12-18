@@ -6,6 +6,7 @@ After=network-online.target
 Type=oneshot
 User=root
 ExecStart=/usr/local/sbin/awg31mgr sample-all
+ExecStartPost=-/usr/bin/timeout 45s /usr/local/sbin/awg31mgr monitor-all
 ExecStartPost=-/usr/bin/timeout 40s /usr/bin/python3 /usr/local/libexec/awg31/scripts/awg31-firewall.py monitor
 PrivateTmp=true
 ProtectHome=true

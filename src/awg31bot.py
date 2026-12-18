@@ -58,6 +58,7 @@ EVENTS = {
     'backup_created': 'backups', 'backup_failed': 'backups', 'upload_failed': 'backups', 'verify_failed': 'backups',
     'cpu': 'system', 'memory': 'system', 'disk': 'system',
     'allow_missing': 'ports', 'udp_diff': 'ports', 'fw_undo': 'ports',
+    'mon_down': 'monitor', 'mon_back': 'monitor', 'mon_poor': 'monitor', 'mon_ip': 'monitor',
 }
 THRESHOLDS = {'cpu': 90, 'memory': 90, 'disk': 90}     # percent; the panel lets each be changed
 LOAD_MINUTES = 3         # CPU must stay above its threshold this many checks in a row
@@ -167,6 +168,10 @@ TEXT = {
         'n_udp_match': '🟢 <b>{iface}</b> · Интерфейс снова слушает настроенный порт UDP {port}.',
         'n_allow_back': '🟢 <b>{service}</b> · Файрвол снова разрешает прежний доступ к {port}.',
         'n_fw_undo': '↩️ <b>{iface}</b> · Время подтверждения истекло. Изменения правил отменены ({ports}).',
+        'n_mon_down': '<b>{target}</b> · Нет ответа после трёх проверок',
+        'n_mon_back': '<b>{target}</b> · Связь восстановлена',
+        'n_mon_poor': '<b>{target}</b> · Высокая задержка или потери',
+        'n_mon_ip': '<b>{target}</b> · Изменился внешний IP',
         'n_module_bad': '🔴 Модуль ядра AmneziaWG недоступен ({detail}). После обновления ядра запустите установщик ещё раз: он пересоберёт модуль.',
         'n_module_ok': '🟢 Модуль ядра AmneziaWG снова загружен.',
         'n_panel_bad': '🔴 Веб-панель не работает (служба awg31-panel: {detail}).', 'n_panel_ok': '🟢 Веб-панель снова работает.',
@@ -343,6 +348,10 @@ TEXT = {
         'n_udp_match': '🟢 <b>{iface}</b> · Listening on the configured UDP port {port} again.',
         'n_allow_back': '🟢 <b>{service}</b> · The firewall allows the previous access to {port} again.',
         'n_fw_undo': '↩️ <b>{iface}</b> · Confirmation timed out. Firewall changes reverted ({ports}).',
+        'n_mon_down': '<b>{target}</b> · No reply after three checks',
+        'n_mon_back': '<b>{target}</b> · Connection restored',
+        'n_mon_poor': '<b>{target}</b> · High latency or packet loss',
+        'n_mon_ip': '<b>{target}</b> · External IP changed',
         'n_module_bad': '🔴 The AmneziaWG kernel module is unavailable ({detail}). After a kernel update run the installer again: it rebuilds the module.',
         'n_module_ok': '🟢 The AmneziaWG kernel module is loaded again.',
         'n_panel_bad': '🔴 The web panel is down (service awg31-panel: {detail}).', 'n_panel_ok': '🟢 The web panel is running again.',
@@ -568,7 +577,7 @@ def load_config(path=CONFIG):
     groups = {key: bool((data.get('notify') or {}).get(key, True)) for key in ('server', 'clients', 'security', 'backups')}
     chosen = data.get('events') if isinstance(data.get('events'), dict) else {}
     # Older settings had one switch per group: each event starts from its group's switch.
-    events = {key: bool(chosen.get(key, groups.get(group, group != 'ports'))) for key, group in EVENTS.items()}
+    events = {key: bool(chosen.get(key, groups.get(group, group != 'ports' and key != 'mon_ip'))) for key, group in EVENTS.items()}
     limits = data.get('thresholds') if isinstance(data.get('thresholds'), dict) else {}
     thresholds = {}
     for key, default in THRESHOLDS.items():
@@ -1678,7 +1687,7 @@ class Bot:
         self._save_state()
 
     def on(self, event):
-        return bool(self.config.get('events', {}).get(event, EVENTS.get(event) != 'ports'))
+        return bool(self.config.get('events', {}).get(event, EVENTS.get(event) != 'ports' and event != 'mon_ip'))
 
     def check_audit(self):
         entries = self.ctl('audit-list').get('entries', [])
@@ -1711,6 +1720,8 @@ class Bot:
             who = str(entry.get('actor', ''))
             if event == 'login_success' and self.on('login'):
                 self.notify(self.t('n_login', target=target) + (self.t('n_by', who=html.escape(who)) if who else ''))
+            elif event in ('mon_down','mon_back','mon_poor','mon_ip') and self.on(event):
+                self.notify(self.t('n_'+event,target=html.escape(target)))
             elif event == 'firewall_reverted' and self.on('fw_undo'):
                 match = re.fullmatch(r'(awg[0-9]{1,2}) [\w-]+ ((?:UDP|TCP) \d+(?: (?:UDP|TCP) \d+)?) timeout', target)
                 if match:

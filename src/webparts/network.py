@@ -546,6 +546,12 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
     dialog = ''
     if view == 'path':
         dialog = path_dialog(request,path,state,source or name,destination,t)
+    elif view in ('monitor','connections','udp'):
+        if view=='udp' and report:
+            raise HTTPException(400)
+        dialog = monitor_dialog(request,path,peer,state,view,t,lang,report)
+        if report:
+            return dialog
     elif view == 'history':
         dialog = history_dialog(path,peer,state['measurements'],index,t,lang,state.get('pinned'))
     elif view == 'compare':

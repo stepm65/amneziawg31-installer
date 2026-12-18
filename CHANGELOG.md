@@ -3,6 +3,14 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.12.0] — 2026-12-18
+
+- The client list shows link quality. Opt in per client to check its VPN address and an optional routed host every 1, 5 or 15 minutes. Existing configurations and keys stay unchanged.
+- Client diagnostics chart latency, loss, jitter, availability and periods without replies over one hour, one day, seven days or 30 days. Retention follows client statistics up to 30 days.
+- Connection history tracks observed handshakes and endpoint changes under the existing history and address masking settings. Ports are visible with masking off.
+- A 30-second live UDP check shows both directions, new handshakes and unmatched sources separately. The existing server check remains available.
+- Telegram supports alerts after three consecutive failed or degraded checks, one recovery notification and optional external IP changes. IP alerts default to off.
+
 ## [1.11.2] — 2026-12-18
 
 - Rename clients from the existing row menu. The address, keys, history, traffic and Telegram binding are preserved.

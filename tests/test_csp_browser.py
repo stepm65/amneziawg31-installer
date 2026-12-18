@@ -35,6 +35,34 @@ def serve_from(client):
 
 
 @pytest.mark.parametrize('engine', ENGINES)
+def test_link_dialogs(ui,monkeypatch,engine):
+    from test_monitor112 import link_ui
+    _,client,calls,path = link_ui(ui,monkeypatch)
+    serve = serve_from(client)
+    def handle(route):
+        if route.request.method=='GET':
+            return serve(route)
+        reply = client.post(urlsplit(route.request.url).path,content=route.request.post_data,
+                            headers={'content-type':route.request.headers['content-type']})
+        route.fulfill(status=reply.status_code,content_type='application/json',body=reply.content)
+    with playwright.sync_playwright() as runtime:
+        browser = launch(runtime,engine)
+        page = browser.new_page(viewport={'width':390,'height':710})
+        page.route('**/*',handle)
+        for view in ('monitor','connections','udp'):
+            page.goto('http://panel.test'+path+'?view='+view)
+            page.locator('#q-dialog[open]').wait_for()
+            if view=='udp':
+                assert not calls
+                page.locator('[form=link-udp]').click()
+                page.locator('.link-packet').first.wait_for()
+                assert '192.0.2.1:34567' in page.locator('#link-result').inner_text()
+            assert page.locator('#q-dialog .modal-body').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
+            page.locator('#q-dialog .modal-close').first.click()
+        browser.close()
+
+
+@pytest.mark.parametrize('engine', ENGINES)
 def test_quality_dialogs(ui,monkeypatch,engine):
     from test_diagnostics111 import quality_ui
     from test_path1111 import sample_path

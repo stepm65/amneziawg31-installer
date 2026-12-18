@@ -402,7 +402,7 @@ def test_config_without_administrators_is_refused(tmp_path):
     # Older settings had one switch per group: every event of the group follows it.
     assert {k for k, v in config['events'].items() if not v} == {
         'login', 'login_failed', 'password', 'owner_export', 'totp_recovery',
-        'allow_missing', 'udp_diff', 'fw_undo',
+        'allow_missing', 'udp_diff', 'fw_undo', 'mon_ip',
     }
     assert config['thresholds'] == {'cpu': 90, 'memory': 90, 'disk': 90} and config['digest'] == 'off'
     assert config['backup_file'] is True

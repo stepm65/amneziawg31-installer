@@ -87,6 +87,21 @@ def test_summary_follows_the_schedule_and_names_the_period(env, monkeypatch):
 
 
 # ------------------------------------------------------------------ per-event switches and thresholds
+def test_link_alerts_respect_switches_and_cursor(env):
+    bot, api, ctl, _ = env
+    bot.check_audit()
+    for event in ('mon_down','mon_back','mon_poor','mon_ip'):
+        ctl.audit.append(dict(event=event,timestamp=ctl.stamp(),target='awg0/phone'))
+    bot.check_audit()
+    bot.check_audit()
+    alerts = notifications(api,0)
+    assert len(alerts)==3 and all('awg0/phone' in text for text in alerts)
+    bot.config.setdefault('events',{})['mon_ip']=True
+    ctl.audit.append(dict(event='mon_ip',timestamp=ctl.stamp(),target='awg0/phone'))
+    bot.check_audit()
+    assert 'External IP changed' in notifications(api,0)[-1]
+
+
 def test_ports_opt_in_and_deduplication(env):
     bot, api, ctl, _ = env
     sample = dict(udp='accept', live='45670', https='8443', scope='one', access=['accept', 'policy'])

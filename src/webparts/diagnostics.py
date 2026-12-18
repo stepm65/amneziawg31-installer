@@ -119,7 +119,10 @@ def quality_row(request, peer, data, path, t, lang):
         <input type="hidden" name="host" value="{h(host)}"><button type="submit" class="btn btn-secondary btn-small"
         data-busy-text="{busy}">{h(button)}</button></form><div class="q-body">{body}
         <div class="q-meta">{form}<a class="quiet-link" href="{h(path)}?view=history#quality">{icon("clock",15)}
-        {h(t('quality_history'))}</a>{direct}</div></div></div>'''
+        {h(t('quality_history'))}</a>{direct}</div><div class="link-row">
+        <a class="quiet-link" href="{h(path)}?view=monitor#quality">{icon('activity',15)}{h(t('mon_settings'))}</a>
+        <a class="quiet-link" href="{h(path)}?view=connections#quality">{icon('clock',15)}{h(t('mon_events'))}</a>
+        <a class="quiet-link" href="{h(path)}?view=udp#quality">{icon('radio',15)}{h(t('mon_udp'))}</a></div></div></div>'''
 
 
 def diagnostic_dialog(title, glyph, body, buttons, t):
@@ -372,6 +375,18 @@ def diagnostic_request(request, name, view, index, source, destination):
     if view == 'path':
         if destination and (source or name) == destination:
             raise HTTPException(400)
+    elif view=='monitor':
+        period = request.query_params.get('period','24h')
+        if period not in ('1h','24h','7d','30d'):
+            raise HTTPException(400)
+        payload['monitor'] = period
+    elif view=='connections':
+        group = request.query_params.get('period','all')
+        if group not in ('all','handshake','address'):
+            raise HTTPException(400)
+        payload.update(monitor='events',group=group)
+    elif view=='udp':
+        return payload
     elif view == 'history' and 0 <= index <= 100000:
         payload['history'] = index
         keep = request.query_params.get('keep','')
