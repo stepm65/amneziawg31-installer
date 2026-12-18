@@ -249,7 +249,8 @@ def get_conn(create=False):
     # In-place migration; never re-create the existing awg0 database or keys.
     columns = {r[1] for r in con.execute('PRAGMA table_info(clients)').fetchall()}
     if columns:
-        new_columns = {'routed_subnets': "TEXT NOT NULL DEFAULT ''",
+        new_columns = {'address_mask': "TEXT NOT NULL DEFAULT 'inherit'",
+                       'routed_subnets': "TEXT NOT NULL DEFAULT ''",
                        'i_enabled': 'INTEGER NOT NULL DEFAULT 0',
                        'extra_lines': "TEXT NOT NULL DEFAULT ''",
                        **{f'i{x}': "TEXT NOT NULL DEFAULT ''" for x in range(1, 6)},
@@ -763,7 +764,7 @@ def awg_lines(cfg, for_client=False):
 
 PRIVATE_NETWORKS = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16')
 SETTINGS_BACKUPS = Path('/var/backups/awg31-panel/settings')
-SWITCHES = {'client_to_client': None, 'private_access': 'on', 'ipv6_block': 'off', 'host_access': 'on', 'mss_clamp': 'off',
+SWITCHES = {'client_to_client': None, 'client_subnet': 'off', 'private_access': 'on', 'ipv6_block': 'off', 'host_access': 'on', 'mss_clamp': 'off',
             # Client configurations name the server by endpoint_domain instead of the endpoint.
             'use_domain': 'off'}
 
@@ -1814,13 +1815,27 @@ def client_allowed_ips(cfg, p, peers=()):
     return ', '.join(networks)
 
 
+def address_mask(value):
+    if value not in ('inherit', 'host', 'subnet'):
+        raise ValueError('Invalid client address mask')
+    return value
+
+
+def client_prefix(cfg, p):
+    """Only the client interface inherits the prefix. Peer ownership stays /32."""
+    mode = address_mask(p.get('address_mask', 'inherit'))
+    if mode == 'subnet' or (mode == 'inherit' and switch(cfg, 'client_subnet') == 'on'):
+        return ipaddress.IPv4Network(cfg['subnet']).prefixlen
+    return 32
+
+
 def client_config(cfg, p, peers=(), extra=True):
     """The client's .conf. extra=False leaves out the admin's awg-quick lines:
     the AmneziaVPN link and apps cannot run PostUp commands."""
     allowed = client_allowed_ips(cfg, p, peers)
     return '\n'.join([
         '[Interface]', f'PrivateKey = {p["private_key"]}',
-        f'Address = {p["ip"]}/32', f'DNS = {cfg["dns"]}',
+        f'Address = {p["ip"]}/{client_prefix(cfg, p)}', f'DNS = {cfg["dns"]}',
         f'MTU = {cfg["mtu"]}', *awg_lines(cfg, True), *i_lines(p),
         # A blank line sets the admin's lines apart from the panel's ones.
         *(['', *extra_lines(p)] if extra and extra_lines(p) else ()),
@@ -2448,6 +2463,7 @@ def free_client_ips(cfg, rows):
 
 
 def insert_client(con, cfg, name, data, routes='', routing=('', '')):
+    mask = address_mask(data.get('address_mask', 'inherit'))
     requested = str(data.get('ip', '')).strip()
     address = (validate_client_address(requested, cfg, con, '') if requested
                else next(free_client_ips(cfg, peer_rows(con)), None))
@@ -2456,11 +2472,11 @@ def insert_client(con, cfg, name, data, routes='', routing=('', '')):
     cps = validate_i_fields(data)
     policy = validate_policy(data)
     con.execute('''INSERT INTO clients
-        (name, ip, private_key, public_key, psk, enabled, created_at,
+        (name, ip, private_key, public_key, psk, enabled, created_at, address_mask,
          routed_subnets, i_enabled, i1, i2, i3, i4, i5, comment, expires_at, traffic_limit_bytes, telegram_id, owner_export,
          speed_limit_mbit, speed_up_mbit, quota_period, quota_month, group_name, owner_id)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
-        (name,address,private,public,psk,1,datetime.now(timezone.utc).isoformat(),
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)''',
+        (name,address,private,public,psk,1,datetime.now(timezone.utc).isoformat(),mask,
          routes,cps['i_enabled'], *(cps[k] for k in I_KEYS),
          policy['comment'],policy['expires_at'],policy['traffic_limit_bytes'],policy['telegram_id'],policy['owner_export'],
          policy['speed_limit_mbit'],policy['speed_up_mbit'],policy['quota_period'],
@@ -2468,7 +2484,7 @@ def insert_client(con, cfg, name, data, routes='', routing=('', '')):
     if routing[0]:
         con.execute('UPDATE clients SET routing=?, routing_nets=? WHERE name=?', (routing[0], routing[1], name))
     return {'name':name,'private_key':private,'public_key':public,'ip':address,'psk':psk,**cps,
-            'routing':routing[0],'routing_nets':routing[1]}
+            'routing':routing[0],'routing_nets':routing[1],'address_mask':mask}
 
 
 def clients_add(con):
@@ -2538,7 +2554,8 @@ def clients_action(con, which):
                 'link_config':client_config(cfg,dict(row),peers,extra=False),
                 **({'free_ips': list(free_client_ips(cfg, peers))[:4],
                     'reserved_ips': sorted(reserved_ips(cfg), key=ipaddress.IPv4Address),
-                    'network_revision': network_revision(row)} if request.get('edit_network') else {}),
+                    'network_revision': network_revision(row),
+                    'address_mask': row['address_mask'], 'client_subnet': cfg['client_subnet']} if request.get('edit_network') else {}),
                 'extra_lines':row['extra_lines'],
                 'routed_subnets':row['routed_subnets'],
                 'server_ip':cfg['server_ip'], 'subnet':cfg['subnet'],
@@ -2590,6 +2607,38 @@ def clients_action(con, which):
     return {'ok':True,'name':name}
 
 
+
+
+def client_rename(con):
+    data = read_json()
+    name, new = data.get('name'), data.get('new_name')
+    if not all(isinstance(s, str) and NAME_RE.fullmatch(s) for s in (name, new)) or name == new:
+        raise ValueError('Неверное имя клиента')
+    row = con.execute('SELECT public_key FROM clients WHERE name=?', (name,)).fetchone()
+    if not row or data.get('identity') != diagnostic_key(row):
+        raise ValueError('Client settings changed. Reload the page before editing.')
+    if con.execute('SELECT 1 FROM clients WHERE name=? COLLATE NOCASE AND name<>?', (new,name)).fetchone():
+        raise ValueError('Клиент с таким именем уже существует')
+    peer_backup(con, name)
+    # Only a comment in the generated server file changes. Do not touch the live peers.
+    former = CONF.read_text() if CONF.exists() else ''
+    updated = former.replace(f'# Client: {name}\n', f'# Client: {new}\n')
+    written = False
+    try:
+        with con:
+            changed = con.execute('UPDATE clients SET name=? WHERE name=? AND public_key=?',
+                                  (new, name, row['public_key']))
+            if not changed.rowcount:
+                raise ValueError('Client settings changed. Reload the page before editing.')
+            for table in ('sessions', 'client_traffic', 'endpoint_log', 'diagnostics'):
+                con.execute(f'UPDATE {table} SET client=? WHERE client=?', (new, name))
+            if former != updated:
+                atomic_write(CONF, updated)
+                written = True
+    except Exception:
+        if written: atomic_write(CONF, former)
+        raise
+    return {'ok': True, 'name': new}
 
 
 def clients_delete_batch(con):
@@ -3245,7 +3294,7 @@ def probe_port(cfg, data):
             'expected_init': 148 + int(cfg['S1']), 'junk': [int(cfg['Jmin']), int(cfg['Jmax'])]}
 
 
-MOVE_KEEP = ('name', 'private_key', 'public_key', 'psk', 'enabled', 'created_at', 'routed_subnets', 'i_enabled',
+MOVE_KEEP = ('name', 'address_mask', 'private_key', 'public_key', 'psk', 'enabled', 'created_at', 'routed_subnets', 'i_enabled',
              *I_KEYS, 'extra_lines', 'comment', 'expires_at', 'traffic_limit_bytes', 'used_bytes', 'disabled_reason',
              'telegram_id', 'owner_export', 'speed_limit_mbit', 'speed_up_mbit', 'quota_period', 'quota_month',
              'invite_hash', 'invite_expires', 'invite_export', 'group_name', 'sub_hash', 'sub_created', 'sub_last_fetch', 'sub_last_addr', 'sub_fetches', 'once_hash', 'once_expires', 'once_uses', 'sub_token', 'once_token', 'once_multi', 'schedule',
@@ -3278,6 +3327,7 @@ def client_import_row(con):
     extra = validate_extra_lines(row['extra_lines'])
     address = next(free_client_ips(cfg, peer_rows(con)), None)
     if address is None: raise ValueError(f'На сервере {IFACE} нет свободных адресов')
+    address_mask(row['address_mask'])
     values = {**row, 'ip': address, 'routed_subnets': routes, 'extra_lines': extra, **cps}
     columns = (*MOVE_KEEP, 'ip')
     con.execute(f'INSERT INTO clients ({",".join(columns)}) VALUES ({",".join("?" * len(columns))})',
@@ -3371,7 +3421,7 @@ def import_batch(con):
 
 
 def network_revision(peer):
-    fields = ('name', 'public_key', 'ip', 'routed_subnets', 'i_enabled', *I_KEYS, 'extra_lines')
+    fields = ('name', 'public_key', 'ip', 'address_mask', 'routed_subnets', 'i_enabled', *I_KEYS, 'extra_lines')
     return config_fingerprint(json.dumps([peer[k] for k in fields]))
 
 
@@ -3381,6 +3431,8 @@ def network_impact(cfg, peers, old, new):
     after = [str(n) for n in string_routes(new['routed_subnets'])]
     reasons = []
     if old['ip'] != new['ip']: reasons.append('address')
+    old_prefix, prefix = client_prefix(cfg, old), client_prefix(cfg, new)
+    if old_prefix != prefix: reasons.append('mask')
     if i_lines(old) != i_lines(new): reasons.append('packets')
     if old['extra_lines'] != new['extra_lines']: reasons.append('extra')
     affected = []
@@ -3395,6 +3447,8 @@ def network_impact(cfg, peers, old, new):
             if client_allowed_ips(cfg, peer, peers) != client_allowed_ips(cfg, peer, trial):
                 affected.append({'name': peer['name'], 'ip': peer['ip'], 'reasons': ['allowed']})
     result = {'mode': cfg['mode'], 'enabled': bool(new['enabled']), 'affected': affected,
+              'old_mask': old['address_mask'], 'mask': new['address_mask'],
+              'old_prefix': old_prefix, 'prefix': prefix,
               'old_ip': old['ip'], 'ip': new['ip'], 'routes_changed': before != after,
               'added': [n for n in after if n not in before], 'removed': [n for n in before if n not in after],
               'packets': any(old[k] != new[k] for k in ('i_enabled', *I_KEYS)),
@@ -3431,12 +3485,13 @@ def client_network_update(con, preview=False):
     address = validate_client_address(data.get('ip', row['ip']), cfg, con, name)
     routes = parse_routes(data.get('routed_subnets',''),cfg,con,owner=name)
     cps = validate_i_fields(data,dict(row))
+    mask = address_mask(data.get('address_mask', row['address_mask']))
     address_changed = row['ip'] != address
     routes_changed = row['routed_subnets'] != routes
     cps_changed = any(row[key] != cps[key] for key in I_KEYS) or int(row['i_enabled']) != cps['i_enabled']
     extra = validate_extra_lines(data['extra_lines']) if 'extra_lines' in data else row['extra_lines']
     if preview or 'review' in data:
-        new = dict(row, ip=address, routed_subnets=routes, extra_lines=extra, **cps)
+        new = dict(row, ip=address, address_mask=mask, routed_subnets=routes, extra_lines=extra, **cps)
         impact = network_impact(cfg, peer_rows(con), dict(row), new)
         if preview:
             # An empty enabled I1 is generated once. Keep it identical on confirmation.
@@ -3445,11 +3500,11 @@ def client_network_update(con, preview=False):
             return impact
         if data['review'] != impact['review']:
             raise ValueError('Network impact changed. Review the changes again.')
-    if address_changed or routes_changed or cps_changed or extra != row['extra_lines']:
+    if address_changed or routes_changed or cps_changed or extra != row['extra_lines'] or mask != row['address_mask']:
         peer_backup(con, name)
-    con.execute('''UPDATE clients SET ip=?, routed_subnets=?, i_enabled=?,
+    con.execute('''UPDATE clients SET ip=?, address_mask=?, routed_subnets=?, i_enabled=?,
                    i1=?,i2=?,i3=?,i4=?,i5=?, extra_lines=? WHERE name=?''',
-                (address,routes,cps['i_enabled'],*(cps[key] for key in I_KEYS),extra,name))
+                (address,mask,routes,cps['i_enabled'],*(cps[key] for key in I_KEYS),extra,name))
     if address_changed or routes_changed:
         apply(cfg,con)  # sync peer AllowedIPs and reconcile routes without a forced restart
     con.commit()
@@ -3495,7 +3550,11 @@ def settings_update(con):
     peers = peer_rows(con)
     before = {p['name']: config_fingerprint(client_config(old, p, peers)) for p in peers}
     put_settings(con, stored)
-    apply(cfg, con, restart=True, reroute=reroute)
+    # A change limited to the exported address prefix needs no interface restart.
+    mask_only = (old['client_subnet'] != cfg['client_subnet']
+                 and all(str(old.get(k, '')) == str(v) for k,v in stored.items() if k != 'client_subnet'))
+    if not mask_only:
+        apply(cfg, con, restart=True, reroute=reroute)
     con.commit()
     after = get_settings(con)
     changed = [p['name'] for p in peers if config_fingerprint(client_config(after, p, peers)) != before[p['name']]]
@@ -4053,58 +4112,169 @@ def peer_path(source, destination):
     return result
 
 
+def forward_walk(chains, root, policy, parse):
+    """Propagate every possible verdict, including conditional returns to the caller."""
+    budget = 8192
+    def visit(chain, stack):
+        nonlocal budget
+        if chain in stack or len(stack) >= 24 or chain not in chains:
+            return {'unknown'}
+        possible = set()
+        for rule in chains[chain]:
+            budget -= 1
+            if budget < 0:
+                return {'unknown'}
+            match, op, target = parse(rule)
+            if match is False or op == 'continue':
+                continue
+            decisions = visit(target, stack + (chain,)) if op in ('jump', 'goto') else {op}
+            resume = op == 'jump' and 'return' in decisions
+            if resume:
+                decisions.remove('return')
+            possible.update(decisions)
+            if 'unknown' in possible or (match is True and not resume):
+                return possible
+        return possible | {'return'}
+
+    verdicts = visit(root, ())
+    if 'return' in verdicts:
+        verdicts.remove('return')
+        verdicts.add(policy)
+    return verdicts.pop() if len(verdicts) == 1 else 'unknown'
+
+
 def forward_decision(rules, source, destination):
-    """First matching unconditional verdict in IPv4 filter/FORWARD. Never guess past an opaque rule."""
+    """IPv4 filter table. A live path check evaluates new flows, never just established replies."""
     import shlex
-    policy = 'unknown'
-    for line in rules.splitlines():
-        try:
-            words = shlex.split(line)
-        except ValueError:
-            return 'unknown'
-        if words[:2] == ['-P','FORWARD'] and len(words)==3:
-            policy = {'ACCEPT':'accept','DROP':'drop'}.get(words[2],'unknown')
-            continue
-        if words[:2] != ['-A','FORWARD']:
-            continue
-        matches, target, i = True, None, 2
-        while i < len(words):
-            option = words[i]
-            if i+1 >= len(words):
-                return 'unknown'
-            value = words[i+1]
-            i += 2
-            if option in ('-i','-o'):
-                matches &= IFACE.startswith(value[:-1]) if value.endswith('+') else IFACE == value
-            elif option in ('-s','-d'):
-                try:
-                    ip = source if option=='-s' else destination
-                    matches &= ipaddress.IPv4Address(ip) in ipaddress.IPv4Network(value,strict=False)
-                except ValueError:
-                    return 'unknown'
-            elif option == '-j':
-                target = value
-            elif (option,value) == ('-m','comment') or option == '--comment':
+    policy, chains = 'unknown', {'FORWARD': []}
+    try:
+        for line in rules.splitlines():
+            if line.startswith('-P FORWARD '):
+                policy = {'ACCEPT':'accept','DROP':'drop'}.get(line.split()[-1], 'unknown')
+            elif line.startswith('-N '):
+                chains.setdefault(line.split()[1], [])
+            elif line.startswith('-A '):
+                words = shlex.split(line)
+                chains.setdefault(words[1], []).append(words[2:])
+    except (ValueError, IndexError):
+        return 'unknown'
+
+    def parse(words):
+        match, op, target = True, 'continue', None
+        if len(words) % 2:
+            return None, 'unknown', None
+        for opt, val in zip(words[::2], words[1::2]):
+            if opt in ('-i','-o'):
+                if not (IFACE.startswith(val[:-1]) if val.endswith('+') else IFACE == val):
+                    return False, op, target
+            elif opt in ('-s','-d'):
+                ip = source if opt == '-s' else destination
+                if ipaddress.IPv4Address(ip) not in ipaddress.IPv4Network(val, strict=False):
+                    return False, op, target
+            elif opt in ('-j','-g'):
+                target = val
+                if val in ('ACCEPT','DROP','REJECT','RETURN'):
+                    op = val.lower()
+                elif val in ('LOG','NFLOG'):
+                    return False, 'continue', None
+                else:
+                    op = 'jump' if opt == '-j' else 'goto'
+            elif (opt, val) == ('-m','comment') or opt == '--comment' or (opt == '--reject-with' and op == 'reject'):
                 continue
-            elif option == '--reject-with' and target == 'REJECT':
+            elif opt == '-m' and val in ('conntrack','state','icmp','udp','tcp','limit'):
                 continue
+            elif opt in ('--ctstate','--state'):
+                states = set(val.split(','))
+                if not states <= {'NEW','ESTABLISHED','RELATED','INVALID','UNTRACKED'}:
+                    return None, 'unknown', None
+                if 'NEW' not in states:
+                    return False, op, target
+            elif opt in ('-p','--icmp-type','--sport','--dport','--limit','--limit-burst'):
+                # Different protocols may take different paths. Only report a common verdict.
+                match = None
             else:
-                # A conditional verdict, user chain, inversion or extension might decide this path.
-                if matches:
-                    return 'unknown'
-                break
-        if matches and target:
-            return {'ACCEPT':'accept','DROP':'drop','REJECT':'reject'}.get(target,'unknown')
-    return policy
+                return None, 'unknown', None
+        return match, op, target
+    try:
+        return forward_walk(chains, 'FORWARD', policy, parse)
+    except ValueError:
+        return 'unknown'
+
+
+def firewalld_decision(table, source, destination):
+    """Inspect firewalld's native inet table, including zone dispatch, for new IPv4 flows."""
+    chains, roots = {}, []
+    for item in table['nftables']:
+        if 'chain' in item:
+            chain = item['chain']
+            chains.setdefault(chain['name'], [])
+            if chain.get('hook') == 'forward':
+                roots.append((chain['name'], chain.get('policy','accept')))
+        elif 'rule' in item:
+            rule = item['rule']
+            chains.setdefault(rule['chain'], []).append(rule['expr'])
+
+    def parse(expressions):
+        match = True
+        for expr in expressions:
+            kind, value = next(iter(expr.items()))
+            if kind in ('log','counter'):
+                continue
+            if kind in ('accept','drop','reject','return','continue'):
+                return match, kind, None
+            if kind in ('jump','goto'):
+                return match, kind, value['target']
+            if kind != 'match' or value['op'] not in ('==','in','!='):
+                return None, 'unknown', None
+            left, right = value['left'], value['right']
+            options = right.get('set', [right]) if isinstance(right, dict) else [right]
+            meta = left.get('meta', {}).get('key')
+            payload = left.get('payload', {})
+            if meta in ('iifname', 'oifname', 'nfproto') and all(isinstance(s,str) and '*' not in s and not s.startswith('@') for s in options):
+                hit = ('ipv4' if meta == 'nfproto' else IFACE) in options
+            elif left == {'ct': {'key':'state'}} and all(isinstance(s, str) for s in options):
+                hit = 'new' in options
+            elif payload.get('protocol') == 'ip' and payload.get('field') in ('saddr','daddr'):
+                addr = ipaddress.IPv4Address(source if payload['field']=='saddr' else destination)
+                def network(net):
+                    if isinstance(net, dict):
+                        net = str(net['prefix']['addr']) + '/' + str(net['prefix']['len'])
+                    return ipaddress.IPv4Network(net, strict=False)
+                hit = any(addr in network(net) for net in options)
+            else:
+                match = None
+                continue
+            if hit == (value['op'] == '!='):
+                return False, 'continue', None
+        return match, 'continue', None
+
+    if len(roots) != 1 or roots[0][1] not in ('drop','accept'):
+        return 'unknown'
+    return forward_walk(chains, *roots[0], parse)
 
 
 def path_firewall(peers):
+    args = ['iptables','-w','1','-t','filter','-S']
     try:
-        cp = subprocess.run(['iptables','-w','1','-t','filter','-S','FORWARD'], check=True,
-                            timeout=3, capture_output=True, text=True)
+        # A single snapshot includes the chains called by FORWARD, including UFW and firewalld.
+        cp = subprocess.run(args, check=True, timeout=3, capture_output=True, text=True)
         a,b = (p['ip'] for p in peers)
-        return [forward_decision(cp.stdout,a,b), forward_decision(cp.stdout,b,a)]
-    except (OSError,ValueError,subprocess.SubprocessError):
+        pairs = [(a,b),(b,a)]
+        verdicts = [forward_decision(cp.stdout,x,y) for x,y in pairs]
+        if shutil.which('firewall-cmd') and shutil.which('nft'):
+            native = subprocess.run(['nft','-j','list','table','inet','firewalld'],
+                                    timeout=3, capture_output=True, text=True)
+            if native.returncode == 0:
+                table = json.loads(native.stdout)
+                for i,(x,y) in enumerate(pairs):
+                    if verdicts[i] == 'accept':
+                        verdicts[i] = firewalld_decision(table,x,y)
+            elif not any('-N '+name in cp.stdout for name in ('FORWARD_direct','FORWARD_IN_ZONES','FWDI_')):
+                # An active native firewall with unreadable rules may still block an iptables ACCEPT.
+                if subprocess.run(['firewall-cmd','--state'], timeout=2, capture_output=True).returncode == 0:
+                    return ['unknown' if v=='accept' else v for v in verdicts]
+        return verdicts
+    except (OSError,ValueError,KeyError,IndexError,TypeError,AttributeError,StopIteration,subprocess.SubprocessError):
         return ['unknown','unknown']
 
 
@@ -4492,7 +4662,7 @@ def main():
             trial_worker(sys.argv[2])
             return
     if len(sys.argv) != 2 or sys.argv[1] not in ('init','status','list','add','download','enable','disable','delete','delete-batch','client-network','client-extra','client-policy','settings','sample','history','add-batch','sessions',
-                                                    'client-rekey','client-batch','client-invite','invite-redeem',
+                                                    'client-rename','client-rekey','client-batch','client-invite','invite-redeem',
                                                     'sub-token','sub-fetch','rotate','rotate-schedule','mask-apply','probe',
                                                     'client-export','client-import','watch-set','owner-sync','import-batch','client-history',
                                                     'once-link','once-fetch','db-maintain','metrics',
@@ -4559,6 +4729,7 @@ def main():
                 elif op == 'client-network': result = client_network_update(con)
                 elif op == 'client-network-preview': result = client_network_update(con, preview=True)
                 elif op == 'client-extra': result = client_extra_update(con)
+                elif op == 'client-rename': result = client_rename(con)
                 elif op == 'client-rekey': result = client_rekey(con)
                 elif op == 'client-batch': result = client_batch(con)
                 elif op == 'client-invite': result = client_invite(con)

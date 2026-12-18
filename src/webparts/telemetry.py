@@ -311,12 +311,14 @@ def extra_lines_block(prefix, value, t):
         f'data-extra-text="{h(extra_template_text(key, t))}"><strong>{h(t("extra_tpl_" + key))}</strong>'
         f'<small>{h(t("extra_tpl_" + key + "_hint"))}</small></button>'
         for key, _ in EXTRA_TEMPLATES)
+    label = '' if prefix == 'detail' else f'<label for="{field}"><strong>{h(t("extra_title"))}</strong></label>'
+    labelled = ' aria-labelledby="detail-extra-title"' if prefix == 'detail' else ''
     return (f'<div class="extra-lines" data-extra-lines>'
-            f'<div class="extra-lines-head"><label for="{field}"><strong>{h(t("extra_title"))}</strong></label>'
+            f'<div class="extra-lines-head">{label}'
             f'<details class="extra-menu"><summary class="btn btn-secondary btn-small">{icon("plus",15)}{h(t("extra_insert"))}'
             f'<span class="extra-caret" aria-hidden="true">▾</span></summary>'
             f'<div class="extra-menu-list" role="menu">{items}</div></details></div>'
-            f'<textarea id="{field}" name="extra_lines" class="extra-text" rows="{min(14, value.count(chr(10)) + 2) if value else 3}" spellcheck="false" '
+            f'<textarea id="{field}"{labelled} name="extra_lines" class="extra-text" rows="{min(14, value.count(chr(10)) + 2) if value else 3}" spellcheck="false" '
             f'autocomplete="off" maxlength="4096" placeholder="PostUp = …">{h(value)}</textarea>'
             # The text as stored: saving with only our comments translated keeps it, so the .conf does not change.
             + (f'<input type="hidden" name="extra_lines_stored" value="{h(stored)}">' if stored != value else '')

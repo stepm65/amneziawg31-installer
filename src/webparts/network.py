@@ -24,6 +24,12 @@ def network_review(result, t, interface):
     changed_ip = result['old_ip'] != result['ip']
     if changed_ip:
         delta('net_ip', f'<code>{h(result["old_ip"])}</code>{icon("arrow",16)}<code class="net-good">{h(result["ip"])}</code>')
+    if result.get('mask') != result.get('old_mask'):
+        def mask_text(mode, prefix):
+            label = t('mask_' + mode)
+            return h(label if mode == 'host' else f'{label} (/{prefix})')
+        delta('mask_label', mask_text(result['old_mask'], result['old_prefix']) + icon('arrow',16)
+              + mask_text(result['mask'], result['prefix']))
     if result['routes_changed']:
         tags = ''.join(f'<code class="{kind}">{sign} {h(net)}</code>'
                        for key, sign, kind in [('removed','−','net-bad'), ('added','+','net-good')]

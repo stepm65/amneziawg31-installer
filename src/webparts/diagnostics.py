@@ -184,6 +184,8 @@ def path_results(result, iface, t, lang):
         rows.append(path_line(t('path_block'),' '.join(blocks),'alert'))
     elif fw==['accept','accept']:
         rows.append(path_line(t('path_allow'),t('path_allowed')))
+    elif result['status'] == 'done' and result.get('counts') and all(result['counts']):
+        rows.append(path_line(t('path_observed'), t('path_unattributed'), 'info'))
     else:
         ok = False
         rows.append(path_line(t('path_unknown'),t('path_complex'),'info'))

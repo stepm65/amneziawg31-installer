@@ -23,7 +23,7 @@ from datetime import datetime, timezone, timedelta
 VALID_BACKUP = re.compile(r'^awg31-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.tar\.gz(?:\.gpg)?$')
 VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_added',
                'firewall_applied', 'firewall_confirmed', 'firewall_reverted',
-               'client_modified', 'client_deleted', 'client_enabled', 'client_disabled',
+               'client_modified', 'client_renamed', 'client_deleted', 'client_enabled', 'client_disabled',
                'server_created', 'server_started', 'server_stopped', 'server_restarted', 'server_deleted', 'logout',
                'server_settings_changed', 'profile_imported', 'backup_created',
                'backup_downloaded', 'backup_deleted', 'backup_policy_changed', 'backup_pruned',

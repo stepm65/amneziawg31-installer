@@ -1,5 +1,6 @@
 {
  "en": {
+  "Клиент с таким именем уже существует": "A client with this name already exists",
   "DNS должен быть IPv4": "DNS must be an IPv4 address",
   "DNS клиентов находится в частной сети: оставьте доступ к частным сетям включённым или укажите публичный DNS": "The clients' DNS is in a private network: keep access to private networks on or use a public DNS",
   "DNS: {part} — не IPv4-адрес": "DNS: {part} is not an IPv4 address",
@@ -267,6 +268,7 @@
   "Invalid backup policy fields": "Неверные параметры резервного копирования",
   "Invalid backup policy file": "Файл настроек резервного копирования повреждён",
   "Invalid backup source": "Неверный источник копии",
+  "Invalid client address mask": "Неверная маска адреса клиента",
   "Invalid client name": "Неверное имя клиента",
   "Invalid client selection": "Неверный выбор клиентов",
   "Invalid counter": "Неверный счётчик",

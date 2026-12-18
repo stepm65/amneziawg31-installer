@@ -26,7 +26,7 @@ CTL = os.environ.get('AWG31_CTL_PATH', '/usr/local/sbin/awg31ctl')
 VALID = re.compile(r'^awg(?:0|[1-9][0-9]?)$')
 OPTIONAL_PROFILE = ('client_to_client', 'private_access', 'ipv6_block', 'host_access', 'mss_clamp', 'endpoint_domain', 'use_domain')
 OPS = {'status', 'list', 'add', 'add-batch', 'download', 'enable', 'disable', 'delete', 'delete-batch', 'settings', 'client-network', 'client-extra', 'client-policy', 'history', 'sessions',
-       'client-rekey', 'client-batch', 'client-invite', 'invite-redeem', 'reserve-ips', 'client-check', 'client-mtu', 'client-network-preview',
+       'client-rename', 'client-rekey', 'client-batch', 'client-invite', 'invite-redeem', 'reserve-ips', 'client-check', 'client-mtu', 'client-network-preview',
        'sub-token', 'sub-fetch', 'rotate', 'rotate-schedule', 'mask-apply', 'probe', 'watch-set', 'client-history', 'once-link', 'once-fetch',
        'share-set', 'routing-check', 'routing-templates', 'routing-batch', 'client-routing', 'routing-services', 'overview'}
 ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop', 'server-restart', 'server-delete',
@@ -220,7 +220,7 @@ PROFILE_GROUPS = {
     'obfuscation': ('Jc', 'Jmin', 'Jmax', 'S1', 'S2', 'S3', 'S4', 'H1', 'H2', 'H3', 'H4', 'HeaderProtectionKey',
                     'ContentPaddingAddition', 'RandomTrailers', 'DisableCookies'),
     'timers': ('RekeyAfterTime', 'RekeyTimeout', 'RejectAfterTime', 'KeepaliveTimeout', 'MaxHandshakeAttempts'),
-    'access': ('client_to_client', 'private_access', 'ipv6_block', 'host_access', 'mss_clamp'),
+    'access': ('client_to_client', 'client_subnet', 'private_access', 'ipv6_block', 'host_access', 'mss_clamp'),
 }
 PROFILE_KEYS = {k for keys in PROFILE_GROUPS.values() for k in keys}
 PROFILE_FORMATS = ('awg31-profile-v1', 'awg31-profile-v2')
@@ -230,6 +230,7 @@ def profile_build(iface, admin):
     """The profile of a server as the panel exports it (v2; v1 profiles still import)."""
     status = child(iface, 'status', {})
     settings = {k: status[k] for k in ('endpoint', 'port', 'mtu', 'dns', *OPTIONAL_PROFILE)}
+    settings['client_subnet'] = status.get('client_subnet', 'off')
     settings.update(status['obfuscation'])
     listed = child(iface, 'routing-templates', {'action': 'list'})
     own = [{'name': x['name'], 'routing': x['routing']} for x in listed.get('templates') or [] if not x.get('builtin')]
