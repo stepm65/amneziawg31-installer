@@ -35,6 +35,7 @@ VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_adde
                'panel_update_failed', 'panel_rolled_back', 'module_update_started', 'subscription_viewed', 'once_link_viewed', 'panel_allow_changed', 'panel_allow_reverted', 'panel_allow_confirmed', 'server_rotated', 'server_rotate_failed',
                'mask_profile_applied', 'subscription_created', 'subscription_revoked', 'once_link_created', 'once_link_revoked', 'once_link_used', 'packet_probe',
                'client_moved', 'server_silent', 'server_back',
+               'monitor_changed', 'mon_down', 'mon_back', 'mon_poor', 'mon_ip',
                'owner_created', 'owner_changed', 'owner_deleted', 'owner_blocked', 'owner_unblocked', 'clients_imported',
                'snapshot_deleted', 'account_created', 'account_changed', 'account_deleted', 'session_ended',
                'passkey_added', 'passkey_deleted', 'backup_verified', 'backup_verify_failed', 'databases_compacted',
@@ -805,6 +806,7 @@ TELEGRAM_EVENTS={
     'backup_created':'backups','backup_failed':'backups','upload_failed':'backups','verify_failed':'backups',
     'cpu':'system','memory':'system','disk':'system',
     'allow_missing':'ports','udp_diff':'ports','fw_undo':'ports',
+    'mon_down':'monitor','mon_back':'monitor','mon_poor':'monitor','mon_ip':'monitor',
 }
 TELEGRAM_THRESHOLDS={'cpu':90,'memory':90,'disk':90}
 TELEGRAM_API='https://api.telegram.org'
@@ -964,7 +966,7 @@ def telegram_status():
             'viewers':[int(x) for x in config.get('viewers',[])],'lang':config.get('lang','ru'),
             'requests':_requests_or_default(config.get('requests')),
             'notify':groups,
-            'events':{key:bool(chosen.get(key,groups.get(group,group!='ports'))) for key,group in TELEGRAM_EVENTS.items()},
+            'events':{key:bool(chosen.get(key,groups.get(group,group!='ports' and key!='mon_ip'))) for key,group in TELEGRAM_EVENTS.items()},
             'thresholds':thresholds,'digest':digest,
             'backup_file':bool(config.get('backup_file',groups['backups'])),
             'encrypted_backups':backup_key_file().is_file(),
@@ -1193,7 +1195,7 @@ def telegram_set(data):
     digest=telegram_schedule(data.get('digest',config.get('digest','off')))
     old_groups={g:bool((config.get('notify') or {}).get(g,True)) for g in NOTIFY_GROUPS}
     events=config.get('events') if isinstance(config.get('events'),dict) else {}
-    events={key:bool(events.get(key,old_groups.get(group,group!='ports'))) for key,group in TELEGRAM_EVENTS.items()}
+    events={key:bool(events.get(key,old_groups.get(group,group!='ports' and key!='mon_ip'))) for key,group in TELEGRAM_EVENTS.items()}
     if 'events' in data:
         if not isinstance(data['events'],dict): raise ValueError('Invalid notification settings')
         events={key:bool(data['events'].get(key,False)) for key in TELEGRAM_EVENTS}

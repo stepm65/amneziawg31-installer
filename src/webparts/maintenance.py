@@ -372,7 +372,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                     tg_row(t('tg_api'),t('tg_api_hint'),f'<input name="api_base" value="{h(api_value)}" placeholder="https://api.telegram.org" spellcheck="false" autocomplete="off">'),
                 ))
                 groups=bot.get('notify') or {}
-                chosen=bot.get('events') or {e:bool(groups.get(g,g!='ports')) for g,_,events in TG_EVENT_GROUPS for e in events}
+                chosen=bot.get('events') or {e:bool(groups.get(g,g!='ports' and e!='mon_ip')) for g,_,events in TG_EVENT_GROUPS for e in events}
                 limits=bot.get('thresholds') or {}
                 presets=dict(TG_SCHEDULES)
                 current={'daily':'0 9 * * *','weekly':'0 9 * * 1'}.get(bot.get('digest','off'),bot.get('digest','off'))

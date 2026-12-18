@@ -449,13 +449,13 @@ def server_content(request: Request, section: str = 'overview'):
                     if owner_name else '') + '</td>'
                  f'<td><code class="ip-pill">{h(c["ip"])}</code>'
                  f'<small class="peer-routes-compact">{h(c.get("routed_subnets", ""))}</small></td>'
-                 + presence_cell + access_cell +
+                 + presence_cell + (monitor_cell(c,base,now_ts,t,lang) if is_admin(request) else '<td>—</td>') + access_cell +
                  f'<td><span class="traffic mono">↓ {h(human_size(st.get("received",0)))} <span class="traffic-divider"></span> '
                  f'↑ {h(human_size(st.get("sent",0)))}</span></td>'
                  f'<td class="actions-cell">{actions}</td></tr>')
 
     if not rows:
-        rows = (f'<tr><td colspan="7"><div class="empty-state">{icon("users",26)}'
+        rows = (f'<tr><td colspan="8"><div class="empty-state">{icon("users",26)}'
                 f'<strong>{h(t("no_clients"))}</strong><span>{h(t("no_clients_hint"))}</span>'
                 '</div></td></tr>')
     def chip_matches(chip, c):
@@ -500,7 +500,7 @@ def server_content(request: Request, section: str = 'overview'):
         <button id="bulk-delete-button" type="submit" class="btn btn-danger btn-small" disabled>{icon('trash',16)}{h(t('bulk_delete'))}</button>
         <button type="button" class="bulk-clear" id="bulk-clear" aria-label="{h(t('selected_clear'))}" title="{h(t('selected_clear'))}">{icon('x',18)}</button></div></form>
         <div class="table-scroll"><table><thead><tr>
-        <th><input type="checkbox" id="select-all-peers" aria-label="{h(t('select_all'))}"></th>{sort_head('name',t('name'))}{sort_head('ip',t('vpn_ip'))}{sort_head('presence',t('presence'))}{sort_head('status',t('access'))}
+        <th><input type="checkbox" id="select-all-peers" aria-label="{h(t('select_all'))}"></th>{sort_head('name',t('name'))}{sort_head('ip',t('vpn_ip'))}{sort_head('presence',t('presence'))}<th>{h(t('mon_column'))}</th>{sort_head('status',t('access'))}
         {sort_head('traffic',t('traffic'))}<th class="actions-head">{h(t('actions'))}</th></tr></thead><tbody data-sortable-clients>{rows}</tbody></table></div>
         </section>
 

@@ -1056,6 +1056,65 @@ const awgChart = {
   }
   const dialog = document.getElementById('q-dialog');
   if (!dialog || document.querySelector('#trial-dialog[data-token]:not([data-token=""])')) return;
+  const udp = dialog.querySelector('#link-udp');
+  if (udp) {
+    const button = dialog.querySelector('[form=link-udp]');
+    const output = document.getElementById('link-result');
+    let active;
+    const stop = () => {
+      if (!active || active.stopping) return;
+      button.disabled = active.stopping = true;
+      active.send('stop').catch(() => {});
+    };
+    dialog.addEventListener('close', stop);
+    udp.addEventListener('submit', async event => {
+      event.preventDefault();
+      if (active) return stop();
+      const body = new URLSearchParams(new FormData(udp));
+      body.set('token', Array.from(crypto.getRandomValues(new Uint8Array(16)),
+        n => n.toString(16).padStart(2, '0')).join(''));
+      const controller = new AbortController();
+      async function send(phase) {
+        const payload = new URLSearchParams(body);
+        payload.set('phase', phase);
+        const response = await fetch(udp.action, {method:'POST', body:payload, cache:'no-store',
+          signal:controller.signal, keepalive:phase==='stop'});
+        if (!response.ok) throw new Error();
+        return response.json();
+      }
+      active = {send,stopping:false};
+      const timeout = setTimeout(() => controller.abort(), 44000);
+      button.textContent = udp.dataset.stop;
+      function display(data) {
+        const doc = new DOMParser().parseFromString(data.html, 'text/html');
+        output.replaceChildren(...Array.from(doc.body.childNodes));
+      }
+      let poll;
+      async function update() {
+        try {
+          const data = await send('progress');
+          if (!controller.signal.aborted && data.status==='running') {
+            display(data);
+            if (active.stopping) await send('stop');
+          }
+        } catch { /* The full check can still finish. */ }
+        if (!controller.signal.aborted) poll = setTimeout(update, 1300);
+      }
+      poll = setTimeout(update, 900);
+      try {
+        display(await send('start'));
+      } catch {
+        output.textContent = udp.dataset.fail;
+      } finally {
+        clearTimeout(poll);
+        clearTimeout(timeout);
+        controller.abort();
+        active = null;
+        button.textContent = udp.dataset.again;
+        button.disabled = false;
+      }
+    });
+  }
   const form = dialog.querySelector('#q-history');
   if (form) {
     const boxes = Array.from(form.querySelectorAll('input[type=checkbox]'));
@@ -1161,7 +1220,7 @@ const awgChart = {
   }
   dialog.addEventListener('close', () => {
     const url = new URL(location.href);
-    for (const key of ['view','source','destination','pick','index','keep']) url.searchParams.delete(key);
+    for (const key of ['view','source','destination','pick','index','keep','period']) url.searchParams.delete(key);
     history.replaceState(null, '', url);
   });
   dialog.showModal();

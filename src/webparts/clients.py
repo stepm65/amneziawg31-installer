@@ -105,6 +105,7 @@ def detail(request: Request, name: str, interface: str = ''):
           <button type="reset" class="btn btn-secondary">{h(t('map_reset'))}</button>
           <noscript>{h(t('net_js'))}</noscript>
         </form>
+        {monitor_form(request,name,obj,t)}
        </section>
        <aside class="card nm-card nm-stack admin-only">
         <h2>{icon('layers')}{h(t('net_free'))}</h2><p class="nm-sub">{h(t('net_pick' if choices else 'map_full'))}</p>

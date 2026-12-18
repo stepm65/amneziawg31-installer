@@ -182,6 +182,7 @@ TG_EVENT_GROUPS = (
     ('backups', 'archive', ('backup_created', 'backup_failed', 'upload_failed', 'verify_failed')),
     ('system', 'cpu', ('cpu', 'memory', 'disk')),
     ('ports', 'shield', ('allow_missing', 'udp_diff', 'fw_undo')),
+    ('monitor', 'activity', ('mon_down', 'mon_back', 'mon_poor', 'mon_ip')),
 )
 TG_THRESHOLD_EVENTS = ('cpu', 'memory', 'disk')
 TG_SCHEDULES = (('0 * * * *', 'tg_s_hourly'), ('0 */6 * * *', 'tg_s_6h'), ('0 */12 * * *', 'tg_s_12h'),
@@ -723,7 +724,7 @@ def javascript():
 
 # 1.0.3: the pages and routes live in webparts/*.py. They run here, in this module's namespace and in
 # this order (routes are matched in the order they are added), exactly as if they were written below.
-PARTS = ('telemetry', 'signin', 'servers', 'clients', 'network', 'diagnostics', 'ports', 'delivery', 'maintenance', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles')
+PARTS = ('telemetry', 'signin', 'servers', 'clients', 'network', 'diagnostics', 'monitor', 'ports', 'delivery', 'maintenance', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('webparts') / f'{_part}.py'
     exec(compile(_path.read_text(encoding='utf-8'), str(_path), 'exec'), globals())

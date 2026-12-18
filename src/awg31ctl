@@ -250,6 +250,8 @@ def get_conn(create=False):
     columns = {r[1] for r in con.execute('PRAGMA table_info(clients)').fetchall()}
     if columns:
         new_columns = {'address_mask': "TEXT NOT NULL DEFAULT 'inherit'",
+                       'monitor': "TEXT NOT NULL DEFAULT '{}'",
+                       'monitor_state': "TEXT NOT NULL DEFAULT '{}'",
                        'routed_subnets': "TEXT NOT NULL DEFAULT ''",
                        'i_enabled': 'INTEGER NOT NULL DEFAULT 0',
                        'extra_lines': "TEXT NOT NULL DEFAULT ''",
@@ -345,6 +347,20 @@ def get_conn(create=False):
            ip TEXT NOT NULL, at REAL NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL)''')
         con.execute('CREATE INDEX IF NOT EXISTS idx_diag_time ON diagnostics(at)')
         con.execute('CREATE INDEX IF NOT EXISTS idx_diag_peer ON diagnostics(client,identity,ip,at)')
+        con.execute('''CREATE TABLE IF NOT EXISTS link_samples (
+            peer TEXT, target TEXT, at INTEGER, interval INTEGER, avg REAL, jitter REAL, loss INTEGER,
+            PRIMARY KEY(peer,target,at)) WITHOUT ROWID''')
+        con.execute('CREATE INDEX IF NOT EXISTS idx_link_samples_at ON link_samples(at)')
+        con.execute('''CREATE TABLE IF NOT EXISTS link_events (
+            id INTEGER PRIMARY KEY, peer TEXT, at INTEGER, hs INTEGER, kind TEXT, mode TEXT,
+            address TEXT, before TEXT)''')
+        con.execute('CREATE INDEX IF NOT EXISTS idx_link_events_peer ON link_events(peer,id)')
+        con.execute('CREATE INDEX IF NOT EXISTS idx_link_events_time ON link_events(at)')
+        con.execute("""CREATE TRIGGER IF NOT EXISTS reset_link_state AFTER UPDATE OF public_key,ip,enabled,routed_subnets
+            ON clients WHEN OLD.public_key<>NEW.public_key OR OLD.ip<>NEW.ip OR OLD.enabled<>NEW.enabled
+            OR OLD.routed_subnets<>NEW.routed_subnets BEGIN
+            UPDATE clients SET monitor_state='{}' WHERE name=NEW.name;
+            END""")
         con.commit()
     return con
 
@@ -2322,6 +2338,8 @@ def sample_usage(con, now=None, owners_blocked=None):
     keep = logging_settings()
     con.execute('DELETE FROM traffic_samples WHERE measured_at<?',(instant-keep['traffic_days']*86400,))
     con.execute('DELETE FROM diagnostics WHERE at<?', (instant-DIAG_PERIOD,))
+    con.execute('DELETE FROM link_samples WHERE at<?', (instant-min(30,keep['client_traffic_days'])*86400,))
+    alerts = record_connections(con, rows, stats, instant, keep)
     track_sessions(con, moved, instant)
     hour = instant - instant % 3600
     for name, (_, delta_r, delta_t) in moved.items():
@@ -2335,7 +2353,7 @@ def sample_usage(con, now=None, owners_blocked=None):
     vacuum_due(con, instant)
     return {'ok':True,'rx_delta':rx_delta,'tx_delta':tx_delta,'disabled':changed,'enabled':revived,'rotated':rotated,'watch':watch,
             'owner_usage':owner_usage,'owner_disabled':owner_off,'owner_enabled':owner_on,
-            'schedule_disabled':sched_off,'schedule_enabled':sched_on,'shared':shared}
+            'schedule_disabled':sched_off,'schedule_enabled':sched_on,'shared':shared,'monitor_alerts':alerts}
 
 
 def schedule_enforce(con, now, owners_blocked=None):
@@ -2555,6 +2573,7 @@ def clients_action(con, which):
                 **({'free_ips': list(free_client_ips(cfg, peers))[:4],
                     'reserved_ips': sorted(reserved_ips(cfg), key=ipaddress.IPv4Address),
                     'network_revision': network_revision(row),
+                    'monitor': json.loads(row['monitor']),
                     'address_mask': row['address_mask'], 'client_subnet': cfg['client_subnet']} if request.get('edit_network') else {}),
                 'extra_lines':row['extra_lines'],
                 'routed_subnets':row['routed_subnets'],
@@ -2593,6 +2612,7 @@ def clients_action(con, which):
         # re-validate before enabling to prevent AllowedIPs collisions.
         parse_routes(row['routed_subnets'], cfg, con, owner=name)
     if which == 'delete':
+        clear_links(con,row)
         con.execute('DELETE FROM clients WHERE name=?',(name,))
         con.execute('DELETE FROM sessions WHERE client=?',(name,))     # a later client of the same name starts clean
         con.execute('DELETE FROM client_traffic WHERE client=?',(name,))
@@ -2654,6 +2674,9 @@ def clients_delete_batch(con):
     if found != set(names):
         raise ValueError('One or more clients no longer exist')
     cfg = get_settings(con)
+    for old in con.execute('SELECT name,public_key FROM clients'):
+        if old['name'] in names:
+            clear_links(con,old)
     con.executemany('DELETE FROM clients WHERE name=?', ((name,) for name in names))
     con.executemany('DELETE FROM sessions WHERE client=?', ((name,) for name in names))
     con.executemany('DELETE FROM client_traffic WHERE client=?', ((name,) for name in names))
@@ -3250,45 +3273,139 @@ def packet_probe(con):
     return probe_port(get_settings(con), read_json())
 
 
-def probe_port(cfg, data):
-    """Watch the server's UDP port for a few seconds: do client packets arrive, and does the server answer?"""
+def udp_control(data):
+    token = data.get('token')
+    if not isinstance(token,str) or not re.fullmatch('[a-f0-9]{32}',token):
+        raise ValueError('Invalid probe token')
+    if data['phase']=='start':
+        return None
+    if data['phase'] not in ('progress','stop'):
+        raise ValueError('Invalid probe phase')
+    try:
+        entry = json.loads(trial_path('.udp').read_text())
+        if entry['token']==token and 0 <= _time.monotonic()-entry['start'] <= 35:
+            if data['phase']=='stop':
+                atomic_write(trial_path('.udp-stop'),token)
+            return entry['result']
+    except (OSError,ValueError,KeyError):
+        pass
+    return {'status':'waiting'}
+
+
+def udp_packet(packet, address, port):
+    """Only decode UDP header counters, dropping fragments and unrelated ports."""
     import socket
     import struct
-    seconds = min(30, max(5, int(data.get('seconds', 15) or 15)))
+    proto, outgoing = address[1], address[2]==4
+    if proto==0x0800 and len(packet)>=28 and packet[9]==17:
+        header = (packet[0]&15)*4
+        if header<20 or len(packet)<header+8 or int.from_bytes(packet[6:8],'big') & 0x1fff:
+            return
+        family,offset,size = socket.AF_INET,12,4
+    elif proto==0x86DD and len(packet)>=48 and packet[6]==17:
+        family,offset,size,header = socket.AF_INET6,8,16,40
+    else:
+        return
+    sport,dport,length = struct.unpack_from('!HHH',packet,header)
+    if (sport if outgoing else dport)!=port or length<8:
+        return
+    if outgoing:
+        offset += size
+    ip = socket.inet_ntop(family,packet[offset:offset+size])
+    host = '['+ip+']' if size==16 else ip
+    return f'{host}:{dport if outgoing else sport}', int(outgoing), length-8
+
+
+def udp_snapshot(peers, selected, before, stats, counts, masking):
+    # Match exact, unique endpoint tuples only, before masking. Never infer identity from IP alone.
+    known, unknown, owners = [], [], {}
+    for key,name in peers.items():
+        endpoint = stats.get(key,{}).get('endpoint')
+        if endpoint:
+            owners.setdefault(endpoint,[]).append(name)
+    latest = 0
+    fresh = False
+    for key,name in peers.items():
+        live = stats.get(key,{})
+        endpoint = live.get('endpoint','')
+        match = owners.get(endpoint)==[name]
+        if name==selected:
+            latest = live.get('handshake',0)
+            fresh = latest > before.get(key,{}).get('handshake',0)
+        if name==selected or (match and endpoint in counts):
+            pair = counts.get(endpoint,[0,0]) if match else [None,None]
+            known.append([name,mask_endpoint(endpoint,masking),*pair])
+    for endpoint,pair in sorted(counts.items(),key=lambda x:-sum(x[1])):
+        if len(owners.get(endpoint,[]))!=1:
+            unknown.append(['',mask_endpoint(endpoint,masking),*pair])
+            if len(unknown)>=10:
+                break
+    known.sort(key=lambda row:row[0]!=selected)
+    return dict(known=known[:12],unknown=unknown,latest=latest,fresh=fresh,masking=masking)
+
+
+def live_probe(cfg, data, peers):
+    with LOCK.with_name(IFACE+'-udp.lock').open('a') as lock:
+        try:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:
+            return {'status':'busy'}
+        try:
+            return probe_port(cfg,data,peers)
+        finally:
+            for suffix in ('.udp','.udp-stop'):
+                trial_path(suffix).unlink(missing_ok=True)
+
+
+def probe_port(cfg, data, peers=None):
+    """The original 15s summary and a live, client-scoped 30s observation."""
+    import socket
+    seconds = 30 if peers is not None else min(30,max(5,int(data.get('seconds',15) or 15)))
     port = cfg['port']
     masking = logging_settings()['masking']
-    sock = socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.ntohs(0x0003))
-    sock.settimeout(0.5)
-    deadline = _time.monotonic() + seconds
-    incoming, outgoing, sizes, sources = 0, 0, {}, {}
+    counts, sizes = {}, {}
+    totals = [0,0]
+    stopped = False
+    before = live_stats() if peers is not None else {}
+    start = _time.monotonic()
+    tick = start
+    def snapshot(status):
+        return dict(status=status,port=port,elapsed=min(seconds,int(_time.monotonic()-start)),
+                    **udp_snapshot(peers,data['name'],before,live_stats(),counts,masking))
+    sock = socket.socket(socket.AF_PACKET,socket.SOCK_DGRAM,socket.ntohs(0x0003))
     try:
-        while _time.monotonic() < deadline:
+        sock.settimeout(0.4)
+        while _time.monotonic()-start < seconds:
+            if peers is not None and _time.monotonic()>=tick:
+                tick = _time.monotonic()+1
+                stop = trial_path('.udp-stop')
+                if stop.exists() and stop.read_text()==data['token']:
+                    stopped = True
+                    break
+                atomic_write(trial_path('.udp'),json.dumps(dict(start=start,token=data['token'],result=snapshot('running'))))
             try:
-                packet, address = sock.recvfrom(65535)
+                packet,address = sock.recvfrom(68)
             except socket.timeout:
                 continue
-            proto, kind = address[1], address[2]
-            if proto == 0x0800 and len(packet) >= 20 and packet[9] == 17:
-                header = (packet[0] & 0x0F) * 4
-                if len(packet) < header + 8: continue
-                src = socket.inet_ntop(socket.AF_INET, packet[12:16])
-                sport, dport, length = struct.unpack('!HHH', packet[header:header + 6])
-            elif proto == 0x86DD and len(packet) >= 48 and packet[6] == 17:
-                src = '[' + socket.inet_ntop(socket.AF_INET6, packet[8:24]) + ']'
-                sport, dport, length = struct.unpack('!HHH', packet[40:46])
-            else:
+            row = udp_packet(packet,address,port)
+            if not row:
                 continue
-            payload = max(0, length - 8)
-            if kind == 4 and sport == port:            # PACKET_OUTGOING: the server answers
-                outgoing += 1
-            elif kind != 4 and dport == port:
-                incoming += 1
-                sizes[payload] = sizes.get(payload, 0) + 1
-                who = mask_endpoint(f'{src}:{sport}', masking) or 'hidden'
-                sources[who] = sources.get(who, 0) + 1
+            endpoint, direction, payload = row
+            totals[direction]+=1
+            if endpoint in counts or len(counts)<1024:
+                counts.setdefault(endpoint,[0,0])[direction]+=1
+            if not direction:
+                sizes[payload] = sizes.get(payload,0)+1
     finally:
         sock.close()
-    return {'ok': True, 'interface': IFACE, 'port': port, 'seconds': seconds, 'incoming': incoming, 'outgoing': outgoing,
+    if peers is not None:
+        return snapshot('stopped' if stopped else 'done')
+    sources = {}
+    for endpoint,(received,_) in counts.items():
+        if received:
+            who = mask_endpoint(endpoint,masking) or 'hidden'
+            sources[who] = sources.get(who,0)+received
+    return {'ok': True, 'interface': IFACE, 'port': port, 'seconds': seconds, 'incoming': totals[0], 'outgoing': totals[1],
             'sources': sorted(sources.items(), key=lambda x: -x[1])[:10],
             'sizes': sorted(sizes.items(), key=lambda x: -x[1])[:12],
             'expected_init': 148 + int(cfg['S1']), 'junk': [int(cfg['Jmin']), int(cfg['Jmax'])]}
@@ -3780,6 +3897,7 @@ def get_status(con, with_clients=False):
         result['clients'] = [
             {k:p[k] for k in ('name','ip','public_key','enabled','created_at','routed_subnets','i_enabled','comment','expires_at','traffic_limit_bytes','used_bytes','disabled_reason','last_handshake','telegram_id','owner_export','speed_limit_mbit','speed_up_mbit','quota_period','group_name','owner_id','schedule','routing','shared_at','share_ok')}
             | {'extra_lines': bool(p.get('extra_lines')), 'subscription': bool(p.get('sub_hash')),
+               'monitor': json.loads(p.get('monitor','{}')), 'monitor_state': json.loads(p.get('monitor_state','{}')),
                'live_peer': p['public_key'] in stats, 'has_export': bool(p.get('exported_hash')),
                'sub_last_fetch': p.get('sub_last_fetch', ''),
                'stats': (stats.get(p['public_key']) or {'handshake':p['last_handshake'],'received':p['last_rx'],'sent':p['last_tx']}),
@@ -4030,6 +4148,206 @@ def record_mtu(name, peer, result):
                  best=best, limit=result['live'], candidate=result.get('candidate') if result['mode']=='trial' else None)
     if not diagnostic_save(name, peer, entry):
         result['history_error'] = True
+
+
+def clear_links(con, peer):
+    for table in ('link_samples','link_events'):
+        con.execute(f'DELETE FROM {table} WHERE peer=?',(diagnostic_key(peer),))
+
+
+MON_SPANS = {'1h':3600, '24h':86400, '7d':604800, '30d':2592000}
+
+
+def monitor_set(con, data):
+    name = data.get('name')
+    if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+        raise ValueError('Invalid client name')
+    row = con.execute('SELECT * FROM clients WHERE name=?', (name,)).fetchone()
+    if not row or data.get('revision') != network_revision(row):
+        raise ValueError('Client settings changed. Reload the page before editing.')
+    interval, rtt, loss = (data.get(k) for k in ('interval','rtt','loss'))
+    if (any(type(x) is not int for x in (interval,rtt,loss)) or interval not in (60,300,900)
+            or not 1 <= rtt <= 10000 or not 1 <= loss <= 100
+            or any(type(data.get(k)) is not bool for k in ('enabled','notify'))):
+        raise ValueError('Invalid monitor settings')
+    host = data.get('host','') if data['enabled'] else ''
+    mtu_target(con, dict(name=name, host=host, mode='extended'))
+    options = dict(interval=interval,rtt=rtt,loss=loss,notify=data['notify'],host=host) if data['enabled'] else {}
+    if options != json.loads(row['monitor']):
+        con.execute("UPDATE clients SET monitor=?,monitor_state='{}' WHERE name=?", (json.dumps(options),name))
+        con.commit()
+    return {'ok':True}
+
+
+def record_connections(con, rows, stats, now, settings):
+    """Only store endpoints under the existing opt-in and masking policy."""
+    alerts = []
+    con.execute('DELETE FROM link_events WHERE at<?', (now-min(30,settings['retention_days'])*86400,))
+    if not settings['history']:
+        return alerts
+    mode = settings['masking']
+    for p in rows:
+        live = stats.get(p['public_key']) or {}
+        hs, endpoint = live.get('handshake',0), live.get('endpoint','')
+        if not hs or not endpoint or not 0 <= now-hs <= ONLINE_SECONDS:
+            continue
+        key = diagnostic_key(p)
+        previous = con.execute('SELECT * FROM link_events WHERE peer=? ORDER BY id DESC LIMIT 1',(key,)).fetchone()
+        shown = mask_endpoint(endpoint, mode)
+        if not shown:
+            continue
+        # A masked record must never contain a raw IP or a port.
+        flags = []
+        if previous and previous['mode'] == mode:
+            old = previous['address']
+            if old != shown:
+                change = 'port' if mode=='none' and old.rsplit(':',1)[0]==shown.rsplit(':',1)[0] else 'ip'
+                flags.append((change,now,old))
+                if change=='ip' and json.loads(p['monitor']).get('notify'):
+                    alerts.append(['mon_ip',p['name']])
+        if not previous or hs > previous['hs']:
+            flags.append(('handshake',hs,''))
+        for kind, at, before in flags:
+            con.execute('INSERT INTO link_events(peer,at,hs,kind,mode,address,before) VALUES(?,?,?,?,?,?,?)',
+                        (key,at,hs,kind,mode,shown,before))
+    return alerts
+
+
+def monitor_read(con, peer, data):
+    key = diagnostic_key(peer)
+    now = int(_time.time())
+    if data['monitor']=='events':
+        settings = logging_settings()
+        mode = settings['masking']
+        group = data.get('group','all')
+        if group not in ('all','handshake','address'):
+            raise ValueError('Invalid filter')
+        kinds = {'all': ('handshake','ip','port'), 'handshake': ('handshake',), 'address': ('ip','port')}[group]
+        events = []
+        if settings['history']:
+            rows = con.execute('SELECT at,kind,address,before FROM link_events WHERE peer=? AND mode=? AND at>=? '
+                               'AND kind IN ('+','.join('?' for _ in kinds)+') ORDER BY at DESC,id DESC LIMIT 101',
+                               (key,mode,now-min(30,settings['retention_days'])*86400,*kinds))
+            events = [dict(r) for r in rows]
+        return dict(events=events[:100], more=len(events)>100, enabled=settings['history'], mode=mode)
+    span = MON_SPANS[data['monitor']]
+    start = now-span
+    # Return bounded chart buckets even for 30 days of minute samples. Keep raw
+    # counts for the summary, so an empty interval never counts as downtime.
+    bucket = max(60,span//240)
+    out = {}
+    for target in (peer['ip'],peer['monitor'].get('host')):
+        if not target:
+            continue
+        args = (key,target,start,now)
+        where = ' FROM link_samples WHERE peer=? AND target=? AND at BETWEEN ? AND ?'
+        summary = con.execute('SELECT COUNT(*),SUM(avg IS NOT NULL),AVG(avg),AVG(jitter),AVG(loss)'+where,args).fetchone()
+        points = con.execute('SELECT (at-?)/?,AVG(avg),MAX(loss),SUM(avg IS NULL)'+where+' GROUP BY 1 ORDER BY 1',
+                             (start,bucket,*args))
+        outages = []
+        for at,interval,avg in con.execute('SELECT at,interval,avg'+where+' ORDER BY at',args):
+            if avg is None:
+                if not outages or outages[-1][1] or at-outages[-1][2]>interval*1.6:
+                    outages.append([at,None,at])
+                outages[-1][2] = at
+            elif outages and not outages[-1][1] and at-outages[-1][2]<=interval*1.6:
+                outages[-1][1] = at
+        out[target] = dict(summary=list(summary),points=[list(r) for r in points],
+                           outages=outages[-20:][::-1], total=len(outages))
+    return dict(targets=out,start=start,end=now,bucket=bucket)
+
+
+def monitor_ping(target):
+    try:
+        if not mtu_route_active(target):
+            return None
+        values = quality_ping(target['target'],10)
+        result = quality_summary(values)
+        return dict(avg=result['avg'],jitter=result['jitter'],loss=10*(10-result['received']))
+    except (ValueError,RuntimeError,OSError,subprocess.SubprocessError):
+        return None
+
+
+def monitor_result(previous, sample, options, now):
+    if sample is None:
+        return dict(at=now,status='unknown',alarm=previous.get('alarm')), None
+    status = ('down' if sample['avg'] is None else 'poor' if sample['avg'] >= options['rtt']
+              or sample['loss'] >= options['loss'] else 'ok')
+    alarm = previous.get('alarm')
+    count = 0 if now-previous.get('at',0)>options['interval']*1.6 else previous.get('count',0)
+    count = count+1 if status!='ok' else 0
+    event = None
+    if count >= 3 and not alarm:
+        alarm = status
+        event = 'mon_'+status
+    elif alarm and status=='ok':
+        alarm = None
+        event = 'mon_back'
+    return dict(sample,at=now,status=status,count=count,alarm=alarm), event
+
+
+def monitor_run():
+    """Root sampler only. Never hold a manager/SQLite lock while waiting for ICMP."""
+    from concurrent.futures import ThreadPoolExecutor
+    alerts = []
+    now = int(_time.time())
+    with open(LOCK,'a+') as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        con = get_conn()
+        try:
+            jobs = []
+            for p in con.execute("SELECT * FROM clients WHERE enabled=1 AND monitor!='{}'"):
+                options, state = json.loads(p['monitor']),json.loads(p['monitor_state'])
+                last = state.get('at',0)
+                if now-last < options['interval']-5:
+                    continue
+                targets = []
+                for address in (['',options['host']] if options['host'] else ['']):
+                    try:
+                        target,_ = mtu_target(con,dict(name=p['name'],mode='extended',host=address))
+                    except ValueError:
+                        target = None
+                    targets.append((address or p['ip'],target))
+                jobs.append((last,p,options,state,targets))
+        finally:
+            con.close()
+    if not jobs:
+        return alerts
+    # Oldest first, bounded parallelism and time budget for large installations.
+    deadline = _time.monotonic()+25
+    def check(job):
+        _,p,options,state,targets = job
+        if _time.monotonic() >= deadline:
+            return None
+        return [(address,monitor_ping(target) if target else None) for address,target in targets]
+    jobs.sort(key=lambda j:j[0])
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(check,jobs))
+    with open(LOCK,'a+') as lock:
+        fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        con = get_conn()
+        try:
+            with con:
+                for (_,p,options,state,_),samples in zip(jobs,results):
+                    if not samples:
+                        continue
+                    current = con.execute('SELECT * FROM clients WHERE name=?',(p['name'],)).fetchone()
+                    if not current or any(current[k]!=p[k] for k in
+                            ('public_key','enabled','ip','routed_subnets','monitor','monitor_state')):
+                        continue
+                    updated = {'at':now}
+                    for address,sample in samples:
+                        updated[address],event = monitor_result(state.get(address,{}),sample,options,now)
+                        if event and options['notify']:
+                            alerts.append([event,p['name']+' · '+('VPN' if address==p['ip'] else 'LAN')])
+                        if sample is not None:
+                            con.execute('INSERT OR IGNORE INTO link_samples VALUES(?,?,?,?,?,?,?)',
+                                        (diagnostic_key(p),address,now,options['interval'],sample['avg'],
+                                         sample['jitter'],sample['loss']))
+                    con.execute('UPDATE clients SET monitor_state=? WHERE name=?',(json.dumps(updated),p['name']))
+        finally:
+            con.close()
+    return alerts
 
 
 def quality_ping(address, count=20):
@@ -4404,6 +4722,10 @@ def path_check(peers, token):
 
 def diagnostic_data(con, state, peer, data):
     state['quality'] = next(iter(diagnostic_history(con, peer, latest=True)), None)
+    if 'monitor' in data:
+        if data['monitor'] not in (*MON_SPANS,'events'):
+            raise ValueError('Invalid monitor window')
+        state['link'] = monitor_read(con,peer,data)
     if 'history' in data:
         page, ids = data['history'], data.get('ids', [])
         if (type(page) is not int or not 0 <= page <= 100000 or not isinstance(ids, list)
@@ -4661,18 +4983,27 @@ def main():
         if sys.argv[1] == 'mtu-worker':
             trial_worker(sys.argv[2])
             return
+    if sys.argv[1:] == ['monitor-run']:
+        print(json.dumps({'alerts':monitor_run()}))
+        return
     if len(sys.argv) != 2 or sys.argv[1] not in ('init','status','list','add','download','enable','disable','delete','delete-batch','client-network','client-extra','client-policy','settings','sample','history','add-batch','sessions',
                                                     'client-rename','client-rekey','client-batch','client-invite','invite-redeem',
                                                     'sub-token','sub-fetch','rotate','rotate-schedule','mask-apply','probe',
                                                     'client-export','client-import','watch-set','owner-sync','import-batch','client-history',
                                                     'once-link','once-fetch','db-maintain','metrics',
                                                     'client-routing','routing-refresh','share-set','routing-check',
-                                                    'routing-templates','routing-batch','routing-services','overview','reserve-ips','client-check','client-mtu','client-network-preview'):
+                                                    'routing-templates','routing-batch','routing-services','overview','reserve-ips','monitor-set','client-check','client-mtu','client-network-preview'):
         raise ValueError('Неподдерживаемая команда')
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     if sys.argv[1] in ('probe', 'client-mtu'):
         # Read settings and the selected peer under the lock, release it before the network test.
         data = read_json()
+        udp = sys.argv[1]=='probe' and 'phase' in data
+        if udp:
+            progress = udp_control(data)
+            if progress is not None:
+                print(json.dumps(progress))
+                return
         path_test = sys.argv[1] == 'client-mtu' and 'path' in data
         if path_test and data['path']=='progress':
             print(json.dumps(path_progress(data)))
@@ -4698,8 +5029,14 @@ def main():
                     target = mtu_target(con, {'name': data.get('name')} if trial else data)
                 else:
                     cfg = get_settings(con)
+                    if udp:
+                        peers = {p['public_key']:p['name'] for p in peer_rows(con)}
+                        if data.get('name') not in peers.values():
+                            raise ValueError('Клиент не найден')
             finally: con.close()
-        if path_test:
+        if udp:
+            result = live_probe(cfg,data,peers)
+        elif path_test:
             result = path_check(peers,data['token'])
         elif trial:
             result = trial_start(data, *target)
@@ -4724,6 +5061,7 @@ def main():
                 elif op == 'list': result = get_status(con, True)
                 elif op == 'reserve-ips': result = reserve_ips(con)
                 elif op == 'client-check': result = client_check(con)
+                elif op == 'monitor-set': result = monitor_set(con,read_json())
                 elif op == 'add': result = clients_add(con)
                 elif op == 'add-batch': result = clients_add_batch(con)
                 elif op == 'client-network': result = client_network_update(con)
