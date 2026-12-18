@@ -4234,7 +4234,7 @@ def monitor_read(con, peer, data):
     start = now-span
     # Return bounded chart buckets even for 30 days of minute samples. Keep raw
     # counts for the summary, so an empty interval never counts as downtime.
-    bucket = max(60,span//240)
+    bucket = max(peer['monitor'].get('interval',60),span//240)
     out = {}
     for target in (peer['ip'],peer['monitor'].get('host')):
         if not target:
@@ -4311,7 +4311,7 @@ def monitor_run():
                 jobs.append((last,p,options,state,targets))
         finally:
             con.close()
-    if not jobs:
+    if not jobs or trial_read().get('status') in TRIAL_ACTIVE:
         return alerts
     # Oldest first, bounded parallelism and time budget for large installations.
     deadline = _time.monotonic()+25
@@ -4374,7 +4374,7 @@ def quality_ping(address, count=20):
 def quality_summary(values):
     replies = [v for v in values if v is not None]
     diffs = [abs(b-a) for a,b in zip(values, values[1:]) if a is not None and b is not None]
-    return dict(received=len(replies), loss=5*(20-len(replies)),
+    return dict(received=len(replies), loss=round(100*(len(values)-len(replies))/len(values)) if values else 100,
                 avg=round(sum(replies)/len(replies), 2) if replies else None,
                 jitter=round(sum(diffs)/len(diffs), 2) if diffs else None,
                 minimum=min(replies, default=None), maximum=max(replies, default=None))

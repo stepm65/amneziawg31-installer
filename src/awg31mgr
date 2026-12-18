@@ -820,6 +820,7 @@ def cli():
     try:
         BASE.mkdir(parents=True,exist_ok=True)
         if sys.argv[1:]==['monitor-all']:
+            if os.geteuid()!=0: raise PermissionError('Root required')
             monitor_all()
             return
         if len(sys.argv)==2 and sys.argv[1] in ('probe', 'client-mtu'):

@@ -123,7 +123,8 @@ def link_plot(data,t):
 
 def link_history(data,t,lines):
     if not data['enabled']:
-        return f'<p>{h(t("mon_history_off"))}</p>'
+        lines.append(t('mon_history_off'))
+        return f'<a class="quiet-link" href="/maintenance?tab=connections">{h(t("mon_history_off"))}</a>'
     rows = []
     for item in data['events']:
         kind = item['kind']
@@ -135,12 +136,14 @@ def link_history(data,t,lines):
         rows.append(f'<div class="link-event"><span class="link-{"ok" if kind=="handshake" else "poor"}">{icon(glyph,17)}</span>'
                     f'<small class="mono">{stamp}</small><div><b>{h(title)}</b><small class="mono">{h(desc)}</small></div></div>')
     note = t('mon_explain') if data['mode']=='none' else t('mon_mask')
+    lines.append(note if rows else t('mon_empty'))
     return (f'<small>UTC · {h(note)}</small>'+(''.join(rows) or h(t('mon_empty')))+
             (f'<small>{h(t("mon_limit"))}</small>' if data.get('more') else ''))
 
 
 def link_quality(data,peer,t,lang,lines):
     if not any(d['summary'][0] for d in data['targets'].values()):
+        lines.append(t('mon_empty'))
         return f'<p>{h(t("mon_empty"))}</p>'
     period = link_stamp(data['start'])+' – '+link_stamp(data['end'])+' UTC'
     lines.append(period)

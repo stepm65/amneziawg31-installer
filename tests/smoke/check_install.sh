@@ -387,6 +387,22 @@ s=json.load(sys.stdin)
 q=s["quality"]
 assert q["reference"]==20 and q["received"]==20 and len(q["values"])==20 and q["jitter"]>=0,q
 assert q["target"]=="192.0.2.9" and any(m.get("mode")=="trial" and m["best"]==1420 for m in s["measurements"])'
+        step 'Scheduled VPN and LAN monitoring through the isolated peer'
+        revision=$(echo '{"interface":"awg0","name":"team-03","edit_network":true}' | panel_mgr download \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["network_revision"])')
+        monitor_peer(){
+            printf '{"interface":"awg0","name":"team-03","revision":"%s","host":"192.0.2.9","enabled":%s,"notify":false,"interval":60,"rtt":150,"loss":10}\n' \
+                "$revision" "$1" | panel_mgr monitor-set >/dev/null
+        }
+        monitor_peer true
+        "$MGR" monitor-all
+        echo '{"interface":"awg0","name":"team-03","monitor":"1h"}' | panel_mgr client-check | python3 -c '
+import json,sys
+targets=json.load(sys.stdin)["link"]["targets"]
+assert len(targets)==2 and "192.0.2.9" in targets,targets
+assert all(d["summary"][1] for d in targets.values()),targets'
+        monitor_peer false
+        [[ $(sha256sum /etc/amnezia/amneziawg/awg0.conf) == "$config_hash" ]] || fail 'monitor changed config'
         step 'Automatic peer path, server pings and forwarded counters in both directions'
         ip netns add path-client
         trap 'ip netns del path-client; ip netns del mtu-client' EXIT
