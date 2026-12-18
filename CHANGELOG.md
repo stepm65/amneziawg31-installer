@@ -3,6 +3,13 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.11.2] — 2026-12-18
+
+- Rename clients from the existing row menu. The address, keys, history, traffic and Telegram binding are preserved.
+- Set a server default for client interface prefixes. New and existing clients can inherit it or explicitly use /32 or the VPN subnet prefix. Upgrades keep /32. Reimport changed configurations on the affected devices. Server peer AllowedIPs stay unchanged.
+- FORWARD diagnostics follow nested UFW and firewalld chains and distinguish observed two-way traffic from an indeterminate rule.
+- Removed the duplicate extra [Interface] heading in the client editor.
+
 ## [1.11.1] — 2026-12-16
 
 - **Clients → Diagnostics → Route between clients** now runs a single 15-second check. The server pings both VPN addresses, checks handshakes, routes and IPv4 forwarding, and evaluates simple iptables FORWARD rules in order.

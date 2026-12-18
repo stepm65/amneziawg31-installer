@@ -94,11 +94,12 @@ def detail(request: Request, name: str, interface: str = ''):
           <label class="field" for="edit-client-ip"><span>{h(t('peer_address'))}</span>
           <input id="edit-client-ip" name="ip" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="{h(obj.get('ip',''))}" aria-describedby="net-ip-note" required>
           <small id="net-ip-note" aria-live="polite">{h(t('peer_address_hint'))}</small></label>
+          {mask_field(obj, t)}
           <label class="field" for="edit-routed-subnets"><span>{h(t('peer_routes'))}</span>
           <textarea id="edit-routed-subnets" name="routed_subnets" rows="4" maxlength="2048" aria-describedby="net-route-note" placeholder="192.168.50.0/24">{h(obj.get('routed_subnets',''))}</textarea>
           <small id="net-route-note" aria-live="polite">{h(t('net_format'))}</small></label>
           {cps_block('detail', obj, obj.get('i_enabled'), lang, extra=long_cps_warning)}
-          <details class="cps-box"><summary>{h(t('extra_title'))}</summary>{extra_lines_block('detail', obj.get('extra_lines', ''), t)}</details>
+          <details class="cps-box"><summary id="detail-extra-title">{h(t('extra_title'))}</summary>{extra_lines_block('detail', obj.get('extra_lines', ''), t)}</details>
           <p id="net-error" role="alert"></p>
           <button type="submit" class="btn btn-primary" disabled>{icon('eye',16)}{h(t('net_check'))}</button>
           <button type="reset" class="btn btn-secondary">{h(t('map_reset'))}</button>
@@ -147,6 +148,8 @@ def network_payload(request, name, data):
     payload = {'name':name, 'routed_subnets':str(data.get('routed_subnets','')),
                'i_enabled':'1' if data.get('i_enabled')=='1' else '0',
                **{f'i{n}':str(data.get(f'i{n}','')) for n in range(1,6)}}
+    if 'address_mask' in data:
+        payload['address_mask'] = str(data['address_mask'])
     if 'extra_lines' in data:
         payload['extra_lines'] = str(data.get('extra_lines',''))
         stored = str(data.get('extra_lines_stored', ''))
@@ -387,6 +390,40 @@ def access_card(request, name, obj, t):
         {once_block(request, name, obj, t)}
         {move_block(request, name, t)}
       </div></section>'''
+
+
+def rename_dialog(request, iface, t):
+    return f"""<dialog id="rename-client-modal" class="awg-modal awg-modal-small" aria-labelledby="rename-heading">
+      <div class="modal-header"><h2 id="rename-heading">{icon('pencil',18)}{h(t('rename_heading'))}</h2>
+      <button type="button" class="icon-btn modal-close" aria-label="{h(t('close_window'))}">{icon('x',20)}</button></div>
+      <div class="modal-body"><form class="add-client-form" method="post" action="/servers/{h(iface)}/clients/rename">
+        {csrf(request)}<input type="hidden" name="name"><input type="hidden" name="identity">
+        <p class="info-line"><strong id="rename-current"></strong> · <span id="rename-ip"></span> · {h(iface)}</p>
+        <label class="field"><span>{h(t('rename_new'))}</span>
+        <input name="new_name" type="text" required maxlength="32" autocomplete="off" spellcheck="false"
+               pattern="[A-Za-z0-9][A-Za-z0-9_\\-]*">
+        <small>{h(t('rename_format'))}</small></label>
+        <p class="info-line">{h(t('rename_hint'))}</p>
+        <div class="modal-footer"><button type="button" class="btn btn-secondary modal-close">{h(t('cancel_action'))}</button>
+        <button type="submit" class="btn btn-primary">{icon('check',16)}{h(t('rename_peer'))}</button></div>
+      </form></div></dialog>"""
+
+
+@app.post('/servers/{interface}/clients/rename')
+async def rename_client(request: Request, interface: str):
+    require_admin(request)
+    form = await request.form()
+    require_csrf(request, form.get('csrf', ''))
+    name, new = str(form.get('name', '')), str(form.get('new_name', '')).strip()
+    if not CLIENT_NAME_RE.fullmatch(name) or not CLIENT_NAME_RE.fullmatch(new) or new == name:
+        return error_page(request, tr(lang_of(request), 'rename_heading'), tr(lang_of(request), 'rename_format'),
+                          back=clients_url(request))
+    try:
+        control(request, 'client-rename', {'name': name, 'new_name': new, 'identity': str(form.get('identity', ''))})
+    except RuntimeError as exc:
+        return error_page(request, tr(lang_of(request), 'rename_heading'), exc, back=clients_url(request))
+    audit_event('client_renamed', f'{selected_server(request)}/{name} → {new}')
+    return RedirectResponse(clients_url(request), status_code=303)
 
 
 @app.post('/client/{name}/rekey')

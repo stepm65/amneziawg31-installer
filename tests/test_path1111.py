@@ -31,10 +31,11 @@ def sample_path(counts=(12,10)):
     ('-d 10.77.10.2/32 -j DROP','accept'),
     ('-i awg0 -o awg0 -j ACCEPT','accept'),
     ('-m comment --comment "custom rule" -j DROP','drop'),
-    ('-m conntrack --ctstate ESTABLISHED -j ACCEPT','unknown'),
+    ('-m conntrack --ctstate ESTABLISHED -j ACCEPT','accept'),
     ('-i awg0 -j CUSTOM','unknown'),
     ('! -i awg0 -j DROP','unknown'),
-    ('-p tcp -j ACCEPT','unknown'),
+    ('-p tcp -j ACCEPT','accept'),  # all remaining protocols also reach ACCEPT
+    ('-p tcp -j DROP','unknown'),
 ])
 def test_first_applicable_forward_rule(monkeypatch,rule,want):
     monkeypatch.setattr(ctl,'IFACE','awg0')
@@ -44,8 +45,9 @@ def test_first_applicable_forward_rule(monkeypatch,rule,want):
 
 def test_direction_and_policy(monkeypatch):
     def rules(argv,**kw):
-        assert argv==['iptables','-w','1','-t','filter','-S','FORWARD']
+        assert argv==['iptables','-w','1','-t','filter','-S']
         return SimpleNamespace(stdout='-P FORWARD DROP\n-A FORWARD -s '+A+' -d '+B+' -j ACCEPT')
+    monkeypatch.setattr(ctl.shutil,'which',lambda cmd: None)
     monkeypatch.setattr(ctl.subprocess,'run',rules)
     assert ctl.path_firewall([dict(ip=A),dict(ip=B)])==['accept','drop']
     assert ctl.forward_decision('',A,B)=='unknown'
@@ -143,6 +145,8 @@ def test_path_admin_post_and_verdicts(ui,monkeypatch):
     assert 'только в одну сторону' in run().json()['html']
     payload.update(counts=[0,0],firewall=['unknown','unknown'])
     assert 'Проверки на сервере пройдены' not in run().json()['html']
+    payload.update(counts=[15,15])
+    assert 'FORWARD · пакеты проходят в обе стороны' in run().json()['html']
     payload.update(firewall=['accept','drop'])
     assert 'DROP от 10.77.10.3 к 10.77.10.2' in run().json()['html']
     payload.update(firewall=['accept','accept'])

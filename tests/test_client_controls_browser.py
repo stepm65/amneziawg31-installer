@@ -268,3 +268,27 @@ def test_server_menu_closes_on_a_click_elsewhere_and_on_escape(page):
     page.wait_for_function(state, arg=[False, True], timeout=3000, polling=50)
     page.keyboard.press('Escape')
     page.wait_for_function(state, arg=[False, False], timeout=3000, polling=50)
+
+
+def test_client_rename_and_mask_controls(page):
+    page.goto('http://panel.test/servers/awg0/clients')
+    for name in ('alpha','offline'):
+        row = page.locator(f'tr[data-name="{name}"]')
+        row.locator('details.row-menu > summary').click()
+        row.locator('[data-modal-open="rename-client-modal"]').click()
+        dialog = page.locator('#rename-client-modal')
+        assert dialog.is_visible()
+        assert dialog.locator('input[name=name]').input_value() == name
+        assert dialog.locator('input[name=new_name]').input_value() == name
+        dialog.locator('input[name=new_name]').fill('changed')
+        dialog.locator('.modal-footer .modal-close').click()
+        assert not dialog.is_visible()
+    page.goto('http://panel.test/servers/awg0/clients/alpha')
+    mask = page.locator('#net-form select[name=address_mask]')
+    assert mask.input_value() == 'inherit'
+    mask.select_option('subnet')
+    assert mask.input_value() == 'subnet'
+    head = page.locator('#detail-extra-title')
+    head.click()
+    assert page.locator('#detail-extra-lines').is_visible()
+    assert page.locator('#net-form').inner_text().count(head.inner_text()) == 1

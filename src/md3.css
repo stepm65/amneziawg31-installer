@@ -1285,6 +1285,7 @@ tr:hover .extra-dot {box-shadow:0 0 0 2px #1e2228}
 .extra-lines-head {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .extra-lines small {color:#9aa3ad;line-height:1.45}
 .extra-text {box-sizing:border-box;width:100%;min-height:76px;resize:vertical;border:1px solid var(--md-sys-color-outline);background:var(--md-sys-color-surface-container);color:var(--md-sys-color-on-surface);padding:12px 15px;border-radius:var(--md-sys-shape-corner-small);font:500 13px/1.55 var(--font-mono);font-variant-ligatures:none;font-feature-settings:"liga" 0,"calt" 0;white-space:pre;overflow-x:auto;tab-size:4}
+.extra-lines-head > .extra-menu:only-child {margin-left:auto}
 .extra-menu {position:relative}
 .extra-menu > summary {list-style:none;cursor:pointer;user-select:none}
 .extra-menu > summary::-webkit-details-marker {display:none}

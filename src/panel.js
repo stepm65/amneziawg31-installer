@@ -1270,6 +1270,14 @@ const awgChart = {
       const id = btn.dataset.modalOpen;
       const dialog = modals[id];
       if (dialog) {
+        if (id === 'rename-client-modal') {
+          const form = dialog.querySelector('form');
+          form.elements.namedItem('name').value = btn.dataset.name;
+          form.elements.identity.value = btn.dataset.identity;
+          form.elements.new_name.value = btn.dataset.name;
+          dialog.querySelector('#rename-current').textContent = btn.dataset.name;
+          dialog.querySelector('#rename-ip').textContent = btn.dataset.ip;
+        }
         btn.closest('details')?.removeAttribute('open');      // a menu item: the menu closes behind the dialog
         dialog.showModal();
         const firstInput = dialog.querySelector('input:not([type=hidden]), textarea');

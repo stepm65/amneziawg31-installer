@@ -1,5 +1,6 @@
 {
  "en": {
+  "Клиент с таким именем уже существует": "A client with this name already exists",
   "DNS должен быть IPv4": "DNS must be an IPv4 address",
   "DNS клиентов находится в частной сети: оставьте доступ к частным сетям включённым или укажите публичный DNS": "The clients' DNS is in a private network: keep access to private networks on or use a public DNS",
   "DNS: {part} — не IPv4-адрес": "DNS: {part} is not an IPv4 address",

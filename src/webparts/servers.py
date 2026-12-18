@@ -45,6 +45,28 @@ def policy_extra_fields(obj, prefix):
               f'{" checked" if obj.get("quota_period") == "monthly" else ""}><span>{h(tr(obj["_lang"], "quota_monthly"))}</span></label>')
 
 
+def mask_field(state, t, server=False):
+    """Offer only host or the actual VPN prefix, with inheritance for individual clients."""
+    prefix = str(state.get('subnet') or '').partition('/')[2]
+    suffix = f' (/{prefix})' if prefix.isdecimal() else ''
+    subnet = t('mask_subnet') + suffix
+    host = t('mask_host')
+    default = state.get('client_subnet', 'off')
+    if server:
+        name, current = 'client_subnet', default
+        choices = [('off', host), ('on', subnet)]
+    else:
+        name, current = 'address_mask', state.get('address_mask', 'inherit')
+        inherited = t('mask_inherit') + (suffix if default == 'on' else ' (/32)')
+        choices = [('inherit', inherited), ('host', host), ('subnet', subnet)]
+    options = ''.join(f'<option value="{value}"{" selected" if current == value else ""}>{h(label)}</option>'
+                      for value, label in choices)
+    title = t('mask_default' if server else 'mask_label')
+    hint = t('mask_default_hint' if server else 'mask_hint')
+    return (f'<label class="field"><span>{h(title)}</span><select name="{name}">{options}</select>'
+            f'<small>{h(hint)}</small></label>')
+
+
 def switch_field(field_id, name, text_prefix, state, lang, order=('on', 'off')):
     """An on/off server switch as a labelled select with a one-line explanation."""
     current = state.get(name, order[0])
@@ -396,6 +418,10 @@ def server_content(request: Request, section: str = 'overview'):
                        + (f'<small class="access-note{" is-warn" if reason in ("filter_shared", "shared_off_note") else ""}">{h(t(reason))}</small>' if reason else '')
                        + (f'<small class="config-stale" title="{h(t("config_stale_hint"))}">{icon("info",12)}{h(t("config_stale"))}</small>'
                           if c.get('config_stale') else '') + '</td>')
+        identity = hashlib.sha256((c.get('public_key') or '').encode()).hexdigest()
+        rename = (f'<button type="button" data-modal-open="rename-client-modal" data-name="{name}" '
+                  f'data-ip="{h(c["ip"])}" data-identity="{identity}">{icon("pencil",16)}{h(t("rename_peer"))}</button>'
+                  if is_admin(request) else '')
         # One main action (the .conf file) and the rest behind a menu: the row stays calm.
         actions = (f'<div class="action-group" role="group" aria-label="{h(t("actions"))}: {name}">'
                    f'<a class="btn btn-secondary btn-small" href="{base}/download" download aria-label="{h(t("download"))}: {name}">'
@@ -403,6 +429,7 @@ def server_content(request: Request, section: str = 'overview'):
                    f'<details class="row-menu"><summary class="action-icon" aria-label="{h(t("more_actions"))}: {name}">{icon("more",18)}</summary>'
                    f'<div class="row-menu-list">'
                    f'<a href="{base}">{icon("file",16)}{h(t("client_details"))}</a>'
+                   f'{rename}'
                    f'<a href="{base}/diagnostics">{icon("activity",16)}{h(t("map_diag"))}</a>'
                    f'<form method="post" action="{base}/{toggle}" class="inline">{csrf(request)}'
                    f'<button type="submit">{icon("pause" if active else "play",16)}{h(t("disable" if active else "enable"))}</button></form>'
@@ -490,6 +517,7 @@ def server_content(request: Request, section: str = 'overview'):
           <input id="new-client-ip" name="ip" type="text" inputmode="decimal" autocomplete="off" maxlength="15"
           value="{h(request.query_params.get('new_ip','')[:15])}" placeholder="{h(t('map_auto'))}">
           <small>{h(state['subnet'])} · {h(t('map_optional'))}</small></label>
+          {mask_field(state, t)}
           <div class="peer-network-options">
             <label class="field" for="routed-subnets-new"><span>{h(t('peer_routes'))}</span>
             <textarea id="routed-subnets-new" name="routed_subnets" rows="2" placeholder="192.168.50.0/24"></textarea>
@@ -565,6 +593,8 @@ def server_content(request: Request, section: str = 'overview'):
         </dialog>
 
         {bulk_routing_modal(request, state, t)}
+
+        {rename_dialog(request, state['interface'], t) if is_admin(request) else ''}
 
         <!-- Extra [Interface] lines for the selected clients -->
         <dialog id="bulk-extra-modal" class="awg-modal">
@@ -667,6 +697,7 @@ def server_content(request: Request, section: str = 'overview'):
         form_field('mtu', state['mtu'], t('mtu_label')),
         form_field('dns', state['dns'], t('client_dns'), t('client_dns_hint')),
         switch_field('client-to-client', 'client_to_client', 'c2c', state, lang),
+        mask_field(state, t, server=True),
         switch_field('host-access', 'host_access', 'host', state, lang),
         switch_field('mss-clamp', 'mss_clamp', 'mss', state, lang, order=('off', 'on')),
         *([switch_field('private-access', 'private_access', 'private', state, lang),
@@ -948,7 +979,7 @@ async def settings(request: Request, interface: str = ''):
     form=await request.form()
     require_csrf(request,form.get('csrf',''))
     lang=lang_of(request)
-    payload={k: str(form[k]) for k in ('endpoint','endpoint_domain','use_domain','port','mtu','dns','client_to_client','private_access','ipv6_block','host_access','mss_clamp','mode','uplink') if k in form}
+    payload={k: str(form[k]) for k in ('endpoint','endpoint_domain','use_domain','port','mtu','dns','client_to_client','client_subnet','private_access','ipv6_block','host_access','mss_clamp','mode','uplink') if k in form}
     payload.update({k: str(form[k]) for k in OBF_EDIT_FIELDS if k in form})
     try:
         result = control(request,'settings',payload)
@@ -980,6 +1011,8 @@ async def create(request: Request, interface: str = ''):
     try:
         if str(data.get('ip', '')).strip():
             payload['ip'] = str(data['ip']).strip()
+        if 'address_mask' in data:
+            payload['address_mask'] = str(data['address_mask'])
         result = control(request, 'add', payload)
     except RuntimeError as exc:
         return error_page(request, tr(lang_of(request), 'create_error'), exc)
