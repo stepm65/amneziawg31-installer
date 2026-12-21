@@ -7,15 +7,6 @@ def map_link(url, text, glyph='arrow', primary=False):
     return f'<a class="btn btn-{kind}" href="{h(url)}">{icon(glyph,16)}{h(text)}</a>'
 
 
-def client_map_nav(request, name, t, diagnostic=False):
-    base = scoped_client(request, name)
-    links = [(base, 'client_details'), (base + '#client-network', 'map_net'),
-             (base + '/diagnostics', 'map_diag')]
-    return '<nav class="nm-nav">' + ''.join(
-        f'<a href="{h(url)}" class="server-tab{" active" if key == ("map_diag" if diagnostic else "client_details") else ""}">{h(t(key))}</a>'
-        for url, key in links) + '</nav>'
-
-
 def network_review(result, t, interface):
     """Render only validated deltas. Keep commands, packet contents and keys out of the review."""
     changes = []
@@ -244,7 +235,9 @@ def network_page(request, state, t):
       <span><strong>{h(state['interface'])}</strong><small class="mono">{h(host)}</small></span></a></div>
       <div class="nm-branches">{body}</div></div></div></section>'''
     if matrix_button:
-        content += matrix_dialog(request,prefix,t)
+        first = next((p['name'] for p in peers if p['name']==only), peers[0]['name'] if peers else '')
+        path = prefix+'/clients/'+quote(first,safe='')+'/diagnostics'
+        content += path_dialog(request,path,state,first,'',t,on_map=True)
     return page(t('map_network'), content, request)
 
 
@@ -550,18 +543,21 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
     dialog = ''
     if view == 'path':
         dialog = path_dialog(request,path,state,source or name,destination,t)
-    elif view in ('monitor','connections','udp'):
+    elif view in ('monitor','outages','connections','udp'):
         if view=='udp' and report:
             raise HTTPException(400)
         dialog = monitor_dialog(request,path,peer,state,view,t,lang,report)
         if report:
             return dialog
     elif view == 'history':
-        dialog = history_dialog(path,peer,state['measurements'],index,t,lang,state.get('pinned'))
+        dialog = history_dialog(path,peer,state['measurements'],index,t,lang,state.get('pinned'),request.query_params.get('kind',''))
     elif view == 'compare':
         dialog = compare_dialog(path,peer,state['measurements'],t,lang,report)
         if report:
             return dialog
+    if dialog:
+        return page(t('client')+' '+name, client_shell(request,name,state,peer,t,
+                    'history' if view=='compare' else view,dialog),request)
     mtu = None
     if is_admin(request):
         try:
@@ -619,7 +615,13 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
         return (f'<div{anchor} class="nm-test {"nm-warn" if ok is False else "nm-pass" if ok else ""}">'
                    f'{icon("alert" if ok is False else "check" if ok else "info",20)}'
                    f'<div><h3>{h(t(key))}</h3><small>{h(detail)}</small>\n{extra}</div>{result_link(key, ok)}</div>')
-    rows = ''.join(render_check(*check) for check in checks)
+    def section_check(check):
+        key = check[0]
+        if key in ('quality_title','mtu_check'):
+            tab = 'quality' if key=='quality_title' else 'mtu'
+            return f'<div data-cp="{tab}">{render_check(*check)}</div>'
+        return f'<div data-cp="summary">{render_check(*check)}</div>'
+    rows = ''.join(section_check(check) for check in checks)
     # The UDP row already links to Ports. Keep existing next steps when other checks fail.
     advice = ''.join(f'<p>{h(t(note))}</p>' for note in notes if len(notes) == 1 or note != 'port_fix')
     if mtu:
@@ -628,34 +630,35 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
     lans = ''.join(f'<div class="nm-bar mono">{net}{icon("check" if ok else "alert",17)}</div>' for net, ok in routes)
     link = scoped_client(request, name)
     root = '/servers/' + selected_server(request)
-    content = client_map_nav(request, name, t, True) + f'''<div class="nm-layout">
-      <section class="card nm-card"><div class="nm-bar"><h2>{icon('activity')} {h(t('map_diag'))}</h2><span>{h(summary)}</span></div>
+    content = f'''<div class="nm-stack">
+      <section class="card nm-card"><div class="nm-bar" data-cp="summary"><h2>{icon('activity')} {h(t('map_diag'))}</h2><span>{h(summary)}</span></div>
       <p class="nm-sub">{ts}</p>{rows}<div class="nm-row nm-actions">
       {map_link(link+'/diagnostics',t('map_repeat'),'restart',True)}
       {map_link(link+'/diagnostics?report=true',t('map_report'),'download')}</div></section>
-      <aside class="nm-stack"><section class="card nm-card nm-stack"><h2>{h(t('map_next_steps'))}</h2>{advice}
-      {map_link(link,t('map_config_open' if is_admin(request) else 'map_open'),'file',True)}</section>
-      <section class="card nm-card nm-stack"><h2>{icon('network')} {h(t('peer_routes_short'))}</h2>{lans or '—'}
+      <section class="card nm-card nm-stack" data-cp="summary"><h2>{h(t('map_next_steps'))}</h2>{advice}
+      <div class="cp-row">{map_link(link+('?tab=config' if is_admin(request) else ''),t('map_config_open' if is_admin(request) else 'map_open'),'file',True)}
       {map_link(root+'/network?client='+quote(name,safe=''),t('map_show'),'network')}
-      {map_link(root+'/clients',t('map_back'),'chevron-left')}</section></aside></div>'''
+      {map_link(root+'/clients',t('map_back'),'chevron-left')}</div>
+      <details><summary>{h(t('peer_routes_short'))}</summary>{lans or '—'}</details></section></div>'''
     if mtu:
-        content += trial_dialog(request, name, mtu, t) + dialog
-    return page(title, content, request)
+        content += trial_dialog(request, name, mtu, t)
+    return page(title,client_shell(request,name,state,peer,t,view or 'summary',content),request)
 
 
-def matrix_dialog(request,prefix,t):
+def matrix_dialog(request,prefix,t,peers):
+    names = json.dumps([[peer['name'],peer['ip']] for peer in peers],ensure_ascii=False)
     legend = ''.join(f'<span><b class="link-{color}">{glyph}</b>{h(t("mx_"+key))}</span>'
                      for glyph,color,key in [('↔','ok','both'),('→','poor','one'),(icon('lock',15),'down','block'),('?','unknown','unknown')])
-    return f'''<dialog class="awg-modal q-modal" id="mx-dialog" aria-labelledby="mx-title">
-      <div class="modal-header"><h2 id="mx-title">{icon('network',18)}{h(t('mx_title'))}</h2>
-      <button class="icon-btn modal-close" type="button" aria-label="{h(t('close_window'))}">{icon('x')}</button></div>
-      <div class="modal-body"><form id="mx-form" class="link-stack" action="{prefix}/network/matrix" method="post"
+    return f'''<div class="link-stack" data-connection="matrix" hidden>
+      <form id="mx-form" class="link-stack" action="{prefix}/network/matrix" method="post"
+       data-peers="{h(names)}" data-empty="{h(t('cp_no_data'))}" data-previous="{h(t('cp_previous'))}" data-counts="{h(t('cp_counts'))}"
        data-wait="{h(t('path_watch'))}" data-fail="{h(t('mon_error'))}" data-prefix="{prefix}/clients/"
        data-axis="{h(t('mx_axis'))}" data-duration="{h(t('mx_time'))}">{csrf(request)}
       <div class="link-row"><b>{h(selected_server(request))} · {h(t('clients'))} <span id="mx-count"></span></b>
       <small role="status"></small></div><div id="mx-board" hidden></div>
-      <div class="mx-legend">{legend}</div><div class="q-tip">{icon('info',17)}<div>{h(t('mx_note'))}</div></div></form></div>
-      <div class="modal-footer">{diagnostic_buttons('mx-form',t('path_again'),t)}</div></dialog>'''
+      <div class="mx-legend">{legend}</div><div class="q-tip">{icon('info',17)}<div>{h(t('mx_note'))}</div></div></form>
+      <div class="cp-line" id="mx-picked" hidden><b></b><button class="btn btn-secondary" type="button">{h(t('cp_selected'))}</button></div>
+      <div class="cp-row">{diagnostic_buttons('mx-form',t('cp_refresh'),t)}</div></div>'''
 
 
 @app.post('/servers/{interface}/network/matrix')

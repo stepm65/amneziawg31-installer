@@ -3,6 +3,13 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.13.0] — 2026-12-21
+
+- Seven sections organize each client page. Use the local side menu on desktop or the section selector on a phone. Each tab has a direct URL.
+- Overview shows the tunnel, monitored LAN host, routed networks and access limits. Configuration groups export, I1–I5 and extra interface lines. The .conf text opens independently of QR availability.
+- Monitoring covers scheduled checks and outages. Diagnostics groups manual tests. History includes connections, traffic and measurement comparisons.
+- Select a pair immediately or refresh the matrix on demand. Previous results stay visible during refresh. Observe another 60 seconds without repeating ping when traffic is missing. Silence alone does not establish a block.
+
 ## [1.12.1] — 2026-12-21
 
 - The network map shows traffic between VPN addresses observed over 15 seconds. Select a pair for route diagnostics. Silence alone is never reported as a block.

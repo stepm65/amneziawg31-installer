@@ -1,6 +1,101 @@
 /* Progressive enhancements. No external dependencies; no browser storage or secrets. */
 
 // Server-rendered forms work without JS. Only the server can commit or revert a trial.
+// Client-local navigation. Normal links keep history, reload and opening in another tab native.
+(() => {
+  const panel = document.querySelector('.cp[data-active]');
+  if (!panel) return;
+  const mobile = panel.querySelector('.cp-mobile select');
+  const rail = panel.querySelector('.cp-rail');
+  const legacy = {'#client-network':'network','#link-settings':'settings','#routing':'routing',
+    '#device-guard':'devices','#client-traffic':'traffic','#quality':'quality','#mtu':'mtu'};
+  const linkFor = tab => Array.from(panel.querySelectorAll('.cp-tabs a, .cp-rail a'))
+    .find(a => a.dataset.cpLink === tab);
+  const localLink = tab => {
+    const link = linkFor(tab);
+    return link && link.pathname === location.pathname ? link : null;
+  };
+  function render() {
+    const url = new URL(location.href);
+    const requested = url.searchParams.get('tab') || url.searchParams.get('view');
+    let tab = panel.dataset.active;
+    if (requested && localLink(requested)) tab = requested;
+    const old = legacy[location.hash];
+    if (old && localLink(old) && (!requested || old === 'devices' || old === 'routing')) {
+      tab = old;
+      const canonical = new URL(localLink(tab).href);
+      canonical.searchParams.forEach((v,k) => url.searchParams.set(k,v));
+    }
+    if (old) {
+      url.hash = '';
+      history.replaceState(null,'',url);
+      window.scrollTo(0,0);
+    }
+    panel.querySelectorAll('[data-cp]').forEach(node => {
+      node.hidden = !node.dataset.cp.split(' ').includes(tab);
+    });
+    const section = panel.querySelector('.cp-tabs[data-cp]:not([hidden])');
+    const keys = section ? section.dataset.cp.split(' ') : [tab];
+    panel.querySelectorAll('.cp-tabs a[data-cp-link]').forEach(a => {
+      if (a.dataset.cpLink === tab) a.setAttribute('aria-current','page');
+      else a.removeAttribute('aria-current');
+    });
+    rail.querySelectorAll('a').forEach((a,i) => {
+      if (keys.includes(a.dataset.cpLink)) {
+        a.setAttribute('aria-current','page');
+        mobile.selectedIndex = i;
+      } else a.removeAttribute('aria-current');
+    });
+    panel.dataset.current = tab;
+  }
+  render();
+  window.addEventListener('hashchange',render);
+  mobile.addEventListener('change', () => {
+    const destination = mobile.value;
+    render();
+    location.assign(destination);
+  });
+  const delivery = panel.querySelectorAll('[data-issue]');
+  function issue(key) {
+    for (const button of delivery) button.setAttribute('aria-pressed',String(button.dataset.issue === key));
+    panel.querySelectorAll('[data-delivery]').forEach(group => {group.hidden = group.dataset.delivery !== key;});
+  }
+  for (const button of delivery) button.addEventListener('click',() => issue(button.dataset.issue));
+  issue('invite');
+  const fields = [...panel.querySelectorAll('#net-form,.client-policy form,[data-route-form],#link-settings form')];
+  const snapshot = form => new URLSearchParams(new FormData(form)).toString();
+  const saved = new Map();
+  // The routing and calendar controls normalize the initial fields on startup.
+  function remember() {for (const form of fields) saved.set(form,snapshot(form));}
+  remember();
+  document.addEventListener('DOMContentLoaded',remember,{once:true});
+  let leaving = false;
+  function dirty() {return fields.some(form => !form.closest('[hidden]') && snapshot(form) !== saved.get(form));}
+  window.addEventListener('beforeunload',event => {
+    if (!leaving && dirty()) {event.preventDefault(); event.returnValue = true;}
+  });
+  window.addEventListener('pageshow',() => {leaving = false;});
+  for (const form of fields) {
+    form.addEventListener('submit', event => {
+      if (!event.defaultPrevented && form.id !== 'net-form') {
+        leaving = true;
+        setTimeout(() => {leaving = false;}, 0);
+      }
+    });
+  }
+  panel.addEventListener('cp-saved',() => {leaving = true;});
+  panel.addEventListener('click',event => {
+    const link = event.target.closest('a[href]');
+    if (!link || link.hasAttribute('download') || event.ctrlKey || event.metaKey || event.shiftKey ||
+        link.target || link.search.includes('report=true')) return;
+    if (dirty()) {
+      if (!window.confirm(panel.dataset.unsaved)) {event.preventDefault();return;}
+      leaving = true;
+      setTimeout(() => {leaving = false;}, 0);
+    }
+  });
+})();
+
 (() => {
   const total = document.querySelector('[data-fw-count]');
   if (total) {
@@ -572,7 +667,8 @@ const awgChart = {
         await navigator.clipboard.writeText(input.value);
         if (status) status.textContent = status.dataset.copyOk || 'Copied';
       } catch (_) {
-        if (configDetails && configDetails.contains(input)) configDetails.open = true;
+        const details = input.closest('details') || configDetails;
+        if (details) details.open = true;
         input.focus(); input.select();
         if (status) status.textContent = status.dataset.copyFailed || 'Select and copy manually';
       }
@@ -1066,7 +1162,7 @@ const awgChart = {
       button.disabled = active.stopping = true;
       active.send('stop').catch(() => {});
     };
-    dialog.addEventListener('close', stop);
+    window.addEventListener('pagehide',stop);
     udp.addEventListener('submit', async event => {
       event.preventDefault();
       if (active) return stop();
@@ -1143,51 +1239,97 @@ const awgChart = {
       if (from.value === to.value) to.value = '';
       for (const option of to.options) option.disabled = option.value === from.value;
     }
-    const button = dialog.querySelector('[form=q-route]');
+    const button = dialog.querySelector('.btn-primary[form=q-route]');
+    const extend = dialog.querySelector('#q-more');
+    const search = route.querySelector('[type=search]');
+    const choices = route.querySelector('.cp-choices');
+    function list() {
+      choices.replaceChildren();
+      for (const option of to.options) {
+        if (!option.value || option.disabled || !option.text.toLowerCase().includes(search.value.trim().toLowerCase())) continue;
+        const pick = document.createElement('button');
+        pick.type = 'button';
+        pick.textContent = option.text;
+        pick.setAttribute('aria-pressed',String(option.selected));
+        pick.addEventListener('click',() => {
+          to.value = option.value;
+          to.dispatchEvent(new Event('change',{bubbles:true}));
+          to.focus();
+        });
+        choices.append(pick);
+      }
+      choices.hidden = false;
+    }
+    search.addEventListener('input',list);
+    search.addEventListener('focus',list);
+    search.addEventListener('keydown',e => {
+      if (e.key === 'Escape') choices.hidden = true;
+      if (e.key === 'Enter') {e.preventDefault();choices.firstElementChild?.click();}
+    });
     const output = dialog.querySelector('#q-route-results');
     const intro = output.firstElementChild.cloneNode(true);
     const labels = route.dataset;
     let active;
-    updatePair();
-    route.addEventListener('change', () => {
+    button.disabled = !from.value || !to.value;
+    route.addEventListener('change', event => {
+      if (event.target !== from && event.target !== to) return;
       updatePair();
+      choices.hidden = true;
+      search.value = '';
       output.replaceChildren(intro.cloneNode(true));
+      extend.hidden = true;
+      button.disabled = !from.value || !to.value;
       button.textContent = labels.start;
     });
-    dialog.addEventListener('close', () => active?.abort());
+    dialog.closest('dialog')?.addEventListener('close', () => active?.abort());
     route.addEventListener('submit', async event => {
       event.preventDefault();
       if (active || !from.value || !to.value || from.value === to.value) return;
       const token = Array.from(crypto.getRandomValues(new Uint8Array(16)), x => x.toString(16).padStart(2,'0')).join('');
+      const observe = event.submitter === extend;
+      const duration = observe ? 60 : 15;
+      const target = labels.prefix+encodeURIComponent(from.value)+'/diagnostics/path';
       const formData = new URLSearchParams(new FormData(route));
       formData.set('token', token);
       const controller = new AbortController();
       active = controller;
-      from.disabled = to.disabled = button.disabled = true;
+      choices.hidden = extend.hidden = true;
+      search.disabled = from.disabled = to.disabled = button.disabled = true;
       button.textContent = labels.busy;
       const progress = dialog.querySelector('#q-progress').content.firstElementChild.cloneNode(true);
+      progress.querySelector('progress').max = duration;
       const ips = [from,to].map(s => s.selectedOptions[0].dataset.ip);
       progress.querySelector('small').textContent = labels.only.replace('{a}', ips[0]).replace('{b}', ips[1]);
-      output.replaceChildren(progress);
+      if (observe) {
+        output.querySelectorAll('[data-observation]').forEach(node => node.remove());
+        output.append(progress);
+      } else output.replaceChildren(progress);
       const started = performance.now();
       function tick() {
-        const elapsed = Math.min(15, Math.floor((performance.now() - started)/1000));
+        const elapsed = Math.min(duration, Math.floor((performance.now() - started)/1000));
         progress.querySelector('progress').value = elapsed;
-        progress.querySelector('.q-label').textContent = elapsed === 15 ? labels.finish : labels.wait.replace('{n}',15-elapsed);
+        progress.querySelector('.q-label').textContent = elapsed === duration ? labels.finish : labels.wait.replace('{n}',duration-elapsed);
       }
       tick();
       const timer = setInterval(tick, 1000);
-      const timeout = setTimeout(() => controller.abort(), 35000);
+      const timeout = setTimeout(() => controller.abort(), (duration+20)*1000);
       async function request(phase) {
         const body = new URLSearchParams(formData);
         body.set('phase', phase);
-        const response = await fetch(route.action, {method:'POST', body, cache:'no-store', signal:controller.signal});
+        const response = await fetch(target, {method:'POST', body, cache:'no-store', signal:controller.signal});
         if (!response.ok) throw new Error();
         return response.json();
       }
       function display(data, pending) {
         const doc = new DOMParser().parseFromString(data.html, 'text/html');
-        output.replaceChildren(...Array.from(doc.body.children));
+        if (observe) {
+          progress.remove();
+          for (const item of Array.from(doc.body.children)) {
+            item.dataset.observation = '';
+            output.append(item);
+          }
+        } else output.replaceChildren(...Array.from(doc.body.children));
+        extend.hidden = pending || !data.extend;
         if (pending) output.append(progress);
       }
       let poll;
@@ -1202,9 +1344,9 @@ const awgChart = {
         } catch { /* The final response is independent of intermediate updates. */ }
         if (!controller.signal.aborted && performance.now()-started < 14500) poll = setTimeout(partial, 1600);
       }
-      poll = setTimeout(partial, 2400);
+      if (!observe) poll = setTimeout(partial, 2400);
       try {
-        display(await request('check'), false);
+        display(await request(observe?'observe':'check'), false);
       } catch {
         output.textContent = labels.error;
       } finally {
@@ -1213,17 +1355,11 @@ const awgChart = {
         clearTimeout(timeout);
         controller.abort();
         active = null;
-        from.disabled = to.disabled = button.disabled = false;
+        search.disabled = from.disabled = to.disabled = button.disabled = false;
         button.textContent = labels.again;
       }
     });
   }
-  dialog.addEventListener('close', () => {
-    const url = new URL(location.href);
-    for (const key of ['view','source','destination','pick','index','keep','period']) url.searchParams.delete(key);
-    history.replaceState(null, '', url);
-  });
-  dialog.showModal();
 })();
 
 // The controller owns the trial and rollback. This dialog only observes or stops it.
@@ -2320,7 +2456,6 @@ const awgChart = {
   const editor = byId('net-edit'), preview = byId('net-preview'), error = byId('net-error');
   const address = byId('edit-client-ip'), routes = byId('edit-routed-subnets');
   const submit = form.querySelector('[type=submit]');
-  const nav = document.querySelector('.nm-nav');
   const url = form.action;
   let generation = 0, pending, reviewed;
   const data = () => new URLSearchParams(new FormData(form));
@@ -2328,12 +2463,6 @@ const awgChart = {
   const ipNote = byId('net-ip-note'), routeNote = byId('net-route-note');
   const original = [ipNote.textContent, routeNote.textContent];
 
-  function selectTab() {
-    const active = location.hash === '#client-network' || editor.hidden;
-    nav?.querySelectorAll('a').forEach(a => a.classList.toggle('active', active ? a.hash === '#client-network' : !a.hash && !a.pathname.endsWith('/diagnostics')));
-  }
-  window.addEventListener('hashchange', selectTab);
-  selectTab();
   async function send(target, body) {
     const response = await fetch(target, {method: 'POST', body, credentials: 'same-origin', cache: 'no-store'});
     if (!response.headers.get('content-type')?.includes('application/json')) throw new Error(form.dataset.failure);
@@ -2376,16 +2505,15 @@ const awgChart = {
   editor.querySelectorAll('[data-ip]').forEach(button => button.addEventListener('click', () => {
     address.value = button.dataset.ip;
     address.focus();
-    check();
+    address.dispatchEvent(new Event('input',{bubbles:true}));
   }));
   form.addEventListener('input', check);
   form.addEventListener('reset', () => setTimeout(check, 0));
   function display(review) {
     editor.hidden = review;
     preview.hidden = !review;
-    selectTab();
     (review ? preview : submit).focus({preventScroll: true});
-    byId('client-network').scrollIntoView({block: 'start'});
+    byId('client-network').closest('.cp').scrollIntoView({block:'start'});
   }
   function back() {
     reviewed = null;
@@ -2429,7 +2557,11 @@ const awgChart = {
     try {
       const result = await send(url.slice(0, -'/preview'.length), reviewed);
       if (!result.url) throw new Error(form.dataset.failure);
-      location.assign(result.url);
+      const client = form.closest('.cp');
+      client.dispatchEvent(new Event('cp-saved'));
+      const destination = new URL(result.url,location.origin);
+      destination.searchParams.set('tab',client.dataset.current);
+      location.assign(destination);
     } catch (e) {
       back();
       error.textContent = e.message;
@@ -2497,7 +2629,7 @@ const awgChart = {
       if (result.error) return message(out,result.error);
       out.replaceChildren();
       render(out,result.html);
-      if (!result.ok || !single.closest('dialog').open) return;
+      if (!result.ok) return;
       const response = await fetch(path,{cache:'no-store'});
       const doc = new DOMParser().parseFromString(await response.text(),'text/html');
       const chart = doc.getElementById('mon-chart');
@@ -2569,8 +2701,31 @@ const awgChart = {
   const board = byId('mx-board');
   const status = matrix.querySelector('[role=status]');
   const check = document.querySelector('[form="mx-form"]');
+  const picked = byId('mx-picked');
+  const route = byId('q-route');
+  const holder = byId('q-dialog');
+  let selected,hasResults = false;
+  function switchMode(mode) {
+    holder.querySelectorAll('[data-mode]').forEach(el => el.setAttribute('aria-pressed',String(el.dataset.mode===mode)));
+    holder.querySelectorAll('[data-connection]').forEach(el => {el.hidden = el.dataset.connection!==mode;});
+  }
+  holder.querySelectorAll('[data-mode]').forEach(el => el.addEventListener('click',()=>switchMode(el.dataset.mode)));
+  picked.querySelector('button').addEventListener('click',() => {
+    if (!selected || route.elements.source.disabled) return;
+    const [from,to] = selected;
+    for (const [field,name] of [['source',from],['destination',to]]) {
+      const input = route.elements[field];
+      input.value = name;
+      input.dispatchEvent(new Event('change',{bubbles:true}));
+    }
+    switchMode('pair');
+    route.elements.destination.focus();
+  });
   function draw(data) {
     const flows = new Set(data.flows.map(String));
+    const totals = new Map(data.flows.map((key,i) => [String(key),data.counts?.[i]]));
+    picked.hidden = true;
+    selected = null;
     const blocked = new Set(data.blocked === 'all' ? [] : data.blocked.map(String));
     const legend = matrix.querySelectorAll('.mx-legend span');
     const table = document.createElement('table');
@@ -2609,9 +2764,22 @@ const awgChart = {
         if (!(kind===1 && rev)) link.append(legend[kind].firstElementChild.cloneNode(true));
         link.className = ['mx-both','mx-one','mx-block','mx-unknown'][kind];
         const description = (kind===1 && rev ? to+' → '+from : from+' → '+to)+' · '+legend[kind].lastChild.textContent;
-        link.title = description;
-        link.setAttribute('aria-label',description);
-        link.href = matrix.dataset.prefix+encodeURIComponent(from)+'/diagnostics?view=path&destination='+encodeURIComponent(to)+'#quality';
+        const counts = data.counts ? ' · '+matrix.dataset.counts+' '+(totals.get(String([i,j]))||0)+' / '+(totals.get(String([j,i]))||0) : '';
+        link.title = description+counts;
+        link.setAttribute('aria-label',link.title);
+        link.href = matrix.dataset.prefix+encodeURIComponent(from)+'/diagnostics?view=path&destination='+encodeURIComponent(to);
+        link.addEventListener('click',event => {
+          if (event.ctrlKey || event.metaKey || event.shiftKey) return;
+          if (!Array.from(route.elements.source.options).some(o=>o.value===from) ||
+              !Array.from(route.elements.destination.options).some(o=>o.value===to)) return;
+          event.preventDefault();
+          selected = [from,to];
+          board.querySelector('[aria-current]')?.removeAttribute('aria-current');
+          link.setAttribute('aria-current','true');
+          picked.querySelector('b').textContent = link.title;
+          picked.hidden = false;
+          picked.querySelector('button').focus();
+        });
       });
     };
     board.replaceChildren(table);
@@ -2627,17 +2795,17 @@ const awgChart = {
       if (board.scrollTop+board.clientHeight > board.scrollHeight-120) more();
     };
   }
-  document.querySelector('[data-modal-open="mx-dialog"]').addEventListener('click',() => {
-    if (!check.disabled) matrix.requestSubmit();
-  });
+  const peers = JSON.parse(matrix.dataset.peers);
+  byId('mx-count').textContent = peers.length;
+  check.disabled = peers.length<2;
+  status.textContent = matrix.dataset.empty;
+  draw({peers,flows:[],blocked:[]});
   matrix.addEventListener('submit',async e => {
     e.preventDefault();
     if (check.disabled) return;
     check.disabled = true;
-    board.hidden = true;
-    byId('mx-count').textContent = '';
     let elapsed = 0;
-    const tick = () => { status.textContent = matrix.dataset.wait+' · '+Math.min(15,elapsed++)+' / 15'; };
+    const tick = () => { status.textContent = (hasResults ? matrix.dataset.previous+' ' : '')+matrix.dataset.wait+' · '+Math.min(15,elapsed++)+' / 15'; };
     tick();
     const timer = setInterval(tick,1000);
     try {
@@ -2646,6 +2814,7 @@ const awgChart = {
       byId('mx-count').textContent = result.peers.length;
       status.textContent = matrix.dataset.duration+' · '+result.stamp;
       draw(result);
+      hasResults = true;
     } catch { message(status,matrix.dataset.fail); }
     finally { clearInterval(timer); check.disabled = false; }
   });

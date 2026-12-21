@@ -126,16 +126,13 @@ def quality_row(request, peer, data, path, t, lang):
 
 
 def diagnostic_dialog(title, glyph, body, buttons, t):
-    close = h(t('trial_close'))
-    return f'''<dialog class="awg-modal q-modal" id="q-dialog" aria-labelledby="q-title">
-        <div class="modal-header"><h2 id="q-title">{icon(glyph)}{h(title)}</h2>
-        <button type="button" class="icon-btn modal-close" aria-label="{close}">{icon('x')}</button></div>
-        <div class="modal-body">{body}</div><div class="modal-footer">{buttons}</div></dialog>'''
+    return f'''<section class="card q-modal cp-result" id="q-dialog" aria-labelledby="q-title">
+        <h2 id="q-title">{icon(glyph)}{h(title)}</h2>
+        <div class="modal-body">{body}</div><div class="modal-footer">{buttons}</div></section>'''
 
 
 def diagnostic_buttons(form, title, t):
-    return f'''<button type="button" class="btn btn-secondary modal-close">{h(t('trial_close'))}</button>
-        <button type="submit" form="{form}" class="btn btn-primary">{h(title)}</button>'''
+    return f'<button type="submit" form="{form}" class="btn btn-primary">{h(title)}</button>'
 
 
 def path_line(title, detail, glyph='check', tip=False):
@@ -212,7 +209,8 @@ def path_results(result, iface, t, lang):
         else:
             title = title or t('path_quiet' if ok else 'path_partial')
             details.append(t('path_idle'))
-        rows.append(path_line(title,' '.join(details),glyph,True))
+        rows = [rows[0], path_line(title,' '.join(details),glyph,True),
+                f'<details><summary>{h(t("cp_details"))}</summary><div class="link-stack">{"".join(rows[1:])}</div></details>']
     return ''.join(rows)
 
 
@@ -222,11 +220,11 @@ def run_peer_path(request: Request, interface: str, name: str, csrf: str = Form(
                   phase: str = Form('check')):
     require_admin(request)
     require_csrf(request,csrf)
-    if (source==destination or phase not in ('check','progress')
+    if (source==destination or phase not in ('check','progress','observe')
             or not re.fullmatch('[a-f0-9]{32}',token)):
         raise HTTPException(400)
     payload = dict(path=phase,token=token)
-    if phase=='check':
+    if phase in ('check','observe'):
         payload.update(source=source,destination=destination)
     try:
         result = control(request,'client-mtu',payload)
@@ -238,18 +236,31 @@ def run_peer_path(request: Request, interface: str, name: str, csrf: str = Form(
     if status in ('running','done'):
         if result['names'] != [source,destination]:
             raise HTTPException(409)
-        content = path_results(result,interface,t,lang)
+        if phase=='observe':
+            counts = result.get('counts')
+            if counts is None:
+                content = path_line(t('path_unavailable'),t('path_unobserved'),'info',True)
+            else:
+                verdict = 'path_exchange' if all(counts) else 'path_one' if any(counts) else 'cp_quiet'
+                note = t('cp_watch').format(a=source,b=destination,n=counts[0],m=counts[1]) if any(counts) else t('cp_idle')
+                content = path_line(t(verdict),note,'check' if all(counts) else 'info',True)
+        else:
+            content = path_results(result,interface,t,lang)
     elif status=='waiting':
         content = ''
     else:
         key = {'offline':'path_off','busy':'mtu_tip_busy','changed':'path_changed'}.get(status,'path_error')
         content = path_line(t('quality_path'),t(key),'alert',True)
-    return JSONResponse(dict(status=status,html=content),headers={'Cache-Control':'no-store'})
+    counts = result.get('counts')
+    extend = (status=='done' and counts is not None and not all(counts)
+              and not any(v in ('drop','reject') for v in result.get('firewall',[])))
+    return JSONResponse(dict(status=status,html=content,extend=extend),headers={'Cache-Control':'no-store'})
 
 
-def path_dialog(request, path, state, source_name, destination, t):
+def path_dialog(request, path, state, source_name, destination, t, on_map=False):
     peers = state['clients']
-    if source_name not in {p['name'] for p in peers} or (destination and destination==source_name):
+    names = {p['name'] for p in peers}
+    if (source_name and source_name not in names) or (destination and (destination not in names or destination==source_name)):
         raise HTTPException(400)
     def select(field,label,value):
         options = ''.join(f'<option value="{h(p["name"])}" data-ip="{h(p["ip"])}"{" selected" if p["name"] == value else ""}>'
@@ -257,18 +268,32 @@ def path_dialog(request, path, state, source_name, destination, t):
         return f'''<label class="field">{h(label)}<select name="{field}" required>
             <option value="">{h(t('quality_select'))}</option>{options}</select></label>'''
     body = f'''<form id="q-route" method="post" action="{h(path)}/path"
+        data-prefix="/servers/{h(selected_server(request))}/clients/"
         data-wait="{h(t('path_wait'))}" data-finish="{h(t('path_finish'))}" data-only="{h(t('path_only'))}"
         data-start="{h(t('quality_test'))}" data-busy="{h(t('mtu_busy'))}" data-again="{h(t('path_again'))}"
         data-error="{h(t('path_error'))}">{csrf(request)}
         <div class="q-picker">{select('source',t('quality_from'),source_name)}
-        {select('destination',t('quality_to'),destination)}</div></form>
+        {select('destination',t('quality_to'),destination)}</div>
+        <label class="field cp-search"><input type="search" autocomplete="off" placeholder="{h(t('cp_search'))}" aria-label="{h(t('cp_search'))}"></label>
+        <div class="cp-choices" hidden></div></form>
         <div id="q-route-results" class="q-path" aria-live="polite">
-        {path_line(t('path_intro'),t('path_help'),'info',True)}</div>
+        {path_line(t('path_intro'),(t('cp_pick')+' '+t('path_help')) if len(peers)>1 else t('mx_few'),'info',True)}</div>
         <template id="q-progress"><div class="q-tip auto-progress">
         <div class="q-intro"><b>{h(t('path_watch'))}</b><span class="q-label"></span></div>
         <progress value="0" max="15" aria-label="{h(t('path_watch'))}"></progress><small></small></div></template>'''
-    return diagnostic_dialog(t('quality_path'), 'route', body,
-                             diagnostic_buttons('q-route',t('quality_test'),t),t)
+    controls = (f'<button type="submit" form="q-route" class="btn btn-secondary" id="q-more" hidden>{h(t("cp_more"))}</button>'
+                + diagnostic_buttons('q-route',t('quality_test'),t))
+    tabs = (f'<nav class="cp-tabs" aria-label="{h(t("mx_title"))}"><button type="button" aria-pressed="true" data-mode="pair">{h(t("cp_pair"))}</button>'
+            f'<button type="button" aria-pressed="false" data-mode="matrix">{h(t("cp_matrix"))}</button></nav>')
+    board = matrix_dialog(request, '/servers/'+selected_server(request), t, peers)
+    content = (tabs + '<div class="link-stack" data-connection="pair">'+body+
+               '<div class="cp-row">'+controls+'</div></div>'+board)
+    if on_map:
+        return f"""<dialog class="awg-modal q-modal" id="mx-dialog" aria-labelledby="mx-title">
+          <div class="modal-header"><h2 id="mx-title">{icon('network',18)}{h(t('mx_title'))}</h2>
+          <button type="button" class="icon-btn modal-close" aria-label="{h(t('close_window'))}">{icon('x')}</button></div>
+          <div class="modal-body" id="q-dialog">{content}</div></dialog>"""
+    return diagnostic_dialog(t('mx_title'), 'route', content, '', t)
 
 
 def measurement_text(m, t, lang):
@@ -290,7 +315,7 @@ def measurement_intro(peer, t):
         <span class="q-label">{h(t('quality_utc'))}</span></div>'''
 
 
-def history_dialog(path, peer, entries, index, t, lang, pinned=None):
+def history_dialog(path, peer, entries, index, t, lang, pinned=None,kind=""):
     body = measurement_intro(peer,t)
     rows = []
     shown = entries[:20]
@@ -304,10 +329,13 @@ def history_dialog(path, peer, entries, index, t, lang, pinned=None):
         rows.append(f'''<div><input id="q-{m['id']}" type="checkbox" name="pick" value="{m['id']}"
             data-group="{h(m['kind']+'-'+m['target'])}"{' checked' if pinned and m['id']==pinned['id'] else ''}><label for="q-{m['id']}"><span class="q-pair">
             <b>{h(label)}</b><span class="q-label">{stamp}</span></span><small>{h(measurement_text(m,t,lang))}</small></label></div>''')
-    body += f'''<form id="q-history" action="{h(path)}#quality" method="get">
+    body += '<div class="link-tabs">'+''.join(
+        f'<a class="link-tab{" selected" if kind==k else ""}" href="{h(path)}?view=history&amp;kind={k}">{h(label)}</a>'
+        for k,label in [('',t('cp_all')),('quality',t('quality_quality')),('mtu','MTU')])+'</div>'
+    body += f'''<form id="q-history" action="{h(path)}" method="get">
         <input type="hidden" name="view" value="compare"><div class="q-history">{''.join(rows)}</div>
         <small>{h(t('quality_choose' if rows else 'quality_empty'))}</small></form>'''
-    pages = ''.join(f'<a class="quiet-link" href="{h(path)}?view=history&amp;index={i}#quality">{h(t(key))}</a>'
+    pages = ''.join(f'<a class="quiet-link" href="{h(path)}?view=history&amp;index={i}&amp;kind={kind}">{h(t(key))}</a>'
                     for i,key in ((index-1,'quality_newer'),(index+1,'quality_older'))
                     if i>=0 and (i<index or len(entries)>20))
     if pages:
@@ -375,7 +403,7 @@ def diagnostic_request(request, name, view, index, source, destination):
     if view == 'path':
         if destination and (source or name) == destination:
             raise HTTPException(400)
-    elif view=='monitor':
+    elif view in ('monitor','outages'):
         period = request.query_params.get('period','24h')
         if period not in ('1h','24h','7d','30d'):
             raise HTTPException(400)
@@ -385,10 +413,15 @@ def diagnostic_request(request, name, view, index, source, destination):
         if group not in ('all','handshake','address'):
             raise HTTPException(400)
         payload.update(monitor='events',group=group)
-    elif view=='udp':
+    elif view in ('udp','quality','mtu'):
         return payload
     elif view == 'history' and 0 <= index <= 100000:
         payload['history'] = index
+        kind = request.query_params.get('kind','')
+        if kind not in ('','quality','mtu'):
+            raise HTTPException(400)
+        if kind:
+            payload['kind'] = kind
         keep = request.query_params.get('keep','')
         if re.fullmatch('[1-9][0-9]{0,17}', keep):
             payload['keep'] = int(keep)

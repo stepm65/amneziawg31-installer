@@ -63,6 +63,7 @@ def test_matrix_observation_privacy_and_stale_results(diagnostic_db,monkeypatch)
     monkeypatch.setattr(ctl,'matrix_peers',lambda:peers)
     result = ctl.monitor_matrix()
     assert result['flows']==[(0,1)] and 'secret' not in json.dumps(result)
+    assert result['counts']==[10]
     monkeypatch.setattr(ctl,'observe_flows',lambda peers,end:None)
     assert ctl.monitor_matrix()['status']=='error'
     rows = iter([peers,peers[:1]])

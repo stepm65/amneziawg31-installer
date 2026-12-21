@@ -3896,7 +3896,7 @@ def get_status(con, with_clients=False):
         stats = live_stats()
         peers = peer_rows(con)
         result['clients'] = [
-            {k:p[k] for k in ('name','ip','public_key','enabled','created_at','routed_subnets','i_enabled','comment','expires_at','traffic_limit_bytes','used_bytes','disabled_reason','last_handshake','telegram_id','owner_export','speed_limit_mbit','speed_up_mbit','quota_period','group_name','owner_id','schedule','routing','shared_at','share_ok')}
+            {k:p[k] for k in ('name','ip','address_mask','public_key','enabled','created_at','routed_subnets','i_enabled','comment','expires_at','traffic_limit_bytes','used_bytes','disabled_reason','last_handshake','telegram_id','owner_export','speed_limit_mbit','speed_up_mbit','quota_period','group_name','owner_id','schedule','routing','shared_at','share_ok')}
             | {'extra_lines': bool(p.get('extra_lines')), 'subscription': bool(p.get('sub_hash')),
                'monitor_revision': monitor_revision(p), 'monitor_saved': json.loads(p.get('monitor_saved','{}')),
                'monitor': json.loads(p.get('monitor','{}')), 'monitor_state': json.loads(p.get('monitor_state','{}')),
@@ -4126,12 +4126,17 @@ def diagnostic_save(name, peer, entry):
         return False
 
 
-def diagnostic_history(con, peer, page=0, ids=(), latest=False):
+def diagnostic_history(con, peer, page=0, ids=(), latest=False, kind=""):
     params = [peer['name'], diagnostic_key(peer), peer['ip'], _time.time()-DIAG_PERIOD]
     where = 'client=? AND identity=? AND ip=? AND at>=?'
     if ids:
         where += ' AND id IN (?,?)'
         params.extend(ids)
+    if kind:
+        if kind not in ('quality','mtu'):
+            raise ValueError('Invalid measurement filter')
+        where += ' AND kind=?'
+        params.append(kind)
     if latest:
         where += " AND kind='quality'"
     limit = 1 if latest else 21
@@ -4797,11 +4802,11 @@ def monitor_matrix():
         if index != trial_index() or matrix_peers()!=peers:
             return dict(status='changed')
         return dict(status='ok',at=stamp,peers=[[p['name'],p['ip']] for p in peers],
-                    flows=list(flows),blocked=blocks)
+                    flows=list(flows),counts=list(flows.values()),blocked=blocks)
 
 
 def path_targets(con, data):
-    if (set(data) != {'path','source','destination','token'} or data['path'] != 'check'
+    if (set(data) != {'path','source','destination','token'} or data['path'] not in ('check','observe')
             or data['source'] == data['destination'] or not isinstance(data['token'],str)
             or not re.fullmatch('[a-f0-9]{32}', data['token'])):
         raise ValueError('Invalid MTU request')
@@ -4835,7 +4840,7 @@ def path_progress(data):
     return {'status':'waiting'}
 
 
-def path_check(peers, token):
+def path_check(peers, token, observe=False):
     from concurrent.futures import ThreadPoolExecutor
     with LOCK.with_name(IFACE + '-mtu.lock').open('a') as lock:
         try:
@@ -4851,23 +4856,26 @@ def path_check(peers, token):
         start = _time.monotonic()
         result = dict(status='running', names=[p['name'] for p in peers], ips=[p['ip'] for p in peers])
         progress = trial_path('.path')
-        try:
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                observed = pool.submit(path_observe,peers,start+15)
-                echoes = [pool.submit(path_ping,p,stats) for p in peers]
-                firewall = pool.submit(path_firewall,peers)
-                result.update(peer_path(*peers))
-                result.update(pings=[job.result() for job in echoes], firewall=firewall.result())
-                try:
-                    atomic_write(progress,json.dumps(dict(start=start,token=token,result=result)))
-                except OSError:
-                    pass  # The final response does not depend on progress updates.
-                result['counts'] = observed.result()
-        finally:
+        if observe:
+            result['counts'] = path_observe(peers,start+60)
+        else:
             try:
-                progress.unlink()
-            except OSError:
-                pass
+                with ThreadPoolExecutor(max_workers=4) as pool:
+                    observed = pool.submit(path_observe,peers,start+15)
+                    echoes = [pool.submit(path_ping,p,stats) for p in peers]
+                    firewall = pool.submit(path_firewall,peers)
+                    result.update(peer_path(*peers))
+                    result.update(pings=[job.result() for job in echoes], firewall=firewall.result())
+                    try:
+                        atomic_write(progress,json.dumps(dict(start=start,token=token,result=result)))
+                    except OSError:
+                        pass  # The final response does not depend on progress updates.
+                    result['counts'] = observed.result()
+            finally:
+                try:
+                    progress.unlink()
+                except OSError:
+                    pass
         if trial_index()!=index:
             return {'status':'changed'}
         # A client may have moved, changed address or been replaced while the lock was released.
@@ -4904,7 +4912,7 @@ def diagnostic_data(con, state, peer, data):
         if (type(page) is not int or not 0 <= page <= 100000 or not isinstance(ids, list)
                 or (ids and (len(ids) != 2 or page or any(type(i) is not int or not 0 < i < 2**63 for i in ids)))):
             raise ValueError('Invalid MTU request')
-        state['measurements'] = diagnostic_history(con, peer, page, ids)
+        state['measurements'] = diagnostic_history(con,peer,page,ids,kind=data.get('kind',''))
         if 'keep' in data:
             keep = data['keep']
             if type(keep) is not int or not 0 < keep < 2**63 or ids:
@@ -5220,7 +5228,7 @@ def main():
         if udp:
             result = live_probe(cfg,data,peers)
         elif path_test:
-            result = path_check(peers,data['token'])
+            result = path_check(peers,data['token'],observe=data['path']=='observe')
         elif trial:
             result = trial_start(data, *target)
         elif quality:

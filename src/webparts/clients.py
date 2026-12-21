@@ -11,6 +11,127 @@ def build_client_link(obj, name):
                          subnet=obj['subnet'], client_public_key=obj['client_public_key'])
 
 
+def client_sections(request, name, t):
+    """Each entry is a main section with a default destination and optional local pages."""
+    base = scoped_client(request, name)
+    diag = base + '/diagnostics'
+    admin = is_admin(request)
+    def local(key):
+        return base + '?tab=' + key
+    def view(key):
+        return diag + '?view=' + key
+    return [
+        ('nav_overview', 'server', [('overview', 'nav_overview', base)]),
+        ('client_details', 'file', [('config','share_conf_tab',local('config')),
+                                    ('vpn','share_link_tab',local('vpn')),
+                                    ('advanced','cp_extras',local('advanced'))] if admin else []),
+        ('cp_network', 'network', [('network','cp_net',local('network')),
+                                  ('routing','cp_routing',local('routing'))] if admin else []),
+        ('cp_access','lock',[(k,'cp_'+k,local(k)) for k in ('profile','limits','issue','devices','actions')] if admin else []),
+        ('nav_monitoring','activity',[('monitor','mon_up',view('monitor')),
+                                      ('outages','cp_outages',view('outages')),
+                                      ('settings','cp_settings',local('settings'))] if admin else []),
+        ('map_diag','search',[('summary','cp_summary',diag)] + ([
+            ('quality','quality_title',view('quality')), ('mtu','mtu_check',view('mtu')),
+            ('udp','mon_udp',view('udp')), ('path','cp_between',view('path'))] if admin else [])),
+        ('cp_history','clock',([('connections','cp_events',view('connections'))] if admin else []) +
+         [('sessions','cp_sessions',local('sessions')),('traffic','traffic',local('traffic'))] +
+         ([('history','cp_measures',view('history'))] if admin else []))
+    ]
+
+
+def client_shell(request, name, state, peer, t, active, body, notice=''):
+    groups = client_sections(request, name, t)
+    base = scoped_client(request, name)
+    def item(key, label, url, glyph=''):
+        if key=='vpn' and not glyph and peer.get('link_unavailable'):
+            return f'<button type="button" disabled aria-disabled="true" title="{h(t("link_unavailable"))}">{h(t(label))}</button>'
+        current = ' aria-current="page"' if key == active else ''
+        return (f'<a href="{h(url)}" data-cp-link="{key}"{current}>'
+                f'{icon(glyph,17) if glyph else ""}{h(t(label))}</a>')
+    rail, options, bars = [], [], []
+    for label, glyph, entries in groups:
+        if not entries:
+            continue
+        keys = [k for k,_,_ in entries]
+        selected = active in keys
+        first, _, url = entries[0]
+        rail.append(item(first, label, url, glyph))
+        options.append(f'<option value="{h(url)}"{" selected" if selected else ""}>{h(t(label))}</option>')
+        if len(entries)>1:
+            links = ''.join(item(*entry) for entry in entries)
+            bars.append(f'<nav class="cp-tabs" aria-label="{h(t(label))}" data-cp="{" ".join(keys)}">{links}</nav>')
+    actions = ''
+    if is_admin(request):
+        actions = (f'<a class="btn btn-secondary" href="{h(base)}/download" download>{icon("download",16)}{h(t("download"))}</a>'
+                   f'<a class="btn btn-primary" href="{h(base)}/diagnostics?view=path">{icon("route",16)}{h(t("cp_pair"))}</a>')
+    presence = map_presence(state,peer)
+    mask = peer.get('address_mask','inherit')
+    subnet = mask == 'subnet' or (mask == 'inherit' and state.get('client_subnet')=='on')
+    bits = state.get('subnet','').partition('/')[2] if subnet else '32'
+    return f"""<div class="cp" data-active="{active}" data-unsaved="{h(t('cp_changed'))}">
+      <div class="cp-line cp-head"><div><a class="quiet-link" href="{h(clients_url(request))}">‹ {h(t('clients'))} / {h(selected_server(request))}</a>
+        <div class="cp-row"><h2>{h(name)}</h2><span class="presence-state {'is-online' if presence=='online_now' else 'is-offline'}"><i></i>{h(t(presence))}</span></div>
+        <span class="mono">{h(peer.get('ip',''))}/{h(bits or '32')}</span></div>
+        <div class="cp-row">{actions}</div></div>{notice}
+      <label class="cp-mobile card">{h(t('cp_sections'))}<select>{''.join(options)}</select></label>
+      <div class="cp-grid"><nav class="card cp-rail" aria-label="{h(t('cp_sections'))}">
+        <strong>{h(t('cp_sections'))}</strong>{''.join(rail)}</nav>
+        <div class="client-detail">{''.join(bars)}{body}</div></div></div>"""
+
+
+def client_overview(request, peer, t, lang):
+    name = peer['name']
+    base = scoped_client(request, name)
+    def jump(url, key, label):
+        return f'<a class="quiet-link" href="{h(base+url)}" data-cp-link="{key}">{h(t(label))} ›</a>' if is_admin(request) else ''
+    stamp = (peer.get('stats') or {}).get('handshake')
+    now = int(time.time())
+    last = ago_text(lang,max(0,now-int(stamp))) if stamp else t('never')
+    cfg = peer.get('monitor') or {}
+    samples = peer.get('monitor_state') or {}
+    checked = samples.get('at',0)
+    def metric(kind,ip):
+        sample = samples.get(ip,{})
+        status = sample.get('status','unknown')
+        if not cfg or not peer.get('enabled'):
+            status = 'off'
+        elif not sample:
+            status = 'pending'
+        elif now-checked>cfg.get('interval',60)*2+30:
+            status = 'stale'
+        visible = status in ('ok','poor','down')
+        delay = quality_value('avg',sample.get('avg'),t,lang) if visible else '—'
+        loss = str(sample['loss'])+' %' if visible and 'loss' in sample else '—'
+        label = 'cp_ok' if status=='ok' else 'mon_'+status
+        return f"""<div class="cp-metric"><div class="cp-line"><b>{kind} · {h(ip)}</b>
+          <span class="link-{h(status)}">{h(t(label))}</span></div><strong>{h(delay)}</strong>
+          <small>{h(t('mon_losses'))} {h(loss)}</small></div>"""
+    metrics = metric('VPN',peer['ip'])
+    if cfg.get('host'):
+        metrics += metric('LAN',cfg['host'])
+    interval = (f'{t("cp_interval")} {cfg.get("interval",60)//60} {t("mon_min")}' if cfg else t('mon_off'))
+    if checked and cfg:
+        interval += ' · '+t('cp_checked')+' '+ago_text(lang,max(0,now-checked))
+    networks = ''.join(f'<span class="mono">{h(x.strip())}</span>' for x in (peer.get('routed_subnets') or '').split(',') if x.strip())
+    limits = []
+    if peer.get('expires_at'):
+        limits.append(str(peer['expires_at'])[:16].replace('T',' ')+' UTC')
+    if peer.get('traffic_limit_bytes'):
+        limits.append(human_size(peer.get('used_bytes',0))+' / '+human_size(peer['traffic_limit_bytes']))
+    if peer.get('schedule'):
+        limits.append(t('sched_title'))
+    return f"""<div class="nm-stack" data-cp="overview">
+      <section class="card nm-card nm-stack"><div class="cp-line"><h2>{icon('activity')}{h(t('cp_state'))}</h2>
+      <small>{h(t('cp_handshake'))} · {h(last)}</small></div>
+      <div class="cp-metrics">{metrics}</div><div class="cp-line"><small>{h(interval)}</small>
+      {jump('/diagnostics?view=monitor','monitor','nav_monitoring') if cfg else jump('?tab=settings','settings','mon_settings')}</div></section>
+      <section class="card nm-card nm-stack"><div class="cp-line"><h2>{icon('network')}{h(t('peer_routes_short'))}</h2>
+      {jump('?tab=network','network','cp_network')}</div><div class="cp-row cp-nets">{networks or '—'}</div>
+      <div class="cp-line cp-rule"><div><b>{h(t('access_on' if peer.get('enabled') else 'access_off'))}</b>
+      <small>{h(' · '.join(limits) or t('cp_unlimited'))}</small></div>{jump('?tab=profile','profile','cp_access')}</div></section></div>"""
+
+
 @app.get('/client/{name}')
 @app.get('/servers/{interface}/clients/{name}')
 def detail(request: Request, name: str, interface: str = ''):
@@ -22,17 +143,35 @@ def detail(request: Request, name: str, interface: str = ''):
         return error_page(request, tr(lang, 'not_available'), exc, status_code=404)
     name_url = quote(name, safe='')
     t = lambda key: tr(lang,key)
+    try:
+        state = control(request,'list')
+    except RuntimeError:
+        state = {}
+    live = next((p for p in state.get('clients',[]) if p['name']==name),{})
+    peer = dict(live, **obj)
+    peer['name'] = name
+    peer.setdefault('ip','')
+    state.setdefault('running',False)
+    state.setdefault('subnet',obj.get('subnet',''))
+    state['client_subnet'] = obj.get('client_subnet',state.get('client_subnet','off'))
+    admin = is_admin(request)
+    tab = request.query_params.get('tab','overview')
+    local = {key for _,_,entries in client_sections(request,name,t) for key,_,url in entries if '/diagnostics' not in url}
+    if tab not in local:
+        tab = 'overview'
     long_cps_warning = f'''<p class="cps-warning">{'Длинная сигнатура I1 может превышать размер QR или MTU. В таком случае используйте .conf или AmneziaVPN Link как текст и проверьте UDP-фрагментацию.' if lang=='ru' else 'Long I1 signatures may exceed QR capacity or UDP MTU. Use the .conf or a text link, and check UDP fragmentation.'}</p>'''
     try:
         share_uri = build_client_link(obj, name)
     except (ValueError, KeyError, TypeError):
         share_uri = None
-    safe_name = h(name)
     config = obj['config']
     qr_conf = f'/client/{name_url}/qr?mode=conf'
     qr_vpn = f'/client/{name_url}/qr?mode=vpn'
     qr_conf_available = len(config.encode('utf-8')) <= 2400
     qr_vpn_available = bool(share_uri and len(share_uri.encode('utf-8')) <= 2400)
+    peer['link_unavailable'] = not share_uri
+    if tab=='vpn' and not share_uri:
+        tab = 'config'
     # The tab is deliberately disabled rather than inventing a URI for old
     # controllers that do not return a client's public key.
     link_contents = (f'''<div class="cfgx-grid"><figure class="qr-frame">
@@ -40,37 +179,31 @@ def detail(request: Request, name: str, interface: str = ''):
           {f'<figcaption><a class="btn btn-secondary btn-small" href="{qr_vpn}&amp;download=1">{h(t("save_qr"))}</a></figcaption>' if qr_vpn_available else ''}
           </figure><div class="cfgx-text-col"><p class="info-line">{h(t('vpn_link_note'))}</p>
           <label class="sr-only" for="cfgx-vpn-text">{h(t('share_link_tab'))}</label>
-          <textarea id="cfgx-vpn-text" class="cfgx-text" readonly spellcheck="false">{h(share_uri)}</textarea>
+          <details class="cfgx-config-details"><summary>{h(t('cp_show_link'))}</summary>
+          <textarea id="cfgx-vpn-text" class="cfgx-text" readonly spellcheck="false">{h(share_uri)}</textarea></details>
           <div class="cfgx-actions"><button type="button" class="btn btn-secondary" data-copy-target="cfgx-vpn-text">{h(t('copy'))}</button>
           <a class="btn btn-primary" href="/client/{name_url}/vpn-link?download=1">{h(t('save_vpn'))}</a></div></div></div>'''
           if share_uri else f'<p role="status" class="info-line">{h(t("link_unavailable"))}</p>')
-    link_disabled = '' if share_uri else ' disabled aria-disabled="true"'
     qr_conf_display = (f'<img alt="{h(t("share_conf_tab"))} QR" loading="lazy" src="{qr_conf}">' if qr_conf_available
                        else f'<p class="qr-too-large">{h(t("qr_overflow"))}</p>')
     qr_conf_download = (f'<figcaption><a class="btn btn-secondary btn-small" href="{qr_conf}&amp;download=1">{h(t("save_qr"))}</a></figcaption>'
                        if qr_conf_available else '')
-    contents = f'''<section class="card detail-card cfgx-dialog" aria-label="{h(t('share_config'))}">
-        <div class="section-title cfgx-heading"><div><span class="section-overline">PEER / EXPORT</span>
-        <h2>{icon('file',21)}{h(t('share_config'))}: <span class="mono">{safe_name}</span></h2></div>
-        <a class="btn btn-secondary btn-small" href="/#clients">{icon('arrow',16)}{h(t('close_window'))}</a></div>
+    contents = f'''<section class="card detail-card cfgx-dialog" data-cp="config vpn" aria-label="{h(t('share_config'))}">
+        <div class="section-title"><h2>{icon('file',21)}{h(t('client_details'))}</h2></div>
         <div class="cfgx-security">{icon('lock',16)}{h(t('sensitive_data'))}</div>
-        <div class="cfgx-tabs" role="tablist" aria-label="{h(t('share_config'))}">
-          <button class="cfgx-tab is-active" type="button" role="tab" id="cfgx-tab-conf" aria-controls="cfgx-panel-conf" aria-selected="true" data-tab-target="cfgx-panel-conf">{h(t('share_conf_tab'))}</button>
-          <button class="cfgx-tab" type="button" role="tab" id="cfgx-tab-vpn" aria-controls="cfgx-panel-vpn" aria-selected="false" data-tab-target="cfgx-panel-vpn"{link_disabled}>{h(t('share_link_tab'))}</button>
-        </div>
-        <section class="cfgx-tab-panel" role="tabpanel" id="cfgx-panel-conf" aria-labelledby="cfgx-tab-conf">
+        <section class="cfgx-tab-panel" id="cfgx-panel-conf" data-cp="config" aria-label="{h(t('share_conf_tab'))}">
           <div class="cfgx-grid"><figure class="qr-frame">
             {qr_conf_display}{qr_conf_download}</figure>
-            <div class="cfgx-text-col"><p class="info-line">{h(t('conf_qr_note'))}</p></div></div>
+            <div class="cfgx-text-col"><p class="info-line">{h(t('conf_qr_note')) if qr_conf_available else ''}</p></div></div>
           <div class="cfgx-config-content"><h3>{h(t('conf_contents'))}</h3>
-            <details class="cfgx-config-details" id="cfgx-config-details" open>
+            <details class="cfgx-config-details" id="cfgx-config-details">
               <summary>{h(t('show_conf_contents'))}</summary>
               <textarea id="cfgx-conf-text" class="cfgx-text" readonly spellcheck="false" aria-label="{h(t('conf_contents'))}">{h(config)}</textarea>
             </details>
             <div class="cfgx-actions"><button class="btn btn-secondary" type="button" data-copy-target="cfgx-conf-text">{h(t('copy'))}</button>
             <a class="btn btn-primary" href="/client/{name_url}/download">{icon('file',16)}{h(t('download'))}</a></div>
           </div></section>
-        <section class="cfgx-tab-panel" role="tabpanel" id="cfgx-panel-vpn" aria-labelledby="cfgx-tab-vpn" hidden>{link_contents}</section>
+        <section class="cfgx-tab-panel" id="cfgx-panel-vpn" data-cp="vpn" aria-label="{h(t('share_link_tab'))}">{link_contents}</section>
         <p class="sr-only" aria-live="polite" id="copy-status" data-copy-ok="{h(t('copy_ok'))}" data-copy-failed="{h(t('copy_failed'))}"></p>
         </section>'''
     choices = ''.join(f'<button type="button" class="net-pick mono" data-ip="{h(ip)}">{h(ip)}{icon("plus",16)}</button>'
@@ -83,51 +216,60 @@ def detail(request: Request, name: str, interface: str = ''):
         else:
             ranges.append([ip, ip])
     reserved_text = ', '.join(str(a) if a == b else f'{a} – {b}' for a, b in ranges)
-    network_form = f'''<div class="detail-card client-options" id="client-network">
+    network_form = f'''<div class="detail-card client-options" id="client-network" data-cp="network advanced">
       <div class="net-layout" id="net-edit">
        <section class="card nm-card">
-        <h2>{icon('network',20)}{h(t('client_options'))}</h2>
+        <h2>{icon('network',20)}<span data-cp="network">{h(t('cp_network'))}</span><span data-cp="advanced">{h(t('cp_extras'))}</span></h2>
         <form method="post" action="/client/{name_url}/network/preview" id="net-form"
               data-failure="{h(t('net_failed'))}" data-wait="{h(t('net_wait'))}">
           {csrf(request)}
           <input type="hidden" name="revision" value="{h(obj.get('network_revision',''))}">
+          <div data-cp="network"><div class="cp-metrics">
           <label class="field" for="edit-client-ip"><span>{h(t('peer_address'))}</span>
           <input id="edit-client-ip" name="ip" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" value="{h(obj.get('ip',''))}" aria-describedby="net-ip-note" required>
           <small id="net-ip-note" aria-live="polite">{h(t('peer_address_hint'))}</small></label>
-          {mask_field(obj, t)}
+          {mask_field(obj, t)}</div>
+          <details class="cp-free admin-only">
+            <summary>{h(t('net_free'))}</summary><p class="nm-sub">{h(t('net_pick' if choices else 'map_full'))}</p>
+            <div class="net-choices">{choices}</div>
+            <div class="net-pair"><span>{h(t('net_current'))}</span><b class="mono">{h(obj.get('ip',''))}</b></div>
+            <div class="net-pair"><span>{h(t('map_reserved'))}</span><b class="mono">{h(reserved_text or '—')}</b></div>
+          </details>
           <label class="field" for="edit-routed-subnets"><span>{h(t('peer_routes'))}</span>
           <textarea id="edit-routed-subnets" name="routed_subnets" rows="4" maxlength="2048" aria-describedby="net-route-note" placeholder="192.168.50.0/24">{h(obj.get('routed_subnets',''))}</textarea>
-          <small id="net-route-note" aria-live="polite">{h(t('net_format'))}</small></label>
+          <small id="net-route-note" aria-live="polite">{h(t('net_format'))} {h(t('cp_via').format(name=name))}</small></label></div>
+          <div data-cp="advanced">
           {cps_block('detail', obj, obj.get('i_enabled'), lang, extra=long_cps_warning)}
-          <details class="cps-box"><summary id="detail-extra-title">{h(t('extra_title'))}</summary>{extra_lines_block('detail', obj.get('extra_lines', ''), t)}</details>
+          <details class="cps-box"><summary id="detail-extra-title">{h(t('extra_title'))}</summary>{extra_lines_block('detail', obj.get('extra_lines', ''), t)}</details></div>
           <p id="net-error" role="alert"></p>
           <button type="submit" class="btn btn-primary" disabled>{icon('eye',16)}{h(t('net_check'))}</button>
           <button type="reset" class="btn btn-secondary">{h(t('map_reset'))}</button>
           <noscript>{h(t('net_js'))}</noscript>
         </form>
-        {monitor_form(request,name,obj,t)}
        </section>
-       <aside class="card nm-card nm-stack admin-only">
-        <h2>{icon('layers')}{h(t('net_free'))}</h2><p class="nm-sub">{h(t('net_pick' if choices else 'map_full'))}</p>
-        <div class="net-choices">{choices}</div>
-        <div class="net-pair"><span>{h(t('net_current'))}</span><b class="mono">{h(obj.get('ip',''))}</b></div>
-        <div class="net-pair"><span>{h(t('map_reserved'))}</span><b class="mono">{h(reserved_text or '—')}</b></div>
-       </aside>
       </div>
       <div id="net-preview" tabindex="-1" hidden></div>
     </div>'''
-    policy_form=f'''<section class="card detail-card client-policy">
-      <div class="section-title"><h2>{icon('clock',20)}{h(t('policy'))}</h2></div>
-      <p class="info-line">{h(t('policy_note'))}</p>
-      <p>{h(t('usage'))}: <strong>{h(gib_format(obj.get('used_bytes',0)))} GiB</strong></p>
+    policy_form=f'''<section class="card detail-card client-policy" data-cp="profile limits">
+      <div class="section-title"><h2>{icon('lock',20)}{h(t('cp_access'))}</h2></div>
       <form method="post" action="/client/{name_url}/policy">{csrf(request)}
-      <div class="fields-grid">
+      <div data-cp="profile"><div class="fields-grid">
+        {owner_select(owners_all(), obj.get('owner_id') or '', 'policy-owner', lang)}
+        {group_field(obj.get('group_name',''), 'policy', lang, known_groups(request))}
         {form_field('comment',obj.get('comment',''),t('comment'),required=False,field_id='policy-comment')}
+        <p>Telegram ID · {h(obj.get('telegram_id') or '—')}</p>
+      </div>
+      <label class="check-field"><input type="checkbox" name="owner_export" value="1"{' checked' if obj.get('owner_export') else ''}><span>{h(t('owner_export'))}</span></label></div>
+      <div data-cp="limits">
+      <p class="info-line">{h(t('policy_note'))}</p>
+      <p>{h(t('usage'))} · <strong>{h(gib_format(obj.get('used_bytes',0)))} GiB</strong></p>
+      <div class="fields-grid">
         {expiry_field(obj.get('expires_at') or '', 'policy-expires', lang)}
         {form_field('quota_gib',gib_format(obj.get('traffic_limit_bytes',0)),t('quota'),required=False,field_id='policy-quota')}
-        {owner_select(owners_all(), obj.get('owner_id') or '', 'policy-owner', lang)}
-        {policy_extra_fields({**obj,'_lang':lang,'_groups':known_groups(request)}, 'policy')}
-      </div>{schedule_fields(obj.get('schedule') or '', t)}<label class="check-field"><input type="checkbox" name="owner_export" value="1"{' checked' if obj.get('owner_export') else ''}><span>{h(t('owner_export'))}</span></label><button class="btn btn-primary" type="submit">{h(t('save_policy'))}</button>
+        {policy_extra_fields({**obj,'_lang':lang}, 'policy', include_group=False)}
+      </div><details class="cp-schedule"{' open' if obj.get('schedule') else ''}>
+        <summary>{h(t('sched_title'))}</summary>{schedule_fields(obj.get('schedule') or '', t)}</details></div>
+      <button class="btn btn-primary" type="submit"><span data-cp="profile">{h(t('cp_save'))}</span><span data-cp="limits">{h(t('save_policy'))}</span></button>
       </form></section>'''
     rekeyed = (f'<p class="bulk-notice" role="status">{icon("key",16)}<span>{h(t("rekeyed"))}</span></p>'
                if request.query_params.get('rekeyed') == '1' else '')
@@ -136,13 +278,17 @@ def detail(request: Request, name: str, interface: str = ''):
     if (obj.get('shared') or {}).get('at') and not (obj.get('shared') or {}).get('trusted') and obj.get('share_guard') != 'off':
         rekeyed += (f'<p class="bulk-notice is-warn" role="status">{icon("users",16)}<span>{h(t("share_notice"))} '
                     f'<a href="#device-guard">{h(t("share_notice_link"))}</a></span></p>')
-    if not is_admin(request):
-        contents = (f'<section class="card detail-card"><div class="section-title"><h2>{icon("lock",20)}{h(t("share_config"))}: '
-                    f'<span class="mono">{safe_name}</span></h2></div><p class="info-line">{h(t("viewer_no_config"))}</p></section>')
-    return page(t('client') + ' ' + name,
-                client_map_nav(request, name, t) + '<div class="client-detail">' + rekeyed + contents + network_form + policy_form + routing_card(request, name, obj, t, lang)
-                + (access_card(request, name, obj, t) if is_admin(request) else '')
-                + client_traffic_section(request, name, t, lang) + sessions_section(request, name, t, lang) + '</div>', request)
+    body = client_overview(request,peer,t,lang)
+    if admin:
+        body += (contents + network_form + policy_form +
+                 '<div data-cp="routing">'+routing_card(request,name,obj,t,lang)+'</div>' +
+                 '<section class="card nm-card" data-cp="settings">'+monitor_form(request,name,obj,t)+'</section>' +
+                 access_card(request,name,peer,t))
+    else:
+        body += f'<small>{h(t("viewer_no_config"))}</small>'
+    body += ('<div data-cp="traffic">'+(client_traffic_section(request,name,t,lang) or h(t("client_traffic_empty")))+'</div>'
+             '<div data-cp="sessions">'+(sessions_section(request,name,t,lang) or h(t("sessions_empty")))+'</div>')
+    return page(t('client')+' '+name,client_shell(request,name,state,peer,t,tab,body,rekeyed),request)
 
 
 def network_payload(request, name, data):
@@ -377,20 +523,38 @@ def access_card(request, name, obj, t):
                   <label class="field"><span>{h(t('invite_valid'))}</span><select name="days">{days}</select></label>
                   <label class="check-field"><input type="checkbox" name="export" value="1" checked><span>{h(t('invite_export'))}</span></label>
                   <button class="btn btn-primary" type="submit">{icon('send',16)}{h(t('invite_create'))}</button></form>''')
-    return f'''<section class="card detail-card client-access">
-      <div class="section-title"><h2>{icon('key',20)}{h(t('access_title'))}</h2></div>
+    identity = hashlib.sha256((obj.get('client_public_key') or obj.get('public_key') or '').encode()).hexdigest()
+    toggle = 'disable' if obj.get('enabled') else 'enable'
+    return f'''<section class="card detail-card client-access" data-cp="issue devices actions">
+      <div class="section-title"><h2>{icon('key',20)}{h(t('cp_access'))}</h2></div>
       <div class="access-grid">
+       <div data-cp="issue">
+        <nav class="cp-tabs" aria-label="{h(t('cp_issue'))}">
+          <button type="button" data-issue="invite">{h(t('invite_title'))}</button>
+          <button type="button" data-issue="once">{h(t('once_title'))}</button>
+          <button type="button" data-issue="subscription">{h(t('sub_title'))}</button>
+        </nav>
+        <div data-delivery="invite">
         <div class="access-block"><div class="access-about"><h3>{icon('send',17)}{h(t('invite_title'))}</h3>
-          <p class="access-hint">{h(t('invite_hint'))}</p></div><div class="access-body">{invite}</div></div>
+          <p class="access-hint">{h(t('invite_hint'))}</p></div><div class="access-body">{invite}</div></div></div>
+        <div data-delivery="once">{once_block(request, name, obj, t)}</div>
+        <div data-delivery="subscription">{subscription_block(request, name, obj, t)}</div>
+       </div>
+       <div data-cp="devices">{share_block(request, name, obj, t)}</div>
+       <div data-cp="actions">
+        <div class="cp-line"><button type="button" class="btn btn-secondary" data-modal-open="rename-client-modal"
+          data-name="{h(name)}" data-ip="{h(obj.get('ip',''))}" data-identity="{identity}">{icon('pencil',16)}{h(t('rename_peer'))}</button>
+          <form method="post" action="/client/{name_url}/{toggle}">{csrf(request)}
+          <button class="btn btn-secondary">{h(t(toggle))}</button></form></div>
         <div class="access-block"><div class="access-about"><h3>{icon('key',17)}{h(t('rekey_title'))}</h3>
           <p class="access-hint">{h(t('rekey_hint'))}</p></div><div class="access-body">
           <form method="post" action="/client/{name_url}/rekey" data-confirm="{h(t('rekey_confirm'))}">{csrf(request)}
           <button class="btn btn-danger" type="submit">{icon('restart',16)}{h(t('rekey_button'))}</button></form></div></div>
-        {subscription_block(request, name, obj, t)}
-        {share_block(request, name, obj, t)}
-        {once_block(request, name, obj, t)}
         {move_block(request, name, t)}
-      </div></section>'''
+        <form class="cp-rule" method="post" action="/client/{name_url}/delete" data-confirm="{h(t('confirm_delete'))}">{csrf(request)}
+          <button class="btn btn-danger">{icon('trash',16)}{h(t('delete'))} · {h(name)}</button></form>
+       </div>
+      </div></section>{rename_dialog(request,selected_server(request),t)}'''
 
 
 def rename_dialog(request, iface, t):

@@ -9,8 +9,7 @@ def monitor_form(request, name, obj, t):
                       for sec in (60,300,900))
     checked = ' checked' if obj.get('monitor') else ''
     notify = ' checked' if cfg.get('notify') else ''
-    expanded = ' open' if request.query_params.get('monitor')=='saved' else ''
-    return f'''<details class="cps-box" id="link-settings"{expanded}><summary>{h(t('mon_settings'))}</summary>
+    return f'''<div id="link-settings"><h2>{icon('activity',20)}{h(t('mon_settings'))}</h2>
       <form class="link-stack" method="post" action="{h(scoped_client(request,name))}/monitor">{csrf(request)}
       <input type="hidden" name="revision" value="{h(obj.get('network_revision',''))}">
       <label class="check-field"><input type="checkbox" name="enabled"{checked}>
@@ -24,7 +23,7 @@ def monitor_form(request, name, obj, t):
       <small>{h(t('mon_hint'))}</small>
       <div class="link-row"><button type="submit" class="btn btn-primary">{h(t('save'))}</button>
       <a class="quiet-link" href="{h(scoped_client(request,name))}/diagnostics?view=monitor#quality">{h(t('quality_title'))}</a></div>
-      </form></details>'''
+      </form></div>'''
 
 
 @app.post('/servers/{interface}/clients/{name}/monitor')
@@ -78,7 +77,7 @@ def monitor_cell(c,base,now,t,lang):
 
 def link_tabs(path,view,choices,current):
     return '<div class="link-tabs">'+''.join(
-        f'<a class="link-tab{" selected" if current==k else ""}" href="{h(path)}?view={view}&amp;period={k}#quality">{h(v)}</a>'
+        f'<a class="link-tab{" selected" if current==k else ""}" href="{h(path)}?view={view}&amp;period={k}">{h(v)}</a>'
         for k,v in choices.items())+'</div>'
 
 
@@ -140,7 +139,7 @@ def link_history(data,t,lines):
             (f'<small>{h(t("mon_limit"))}</small>' if data.get('more') else ''))
 
 
-def link_quality(data,peer,t,lang,lines):
+def link_quality(data,peer,t,lang,lines,outages_only=False):
     if not any(d['summary'][0] for d in data['targets'].values()):
         lines.append(t('mon_empty'))
         return f'<p>{h(t("mon_empty"))}</p>'
@@ -169,9 +168,11 @@ def link_quality(data,peer,t,lang,lines):
         lines.append('UTC · '+t('mon_plot')+' · '+t('mon_average')+' / '+t('mon_maxloss'))
         for i,value,loss,miss in d['points']:
             lines.append(f'{label} · {link_stamp(data["start"]+i*data["bucket"])} · {quality_number(value,lang)} / {loss} % · {miss}')
+    if outages_only:
+        return f'<small>{period} · UTC</small>'+''.join(outages)
     return (''.join(metrics)+f'<b>{h(t("mon_plot"))}</b><div class="link-row">{"".join(legend)}'
             f'<span class="link-down">━ {h(t("mon_down"))}</span></div>'+link_plot(data,t)+
-            f'<small>{period} · {h(t("mon_observed"))}</small>'+''.join(outages))
+            f'<small>{period} · {h(t("mon_observed"))}</small>')
 
 
 def monitor_dialog(request,path,peer,state,view,t,lang,report):
@@ -189,6 +190,16 @@ def monitor_dialog(request,path,peer,state,view,t,lang,report):
                {k:t('mon_'+k) for k in ('1h','24h','7d','30d')})
     selected = request.query_params.get('period','all' if events else '24h')
     body = f'<div class="link-row"><b>{h(head)}</b>{link_tabs(path,view,choices,selected)}</div>'
+    if not events and not report:
+        targets = data['targets']
+        selected_ip = request.query_params.get('target',peer['ip'])
+        if selected_ip not in targets:
+            selected_ip = next(iter(targets),peer['ip'])
+        if len(targets)>1:
+            body += '<div class="link-tabs">'+''.join(
+                f'<a class="link-tab{" selected" if ip==selected_ip else ""}" href="{h(path)}?view={view}&amp;period={selected}&amp;target={h(ip)}">'
+                f'{"VPN" if ip==peer["ip"] else "LAN"} · {h(ip)}</a>' for ip in targets)+'</div>'
+            data = dict(data,targets={selected_ip:targets[selected_ip]})
     if events:
         body += link_history(data,t,lines)
     else:
@@ -197,16 +208,15 @@ def monitor_dialog(request,path,peer,state,view,t,lang,report):
                  f'data-fail="{h(t("mon_error"))}">{csrf(request)}'
                  f'<input type="hidden" name="selection" value="{h(json.dumps({name:peer.get("monitor_revision","")}))}">'
                  f'<div role="status" hidden></div></form><div id="mon-chart" class="link-stack">'
-                 +link_quality(data,peer,t,lang,lines)+'</div>')
-        body += f'<a class="quiet-link" href="{h(scoped_client(request,name))}#link-settings">{h(t("mon_settings"))}</a>'
+                 +link_quality(data,peer,t,lang,lines,view=='outages')+'</div>')
+        body += f'<a class="quiet-link" href="{h(scoped_client(request,name))}?tab=settings">{h(t("mon_settings"))}</a>'
     if report:
         return Response('\n'.join(lines)+'\n',media_type='text/plain',headers={'Cache-Control':'no-store',
                         'Content-Disposition':f'attachment; filename="awg31-{view}.txt"'})
     buttons = '' if events else (
-        f'<button type="submit" class="btn btn-primary" form="mon-single">{icon("play",16)}{h(t("update_check"))}</button>')
+        f'<button type="submit" class="btn btn-primary" form="mon-single">{icon("play",16)}{h(t("cp_now"))}</button>')
     style = 'btn-primary' if events else 'btn-secondary'
-    buttons += (f'<button type="button" class="btn btn-secondary modal-close">{h(t("trial_close"))}</button>'
-                f'<a class="btn {style}" href="{h(path)}?view={view}&amp;period={selected}&amp;report=true">{icon("download",16)}{h(t("map_report"))}</a>')
+    buttons += f'<a class="btn {style}" href="{h(path)}?view={view}&amp;period={selected}&amp;report=true">{icon("download",16)}{h(t("map_report"))}</a>'
     return diagnostic_dialog(title,'clock' if events else 'activity','<div class="link-stack">'+body+'</div>',buttons,t)
 
 
@@ -215,8 +225,7 @@ def udp_dialog(request,path,head,state,t):
         data-stop="{h(t('mon_stop'))}" data-fail="{h(t('mon_error'))}">{csrf(request)}
         <b>{h(head)} · {h(state['interface'])} · UDP {int(state['port'])}</b>
         <div class="link-stack" id="link-result" role="status">{h(t('mon_wait'))}</div></form>'''
-    buttons = f'''<button class="btn btn-secondary modal-close" type="button">{h(t('trial_close'))}</button>
-        <button class="btn btn-primary" type="submit" form="link-udp">{h(t('mon_start'))}</button>'''
+    buttons = f'<button class="btn btn-primary" type="submit" form="link-udp">{h(t("mon_start"))}</button>'
     return diagnostic_dialog(t('mon_udp'),'radio',body,buttons,t)
 
 

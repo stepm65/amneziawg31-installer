@@ -111,6 +111,17 @@ def test_pair_and_progress(diagnostic_db,monkeypatch):
     assert result['status']=='done' and result['counts']==[0,0]
     assert [p['received'] for p in result['pings']]==[0,9]
     assert not ctl.trial_path('.path').exists() and 'demo' not in json.dumps(result)
+    def observe(pair,end):
+        assert pair==peers and 59 < end-time.monotonic() <= 60
+        return [7,0]
+    monkeypatch.setattr(ctl,'path_observe',observe)
+    monkeypatch.setattr(ctl,'quality_ping',lambda *args:pytest.fail('observation must not ping'))
+    monkeypatch.setattr(ctl,'path_firewall',lambda *args:pytest.fail('observation must not repeat firewall checks'))
+    assert ctl.path_targets(con,dict(data,path='observe'))==peers
+    with pytest.raises(ValueError):
+        ctl.path_targets(con,dict(data,path='observe',seconds=120))
+    measured = ctl.path_check(peers,TOKEN,observe=True)
+    assert measured['counts']==[7,0] and 'pings' not in measured
     monkeypatch.setattr(ctl,'trial_read',lambda:{'status':'running'})
     assert ctl.path_check(peers,TOKEN)=={'status':'busy'}
 
@@ -139,6 +150,9 @@ def test_path_admin_post_and_verdicts(ui,monkeypatch):
     assert calls[-1]==dict(interface='awg0',path='progress',token=TOKEN)
     payload.update(status='done',counts=[0,0])
     assert 'Проверки на сервере пройдены' in run().json()['html']
+    assert run().json()['extend']
+    assert '60 с' in run(phase='observe').json()['html']
+    assert calls[-1]['path']=='observe'
     payload.update(counts=None)
     assert 'Статистика обмена недоступна' in run().json()['html']
     payload.update(counts=[0,5])
@@ -148,6 +162,7 @@ def test_path_admin_post_and_verdicts(ui,monkeypatch):
     payload.update(counts=[15,15])
     assert 'FORWARD · пакеты проходят в обе стороны' in run().json()['html']
     payload.update(firewall=['accept','drop'])
+    assert not run().json()['extend']
     assert 'DROP от 10.77.10.3 к 10.77.10.2' in run().json()['html']
     payload.update(firewall=['accept','accept'])
     payload['pings'][1].update(received=0,avg=None)

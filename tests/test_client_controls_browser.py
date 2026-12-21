@@ -54,6 +54,8 @@ def page(ui, request):
     ('/servers/awg0/clients/alpha', 'policy-expires'),
 ])
 def test_single_expiry_input_calendar_and_manual_entry(page, path, field_id):
+    if field_id == 'policy-expires':
+        path += '?tab=limits'
     page.goto('http://panel.test' + path)
     if field_id == 'new-expires':
         page.locator('[data-modal-open="add-client-modal"]').click()      # the new-client form is a dialog
@@ -171,27 +173,27 @@ def test_api_session_expiry_opens_login_page(page):
 
 
 @pytest.mark.parametrize('width', [1600, 1024, 390])
-def test_client_detail_alignment_and_visible_network_settings(page, width):
+def test_client_detail_sections_and_mobile_navigation(page, width):
     page.set_viewport_size({'width':width, 'height':1000})
-    page.goto('http://panel.test/servers/awg0/clients/alpha')
-    assert page.locator('#edit-routed-subnets').is_visible()
-    assert page.locator('.client-options form > button[type="submit"]').is_visible()
-    cards = page.locator('.client-detail > .detail-card')
-    assert cards.count() >= 3
-    bounds = [card.bounding_box() for card in cards.all()]
-    assert max(box['x'] for box in bounds) - min(box['x'] for box in bounds) < 1
-    assert max(box['width'] for box in bounds) - min(box['width'] for box in bounds) < 1
-    gaps = [bounds[i+1]['y'] - bounds[i]['y'] - bounds[i]['height'] for i in range(len(bounds) - 1)]
-    assert max(gaps) - min(gaps) < 1
-    inputs = page.locator('.client-policy input:not([type="hidden"]):not([type="checkbox"])')
-    input_bounds = [field.bounding_box() for field in inputs.all()]
-    assert max(box['width'] for box in input_bounds) - min(box['width'] for box in input_bounds) < 1
-    assert max(box['height'] for box in input_bounds) - min(box['height'] for box in input_bounds) < 1
-    if width == 1600:
-        # The policy fields stand in a grid: a wide screen fits them in a couple of rows.
-        # (the access schedule is its own group below them)
-        main = page.locator('.client-policy form > .fields-grid input:not([type="hidden"]):not([type="checkbox"])')
-        assert len({round(field.bounding_box()['y']) for field in main.all()}) <= 3
+    path = 'http://panel.test/servers/awg0/clients/alpha'
+    page.goto(path)
+    assert page.locator('.cp-rail a').count()==7
+    assert page.locator('[data-cp="overview"]').is_visible()
+    assert not page.locator('#edit-routed-subnets').is_visible()
+    assert page.locator('.cp-mobile select').is_visible() == (width==390)
+    for tab,selector in [('config','#cfgx-panel-conf'),('network','#edit-routed-subnets'),
+                         ('limits','#policy-expires'),('settings','#link-settings'),('actions','[data-modal-open="rename-client-modal"]')]:
+        page.goto(path+'?tab='+tab)
+        assert page.locator(selector).is_visible()
+        assert not page.locator('[data-cp="overview"]').is_visible()
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+    page.goto(path+'?tab=config')
+    assert not page.locator('#cfgx-conf-text').is_visible()
+    page.locator('#cfgx-config-details summary').click()
+    assert page.locator('#cfgx-conf-text').is_visible()
+    assert 'TEST_ONLY' in page.locator('#cfgx-conf-text').input_value()
+    page.locator('#cfgx-config-details summary').click()
+    assert not page.locator('#cfgx-conf-text').is_visible()
 
 
 @pytest.mark.parametrize('width', [1440, 390])
@@ -217,6 +219,7 @@ def test_network_review_preserves_input_and_only_writes_after_confirmation(page,
     page.locator('#net-ip-note.net-invalid').wait_for()
     submit = page.locator('#net-form button[type=submit]')
     assert submit.is_disabled() and 'offline' in page.locator('#net-ip-note').inner_text()
+    page.locator('.cp-free summary').click()
     page.locator('.net-pick').click()
     page.locator('#edit-routed-subnets').fill('192.168.9.0/24')
     submit.click()
@@ -283,11 +286,13 @@ def test_client_rename_and_mask_controls(page):
         dialog.locator('input[name=new_name]').fill('changed')
         dialog.locator('.modal-footer .modal-close').click()
         assert not dialog.is_visible()
-    page.goto('http://panel.test/servers/awg0/clients/alpha')
+    page.goto('http://panel.test/servers/awg0/clients/alpha?tab=network')
     mask = page.locator('#net-form select[name=address_mask]')
     assert mask.input_value() == 'inherit'
     mask.select_option('subnet')
     assert mask.input_value() == 'subnet'
+    page.locator('#net-form button[type=reset]').click()
+    page.goto('http://panel.test/servers/awg0/clients/alpha?tab=advanced')
     head = page.locator('#detail-extra-title')
     head.click()
     assert page.locator('#detail-extra-lines').is_visible()
