@@ -116,8 +116,8 @@ def client_overview(request, peer, t, lang):
           <span class="link-{h(status)}">{h(t(label))}</span></div><strong>{h(delay)}</strong>
           <small>{h(t('mon_losses'))} {h(loss)}</small></div>"""
     metrics = metric('VPN',peer['ip'])
-    if cfg.get('host'):
-        metrics += metric('LAN',cfg['host'])
+    for device in mb_hosts(cfg):
+        metrics += metric(h(device['label']),device['ip'])
     interval = (f'{t("cp_interval")} {cfg.get("interval",60)//60} {t("mon_min")}' if cfg else t('mon_off'))
     if checked and cfg:
         interval += ' · '+t('cp_checked')+' '+ago_text(lang,max(0,now-checked))
@@ -297,7 +297,7 @@ def detail(request: Request, name: str, interface: str = ''):
     if admin:
         body += (contents + network_form + policy_form +
                  '<div data-cp="routing">'+routing_card(request,name,obj,t,lang)+'</div>' +
-                 '<section class="card nm-card" data-cp="settings">'+monitor_form(request,name,obj,t)+'</section>' +
+                 '<section class="card nm-card" data-cp="settings">'+monitor_form(request,name,peer,t)+'</section>' +
                  access_card(request,name,peer,t))
     else:
         body += f'<small>{h(t("viewer_no_config"))}</small>'

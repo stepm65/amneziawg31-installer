@@ -407,7 +407,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                     tg_row(t('tg_backup_file'),t('tg_backup_file_on') if bot.get('encrypted_backups') else t('tg_backup_file_off'),
                            tg_switch('backup_file',bot.get('backup_file'),t('tg_backup_file'))),
                     f'<div class="tg-row tg-row-events"><div class="tg-row-text"><strong>{h(t("tg_events"))}</strong><small>{h(t("tg_events_hint"))}</small></div>'
-                    f'<div class="tg-cards">{cards}</div></div>',
+                    f'<div class="tg-cards">{cards}</div></div>{monitor_telegram(bot,t)}',
                 ))
                 tabs=tabs.replace('@@STATE@@',state)
                 body+=(f'<section class="tg-block">{notice_html}'
@@ -788,6 +788,10 @@ async def telegram_update(request: Request):
     payload={'admins':str(form.get('admins','')),'viewers':str(form.get('viewers','')),'lang':str(form.get('lang','ru'))}
     if form.get('events_form')=='1':
         preset=str(form.get('digest_preset','off'))
+        if 'monitor_preferences' in form:
+            opts = {k:'mb_'+k in form for k in ('addr','lan','hs','others','recovery','link')}
+            opts['url'] = str(form.get('mb_url','')).strip().rstrip('/')
+            payload['monitor_options'] = opts
         payload.update(
             digest=str(form.get('digest_custom','')).strip() if preset=='custom' else preset,
             enabled=form.get('enabled')=='1', backup_file=form.get('backup_file')=='1',

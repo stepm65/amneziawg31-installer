@@ -380,7 +380,7 @@ def audit_file():
     return Path(os.environ.get('AWG31_AUDIT', '/var/log/awg31-panel/audit.jsonl'))
 
 
-def audit(data):
+def audit(data, *, monitor=None):
     event = str(data.get('event',''))
     if event not in VALID_AUDIT: raise ValueError('Unknown audit event')
     target = str(data.get('target',''))
@@ -389,6 +389,8 @@ def audit(data):
     target = mask_text(target)
     path = audit_file(); path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
     record={'timestamp':datetime.now(timezone.utc).isoformat(),'event':event,'target':target}
+    if monitor:
+        record['monitor'] = {k:mask_text(v) if isinstance(v,str) else v for k,v in monitor.items()}
     who=actor()
     if who: record['actor']=who
     fd=os.open(path,os.O_WRONLY|os.O_APPEND|os.O_CREAT|os.O_NOFOLLOW,0o600)
@@ -968,6 +970,7 @@ def telegram_status():
             'notify':groups,
             'events':{key:bool(chosen.get(key,groups.get(group,group!='ports' and key!='mon_ip'))) for key,group in TELEGRAM_EVENTS.items()},
             'thresholds':thresholds,'digest':digest,
+            'monitor_options':config.get('monitor_options',{}),
             'backup_file':bool(config.get('backup_file',groups['backups'])),
             'encrypted_backups':backup_key_file().is_file(),
             'api_base':str(config.get('api_base') or TELEGRAM_API)}
@@ -1146,7 +1149,7 @@ def telegram_connect(data):
         settings={'token':token,'admins':admins,'viewers':viewers,'lang':lang,'notify':notify,'digest':digest,
                   'username':username}
         if existing:                    # a new token keeps the notification choices made in the panel
-            for key in ('events','thresholds','backup_file','api_base'):
+            for key in ('events','thresholds','backup_file','api_base','monitor_options'):
                 if key in old: settings[key]=old[key]
         _atomic_private_file(config,json.dumps(settings,indent=1)+'\n',mode=0o640)
         os.chown(config,0,group)
@@ -1234,6 +1237,15 @@ def telegram_set(data):
             raise ValueError('Telegram did not accept the new token, or the API server is unreachable')
         config.update(token=token,username=username)
     enabled=data.get('enabled',True) is not False
+    if 'monitor_options' in data:
+        opts = data['monitor_options']
+        if (not isinstance(opts,dict) or set(opts)!={'addr','lan','hs','others','recovery','link','url'}
+                or any(type(v) is not bool for k,v in opts.items() if k!='url')
+                or not isinstance(opts['url'],str) or len(opts['url'])>200
+                or (opts['url'] and not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?',opts['url']))
+                or (opts['link'] and not opts['url'])):
+            raise ValueError('Invalid notification settings')
+        config['monitor_options'] = opts
     if 'requests' in data:
         config['requests']=telegram_requests(data['requests'])
     config.update({'admins':admins,'viewers':viewers,'lang':lang,'digest':digest,'events':events,

@@ -4,26 +4,7 @@
 def monitor_form(request, name, obj, t):
     if not is_admin(request):
         return ''
-    cfg = obj.get('monitor') or obj.get('monitor_saved') or {}
-    options = ''.join(f'<option value="{sec}"{" selected" if sec==cfg.get("interval",60) else ""}>{sec//60} {h(t("mon_min"))}</option>'
-                      for sec in (60,300,900))
-    checked = ' checked' if obj.get('monitor') else ''
-    notify = ' checked' if cfg.get('notify') else ''
-    return f'''<div id="link-settings"><h2>{icon('activity',20)}{h(t('mon_settings'))}</h2>
-      <form class="link-stack" method="post" action="{h(scoped_client(request,name))}/monitor">{csrf(request)}
-      <input type="hidden" name="revision" value="{h(obj.get('network_revision',''))}">
-      <label class="check-field"><input type="checkbox" name="enabled"{checked}>
-      <span>{h(t('mon_check').format(name=name,ip=obj.get('ip','')))}</span></label>
-      <div class="link-fields"><label class="field"><span>{h(t('mon_interval'))}</span><select name="interval">{options}</select></label>
-      <label class="field"><span>{h(t('mon_host'))}</span><input name="host" id="cp-monitor-host" data-lans="{h(obj.get('routed_subnets') or '')}" data-outside="{h(t('quality_outside'))}" aria-describedby="cp-host-error" type="text" inputmode="decimal" maxlength="15" value="{h(cfg.get('host',''))}"><small id="cp-host-error" role="alert" hidden></small></label>
-      <label class="field"><span>{h(t('mon_rtt'))}</span><input name="rtt" type="number" min="1" max="10000" required value="{int(cfg.get('rtt',150))}"></label>
-      <label class="field"><span>{h(t('mon_loss'))}</span><input name="loss" type="number" min="1" max="100" required value="{int(cfg.get('loss',10))}"></label></div>
-      <small>{h(t('mon_scope'))} {h(obj.get('routed_subnets') or '—')}</small>
-      <label class="check-field"><input type="checkbox" name="notify"{notify}><span>{h(t('mon_tg'))}</span></label>
-      <small>{h(t('mon_hint'))}</small>
-      <div class="link-row"><button type="submit" class="btn btn-primary">{h(t('save'))}</button>
-      <a class="quiet-link" href="{h(scoped_client(request,name))}/diagnostics?view=monitor#quality">{h(t('quality_title'))}</a></div>
-      </form></div>'''
+    return MonitorView(request).client(obj)
 
 
 @app.post('/servers/{interface}/clients/{name}/monitor')
@@ -32,6 +13,62 @@ async def save_monitor(request: Request, name: str, interface: str = ''):
     require_admin(request)
     form = await request.form()
     require_csrf(request,form.get('csrf',''))
+    if 'action' in form:
+        action = form['action']
+        mt = lambda k:tr(lang_of(request),'mb_'+k)
+        data = dict(name=name,revision=form.get('revision',''),action=action)
+        folder = form.get('folder','checks')
+        if folder not in ('hosts','checks','policy','work'):
+            raise HTTPException(400)
+        try:
+            if action=='checks':
+                data.update(enabled='enabled' in form,notify='notify' in form,interval=int(form['interval']),
+                            host=form.get('host','').strip())
+                if 'rtt' in form:
+                    data['rules'] = mb_rules(form)
+            elif action=='limits':
+                data['inherit'] = 'inherit' in form
+                if not data['inherit']:
+                    data['rules'] = mb_rules(form)
+            elif action in ('device','remove'):
+                data.update(ip=form.get('host','').strip(),label=form.get('label','').strip(),
+                            old=form.get('old',''),notify='notify' in form)
+            elif action=='test':
+                host = form.get('host','').strip()
+                if not host:
+                    raise HTTPException(400)
+                result = control(request,'client-mtu',dict(name=name,quality=True,host=host))
+                key = result['status']
+                measurement = result.get('measurement',{})
+                if key=='ok':
+                    msg = (str(measurement['avg'])+' '+tr(lang_of(request),'quality_ms') if measurement.get('avg') is not None
+                           else mt('down'))
+                else:
+                    msg = tr(lang_of(request),'quality_save_error' if key=='history_error' else 'mtu_tip_'+key)
+                return JSONResponse(dict(message=msg))
+            elif action=='work':
+                state = control(request,'monitor-set',dict(action='read',view='work'))
+                if not any(p['name']==name and p['revision']==data['revision'] for p in state['clients']):
+                    raise HTTPException(409)
+                data = dict(action='work',scope='client',label=name,token=state['token'],**mb_work_request(form))
+            else:
+                raise HTTPException(400)
+            control(request,'monitor-set',data)
+        except (ValueError,TypeError,KeyError,OverflowError):
+            return JSONResponse(dict(error=mt('error')),status_code=400)
+        except RuntimeError as exc:
+            message = mt('workerr') if action=='work' else mt('tipaddr') if action=='device' else controller_message(lang_of(request),str(exc))
+            if request.headers.get('accept')=='application/json':
+                return JSONResponse(dict(error=message),status_code=409)
+            return error_page(request,mt('error'),exc)
+        audit_event('monitor_changed',f'{selected_server(request)}/{name}')
+        request.session['cp_saved'] = [selected_server(request),name]
+        url = scoped_client(request,name)+'?tab=settings&monitor=saved&folder='+folder
+        if action=='work':
+            url = '/monitor?view=work&server='+selected_server(request)
+        if request.headers.get('accept')=='application/json':
+            return JSONResponse({'url':url})
+        return RedirectResponse(url,303)
     try:
         values = {k:int(form.get(k,'')) for k in ('rtt','interval','loss')}
     except (ValueError,TypeError):
@@ -351,7 +388,7 @@ def monitor_status(c,now):
     state = c.get('monitor_state') or {}
     if now-state.get('at',0)>cfg['interval']*2+30:
         return 'unknown'
-    targets = [c['ip']] + ([cfg['host']] if cfg.get('host') else [])
+    targets = [c['ip']]+[item['ip'] for item in mb_hosts(cfg)]
     statuses = {state.get(ip,{}).get('status','unknown') for ip in targets}
     return next((k for k in ('down','poor','unknown','ok') if k in statuses),'unknown')
 

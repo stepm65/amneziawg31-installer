@@ -35,6 +35,54 @@ def serve_from(client):
 
 
 @pytest.mark.parametrize('engine', ENGINES)
+def test_monitoring_navigation_and_device_save(ui,monkeypatch,engine):
+    from test_monitor112 import link_ui
+    app,client,_,_ = link_ui(ui,monkeypatch)
+    original = app.ctl
+    saved = []
+    def fake(op,data=None):
+        if op=='monitor-set':
+            if data.get('action')=='read':
+                return dict(token='revision',policy=app.MB_DEFAULT,work=[],events=[],clients=[])
+            saved.append(data)
+            return {'ok':True}
+        result = original(op,data)
+        if op=='download':
+            result.update(monitor_policy=app.MB_DEFAULT,monitor_revision='revision',
+                          routed_subnets='192.0.2.8/29',monitor=dict(interval=60,hosts=saved))
+        return result
+    app.ctl = fake
+    serve = serve_from(client)
+    def handle(route):
+        req = route.request
+        if req.method=='GET':
+            return serve(route)
+        reply = client.post(urlsplit(req.url).path,content=req.post_data,
+                            headers={'content-type':req.headers['content-type'],'accept':'application/json'})
+        route.fulfill(status=reply.status_code,content_type='application/json',body=reply.content)
+    with playwright.sync_playwright() as runtime:
+        browser = launch(runtime,engine)
+        page = browser.new_page()
+        page.route('http://panel.test/**',handle)
+        errors = []
+        page.on('pageerror',lambda e: errors.append(str(e)))
+        for width in (1440,390):
+            page.set_viewport_size(dict(width=width,height=840))
+            for path in ('/monitor','/monitor?view=prefs','/monitor?view=policy','/monitor?view=incidents','/monitor?view=work'):
+                page.goto('http://panel.test'+path)
+                assert page.locator('#mb-root').is_visible()
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+        page.goto('http://panel.test/servers/awg0/clients/alpha?tab=settings&folder=hosts')
+        page.locator('#link-settings a[href*="mode=add"]').click()
+        page.locator('#cp-monitor-host').fill('192.0.2.10')
+        page.locator('#link-settings [name=label]').fill('File server')
+        page.locator('#link-settings [type=submit]').click()
+        page.locator('.mb-table').get_by_text('File server').wait_for(timeout=6000)
+        assert saved[0]['ip']=='192.0.2.10' and not errors
+        browser.close()
+
+
+@pytest.mark.parametrize('engine', ENGINES)
 def test_link_dialogs(ui,monkeypatch,engine):
     from test_monitor112 import link_ui
     _,client,calls,path = link_ui(ui,monkeypatch)

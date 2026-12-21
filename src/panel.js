@@ -270,9 +270,14 @@
       submit.disabled = true;
       error.hidden = true;
       try {
-        const response = await fetch(form.action,{method:'POST',body,headers:{'Accept':'application/json'},cache:'no-store'});
+        const response = await fetch(form.getAttribute('action'),{method:'POST',body,headers:{'Accept':'application/json'},cache:'no-store'});
         const data = await response.json();
-        if (!response.ok || !data.url) throw new Error();
+        if (!response.ok || !data.url) {
+          error.textContent = data.error || panel.dataset.saveError;
+          error.hidden = false;
+          submit.disabled = false;
+          return;
+        }
         leaving = true;
         location.assign(data.url);
       } catch {
@@ -3072,5 +3077,49 @@ const awgChart = {
       hasResults = true;
     } catch { message(status,matrix.dataset.fail); }
     finally { clearInterval(timer); check.disabled = false; }
+  });
+})();
+
+// Refresh only measurements. Filters, focus and unsaved edits stay in place.
+(() => {
+  const panel = document.querySelector('[data-mb-refresh]');
+  const seconds = Number(panel?.dataset.mbRefresh);
+  if (seconds > 0) {
+    const refresh = async () => {
+      try {
+        if (document.hidden || panel.contains(document.activeElement)) return;
+        const response = await fetch(location.href,{cache:'no-store'});
+        const doc = new DOMParser().parseFromString(await response.text(),'text/html');
+        const next = doc.querySelector('[data-mb-refresh]');
+        if (!response.ok || !next || doc.querySelector('#mb-root .cp-error')) throw new Error();
+        panel.replaceChildren(...next.childNodes);
+        const clock = document.querySelector('[data-mb-clock]');
+        clock.textContent = doc.querySelector('[data-mb-clock]').textContent;
+        clock.classList.remove('mb-down');
+      } catch {
+        const clock = document.querySelector('[data-mb-clock]');
+        clock.classList.add('mb-down');
+        clock.textContent = clock.dataset.fail;
+      } finally {setTimeout(refresh,seconds*1000);}
+    };
+    setTimeout(refresh,seconds*1000);
+  }
+  const button = document.querySelector('[data-mb-test]');
+  if (button) button.addEventListener('click',async () => {
+    const form = button.form;
+    const field = form.elements.host;
+    if (!field.reportValidity()) return;
+    const out = form.querySelector('[data-mb-reply]');
+    const data = new URLSearchParams(new FormData(form));
+    data.set('action','test');
+    button.disabled = true;
+    out.hidden = false;
+    out.textContent = button.dataset.wait;
+    try {
+      const r = await fetch(form.getAttribute('action'),{method:'POST',body:data,headers:{'Accept':'application/json'}});
+      const result = await r.json();
+      out.textContent = field.value===data.get('host') ? result.message || result.error || button.dataset.fail : '';
+    } catch {out.textContent = button.dataset.fail;}
+    finally {button.disabled = false;}
   });
 })();
