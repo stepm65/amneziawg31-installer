@@ -96,8 +96,10 @@ def test_quality_dialogs(ui,monkeypatch,engine):
         links = page.locator('#quality .q-links a')
         assert links.count()==4
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
-        page.set_viewport_size({'width':1740,'height':940})
-        assert links.evaluate_all('els => new Set(els.map(e => Math.round(e.getBoundingClientRect().top))).size')==1
+        for width in (1740,1440,1280):
+            page.set_viewport_size({'width':width,'height':940})
+            page.evaluate('document.fonts.ready')
+            assert links.evaluate_all('els => new Set(els.map(e => Math.round(e.getBoundingClientRect().top))).size')==1
         page.set_viewport_size({'width':390,'height':660})
         page.locator('.q-links a[href*="view=history"]').click()
         page.locator('section#q-dialog').wait_for()

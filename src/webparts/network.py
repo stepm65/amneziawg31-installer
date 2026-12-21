@@ -662,9 +662,20 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
     link = scoped_client(request, name)
     root = '/servers/' + selected_server(request)
     suite = suite_controls(request,path,t) if mtu else map_link(link+'/diagnostics',t('map_repeat'),'restart',True)
+    attention = ''
+    if warnings:
+        messages = ''.join(f'<small><b>{h(t(key))}</b> · {h(detail)}</small>'
+                           for key,detail,ok,_ in checks if ok is False)
+        shortcuts = ''
+        if mtu and quality[2] is False:
+            shortcuts = (f'<small>{h(t("cp_issue_hint"))}</small><div class="cp-line">'
+                         f'<a class="quiet-link" href="{h(path)}?view=quality">{h(t("quality_title"))} ›</a>'
+                         f'<a class="quiet-link" href="{h(path)}?view=monitor">{h(t("nav_monitoring"))} ›</a></div>')
+        attention = f'<div class="cp-attention">{messages}{shortcuts}</div>'
     content = f'''<div class="nm-stack" id="cp-diagnostics">
       <section class="card nm-card"><div class="nm-bar" data-cp="summary"><h2>{icon('activity')} {h(t('map_diag'))}</h2><span id="cp-summary" data-warnings="{warnings}">{h(summary)}</span></div>
       <p class="nm-sub" data-cp="summary">{ts}</p>
+      <div id="cp-attention" data-cp="summary">{attention}</div>
       {suite if mtu else ''}{rows}<div class="nm-row nm-actions">
       {'' if mtu else suite}
       {map_link(link+'/diagnostics?report=true',t('map_report'),'download')}</div></section>

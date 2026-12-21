@@ -76,7 +76,7 @@ def client_shell(request, name, state, peer, t, active, body, notice=''):
     subnet = mask == 'subnet' or (mask == 'inherit' and state.get('client_subnet')=='on')
     bits = state.get('subnet','').partition('/')[2] if subnet else '32'
     return f"""<div class="cp" data-active="{active}" data-badge="{h(t('cp_badge'))}" data-dirty="{h(t('cp_dirty'))}"
-      data-cancel="{h(t('cp_cancel'))}" data-deltas="{h(t('cp_deltas'))}" data-save-error="{h(t('cp_save_fail'))}"
+      data-cancel="{h(t('cp_cancel'))}" data-save-error="{h(t('cp_save_fail'))}"
       data-unsaved="{h(t('cp_changed'))}">
       <div class="cp-line cp-head"><div><a class="quiet-link" href="{h(clients_url(request))}">‹ {h(t('clients'))} / {h(selected_server(request))}</a>
         <div class="cp-row"><h2>{h(name)}</h2><span class="presence-state {'is-online' if presence=='online_now' else 'is-offline'}"><i></i>{h(t(presence))}</span></div>

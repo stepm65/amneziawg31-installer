@@ -160,7 +160,8 @@ def pair_flow(result, iface, t, seconds):
         tone = 'blocked' if blocked else 'active' if n else 'silent'
         arrows.append(f'<i class="cp-arrow {tone}"></i>')
         totals.append(f'<div class="cp-line"><div><b>{h(names[i])} → {h(names[1-i])}</b>'
-                      f'<small>{h(t("cp_packets").format(seconds=seconds))}</small></div><strong>{int(n)}</strong></div>')
+                      f'<small>{h(t("cp_packets").format(seconds=seconds))}</small></div>'
+                      f'<strong class="{"" if n else "cp-zero"}">{int(n)}</strong></div>')
     road = '<div class="cp-road">'+''.join(arrows)+'</div>'
     return ('<div class="cp-route">'+node(names[0],ips[0],'network')+road+
             node(iface,t('selected_server'),'server')+road+node(names[1],ips[1],'network')+
@@ -242,7 +243,9 @@ def path_results(result, iface, t, lang):
                 title = t('cp_no_flow')
             else:
                 details.append(t('cp_reverse'))
-        verdict = path_line(title,' '.join(details),glyph,True)
+        tone = 'blocked' if blocks else 'confirmed' if counts and all(counts) else 'partial' if counts and any(counts) else 'idle'
+        description = ' '.join(s.rstrip('.')+'.' for s in details)
+        verdict = f'<div class="cp-{tone}">'+path_line(title,description,glyph,True)+'</div>'
         rows = [verdict, pair_flow(result,iface,t,15), *rows]
     return ''.join(rows)
 

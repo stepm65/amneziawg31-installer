@@ -127,7 +127,7 @@
         if (!response.ok) failure();
         const doc = new DOMParser().parseFromString(await response.text(),'text/html');
         if (!doc.querySelector('#cp-suite')) failure();
-        for (const curr of panel.querySelectorAll('[data-check],#cp-summary,#cp-advice,#cp-diagnostics .nm-sub[data-cp]')) {
+        for (const curr of panel.querySelectorAll('[data-check],#cp-summary,#cp-attention,#cp-advice,#cp-diagnostics .nm-sub[data-cp]')) {
           const fresh = curr.dataset.check ? doc.querySelector('[data-check="'+curr.dataset.check+'"]') :
             doc.querySelector(curr.id ? '#'+curr.id : '#cp-diagnostics .nm-sub[data-cp]');
           if (!fresh) failure();

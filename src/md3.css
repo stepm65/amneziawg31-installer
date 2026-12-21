@@ -2304,13 +2304,17 @@ css="""
 .nm-actions{margin-top:20px}
 #quality{align-items:flex-start;display:grid;grid-template-columns:20px minmax(0,1fr) max-content;gap:8px 14px}
 #quality>svg{margin-top:2px}
-#quality>.q-body{grid-column:2/-1;min-width:0}
+#quality>.q-body{grid-column:2/-1;min-width:0;container-type:inline-size}
 #quality .q-meta{display:flex;align-items:center;gap:7px 21px;flex-wrap:wrap;margin-top:3px}
 #quality .q-links{display:flex;align-items:center;flex-wrap:wrap;gap:10px 22px;margin-top:14px}
-#quality .q-links a{display:inline-flex;font-size:13px;font-weight:550;align-items:center;gap:6px;padding:3px 0;line-height:1.5}
+#quality .q-links a{display:inline-flex;font-size:13px;font-weight:550;align-items:center;gap:6px;padding:3px 0;line-height:1.5;white-space:normal}
 #quality .q-links svg{flex-shrink:0}
-@media(max-width:1300px){#quality .q-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}}
-@media(max-width:560px){#quality .q-links{grid-template-columns:minmax(0,1fr)}}
+@container(max-width:735px){
+  #quality .q-links{column-gap:10px}
+  #quality .q-links a{font-size:12px;gap:4px}
+}
+@container(max-width:630px){#quality .q-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}}
+@container(max-width:390px){#quality .q-links{grid-template-columns:minmax(0,1fr)}#quality .q-links a{font-size:13px}}
 #quality details{margin:0;font-size:13px}
 #quality summary{cursor:pointer;line-height:1.55}
 #quality .q-field{display:flex;flex-direction:row;margin-bottom:0;align-items:center;gap:10px;margin-top:11px}
@@ -2795,8 +2799,16 @@ dialog.q-modal:has(.link-stack){width:min(754px,calc(100vw - 28px));max-height:c
 .cp .cp-suite .cp-line>small{flex:1 1 270px}
 .cp .cp-suite progress{display:block;width:100%;height:8px;margin-top:8px;accent-color:var(--amber)}
 .cp .cp-suite-progress .cp-line>small{text-align:right;flex:auto}
-.cp #cp-diagnostics .nm-test .quiet-link{font-size:13px}
-.cp #cp-diagnostics .nm-test .quiet-link svg{vertical-align:middle}
+.cp .cp-attention{display:grid;gap:10px;background:var(--warn-soft);border-radius:11px;padding:13px 15px;margin-top:12px}
+.cp .cp-attention b{color:var(--warn-ink,var(--warn))}
+#q-dialog .cp-blocked strong{color:var(--crit-ink,var(--crit))}
+#q-dialog .cp-confirmed strong{color:var(--ok-ink,var(--ok))}
+#q-dialog .cp-partial strong{color:var(--warn-ink,var(--warn))}
+#q-dialog .cp-totals strong{color:var(--ok-ink,var(--ok))}
+#q-dialog .cp-totals strong.cp-zero{color:var(--muted)}
+.cp .cp-mobile:has(+.cp-grid .cp-dirty:not([hidden])) select{border-color:var(--warn-ink,var(--warn))}
+.cp #cp-diagnostics .nm-test>.quiet-link{font-size:13px}
+.cp #cp-diagnostics .nm-test>.quiet-link svg{vertical-align:middle}
 .cp #mon-chart .link-ok svg{vertical-align:middle}
 .cp #mon-chart .link-four b{font-size:18px}
 .cp #mon-chart .cp-notice{margin:0}
@@ -3983,6 +3995,14 @@ css="""
 .cp #cp-monitor-host[aria-invalid=true]{outline:1px solid var(--crit-ink,var(--crit-ink,var(--crit)))}
 .cp.cp-editing .cp-rail a[aria-current]::after{background:var(--amber)}
 .cp .cp-suite progress{accent-color:var(--amber)}
+.cp .cp-attention{background:var(--warn-soft)}
+.cp .cp-attention b{color:var(--warn-ink,var(--warn-ink,var(--warn)))}
+#q-dialog .cp-blocked strong{color:var(--crit-ink,var(--crit-ink,var(--crit)))}
+#q-dialog .cp-confirmed strong{color:var(--ok-ink,var(--ok-ink,var(--ok)))}
+#q-dialog .cp-partial strong{color:var(--warn-ink,var(--warn-ink,var(--warn)))}
+#q-dialog .cp-totals strong{color:var(--ok-ink,var(--ok-ink,var(--ok)))}
+#q-dialog .cp-totals strong.cp-zero{color:var(--muted)}
+.cp .cp-mobile:has(+.cp-grid .cp-dirty:not([hidden])) select{border-color:var(--warn-ink,var(--warn))}
 :is(.cp,#mx-dialog) .cp-route{border:1px solid var(--stroke)}
 :is(.cp,#mx-dialog) .cp-node svg{color:var(--warn-ink,var(--warn-ink,var(--warn)))}
 :is(.cp,#mx-dialog) .cp-arrow{border-top:2px solid currentColor}
