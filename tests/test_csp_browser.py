@@ -111,6 +111,7 @@ def test_quality_dialogs(ui,monkeypatch,engine):
         assert page.locator('.q-modal .modal-body').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
         page.locator('.cp-mobile select').select_option(label='Диагностика')
         page.locator('.q-route').click()
+        page.wait_for_load_state('domcontentloaded')
         page.locator('#q-route [name=destination]').select_option('gamma')
         assert not calls
         page.locator('.btn-primary[form=q-route]').click()

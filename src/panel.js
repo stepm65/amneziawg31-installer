@@ -1492,11 +1492,9 @@ const awgChart = {
     const labels = route.dataset;
     const last = route.querySelector('#cp-last');
     const storageKey = 'awg31.pair.' + labels.prefix;
-    // Firefox may restore live select values on reload before deferred scripts run.
-    // Start from the server selection and honour explicit links before session choices.
-    const initialSource = from.querySelector('option[selected]')?.value || '';
-    from.value = initialSource;
-    to.value = to.querySelector('option[selected]')?.value || '';
+    // Keep selections made before the deferred script loads. Firefox may also
+    // restore the last selection itself, in which case we still show its reset link.
+    const initialSource = from.value;
     const choice = select => select.selectedOptions[0]?.dataset.choice;
     const url = new URL(location.href);
     if (!url.searchParams.has('destination') && !url.searchParams.has('source')) {
@@ -1504,7 +1502,8 @@ const awgChart = {
         const ids = JSON.parse(sessionStorage.getItem(storageKey));
         if (Array.isArray(ids) && ids.length === 2 && ids.every(v => typeof v==='string')) {
           const [a,b] = [from,to].map((select,i) => [...select.options].find(o => o.dataset.choice === ids[i]));
-          if (a && b && a.value !== b.value && (a.value===initialSource || dialog.closest('#mx-dialog'))) {
+          if (a && b && a.value !== b.value && (!to.value || to.value===b.value) &&
+              (a.value===initialSource || dialog.closest('#mx-dialog'))) {
             from.value = a.value;
             to.value = b.value;
             last.hidden = false;
