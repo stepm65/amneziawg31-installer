@@ -1,7 +1,8 @@
 # Cross-server monitoring. All measurements and writes go through the scoped controller.
 
 
-MB_PERIODS = ('1h','24h','7d','30d')
+MB_SECONDS = {'1h':3600,'24h':86400,'7d':604800,'30d':2592000}
+MB_PERIODS = tuple(MB_SECONDS)
 MB_RULES = ('rtt','jitter','loss','fail','restore','repeat')
 MB_DEFAULT = dict(rtt=200,jitter=30,loss=5,fail=3,restore=2,repeat=1800)
 MB_LEGACY = dict(rtt=150,jitter=0,loss=10,fail=3,restore=1,repeat=0)
@@ -140,6 +141,13 @@ class MonitorView:
         return ('<form class="mb-stack" method="post" action="/monitor">'+csrf(self.req)
                 +mb_hidden(action=action,**params)+fields+'</form>')
 
+    def rule_value(self,key,value):
+        if key=='repeat':
+            return str(value//60)+' '+self.mt('min') if value else self.mt('never')
+        if key in ('rtt','jitter'):
+            return self.metric(value) if value else tr(self.lang,'mon_off')
+        return self.metric(value,'%') if key=='loss' else str(value)
+
     def rules(self,rules):
         mt = self.mt
         fields = ''.join(mb_field(k,mt(label),rules[k],kind='number',
@@ -186,7 +194,7 @@ class MonitorView:
         if tab=='work':
             form = self.quick_work(iface,p)
         elif tab=='policy':
-            status = mb_stats(*[(mt(k),policy[k]) for k in ('rtt','jitter','loss','repeat','fail','restore')])
+            status = mb_stats(*[(mt(k),self.rule_value(k,policy[k])) for k in ('rtt','jitter','loss','repeat','fail','restore')])
             fields = (mb_check('inherit',mt('inherit')+' · '+iface,inherit)
                       +mb_div('mb-box mb-inherited',h(mt('effective'))+' · '+h(iface),status,
                               mb_link('/monitor?view=policy&server='+iface,mt('policy')))
@@ -221,8 +229,8 @@ class MonitorView:
                 for item in hosts:
                     addr = item['ip']
                     sample = state.get(addr,{})
-                    st = mb_alarm(sample,self.now,interval)
-                    if st=='unknown':
+                    st = ('off' if not p.get('enabled',True) else 'paused' if not p.get('monitor') else mb_alarm(sample,self.now,interval))
+                    if st not in ('ok','down','poor'):
                         sample = {}
                     url = path+'/diagnostics?view=monitor&target='+addr
                     rows.append([mb_link(url,item['label'])+f'<small>{h(addr)}</small>',self.tone(st),
@@ -299,9 +307,8 @@ class MonitorView:
             fields.insert(0,mb_field('search',mt('search'),q.get('search',''),kind='search',attrs='maxlength="64"'))
             fields.append(mb_field('sort',mt('sort'),q.get('sort'),[(v,mt(v)) for v in ('first','name','ping','loss','up','jitter')]))
         controls = mb_div('mb-tools' if not log else 'mb-cols',*fields)
-        if not log:
-            controls += mb_check('bad',mt('badonly'),q.get('bad'))+mb_hidden(period=self.period)
-        controls += mb_div('mb-foot',mb_submit(mt('apply'),'search',False),mb_link('/monitor?view='+self.view+'&reset=1',mt('reset')))
+        buttons = mb_div('mb-foot',mb_submit(mt('apply'),'search',False),mb_link('/monitor?view='+self.view+'&reset=1',mt('reset')))
+        controls += buttons if log else mb_div('cp-line',mb_check('bad',mt('badonly'),q.get('bad')),mb_hidden(period=self.period),buttons)
         return '<form method="get" class="mb-stack" action="/monitor">'+mb_hidden(view=self.view)+controls+'</form>'
 
     def peer_status(self,p):
@@ -355,9 +362,9 @@ class MonitorView:
         table = mb_table([mt('name')]+[labels[k] for k in columns]+[mt('details')],data,mt('noresults' if watched else 'noclients'))
         refresh = self.prefs.get('auto',30)
         clock = mt('auto')+' '+link_stamp(self.now,'%H:%M:%S')+' UTC · '+(str(refresh)+' '+mt('sec') if refresh else mt('manual'))
-        content = f'<div data-mb-refresh="{refresh}" class="mb-stack">'+summary+table+'</div>'
+        content = f'<div data-mb-refresh="{refresh}" class="mb-stack">'+table+'</div>'
         return mb_card(mb_title(mt('title'),'activity',mb_link(self.url(),mt('refresh'),'btn btn-secondary','restart')),
-                       self.filters(peers,servers),mb_div('cp-line',f'<small data-mb-clock data-fail="{h(mt("failed"))}">{h(clock)}</small>',
+                       mb_div('mb-totals',summary),self.filters(peers,servers),mb_div('cp-line',f'<small data-mb-clock data-fail="{h(mt("failed"))}">{h(clock)}</small>',
                        mb_link(self.url(view='prefs'),mt('view'))),content,f'<small>{h(mt("summary"))}</small>')
 
     def analysis(self,peers,event):
@@ -379,17 +386,17 @@ class MonitorView:
         rows = []
         for host in [dict(ip=p['ip'],label='VPN')]+p['hosts']:
             ip = host['ip']
-            sample = p['state'].get(ip,{})
+            sample = p['state'].get(ip,{}) if p['statuses'][ip] in ('ok','down','poor') else {}
             url = p['path']+'/diagnostics?view=monitor&target='+ip
             rows.append([mb_link(url,host['label'])+f'<small>{h(ip)}</small>',self.tone(p['statuses'][ip]),
                          self.metric(sample.get('avg')),self.metric(sample.get('loss'),'%'),link_stamp(sample.get('at'))])
-        head = mb_title(p['name']+' · '+self.ic,'search',self.tone(p['worst']))
+        head = mb_title(p['name']+' · '+self.ic,'search',self.tone(vpn,'VPN · '+mt(vpn)))
         checks = mb_table([mt('target'),mt('current'),'Ping',mt('loss'),mt('latest')+' UTC'],rows,'')
         actions = mb_div('mb-foot','<form method="post" action="/monitor">'+csrf(self.req)+mb_hidden(action='now',iface=self.ic,
                             name=p['name'],revision=p['revision'])+mb_submit(mt('now'),'play')+'</form>',
                          mb_link(p['path']+'/diagnostics',mt('diag')),mb_link(p['path']+'?tab=settings&folder=hosts',mt('hosts')),
                          mb_link('/monitor?view=incidents&server='+self.ic+'&name='+quote(p['name']),mt('log')))
-        return (self.event(event) if event else '')+mb_card(head,note,f'<small>{h(mt("hs"))} · {link_stamp(hs)} UTC</small>',checks,actions)
+        return (self.event(event) if event else '')+mb_card(head,note,f'<small>{h(mt("hs"))} · {link_stamp(hs)+" UTC" if hs else "—"}</small>',checks,actions)
 
     def event(self,e):
         mt = self.mt
@@ -400,11 +407,8 @@ class MonitorView:
         points = e.get('points',[])
         graph = ''
         if points:
-            start,end = points[0][0],points[-1][0]+1
-            step = max(s.get('interval',60),(end-start)//240)
-            graph = link_plot(dict(start=start,end=end,bucket=step,targets={e['target']:dict(
-                points=[((at-start)//step,avg,loss,int(avg is None)) for at,avg,loss in points])}),lambda k:tr(self.lang,k))
-        facts = mb_stats((mt('type'),mt(e['kind'])),(mt('limit'),s.get('threshold') or '—'),(mt('hs'),link_stamp(s.get('handshake'))),
+            graph = link_plot(dict(e['plot'],targets={e['target']:dict(points=points)}),lambda k:tr(self.lang,k))
+        facts = mb_stats((mt('type'),mt(e['kind'])),(mt('limit'),self.rule_value(e['kind'],s['threshold']) if s.get('threshold') else '—'),(mt('hs'),link_stamp(s.get('handshake'))),
                          (mt('times'),s['count']))
         closed = h(mt('pausedstate')) if e['closed'] not in ('','restored') else ''
         return mb_card(header,stats,facts,closed,f'<small>{h(mt("graph"))} · UTC</small>',graph,
@@ -425,7 +429,7 @@ class MonitorView:
         if q.get('planned'):
             events += [dict(iface=w['iface'],name=name,target='VPN',kind='workstate',start=w['start'],
                        finish=w['finish'] if w['finish']<=self.now else None,closed='work') for w in works
-                       if w['start']<=self.now and w['finish']>=self.now-{'1h':3600,'24h':86400,'7d':604800,'30d':2592000}[self.period]
+                       if w['start']<=self.now and w['finish']>=(start or self.now-MB_SECONDS[self.period])
                        for name in w['members']]
         for e in sorted(events,key=lambda e:e['start'],reverse=True):
             p = byname.get((e['iface'],e['name']))
@@ -469,7 +473,7 @@ class MonitorView:
             fields = self.rules(current)+mb_div('mb-foot',mb_submit(mt('preview')))
             action = 'preview'
         else:
-            changed = [(mt(k),str(current[k])+' → '+str(preview[k])) for k in MB_RULES if current[k]!=preview[k]]
+            changed = [(mt(k),self.rule_value(k,current[k])+' → '+self.rule_value(k,preview[k])) for k in MB_RULES if current[k]!=preview[k]]
             fields = mb_hidden(**preview)+mb_stats(*changed)+h(mt('affectedhint'))+mb_div('mb-foot',mb_submit(mt('apply')),
                          mb_link('/monitor?view=policy&server='+self.ic,mt('cancel')))
             action = 'policy'
@@ -534,7 +538,7 @@ class MonitorView:
                 raise HTTPException(404)
             return self.work_form(server,w)
         items = [w for w in items if not self.ic or self.ic==w['iface']]
-        previous = [w for w in items if w['finish']<=self.now]
+        previous = [w for w in items if self.now-MB_SECONDS[self.period]<w['finish']<=self.now]
         if q.get('report'):
             return mb_csv([mt('server'),mt('scope'),mt('reason'),mt('since')+' UTC',mt('until')+' UTC',mt('plannedtime')],
                           [[w['iface'],w['label'],w['reason'],mb_clock(w['start']),mb_clock(w['finish']),self.duration(w['planned'])] for w in previous])
@@ -550,8 +554,18 @@ class MonitorView:
                 parts.append(mb_div('mb-box',mb_div('cp-line',f'<b>{h(titletext)}</b>',
                              h(link_stamp(w['start'])+' – '+link_stamp(w['finish'])+' UTC')),h(w['reason']),
                              h(', '.join(w['members'])),h(mt('plannedtime')+' · '+self.duration(w['planned'])),
+                             h(mt('remaining')+' · '+self.duration(w['finish']-self.now)) if title=='currentjobs' else '',
                              controls if title!='past' else ''))
-            sections.append(mb_div('mb-stack',f'<b>{h(mt(title))} · {len(parts)}</b>',*parts))
+            if title=='past':
+                periods = mb_div('mb-pills',*(mb_link(self.url(period=k),tr(self.lang,'mon_'+k),
+                                 'selected' if k==self.period else 'item') for k in MB_PERIODS))
+                sections.append(mb_div('cp-line',f'<b>{h(mt(title))}</b>',periods))
+                sections.append(mb_stats((mt('past'),len(previous)),
+                                (mt('duration'),self.duration(sum(w['finish']-w['start'] for w in previous))),
+                                (mt('plannedtime'),self.duration(sum(w['planned'] for w in previous)))))
+                sections.extend(parts)
+            else:
+                sections.append(mb_div('mb-stack',f'<b>{h(mt(title))} · {len(parts)}</b>',*parts))
         return mb_card(mb_title(mt('jobs'),'calendar',mb_link(self.url(mode='add',server=self.ic or server['iface']),mt('newjob'),'btn btn-primary','plus')),
                        *sections,f'<small>{h(mt("planhint"))}</small>',mb_link(self.url(report=1),mt('csv'),'btn btn-secondary','download'))
 
@@ -570,12 +584,16 @@ class MonitorView:
         failed,peers,events,works = [],[],[],[]
         data = {}
         more = False
+        try:
+            since = mb_time(q['since']) if q.get('since') and view in ('analysis','incidents') else None
+        except ValueError:
+            raise HTTPException(400) from None
         for iface in servers:
             if view=='prefs' or (self.ic and iface!=self.ic and view not in ('overview','incidents')):
                 continue
             try:
-                board = ctl('monitor-set',dict(action='read',view=view,interface=iface,period=self.period,
-                             id=int(q['id']) if view=='analysis' and q.get('id','').isdigit() and len(q['id'])<15 else None))
+                board = ctl('monitor-set',dict(action='read',view=view,interface=iface,period=self.period,since=since,
+                             id=int(q['id']) if view=='analysis' and q.get('id','').isascii() and q['id'].isdigit() and len(q['id'])<15 else None))
             except RuntimeError:
                 failed.append(iface)
                 continue

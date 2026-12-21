@@ -105,12 +105,16 @@ def monitor_cell(c,base,now,t,lang):
     else:
         title = label(vpn)
         tone = monitor_status(c,now)
-        if lan:
+        hosts = mb_hosts(cfg)
+        if len(hosts)>1:
+            replies = sum(mb_alarm(state.get(item['ip'],{}),now,cfg['interval']) in ('ok','poor') for item in hosts)
+            extra = f'LAN · {replies} / {len(hosts)}'
+        elif lan:
             extra = 'LAN · '+label(lan)
         elif tone=='poor':
             extra = t('mon_poor')
         elif tone=='down':
-            extra = f'{vpn["count"]} ×'
+            extra = f'{vpn.get("count",0)} ×'
     url = base+('/diagnostics?view=monitor#quality' if cfg else '#link-settings')
     return (f'<td><a class="link-signal link-{tone}" href="{h(url)}"><i></i>{h(title)}'
             f'<small>{h(extra)}</small></a></td>')
@@ -269,9 +273,11 @@ def monitor_dialog(request,path,peer,state,view,t,lang,report):
             selected_ip = next(iter(targets),peer['ip'])
         target = '&amp;target='+h(selected_ip)
         if len(targets)>1:
+            labels = {item['ip']:' · '+item['label'] for item in mb_hosts(peer.get('monitor') or peer.get('monitor_saved') or {})
+                      if item['label']!='LAN'}
             body += '<div class="link-tabs">'+''.join(
                 f'<a class="link-tab{" selected" if ip==selected_ip else ""}" href="{h(path)}?view={view}&amp;period={selected}&amp;target={h(ip)}">'
-                f'{"VPN" if ip==peer["ip"] else "LAN"} · {h(ip)}</a>' for ip in targets)+'</div>'
+                f'{"VPN" if ip==peer["ip"] else "LAN"} · {h(ip)}{h(labels.get(ip,""))}</a>' for ip in targets)+'</div>'
         if selected_ip in targets:
             data = dict(data,vpn=peer['ip'],targets={selected_ip:targets[selected_ip]})
     body = f'<div class="link-row"><b>{h(head)}</b>{link_tabs(path,view,choices,selected,target)}</div>'+body

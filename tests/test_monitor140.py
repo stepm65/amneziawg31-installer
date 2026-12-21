@@ -78,7 +78,11 @@ def test_streaks_repeat_and_recovery(diagnostic_db,monkeypatch):
     event, = board(con,'incidents')['events']
     assert event['finish']==tick[0]-60 and event['closed']=='restored'
     assert event['kind']=='jitter' and event['start']==tick[0]-18*60
-    assert 'public_key' not in json.dumps(board(con,'analysis',id=event['id']))
+    analysis = board(con,'analysis',id=event['id'])
+    assert 'public_key' not in json.dumps(analysis)
+    chart = analysis['events'][0]
+    assert chart['plot']['bucket']>=60 and 0<len(chart['points'])<=241
+    assert not board(con,'incidents',since=event['finish']+1)['events']
 
 
 def test_work_scope_overlap_and_recheck(diagnostic_db,monkeypatch):
@@ -92,16 +96,25 @@ def test_work_scope_overlap_and_recheck(diagnostic_db,monkeypatch):
     monkeypatch.setattr(ctl,'quality_ping',lambda addr,n:[None]*n)
     data = dict(action='work',scope='group',label='office',finish=tick[0]+300,reason='test',token=board(con)['token'])
     ctl.monitor_set(con,data)
+    rows = ctl.peer_rows(con)
+    settings = dict(history=True,masking='none',retention_days=7)
+    def roam(ip):
+        return ctl.record_connections(con,rows,{rows[0]['public_key']:dict(endpoint=ip+':12345',handshake=tick[0])},tick[0],settings)
+    assert not roam('198.51.100.1')
+    assert not roam('198.51.100.2')
+    con.commit()
     with pytest.raises(ValueError):
         ctl.monitor_set(con,dict(data,scope='server'))
     for i in range(4):
         assert not ctl.monitor_run()
         tick[0]+=60
     assert not board(con,'incidents')['events']
-    w, = board(con)['work']
+    w, = board(con,'work')['work']
     assert w['members']==['alpha'] and w['planned']==240
     ctl.monitor_set(con,dict(action='end',token=data['token'],id=w['id'],version=w['revision']))
     assert not board(con)['clients'][0]['until']
+    assert roam('198.51.100.3')==[['mon_ip','alpha']]
+    con.commit()
     for i in range(3):
         assert bool(ctl.monitor_run())==(i==2)
         tick[0]+=60
@@ -168,6 +181,8 @@ def test_panel_workflows(monitored,monkeypatch):
         for tab in ('checks','policy','hosts','hosts&mode=edit&ip=192.0.2.9','hosts&mode=add','work'):
             page = client.get(base+'?tab=settings&folder='+tab)
             assert page.status_code==200 and 'Camera <test>' not in page.text
+    assert 'VPN · ' in client.get(root+'?view=analysis&name=alpha&server=awg0&id=1').text
+    assert client.get(root+'?view=incidents&since=bad').status_code==400
     assert '192.0.2.9' in client.get(root+'?view=incidents&report=1').text
     assert '192.0.2.9' not in client.get(root+'?view=incidents&report=1&type=rtt').text
     csrf = token(page)

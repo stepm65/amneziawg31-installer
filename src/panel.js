@@ -3093,6 +3093,7 @@ const awgChart = {
         const next = doc.querySelector('[data-mb-refresh]');
         if (!response.ok || !next || doc.querySelector('#mb-root .cp-error')) throw new Error();
         panel.replaceChildren(...next.childNodes);
+        document.querySelector('#mb-root .mb-totals').replaceChildren(...doc.querySelector('#mb-root .mb-totals').childNodes);
         const clock = document.querySelector('[data-mb-clock]');
         clock.textContent = doc.querySelector('[data-mb-clock]').textContent;
         clock.classList.remove('mb-down');

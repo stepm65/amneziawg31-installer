@@ -2356,6 +2356,15 @@ def sample_usage(con, now=None, owners_blocked=None):
     con.execute('DELETE FROM diagnostics WHERE at<?', (instant-DIAG_PERIOD,))
     con.execute('DELETE FROM link_samples WHERE at<?', (instant-min(30,keep['client_traffic_days'])*86400,))
     cutoff = instant-min(30,keep['client_traffic_days'])*86400
+    # Close retired peers after disable, rekey or network changes, even with no new probes.
+    pending = {r[0] for r in con.execute('SELECT DISTINCT peer FROM monitor_incidents WHERE finish IS NULL')}
+    if pending:
+        for p in peer_rows(con):
+            key = diagnostic_key(p)
+            if p['enabled'] and p['monitor']!='{}' and p['monitor_state']!='{}':
+                pending.discard(key)
+        con.executemany("UPDATE monitor_incidents SET finish=?,closed='settings' WHERE peer=? AND finish IS NULL",
+                        ((instant,key) for key in pending))
     con.execute('DELETE FROM monitor_incidents WHERE finish<?',(cutoff,))
     con.execute('DELETE FROM monitor_work WHERE finish<?',(cutoff,))
     con.execute('DELETE FROM monitor_planned WHERE at<? OR work NOT IN (SELECT id FROM monitor_work)',(cutoff,))
@@ -4353,6 +4362,8 @@ def monitor_configure(con,data):
         validate_monitor(values)
         enabled = values.pop('enabled')
         cfg.update(values)
+        if not isinstance(data.get('host',''),str):
+            raise ValueError('Invalid monitor settings')
         if 'host' in data and not hosts and data['host']:
             hosts.append(dict(ip=data['host'],label='LAN',notify=cfg['notify']))
         if 'rules' in data:
@@ -4391,10 +4402,13 @@ def monitor_board(con,rows,policy,token,data,now):
     if not isinstance(period,str) or period not in MON_SPANS:
         raise ValueError('Invalid monitor window')
     start = now-MON_SPANS[period]
-    work = monitor_work(con,now,True)
+    since = data.get('since')
+    if type(since) is int and since>0:
+        start = max(now-MON_SPANS['30d'],min(since,now))
+    work = monitor_work(con,now,data.get('view') in ('work','incidents'))
     peers = {diagnostic_key(p):p for p in rows}
     cards = []
-    live = live_stats()
+    live = live_stats() if data.get('view')=='analysis' else {}
     for key,p in peers.items():
         active = json.loads(p['monitor'])
         cfg = active or json.loads(p['monitor_saved'])
@@ -4420,12 +4434,18 @@ def monitor_board(con,rows,policy,token,data,now):
             event.pop('peer')
             event.update(name=p['name'],snapshot=json.loads(row['snapshot']))
             if data.get('id')==row['id']:
+                left,right = row['start']-600,min(now,(row['finish'] or now)+600)
+                bucket = max(event['snapshot'].get('interval',60), (right-left)//240)
+                event['plot'] = dict(start=left,end=right,bucket=bucket)
                 event['points'] = [list(v) for v in con.execute(
-                    'SELECT at,avg,loss FROM link_samples WHERE peer=? AND target=? AND at BETWEEN ? AND ? ORDER BY at',
-                    (row['peer'],row['target'],row['start']-600,min(now,(row['finish'] or now)+600)))]
+                    'SELECT (at-?)/?,AVG(avg),MAX(loss),SUM(avg IS NULL) FROM link_samples '
+                    'WHERE peer=? AND target=? AND at BETWEEN ? AND ? GROUP BY 1 ORDER BY 1',
+                    (left,bucket,row['peer'],row['target'],left,right))]
             events.append(event)
     for w in work:
         w['members'] = [peers[k]['name'] for k in w['members'] if k in peers]
+        if data.get('view')!='work':
+            continue
         w['planned'] = con.execute('SELECT COALESCE(SUM(MIN(seconds,?-at)),0) FROM monitor_planned WHERE work=? AND at<?',
                                    (min(w['finish'],now),w['id'],min(w['finish'],now))).fetchone()[0]
     return dict(clients=cards,events=events[:2000],more=len(events)>2000,work=work,policy=policy,token=token)
@@ -4448,8 +4468,10 @@ def monitor_write(con, row, enabled, options):
     hosts = [v['ip'] for v in monitor_hosts(options)]
     if len(hosts)>8 or len(set(hosts))!=len(hosts):
         raise ValueError('Invalid monitor settings')
-    if enabled or hosts!=[v['ip'] for v in monitor_hosts(old)]:
-        for host in hosts or ['']:
+    # A removed route must not prevent removing one obsolete target at a time.
+    previous = {v['ip'] for v in monitor_hosts(old)}
+    for host in hosts:
+        if host not in previous or (enabled and row['monitor']=='{}'):
             mtu_target(con, dict(name=name, host=host, mode='extended'))
     active, saved = (options,{}) if enabled else ({},options)
     if active != json.loads(row['monitor']) or saved != json.loads(row['monitor_saved']):
@@ -4519,7 +4541,8 @@ def monitor_now(selection):
                             target,_ = mtu_target(con,dict(name=p['name'],host=host,mode='extended'))
                         except ValueError:
                             target = None
-                        jobs.append((p,host or p['ip'],cfg.get('interval',60),target if p['enabled'] else None))
+                        label = 'VPN' if not host else ('LAN · '+host if cfg.get('hosts') else 'LAN')
+                        jobs.append((p,host or p['ip'],cfg.get('interval',60),target if p['enabled'] else None,label))
             finally:
                 con.close()
         with ThreadPoolExecutor(max_workers=8) as pool:
@@ -4533,8 +4556,7 @@ def monitor_now(selection):
                 # Reject stale results after an address, route, key or monitor change.
                 list(monitor_selection(con,selection,4))
                 with con:
-                    for (p,address,interval,_),sample in zip(jobs,samples):
-                        label = 'VPN' if address==p['ip'] else ('LAN · '+address if json.loads(p['monitor']).get('hosts') or json.loads(p['monitor_saved']).get('hosts') else 'LAN')
+                    for (p,address,interval,_,label),sample in zip(jobs,samples):
                         results[p['name']][label] = sample
                         if sample is not None:
                             con.execute('INSERT OR IGNORE INTO link_samples VALUES(?,?,?,?,?,?,?)',
@@ -4551,6 +4573,7 @@ def record_connections(con, rows, stats, now, settings):
     if not settings['history']:
         return alerts
     mode = settings['masking']
+    work = monitor_work(con,now)
     for p in rows:
         live = stats.get(p['public_key']) or {}
         hs, endpoint = live.get('handshake',0), live.get('endpoint','')
@@ -4568,7 +4591,7 @@ def record_connections(con, rows, stats, now, settings):
             if old != shown:
                 change = 'port' if mode=='none' and old.rsplit(':',1)[0]==shown.rsplit(':',1)[0] else 'ip'
                 flags.append((change,now,old))
-                if change=='ip' and json.loads(p['monitor']).get('notify'):
+                if change=='ip' and json.loads(p['monitor']).get('notify') and not current_work(work,key,now):
                     alerts.append(['mon_ip',p['name']])
         if not previous or hs > previous['hs']:
             flags.append(('handshake',hs,''))
@@ -4667,6 +4690,7 @@ def monitor_result(previous, sample, options, now):
             event = 'mon_'+status
         elif options.get('repeat') and now-state['sent']>=options['repeat']:
             state['sent'] = now
+            state['reminder'] = True
             event = 'mon_'+status
     return state,event
 
@@ -4674,7 +4698,7 @@ def monitor_result(previous, sample, options, now):
 def monitor_record(con,p,address,state,event,options,now,handshake):
     key = diagnostic_key(p)
     kind = state['cause']
-    if event=='mon_back' or state['count']==options.get('fail',3):
+    if not state.get('reminder'):
         con.execute('UPDATE monitor_incidents SET finish=?,closed=? WHERE peer=? AND target=? AND finish IS NULL',
                     (state['first'],'restored' if event=='mon_back' else 'changed',key,address))
     if event!='mon_back' and not con.execute(
@@ -4746,11 +4770,13 @@ def monitor_run(details=None):
                     window = current_work(work,key,now)
                     if wid!=(window['id'] if window else 0):
                         continue
+                    if not state:
+                        close_monitor(con,p,'settings')
                     if state.get('work',0)!=wid:
                         close_monitor(con,p,'work')
                         state = {}
                     hs = stats.get(p['public_key'],{}).get('handshake',0)
-                    updated = dict(at=now,work=wid)
+                    updated = dict(state,at=now,work=wid)
                     hosts = {item['ip']:item for item in monitor_hosts(options)}
                     for address,sample in samples:
                         item,event = monitor_result(state.get(address,{}) if not wid else {},sample,options,now)
