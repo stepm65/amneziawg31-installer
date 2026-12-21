@@ -335,6 +335,10 @@ def replace_program(members, staging):
             continue
         src, dst = staging / member.name, ROOT / member.name
         dst.parent.mkdir(parents=True, exist_ok=True)
+        # Snapshots store files, not directories. The upgrade runner uses umask
+        # 077, so recreate the same traversable UI directories as the installer.
+        if dst.parent.parent == app and dst.parent.name in ('locales', 'webparts', 'fonts'):
+            dst.parent.chmod(0o755)
         tmp = dst.with_name('.' + dst.name + '.awg31-new')
         shutil.copyfile(src, tmp)
         os.chmod(tmp, member.mode & 0o7777)

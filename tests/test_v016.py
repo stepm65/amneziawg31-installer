@@ -80,6 +80,23 @@ def test_snapshot_holds_the_program_and_the_data_but_not_the_venv(fake_root):
     assert listed[0]['name'] == path.name and listed[0]['usable'] and listed[0]['version'] == '0.15.0'
 
 
+def test_upgrade_failure_restores_traversable_panel_directories(fake_root):
+    import os
+    root, snap = fake_root
+    app = root / 'opt/awg31-panel'
+    write(app / 'locales/ru.json', '{}')
+    write(app / 'webparts/monitor.py', '# test')
+    old = snap.create('upgrade', '1.12.1')
+    previous = os.umask(0o077)
+    try:
+        snap.restore(old.name, take_snapshot=False)
+    finally:
+        os.umask(previous)
+    for folder in ('fonts', 'locales', 'webparts'):
+        assert (app / folder).stat().st_mode & 0o777 == 0o755
+    assert (root / 'etc/sudoers.d/awg31-panel').stat().st_mode & 0o777 == 0o440
+
+
 def test_rollback_restores_the_program_and_can_be_undone(fake_root):
     root, snap = fake_root
     old = snap.create('upgrade', '0.16.0')

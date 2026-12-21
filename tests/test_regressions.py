@@ -35,7 +35,12 @@ def rendered_sudo_commands():
     output = subprocess.run(
         ['bash', '-c', 'source "$1" && awg31_render_sudoers', '_', str(ROOT / 'scripts/sudoers.sh')],
         capture_output=True, text=True, check=True).stdout
-    assert output.startswith('awgpanel ALL=(root) NOPASSWD: ') and output.count('\n') == 1
+    assert output.strip()
+    for line in output.splitlines():
+        assert line.startswith('awgpanel ALL=(root) NOPASSWD: ')
+        commands = line.split('NOPASSWD: ')[1].split(', ')
+        assert 1 <= len(commands) <= 64
+        assert all(re.fullmatch('/usr/local/sbin/awg31mgr [a-z0-9-]+', command) for command in commands)
     assert '*' not in output and 'ALL=(ALL' not in output
     return set(re.findall(r'/usr/local/sbin/awg31mgr ([a-z-]+)', output))
 

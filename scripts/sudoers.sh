@@ -57,9 +57,17 @@ awg31_install_bot_sudoers() {
 
 # shellcheck disable=SC2120  # the manager path is optional; tests pass another one
 awg31_render_sudoers() {
-  local manager="${1:-/usr/local/sbin/awg31mgr}" line='' command
+  # sudo-rs limits one command list to 128 entries. Keep exact commands on
+  # independent, complete rules also understood by the control helper.
+  local manager="${1:-/usr/local/sbin/awg31mgr}" line='' command count=0
   for command in "${AWG31_SUDO_COMMANDS[@]}"; do
+    if (( count == 64 )); then
+      printf 'awgpanel ALL=(root) NOPASSWD: %s\n' "$line"
+      line=''
+      count=0
+    fi
     line+="${line:+, }$manager $command"
+    count=$((count + 1))
   done
   printf 'awgpanel ALL=(root) NOPASSWD: %s\n' "$line"
 }
