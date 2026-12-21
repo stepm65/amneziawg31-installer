@@ -4549,6 +4549,7 @@ def monitor_now(selection):
             samples = list(pool.map(lambda j: monitor_ping(j[3]) if j[3] else None,jobs))
         now = int(_time.time())
         results = {name:{} for name in selection}
+        readings = {name:[] for name in selection}
         with open(LOCK,'a+') as lock:
             fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
             con = get_conn()
@@ -4558,12 +4559,15 @@ def monitor_now(selection):
                 with con:
                     for (p,address,interval,_,label),sample in zip(jobs,samples):
                         results[p['name']][label] = sample
+                        cfg = json.loads(p['monitor']) or json.loads(p['monitor_saved']) or MON_DEFAULT
+                        state,_ = monitor_result({},sample,dict(cfg,interval=interval),now)
+                        readings[p['name']].append([state['status'],state.get('avg'),state.get('loss')])
                         if sample is not None:
                             con.execute('INSERT OR IGNORE INTO link_samples VALUES(?,?,?,?,?,?,?)',
                                         (diagnostic_key(p),address,now,interval,sample['avg'],sample['jitter'],sample['loss']))
             finally:
                 con.close()
-        return dict(status='ok',results=results)
+        return dict(status='ok',results=results,at=now,readings=readings)
 
 
 def record_connections(con, rows, stats, now, settings):

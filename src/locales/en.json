@@ -2284,6 +2284,7 @@
  "mb_view": "Table settings",
  "mb_cols": "Columns",
  "mb_interval": "Refresh table",
+ "mb_manual_result": "Manual check results",
  "mb_manual": "Manually",
  "mb_keep": "Keep filters and sorting until sign-out",
  "mb_period": "Period",

@@ -190,8 +190,9 @@ def test_panel_workflows(monitored,monkeypatch):
     assert client.get(detail).status_code==200
     assert client.get(detail+'&id=bad').status_code==400
     peer = board(con)['clients'][0]
+    monkeypatch.setattr(ctl,'quality_ping',lambda addr,n:[42]*n)
     manual = client.post(root,data=dict(csrf=csrf,action='now',iface='awg0',name='alpha',revision=peer['revision']))
-    assert manual.status_code==200 and 'LAN · 192.0.2.9' in manual.text
+    assert manual.status_code==200 and 'Manual check results' in manual.text and manual.text.count('42 ms')>=2
     assert board(con)['clients'][0]['state']==peer['state']
     form = dict(action='preview',iface='awg0',token=board(con)['token'],csrf=csrf,**dict(ctl.MON_DEFAULT,fail=4))
     assert client.post(root,data=dict(form,csrf='bad')).status_code==403

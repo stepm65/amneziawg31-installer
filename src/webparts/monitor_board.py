@@ -372,6 +372,15 @@ class MonitorView:
         p = next((p for p in peers if p['name']==self.q.get('name') and p['iface']==self.ic),None)
         if not p:
             raise HTTPException(404)
+        manual = self.req.session.pop('mb_manual',None)
+        if manual and manual[:2]==[self.ic,p['revision']] and 0<=self.now-manual[2]<=120:
+            for ip,(status,avg,loss) in zip(p['statuses'],manual[3]):
+                p['state'][ip] = dict(status=status,avg=avg,loss=loss,at=manual[2])
+                p['statuses'][ip] = status
+            p['vpn'] = p['statuses'][p['ip']]
+            p['sample'] = p['state'][p['ip']]
+            p['worst'] = min(p['statuses'].values(),key=['down','poor','unknown','ok'].index)
+            self.req.session['mb_message'] = mt('manual_result')+' · '+link_stamp(manual[2])+' UTC'
         vpn = p['vpn']
         others = [v for v in peers if v['iface']==self.ic and v['name']!=p['name'] and v['vpn']=='down' and
                   abs(v['sample'].get('first',0)-p['sample'].get('first',0))<=60 and v['sample'].get('first')]
@@ -690,7 +699,11 @@ async def monitoring_update(request: Request):
             result = ctl('monitor-now',dict(interface=iface,selection={form['name']:form['revision']}))
             lang = lang_of(request)
             msg = monitor_result_html(result,lambda k:tr(lang,k),lang,False)
-            request.session['mb_message'] = re.sub('<[^>]*>',' ',msg).strip()[:420]
+            readings = result.get('readings',{}).get(form['name'])
+            if readings:
+                request.session['mb_manual'] = [iface,form['revision'],result['at'],readings]
+            else:
+                request.session['mb_message'] = re.sub('<[^>]*>',' ',msg).strip()[:420]
             url = '/monitor?'+urlencode(dict(view='analysis',server=iface,name=form['name']))
             return RedirectResponse(url,303)
         if action in ('preview','policy'):
