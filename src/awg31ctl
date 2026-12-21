@@ -4190,7 +4190,7 @@ def validate_monitor(values):
 
 def monitor_write(con, row, enabled, options):
     name = row['name']
-    if enabled:
+    if enabled or options['host'] != (json.loads(row['monitor']) or json.loads(row['monitor_saved'])).get('host',''):
         mtu_target(con, dict(name=name, host=options['host'], mode='extended'))
     active, saved = (options,{}) if enabled else ({},options)
     if active != json.loads(row['monitor']) or saved != json.loads(row['monitor_saved']):
@@ -4223,7 +4223,6 @@ def monitor_set(con, data):
     validate_monitor(options)
     enabled = options.pop('enabled')
     options['host'] = data.get('host','')
-    mtu_target(con,dict(name=name,host=options['host'],mode='extended'))
     with con:
         monitor_write(con,row,enabled,options)
     return {'ok':True}
@@ -4734,7 +4733,8 @@ def path_observe(peers, deadline):
 
 
 def matrix_peers():
-    with sqlite3.connect(f'file:{DB.as_posix()}?mode=ro', uri=True, timeout=2) as con:
+    from contextlib import closing
+    with closing(sqlite3.connect(f'file:{DB.as_posix()}?mode=ro', uri=True, timeout=2)) as con:
         con.row_factory = sqlite3.Row
         return sorted((dict(p) for p in con.execute('SELECT name,ip,public_key,enabled FROM clients')),
                       key=lambda p: ipaddress.IPv4Address(p['ip']))

@@ -3,7 +3,7 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## [1.12.1] — 2026-12-18
+## [1.12.1] — 2026-12-21
 
 - The network map shows traffic between VPN addresses observed over 15 seconds. Select a pair for route diagnostics. Silence alone is never reported as a block.
 - The monitoring summary links to filtered client lists and accounts for both the VPN and the host behind the router.

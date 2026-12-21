@@ -2615,6 +2615,7 @@ const awgChart = {
       });
     };
     board.replaceChildren(table);
+    board.scrollTop = board.scrollLeft = 0;
     board.hidden = false;
     let next = 0;
     const more = () => {
@@ -2635,8 +2636,8 @@ const awgChart = {
     check.disabled = true;
     board.hidden = true;
     byId('mx-count').textContent = '';
-    let remaining = 15;
-    const tick = () => { status.textContent = matrix.dataset.wait+' · '+Math.max(0,remaining--)+' / 15'; };
+    let elapsed = 0;
+    const tick = () => { status.textContent = matrix.dataset.wait+' · '+Math.min(15,elapsed++)+' / 15'; };
     tick();
     const timer = setInterval(tick,1000);
     try {

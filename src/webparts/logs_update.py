@@ -187,8 +187,8 @@ def release_range(version, newer, t, lang):
         releases = [dict(tag=newer, body=_latest.get('body'))]
     rows = []
     for i, item in enumerate(releases):
-        notes = (release_notes_text(_latest.get('body'), lang) if not history else
-                 release_notes_text(item.get('body'), lang, limit=65536))
+        notes = (release_notes_text(item['body'], lang, limit=65536) if item.get('body') is not None
+                 else release_notes_text(_latest.get('body'), lang))
         date = item.get('date', '')
         if re.fullmatch(r'\d{4}-\d\d-\d\d', date):
             date = '.'.join(reversed(date.split('-'))) if lang == 'ru' else date
@@ -197,7 +197,7 @@ def release_range(version, newer, t, lang):
         lines = re.split(r'(?m)^[-*] ', notes)
         bullets = [x.strip() for x in lines if x.strip()]
         first = bullets[0].splitlines()[0] if bullets else t('rel_empty')
-        title = first.split('. ')[0].rstrip('.')
+        title = first.split('. ')[0].rstrip('.') if len(bullets)>1 else ''
         if len(title) > 85:
             title = title[:82].rsplit(' ', 1)[0] + '…'
         body = ''.join(f'<li>{h(line)}</li>' for line in bullets) or f'<li>{h(t("rel_empty"))}</li>'

@@ -202,11 +202,11 @@ def monitor_dialog(request,path,peer,state,view,t,lang,report):
     if report:
         return Response('\n'.join(lines)+'\n',media_type='text/plain',headers={'Cache-Control':'no-store',
                         'Content-Disposition':f'attachment; filename="awg31-{view}.txt"'})
-    buttons = (f'<button type="button" class="btn btn-secondary modal-close">{h(t("trial_close"))}</button>'
-               f'<a class="btn btn-primary" href="{h(path)}?view={view}&amp;period={selected}&amp;report=true">{icon("download",16)}{h(t("map_report"))}</a>')
-    if not events:
-        buttons = (f'<button type="submit" class="btn btn-primary" form="mon-single">{icon("play",16)}{h(t("update_check"))}</button>'
-                   + buttons.replace('btn-primary','btn-secondary'))
+    buttons = '' if events else (
+        f'<button type="submit" class="btn btn-primary" form="mon-single">{icon("play",16)}{h(t("update_check"))}</button>')
+    style = 'btn-primary' if events else 'btn-secondary'
+    buttons += (f'<button type="button" class="btn btn-secondary modal-close">{h(t("trial_close"))}</button>'
+                f'<a class="btn {style}" href="{h(path)}?view={view}&amp;period={selected}&amp;report=true">{icon("download",16)}{h(t("map_report"))}</a>')
     return diagnostic_dialog(title,'clock' if events else 'activity','<div class="link-stack">'+body+'</div>',buttons,t)
 
 
@@ -335,7 +335,7 @@ def monitor_batch_dialog(request,iface,t):
         <div class="q-tip">{icon('info',17)}<div>{h(t('mon_keep'))}</div></div>
         <div id="mon-output" role="status" hidden></div></form></div>
         <div class="modal-footer"><button type="button" id="mon-test" class="btn btn-secondary">{icon('play',16)}{h(t('update_check'))}</button>
-        <button type="button" class="btn btn-secondary modal-close">{h(t('cancel'))}</button>
+        <button type="button" class="btn btn-secondary modal-close">{h(t('cancel_action'))}</button>
         <button type="submit" form="mon-settings" class="btn btn-primary">{icon('check',16)}{h(t('mon_apply'))} (<span id="mon-apply-count"></span>)</button></div></dialog>'''
 
 
