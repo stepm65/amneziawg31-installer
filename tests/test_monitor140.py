@@ -186,6 +186,13 @@ def test_panel_workflows(monitored,monkeypatch):
     assert '192.0.2.9' in client.get(root+'?view=incidents&report=1').text
     assert '192.0.2.9' not in client.get(root+'?view=incidents&report=1&type=rtt').text
     csrf = token(page)
+    detail = root+'?view=analysis&name=alpha&server=awg0'
+    assert client.get(detail).status_code==200
+    assert client.get(detail+'&id=bad').status_code==400
+    peer = board(con)['clients'][0]
+    manual = client.post(root,data=dict(csrf=csrf,action='now',iface='awg0',name='alpha',revision=peer['revision']))
+    assert manual.status_code==200 and 'LAN · 192.0.2.9' in manual.text
+    assert board(con)['clients'][0]['state']==peer['state']
     form = dict(action='preview',iface='awg0',token=board(con)['token'],csrf=csrf,**dict(ctl.MON_DEFAULT,fail=4))
     assert client.post(root,data=dict(form,csrf='bad')).status_code==403
     assert client.post(root,data=form).status_code==200

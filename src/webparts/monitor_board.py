@@ -588,12 +588,15 @@ class MonitorView:
             since = mb_time(q['since']) if q.get('since') and view in ('analysis','incidents') else None
         except ValueError:
             raise HTTPException(400) from None
+        event_id = q.get('id','')
+        if view=='analysis' and event_id and not (event_id.isascii() and event_id.isdigit() and len(event_id)<15):
+            raise HTTPException(400)
         for iface in servers:
             if view=='prefs' or (self.ic and iface!=self.ic and view not in ('overview','incidents')):
                 continue
             try:
                 board = ctl('monitor-set',dict(action='read',view=view,interface=iface,period=self.period,since=since,
-                             id=int(q['id']) if view=='analysis' and q.get('id','').isascii() and q['id'].isdigit() and len(q['id'])<15 else None))
+                             id=int(event_id) if view=='analysis' and event_id else None))
             except RuntimeError:
                 failed.append(iface)
                 continue
