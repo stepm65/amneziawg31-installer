@@ -289,6 +289,8 @@ def client_mtu_test(request: Request, name: str, csrf: str = Form(...), interfac
         return error_page(request, tr(lang_of(request), 'map_diag'), exc)
     # One short-lived result per signed session. No keys, endpoint or packet contents.
     request.session['mtu_test'] = dict(result, iface=iface, name=name, ts=time.time())
+    if request.headers.get('accept')=='application/json':
+        return JSONResponse({'status':result['status']},headers={'Cache-Control':'no-store'})
     return RedirectResponse(f'/servers/{iface}/clients/{quote(name, safe="")}/diagnostics#mtu', status_code=303)
 
 
@@ -456,6 +458,8 @@ def mtu_diagnostic(request, state, peer, t):
         facts.append(t('mtu_'+status))
     samples = test.get('samples', []) if ready else []
     stamp = datetime.fromtimestamp(test['ts'], timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC') if test and ready else ''
+    if stamp:
+        facts.append(stamp+' · '+ago_text(lang_of(request),time.time()-test['ts']))
     return dict(options, detail=' · '.join(facts), ok=ok, advice=advice, ready=ready, stamp=stamp, samples=samples,
                 latency=test.get('latency', []), mode=mode, lans=lans, ip=peer['ip'],
                 host=target if target != peer['ip'] else '')
@@ -472,7 +476,7 @@ def mtu_action(request, name, test, t):
     return f'''<form method="post" action="{h(path)}">{csrf(request)}
         <input type="hidden" name="mode" value="{h(test['mode'])}">
         <input type="hidden" name="host" value="{h(test['host'])}">
-        <button type="submit" class="btn btn-secondary btn-small" data-busy-text="{h(t('mtu_busy'))}">{h(text)}</button></form>'''
+        <button type="submit" class="btn btn-primary" data-busy-text="{h(t('mtu_busy'))}">{h(text)}</button></form>'''
 
 
 def mtu_options(request, name, test, t):
@@ -524,6 +528,20 @@ def mtu_samples(test, t):
 MTU_COLUMNS = ('mtu_bytes', 'mtu_replies', 'mtu_losses', 'mtu_avg')
 
 
+def suite_controls(request,path,t):
+    return f'''<div data-cp="summary" class="cp-suite">
+      <form method="post" id="cp-suite" action="{h(path)}" data-run="{h(t('cp_run'))}" data-go="{h(t('cp_again'))}"
+        data-stop="{h(t('cp_stop'))}" data-wait="{h(t('cp_stop_wait'))}" data-queue="{h(t('cp_queue'))}"
+        data-error="{h(t('mon_error'))}" data-count="{h(t('cp_done'))}" data-busy="{h(t('mon_busy'))}"
+        data-done="{h(t('mon_done'))}" data-stopped="{h(t('mon_stopped'))}">
+        {csrf(request)}
+        <div class="cp-suite-progress" hidden role="status"><div class="cp-line"><b></b><small></small></div>
+        <progress max="10" value="0"></progress></div>
+        <div class="cp-line"><button class="btn btn-primary" type="submit">{icon('play',16)}{h(t('cp_full'))}</button>
+          <small>{h(t('cp_all_hint'))}</small></div>
+      </form></div>'''
+
+
 @app.get('/client/{name}/diagnostics')
 @app.get('/servers/{interface}/clients/{name}/diagnostics')
 def peer_diagnostics(request: Request, name: str, interface: str = '', report: bool = False,
@@ -569,11 +587,17 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
         mtu = mtu_diagnostic(request, state, peer, t)
         checks.append(('mtu_check', mtu['detail'], mtu['ok'], None))
         quality = quality_data(request,state,peer,t,lang)
-        checks.append(('quality_title', quality[1], quality[2], None))
+        quality_text = quality[1]
+        if quality[0]:
+            quality_text += ' · '+t('quality_loss_last').format(loss=quality[0]['loss'])
+        checks.append(('quality_title', quality_text, quality[2], 'cp_issue_hint'))
+        udp_text,udp_ok = last_udp(request,state,peer,t,lang)
+        checks.append(('mon_udp',udp_text,udp_ok,None))
     ts = datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')
     title = f'{t("map_diag")} · {name}'
     notes = [fix for _, _, ok, fix in checks if ok is False and fix]
-    summary = t('map_summary').format(total=len(checks), count=sum(ok is False for _, _, ok, _ in checks))
+    warnings = sum(ok is False for _,_,ok,_ in checks)
+    summary = t('cp_test_ok') if all(ok is True for _,_,ok,_ in checks) else t('map_summary').format(total=len(checks), count=warnings)
     def verdict(ok):
         return t('map_attention' if ok is False else 'map_ok' if ok else 'map_na')
     if report:
@@ -612,16 +636,23 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
             extra = f'<a class="quiet-link q-route" href="{h(path)}?view=path#quality">{h(t("quality_path"))} {icon("chevron-right",14)}</a>'
         if key == 'mtu_check' and mtu['ready'] and not mtu.get('failed'):
             extra += mtu_options(request, name, mtu, t)
+            extra += ''.join(f'<p class="cp-notice">{h(note)}</p>' for note in mtu['advice'])
         return (f'<div{anchor} class="nm-test {"nm-warn" if ok is False else "nm-pass" if ok else ""}">'
                    f'{icon("alert" if ok is False else "check" if ok else "info",20)}'
                    f'<div><h3>{h(t(key))}</h3><small>{h(detail)}</small>\n{extra}</div>{result_link(key, ok)}</div>')
     def section_check(check):
-        key = check[0]
-        if key in ('quality_title','mtu_check'):
-            tab = 'quality' if key=='quality_title' else 'mtu'
-            return f'<div data-cp="{tab}">{render_check(*check)}</div>'
-        return f'<div data-cp="summary">{render_check(*check)}</div>'
-    rows = ''.join(section_check(check) for check in checks)
+        key,detail,ok,_ = check
+        tab = {'quality_title':'quality','mtu_check':'mtu','mon_udp':'udp'}.get(key)
+        if not tab:
+            return f'<div data-cp="summary" data-check="{key}">{render_check(*check)}</div>'
+        full = '' if tab=='udp' else f'<div data-cp="{tab}">{render_check(*check)}</div>'
+        tone = 'nm-warn' if ok is False else 'nm-pass' if ok else ''
+        glyph = 'alert' if ok is False else 'check' if ok else 'info'
+        return full+f'''<div data-cp="summary" data-check="{tab}"><div class="nm-test {tone}">{icon(glyph,20)}
+          <div><h3>{h(t(key))}</h3><small>{h(detail)}</small></div>
+          <a class="quiet-link" href="{h(path)}?view={tab}">{h(t('cp_link_report'))} {icon('chevron-right',14)}</a></div></div>'''
+    order = {'quality_title':1,'mtu_check':2,'mon_udp':3}
+    rows = ''.join(section_check(check) for check in sorted(checks,key=lambda row:order.get(row[0],0)))
     # The UDP row already links to Ports. Keep existing next steps when other checks fail.
     advice = ''.join(f'<p>{h(t(note))}</p>' for note in notes if len(notes) == 1 or note != 'port_fix')
     if mtu:
@@ -630,12 +661,25 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
     lans = ''.join(f'<div class="nm-bar mono">{net}{icon("check" if ok else "alert",17)}</div>' for net, ok in routes)
     link = scoped_client(request, name)
     root = '/servers/' + selected_server(request)
-    content = f'''<div class="nm-stack">
-      <section class="card nm-card"><div class="nm-bar" data-cp="summary"><h2>{icon('activity')} {h(t('map_diag'))}</h2><span>{h(summary)}</span></div>
-      <p class="nm-sub">{ts}</p>{rows}<div class="nm-row nm-actions">
-      {map_link(link+'/diagnostics',t('map_repeat'),'restart',True)}
+    suite = suite_controls(request,path,t) if mtu else map_link(link+'/diagnostics',t('map_repeat'),'restart',True)
+    attention = ''
+    if warnings:
+        messages = ''.join(f'<small><b>{h(t(key))}</b> · {h(detail)}</small>'
+                           for key,detail,ok,_ in checks if ok is False)
+        shortcuts = ''
+        if mtu and quality[2] is False:
+            shortcuts = (f'<small>{h(t("cp_issue_hint"))}</small><div class="cp-line">'
+                         f'<a class="quiet-link" href="{h(path)}?view=quality">{h(t("quality_title"))} ›</a>'
+                         f'<a class="quiet-link" href="{h(path)}?view=monitor">{h(t("nav_monitoring"))} ›</a></div>')
+        attention = f'<div class="cp-attention">{messages}{shortcuts}</div>'
+    content = f'''<div class="nm-stack" id="cp-diagnostics">
+      <section class="card nm-card"><div class="nm-bar" data-cp="summary"><h2>{icon('activity')} {h(t('map_diag'))}</h2><span id="cp-summary" data-warnings="{warnings}">{h(summary)}</span></div>
+      <p class="nm-sub" data-cp="summary">{ts}</p>
+      <div id="cp-attention" data-cp="summary">{attention}</div>
+      {suite if mtu else ''}{rows}<div class="nm-row nm-actions">
+      {'' if mtu else suite}
       {map_link(link+'/diagnostics?report=true',t('map_report'),'download')}</div></section>
-      <section class="card nm-card nm-stack" data-cp="summary"><h2>{h(t('map_next_steps'))}</h2>{advice}
+      <section class="card nm-card nm-stack" id="cp-advice" data-cp="summary"><h2>{h(t('map_next_steps'))}</h2>{advice}
       <div class="cp-row">{map_link(link+('?tab=config' if is_admin(request) else ''),t('map_config_open' if is_admin(request) else 'map_open'),'file',True)}
       {map_link(root+'/network?client='+quote(name,safe=''),t('map_show'),'network')}
       {map_link(root+'/clients',t('map_back'),'chevron-left')}</div>

@@ -15,7 +15,7 @@ def monitor_form(request, name, obj, t):
       <label class="check-field"><input type="checkbox" name="enabled"{checked}>
       <span>{h(t('mon_check').format(name=name,ip=obj.get('ip','')))}</span></label>
       <div class="link-fields"><label class="field"><span>{h(t('mon_interval'))}</span><select name="interval">{options}</select></label>
-      <label class="field"><span>{h(t('mon_host'))}</span><input name="host" type="text" inputmode="decimal" maxlength="15" value="{h(cfg.get('host',''))}"></label>
+      <label class="field"><span>{h(t('mon_host'))}</span><input name="host" id="cp-monitor-host" data-lans="{h(obj.get('routed_subnets') or '')}" data-outside="{h(t('quality_outside'))}" aria-describedby="cp-host-error" type="text" inputmode="decimal" maxlength="15" value="{h(cfg.get('host',''))}"><small id="cp-host-error" role="alert" hidden></small></label>
       <label class="field"><span>{h(t('mon_rtt'))}</span><input name="rtt" type="number" min="1" max="10000" required value="{int(cfg.get('rtt',150))}"></label>
       <label class="field"><span>{h(t('mon_loss'))}</span><input name="loss" type="number" min="1" max="100" required value="{int(cfg.get('loss',10))}"></label></div>
       <small>{h(t('mon_scope'))} {h(obj.get('routed_subnets') or '—')}</small>
@@ -42,7 +42,11 @@ async def save_monitor(request: Request, name: str, interface: str = ''):
     except RuntimeError as exc:
         return error_page(request,tr(lang_of(request),'mon_settings'),exc)
     audit_event('monitor_changed',f'{selected_server(request)}/{name}')
-    return RedirectResponse(scoped_client(request,name)+'?monitor=saved#link-settings',status_code=303)
+    request.session['cp_saved'] = [selected_server(request),name]
+    url = scoped_client(request,name)+'?monitor=saved#link-settings'
+    if request.headers.get('accept')=='application/json':
+        return JSONResponse({'url':url})
+    return RedirectResponse(url,status_code=303)
 
 
 def monitor_cell(c,base,now,t,lang):
@@ -75,9 +79,9 @@ def monitor_cell(c,base,now,t,lang):
             f'<small>{h(extra)}</small></a></td>')
 
 
-def link_tabs(path,view,choices,current):
+def link_tabs(path,view,choices,current,target=""):
     return '<div class="link-tabs">'+''.join(
-        f'<a class="link-tab{" selected" if current==k else ""}" href="{h(path)}?view={view}&amp;period={k}">{h(v)}</a>'
+        f'<a class="link-tab{" selected" if current==k else ""}" href="{h(path)}?view={view}&amp;period={k}{target}">{h(v)}</a>'
         for k,v in choices.items())+'</div>'
 
 
@@ -99,8 +103,8 @@ def link_plot(data,t):
         stamp = link_stamp(start+(end-start)*i//4,'%H:%M' if end-start<=86400 else '%d.%m')
         plot.append(f'<text x="{36+160*i}" y="218" text-anchor="middle">{stamp}</text>')
     plot.append('<rect x="36" y="181" width="640" height="14" rx="4" fill="var(--panel-2)"/><text x="17" y="193">%</text>')
-    for idx,s in enumerate(series):
-        color = 'var(--info-ink,var(--info))' if idx else 'var(--warn-ink,var(--warn))'
+    for addr,s in data['targets'].items():
+        color = 'var(--info-ink,var(--info))' if addr!=data.get('vpn',addr) else 'var(--warn-ink,var(--warn))'
         previous = None
         for i,avg,loss,miss in s['points']:
             pos = x(i)
@@ -153,26 +157,56 @@ def link_quality(data,peer,t,lang,lines,outages_only=False):
         n,ok,avg,jitter,loss = d['summary']
         if not n:
             continue
-        stats = [(t('mon_up')+' '+name,quality_number(100*ok/n,lang)+' %'),
-                 (t('mon_average'),quality_value('avg',avg,t,lang)),
-                 (t('mon_jitter'),quality_value('jitter',jitter,t,lang)),
-                 (t('mon_losses'),quality_number(loss,lang)+' %')]
-        lines.append(label+' · '+str(n)+' · '+' · '.join(a+' '+b for a,b in stats))
+        samples = t('mon_replies').format(ok=ok,n=n)
+        missing = n-ok
+        legend.append(f'<span class="{"link-down" if missing else "link-ok"}">'
+                      + (f'▮ {h(t("mon_missed").format(n=missing))}' if missing else f'{icon("check",15)} {h(samples)}')+'</span>')
+        confirmed = [(end-start,end) for start,end,_ in d['outages'] if end]
+        longest = d.get('longest',max((v for v,_ in confirmed),default=0))
+        restored = d.get('restored',max((end for _,end in confirmed),default=0))
+        downtime = d.get('downtime',sum(v for v,_ in confirmed))
+        def duration(seconds):
+            return f'{round(seconds/60,1):g} {t("mon_min")}' if seconds>=60 else f'{seconds} {t("mon_sec")}'
+        availability = f'{100*ok/n:.2f}'
+        if missing and availability=='100.00':
+            availability = '>99.99'
+        if lang=='ru':
+            availability = availability.replace('.',',')
+        stats = [(t('mon_up')+' '+name,availability+' %'),(t('cp_outages'),str(d['total'])),
+                 (t('mon_downtime'),duration(downtime) if downtime or not missing else '—'),
+                 (t('mon_longest'),duration(longest) if longest else '—')]
+        plot_stats = [(t('mon_average'),quality_value('avg',avg,t,lang)),
+                      (t('mon_jitter'),quality_value('jitter',jitter,t,lang)),
+                      (t('mon_losses'),quality_number(loss,lang)+' %')]
+        lines.append(label+' · '+samples+' · '+' · '.join(a+' '+b for a,b in stats+plot_stats))
         metrics.append('<div class="link-four">'+''.join(f'<div><small>{h(a)}</small><b>{h(b)}</b></div>' for a,b in stats)+'</div>')
-        outages.append(f'<b>{name} · {h(t("mon_outages"))} — {int(d["total"])}</b>')
+        note = samples+' · ' if outages_only or missing else ''
+        metrics.append(f'<small>{h(note+t("mon_observed"))}</small>')
+        if restored:
+            recovery = t('mon_restore')+' · '+link_stamp(restored)+' UTC'
+            metrics.append(f'<div class="cp-notice">{icon("clock",16)} {h(recovery)}</div>')
+            lines.append(recovery)
+        if d['total']:
+            metrics.append(f'<small>{h(t("mon_closed"))}</small>')
+        if not outages_only:
+            metrics.append('<div class="link-row">'+''.join(f'<span>{h(a)} · <b>{h(b)}</b></span>' for a,b in plot_stats)+'</div>')
+        outages.append(f'<b>{h(label)} · {h(t("mon_outages"))} — {int(d["total"])}</b>')
+        if d['total']>len(d['outages']):
+            outages.append(f'<small>{h(t("mon_recent"))}</small>')
         for start,end,last in d['outages']:
             detail = link_stamp(start)+' – '+link_stamp(end or last)
-            status = (f'{round((end-start)/60,1):g} {t("mon_min")} · '+t('tg_e_mon_back')) if end else t('mon_unconfirmed')
+            status = duration(end-start)+' · '+t('tg_e_mon_back') if end else t('mon_unconfirmed')
+            if end and end-start==longest:
+                status += ' · '+t('mon_longest')
             lines.append(label+' · '+detail+' UTC · '+status)
             outages.append(f'<div class="link-row"><small>{detail}</small><small>{h(status)}</small></div>')
         lines.append('UTC · '+t('mon_plot')+' · '+t('mon_average')+' / '+t('mon_maxloss'))
         for i,value,loss,miss in d['points']:
             lines.append(f'{label} · {link_stamp(data["start"]+i*data["bucket"])} · {quality_number(value,lang)} / {loss} % · {miss}')
+    result = f'<small>{period}</small>'+''.join(metrics)
     if outages_only:
-        return f'<small>{period} · UTC</small>'+''.join(outages)
-    return (''.join(metrics)+f'<b>{h(t("mon_plot"))}</b><div class="link-row">{"".join(legend)}'
-            f'<span class="link-down">━ {h(t("mon_down"))}</span></div>'+link_plot(data,t)+
-            f'<small>{period} · {h(t("mon_observed"))}</small>')
+        return result+''.join(outages)
+    return (result+f'<b>{h(t("mon_plot"))}</b><div class="link-row">{"".join(legend)}</div>'+link_plot(data,t))
 
 
 def monitor_dialog(request,path,peer,state,view,t,lang,report):
@@ -180,26 +214,30 @@ def monitor_dialog(request,path,peer,state,view,t,lang,report):
     head = f'{name} · {peer["ip"]}'
     data = state.get('link')
     if view=='udp':
-        return udp_dialog(request,path,head,state,t)
+        return udp_dialog(request,path,head,state,peer,t)
     if not data:
         raise HTTPException(503)
     events = view=='connections'
-    title = t('mon_events' if events else 'quality_title')
+    title = t('mon_events' if events else 'cp_outages' if view=='outages' else 'mon_up')
     lines = [title,head]
     choices = ({k:t('mon_'+k) for k in ('all','handshake','address')} if events else
                {k:t('mon_'+k) for k in ('1h','24h','7d','30d')})
     selected = request.query_params.get('period','all' if events else '24h')
-    body = f'<div class="link-row"><b>{h(head)}</b>{link_tabs(path,view,choices,selected)}</div>'
-    if not events and not report:
+    target = ''
+    body = ''
+    if not events:
         targets = data['targets']
         selected_ip = request.query_params.get('target',peer['ip'])
         if selected_ip not in targets:
             selected_ip = next(iter(targets),peer['ip'])
+        target = '&amp;target='+h(selected_ip)
         if len(targets)>1:
             body += '<div class="link-tabs">'+''.join(
                 f'<a class="link-tab{" selected" if ip==selected_ip else ""}" href="{h(path)}?view={view}&amp;period={selected}&amp;target={h(ip)}">'
                 f'{"VPN" if ip==peer["ip"] else "LAN"} · {h(ip)}</a>' for ip in targets)+'</div>'
-            data = dict(data,targets={selected_ip:targets[selected_ip]})
+        if selected_ip in targets:
+            data = dict(data,vpn=peer['ip'],targets={selected_ip:targets[selected_ip]})
+    body = f'<div class="link-row"><b>{h(head)}</b>{link_tabs(path,view,choices,selected,target)}</div>'+body
     if events:
         body += link_history(data,t,lines)
     else:
@@ -209,22 +247,47 @@ def monitor_dialog(request,path,peer,state,view,t,lang,report):
                  f'<input type="hidden" name="selection" value="{h(json.dumps({name:peer.get("monitor_revision","")}))}">'
                  f'<div role="status" hidden></div></form><div id="mon-chart" class="link-stack">'
                  +link_quality(data,peer,t,lang,lines,view=='outages')+'</div>')
-        body += f'<a class="quiet-link" href="{h(scoped_client(request,name))}?tab=settings">{h(t("mon_settings"))}</a>'
+        other = 'outages' if view=='monitor' else 'monitor'
+        body += (f'<div class="link-row"><a class="quiet-link" href="{h(path)}?view={other}&amp;period={selected}{target}">'
+                 f'{h(t("cp_outages" if other=="outages" else "mon_up"))}</a>'
+                 f'<a class="quiet-link" href="{h(scoped_client(request,name))}?tab=settings">{h(t("mon_settings"))}</a></div>')
     if report:
         return Response('\n'.join(lines)+'\n',media_type='text/plain',headers={'Cache-Control':'no-store',
                         'Content-Disposition':f'attachment; filename="awg31-{view}.txt"'})
     buttons = '' if events else (
         f'<button type="submit" class="btn btn-primary" form="mon-single">{icon("play",16)}{h(t("cp_now"))}</button>')
     style = 'btn-primary' if events else 'btn-secondary'
-    buttons += f'<a class="btn {style}" href="{h(path)}?view={view}&amp;period={selected}&amp;report=true">{icon("download",16)}{h(t("map_report"))}</a>'
+    buttons += f'<a class="btn {style}" href="{h(path)}?view={view}&amp;period={selected}{target}&amp;report=true">{icon("download",16)}{h(t("map_report"))}</a>'
     return diagnostic_dialog(title,'clock' if events else 'activity','<div class="link-stack">'+body+'</div>',buttons,t)
 
 
-def udp_dialog(request,path,head,state,t):
+def udp_verdict(counts,t):
+    rx,tx = counts
+    if rx is None or tx is None:
+        return t('cp_udp_unclear'),None
+    detail = t('cp_udp_counts').format(rx=rx,tx=tx)
+    if rx and tx:
+        return detail+' · '+t('cp_udp_both'),True
+    return detail+' · '+t('cp_udp_one' if rx or tx else 'cp_udp_none'),None
+
+
+def last_udp(request,state,peer,t,lang):
+    last = request.session.get('cp_udp',{})
+    identity = hashlib.sha256(peer.get('public_key','').encode()).hexdigest()[:16]
+    age = time.time()-last.get('ts',0)
+    if (last.get('interface')!=state['interface'] or last.get('name')!=peer['name']
+            or last.get('peer_id')!=identity or last.get('port')!=state['port'] or not 0<=age<600):
+        return t('cp_empty'),None
+    detail,ok = udp_verdict(last['counts'],t)
+    return detail+' · '+link_stamp(last['ts'])+' UTC · '+ago_text(lang,age),ok
+
+
+def udp_dialog(request,path,head,state,peer,t):
+    detail,_ = last_udp(request,state,peer,t,lang_of(request))
     body = f'''<form id="link-udp" method="post" action="{h(path)}/udp" data-again="{h(t('probe_again'))}"
         data-stop="{h(t('mon_stop'))}" data-fail="{h(t('mon_error'))}">{csrf(request)}
         <b>{h(head)} · {h(state['interface'])} · UDP {int(state['port'])}</b>
-        <div class="link-stack" id="link-result" role="status">{h(t('mon_wait'))}</div></form>'''
+        <div class="link-stack" id="link-result" role="status">{h(detail)}<small>{h(t('mon_wait'))}</small></div></form>'''
     buttons = f'<button class="btn btn-primary" type="submit" form="link-udp">{h(t("mon_start"))}</button>'
     return diagnostic_dialog(t('mon_udp'),'radio',body,buttons,t)
 
@@ -248,7 +311,12 @@ def udp_results(result,name,t):
     elapsed = int(result['elapsed'])
     stamp = link_stamp(result['latest'])+' UTC' if result['latest'] else t('never')
     hint = t('mon_fresh' if result['fresh'] else 'mon_nohs')
-    return f'''<div class="link-row"><b>{status}</b><span>{elapsed} / 30 {h(t('mon_sec'))}</span></div>
+    detail = ''
+    if result['status']=='done':
+        counts = next((row[2:] for row in result['known'] if row[0]==name),[None,None])
+        verdict,_ = udp_verdict(counts,t)
+        detail = f'<div class="cp-notice">{h(verdict)} · {link_stamp(time.time())} UTC</div>'
+    return f'''{detail}<div class="link-row"><b>{status}</b><span>{elapsed} / 30 {h(t('mon_sec'))}</span></div>
         <progress value="{elapsed}" max="30"></progress><b>{h(t('mon_known'))}</b>{table(result['known'])}
         <div class="q-tip">{icon("check" if result['fresh'] else "info",17)}<div>
         <b>{h(name)} · {h(hint)}</b><small>{h(t('mon_last'))} · {h(stamp)}</small></div></div>
@@ -267,6 +335,11 @@ def udp_request(request: Request,interface: str,name: str,csrf: str=Form(...),to
         raise HTTPException(503) from None
     if phase=='start':
         audit_event('packet_probe',f'{interface}/{name}')
+        if result['status']=='done' and result.get('peer_id'):
+            # No endpoints, source addresses or other peers in the signed session.
+            counts = next((row[2:] for row in result['known'] if row[0]==name),[None,None])
+            request.session['cp_udp'] = dict(interface=interface,name=name,peer_id=result['peer_id'],
+                                             port=result['port'],counts=counts,ts=int(time.time()))
     t = lambda key:tr(lang_of(request),key)
     return JSONResponse(dict(html=udp_results(result,name,t),status=result['status']),headers={'Cache-Control':'no-store'})
 

@@ -75,12 +75,13 @@ def test_the_restore_tab_uploads_a_file(ui):
             return {'ok': True, 'name': 'awg31-20261113T030000Z-0123456789.tar.gz', 'existed': False}
         return original(op, data)
     app.ctl = fake
+    original_bytes = gz()  # A second gzip stream can have a different timestamp.
     done = client.post('/maintenance/backup/upload', data={'csrf': token},
-                       files={'file': ('old-server.tar.gz', gz(), 'application/gzip')}, follow_redirects=False)
+                       files={'file': ('old-server.tar.gz', original_bytes, 'application/gzip')}, follow_redirects=False)
     assert done.status_code == 303
     assert done.headers['location'] == '/maintenance?tab=restore&checked=awg31-20261113T030000Z-0123456789.tar.gz&uploaded=1'
     sent = [d for op, d in calls if op == 'backup-import'][-1]
-    assert sent['name'] == 'old-server.tar.gz' and base64.b64decode(sent['content']) == gz()
+    assert sent['name'] == 'old-server.tar.gz' and base64.b64decode(sent['content']) == original_bytes
     after = client.get(done.headers['location']).text
     assert 'Копия загружена и проверена' in after
     failed = client.post('/maintenance/backup/upload', data={'csrf': token}, files={'file': ('broken.tar.gz', gz(), 'application/gzip')})

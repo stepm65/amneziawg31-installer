@@ -1,4 +1,4 @@
-/* Progressive enhancements. No external dependencies; no browser storage or secrets. */
+/* Progressive enhancements. No external dependencies. Pair choices use opaque per-session IDs. */
 
 // Server-rendered forms work without JS. Only the server can commit or revert a trial.
 // Client-local navigation. Normal links keep history, reload and opening in another tab native.
@@ -68,6 +68,111 @@
   });
   const method = new URL(location.href).searchParams.get('delivery');
   issue([...delivery].some(button => button.dataset.issue === method) ? method : 'invite');
+  // Refresh the seven server checks, then run only the standard, read-only client probes.
+  // Never pick up the advanced MTU form or a previously selected LAN address.
+  const suite = panel.querySelector('#cp-suite');
+  function issues() {
+    const link = rail.querySelector('[data-cp-link="summary"]');
+    const count = Number(panel.querySelector('#cp-summary')?.dataset.warnings);
+    if (!link || !Number.isFinite(count)) return;
+    link.querySelector('.cp-badge')?.remove();
+    const option = mobile.options[[...rail.querySelectorAll('a')].indexOf(link)];
+    option.textContent = link.textContent;
+    if (count) {
+      const badge = document.createElement('span');
+      badge.className = 'cp-badge';
+      badge.textContent = count;
+      badge.title = panel.dataset.badge;
+      link.append(badge);
+      option.textContent += ' ⚠ ' + count;
+    }
+  }
+  issues();
+  if (suite) {
+    const labels = suite.dataset;
+    const run = suite.querySelector('button');
+    const box = suite.querySelector('.cp-suite-progress');
+    const bar = box.querySelector('progress');
+    const steps = ['quality','mtu','udp'];
+    const row = key => panel.querySelector('[data-check="'+key+'"]');
+    let running = false, stop = false;
+    suite.addEventListener('submit',async event => {
+      event.preventDefault();
+      if (running) {
+        stop = true;
+        run.disabled = true;
+        run.textContent = labels.wait;
+        return;
+      }
+      running = true;
+      stop = false;
+      box.hidden = false;
+      run.textContent = labels.stop;
+      const title = box.querySelector('b');
+      const counter = box.querySelector('small');
+      const started = Date.now();
+      const elapsed = () => {
+        const sec = Math.floor((Date.now()-started)/1000);
+        counter.textContent = labels.count.replace('{n}',bar.value).replace('{total}',bar.max) +
+          ' · '+Math.floor(sec/60)+':'+String(sec%60).padStart(2,'0');
+      };
+      bar.max = panel.querySelectorAll('[data-check]').length;
+      bar.value = 0;
+      title.textContent = labels.run;
+      elapsed();
+      const timer = setInterval(elapsed,1000);
+      const failure = () => { throw new Error(labels.error); };
+      async function refresh() {
+        const response = await fetch(suite.action,{cache:'no-store'});
+        if (!response.ok) failure();
+        const doc = new DOMParser().parseFromString(await response.text(),'text/html');
+        if (!doc.querySelector('#cp-suite')) failure();
+        for (const curr of panel.querySelectorAll('[data-check],#cp-summary,#cp-attention,#cp-advice,#cp-diagnostics .nm-sub[data-cp]')) {
+          const fresh = curr.dataset.check ? doc.querySelector('[data-check="'+curr.dataset.check+'"]') :
+            doc.querySelector(curr.id ? '#'+curr.id : '#cp-diagnostics .nm-sub[data-cp]');
+          if (!fresh) failure();
+          curr.replaceWith(fresh);
+        }
+        issues();
+      }
+      try {
+        await refresh();
+        bar.value = bar.max-steps.length;
+        for (const key of steps) row(key).querySelector('small').textContent = labels.queue;
+        for (const key of steps) {
+          if (stop) break;
+          title.textContent = labels.run+' · '+row(key).querySelector('h3').textContent;
+          row(key).querySelector('small').textContent = labels.run;
+          const body = new URLSearchParams(new FormData(suite));
+          if (key==='udp') {
+            body.set('phase','start');
+            body.set('token',Array.from(crypto.getRandomValues(new Uint8Array(16)),
+              n => n.toString(16).padStart(2,'0')).join(''));
+          }
+          const response = await fetch(suite.action+'/'+key,{method:'POST',body,cache:'no-store',
+            headers:{'Accept':'application/json'}});
+          if (!response.ok) failure();
+          const result = await response.json();
+          if (!result.status || (key==='udp' && result.status!=='done')) {
+            throw new Error(result.status==='busy' ? labels.busy : labels.error);
+          }
+          bar.value++;
+          await refresh();
+          for (const next of steps.slice(steps.indexOf(key)+1)) row(next).querySelector('small').textContent = labels.queue;
+        }
+        if (stop) await refresh();
+        title.textContent = stop ? labels.stopped : labels.done;
+      } catch (error) {
+        title.textContent = error.message===labels.busy ? labels.busy : labels.error;
+        try { await refresh(); } catch { /* Leave the retry button available. */ }
+      } finally {
+        clearInterval(timer);
+        elapsed();
+        running = run.disabled = false;
+        run.textContent = labels.go;
+      }
+    });
+  }
   const fields = [...panel.querySelectorAll('#net-form,.client-policy form,[data-route-form],#link-settings form')];
   const snapshot = form => new URLSearchParams(new FormData(form)).toString();
   const saved = new Map();
@@ -76,11 +181,108 @@
   remember();
   document.addEventListener('DOMContentLoaded',remember,{once:true});
   let leaving = false;
-  function dirty() {return fields.some(form => !form.closest('[hidden]') && snapshot(form) !== saved.get(form));}
+  function dirty() {return fields.some(form => (form.id==='net-form' || !form.closest('[hidden]')) && snapshot(form) !== saved.get(form));}
   window.addEventListener('beforeunload',event => {
     if (!leaving && dirty()) {event.preventDefault(); event.returnValue = true;}
   });
   window.addEventListener('pageshow',() => {leaving = false;});
+  const host = panel.querySelector('#cp-monitor-host');
+  if (host) {
+    const error = panel.querySelector('#cp-host-error');
+    const ipv4 = value => {
+      const bytes = value.split('.');
+      return bytes.length===4 && bytes.every(b => /^(0|[1-9]\d{0,2})$/.test(b) && +b<=255)
+        ? bytes.reduce((n,b) => n*256+Number(b),0) : null;
+    };
+    function validate() {
+      const raw = host.value.trim(), value = ipv4(raw);
+      const inside = host.dataset.lans.split(/[,\s]+/).some(net => {
+        const [addr,mask='32'] = net.split('/');
+        const start = ipv4(addr), end = start+2**(32-Number(mask))-1;
+        return start!==null && value!==null && +mask>=8 && +mask<=32 && value>=start && value<=end &&
+          (+mask>=31 || (value!==start && value!==end));
+      });
+      const invalid = !!raw && !inside;
+      host.setCustomValidity(invalid ? host.dataset.outside : '');
+      host.setAttribute('aria-invalid', String(invalid));
+      error.hidden = !invalid;
+      error.textContent = invalid ? host.dataset.outside+' '+host.dataset.lans : '';
+    }
+    host.addEventListener('input',validate);
+    host.addEventListener('change',validate);
+  }
+  for (const form of fields) {
+    const note = document.createElement('div');
+    note.className = 'cp-notice cp-dirty';
+    note.hidden = true;
+    note.setAttribute('role','status');
+    const label = document.createElement('b'), delta = document.createElement('small');
+    label.textContent = panel.dataset.dirty;
+    note.append(label,delta);
+    const cancel = document.createElement('button');
+    cancel.type = 'button';
+    cancel.className = 'btn btn-secondary btn-small';
+    cancel.textContent = panel.dataset.cancel;
+    if (form.id!=='net-form') note.append(cancel);
+    const error = document.createElement('div');
+    error.className = 'cp-notice cp-error';
+    error.setAttribute('role','alert');
+    error.hidden = true;
+    form.prepend(note,error);
+    cancel.addEventListener('click',() => {
+      leaving = true;
+      location.replace(location.href.split('#')[0]);
+    });
+    function update() {
+      const changed = snapshot(form)!==saved.get(form);
+      note.hidden = !changed;
+      if (!changed) error.hidden = true;
+      const diffs = [];
+      for (const field of form.querySelectorAll('input:not([type=hidden]),textarea,select')) {
+        const choice = field.type==='radio' || field.type==='checkbox';
+        const prev = field.tagName==='SELECT' ? [...field.options].find(o=>o.defaultSelected) || field.options[0] : null;
+        const edited = choice ? field.checked!==field.defaultChecked :
+          field.value!==(prev ? prev.value : field.defaultValue);
+        field.classList.toggle('cp-edited',changed && edited);
+        // Only non-secret, short monitoring values belong in the change summary.
+        if (changed && edited && !choice && form.closest('#link-settings')) {
+          const text = field.closest('label')?.querySelector('span')?.textContent;
+          const before = prev ? prev.text : field.defaultValue;
+          const after = prev ? field.selectedOptions[0].text : field.value;
+          diffs.push(text+' · '+(before || '—')+' → '+(after || '—'));
+        }
+      }
+      delta.textContent = diffs.join('  ·  ');
+      form.closest('.cp')?.classList.toggle('cp-editing',dirty());
+    }
+    form.addEventListener('change',() => queueMicrotask(update));
+    form.addEventListener('input',() => queueMicrotask(update));
+    form.addEventListener('reset',()=>setTimeout(update,0));
+    form.addEventListener('invalid',() => {
+      error.textContent = panel.dataset.saveError;
+      error.hidden = false;
+    },true);
+    if (form.closest('#link-settings')) form.addEventListener('submit',async event => {
+      event.preventDefault();
+      const submit = form.querySelector('[type=submit]');
+      if (submit.disabled) return;
+      const body = new URLSearchParams(new FormData(form));
+      submit.disabled = true;
+      error.hidden = true;
+      try {
+        const response = await fetch(form.action,{method:'POST',body,headers:{'Accept':'application/json'},cache:'no-store'});
+        const data = await response.json();
+        if (!response.ok || !data.url) throw new Error();
+        leaving = true;
+        location.assign(data.url);
+      } catch {
+        leaving = false;
+        error.textContent = panel.dataset.saveError;
+        error.hidden = false;
+        submit.disabled = false;
+      }
+    });
+  }
   for (const form of fields) {
     form.addEventListener('submit', event => {
       if (!event.defaultPrevented && form.id !== 'net-form') {
@@ -1288,10 +1490,40 @@ const awgChart = {
     const output = dialog.querySelector('#q-route-results');
     const intro = output.firstElementChild.cloneNode(true);
     const labels = route.dataset;
+    const last = route.querySelector('#cp-last');
+    const storageKey = 'awg31.pair.' + labels.prefix;
+    // Keep selections made before the deferred script loads. Firefox may also
+    // restore the last selection itself, in which case we still show its reset link.
+    const initialSource = from.value;
+    const choice = select => select.selectedOptions[0]?.dataset.choice;
+    const url = new URL(location.href);
+    if (!url.searchParams.has('destination') && !url.searchParams.has('source')) {
+      try {
+        const ids = JSON.parse(sessionStorage.getItem(storageKey));
+        if (Array.isArray(ids) && ids.length === 2 && ids.every(v => typeof v==='string')) {
+          const [a,b] = [from,to].map((select,i) => [...select.options].find(o => o.dataset.choice === ids[i]));
+          if (a && b && a.value !== b.value && (!to.value || to.value===b.value) &&
+              (a.value===initialSource || dialog.closest('#mx-dialog'))) {
+            from.value = a.value;
+            to.value = b.value;
+            last.hidden = false;
+          }
+        }
+      } catch { /* Storage is optional. */ }
+    }
+    last.querySelector('button').addEventListener('click',() => {
+      if (active) return;
+      try { sessionStorage.removeItem(storageKey); } catch { /* Private tab. */ }
+      from.value = initialSource;
+      to.value = '';
+      to.dispatchEvent(new Event('change',{bubbles:true}));
+    });
     let active;
+    updatePair();
     button.disabled = !from.value || !to.value;
     route.addEventListener('change', event => {
       if (event.target !== from && event.target !== to) return;
+      last.hidden = true;
       updatePair();
       choices.hidden = true;
       search.value = '';
@@ -1313,6 +1545,9 @@ const awgChart = {
       const controller = new AbortController();
       active = controller;
       choices.hidden = extend.hidden = true;
+      last.hidden = true;
+      try { sessionStorage.setItem(storageKey,JSON.stringify([choice(from),choice(to)])); }
+      catch { /* Checking still works without browser storage. */ }
       search.disabled = from.disabled = to.disabled = button.disabled = true;
       button.textContent = labels.busy;
       const progress = dialog.querySelector('#q-progress').content.firstElementChild.cloneNode(true);
@@ -1320,6 +1555,7 @@ const awgChart = {
       const ips = [from,to].map(s => s.selectedOptions[0].dataset.ip);
       progress.querySelector('small').textContent = labels.only.replace('{a}', ips[0]).replace('{b}', ips[1]);
       if (observe) {
+        progress.querySelector('b').textContent = dialog.querySelector('#q-progress').dataset.more;
         output.querySelectorAll('[data-observation]').forEach(node => node.remove());
         output.append(progress);
       } else output.replaceChildren(progress);

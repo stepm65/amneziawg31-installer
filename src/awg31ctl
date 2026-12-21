@@ -3342,7 +3342,8 @@ def udp_snapshot(peers, selected, before, stats, counts, masking):
             if len(unknown)>=10:
                 break
     known.sort(key=lambda row:row[0]!=selected)
-    return dict(known=known[:12],unknown=unknown,latest=latest,fresh=fresh,masking=masking)
+    identity = next((diagnostic_key({'public_key':key})[:16] for key,name in peers.items() if name==selected),'')
+    return dict(peer_id=identity,known=known[:12],unknown=unknown,latest=latest,fresh=fresh,masking=masking)
 
 
 def live_probe(cfg, data, peers):
@@ -4353,7 +4354,13 @@ def monitor_read(con, peer, data):
                 outages[-1][2] = at
             elif outages and not outages[-1][1] and at-outages[-1][2]<=interval*1.6:
                 outages[-1][1] = at
+        # Summarise closed intervals before limiting the list. Never charge gaps
+        # without samples or extrapolate an outage to the end of the window.
+        closed = [(end-begin,end) for begin,end,_ in outages if end is not None]
         out[target] = dict(summary=list(summary),points=[list(r) for r in points],
+                           downtime=sum(seconds for seconds,_ in closed),
+                           longest=max((seconds for seconds,_ in closed), default=0),
+                           restored=closed[-1][1] if closed else None,
                            outages=outages[-20:][::-1], total=len(outages))
     return dict(targets=out,start=start,end=now,bucket=bucket)
 

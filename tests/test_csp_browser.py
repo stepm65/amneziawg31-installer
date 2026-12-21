@@ -93,7 +93,15 @@ def test_quality_dialogs(ui,monkeypatch,engine):
         assert not address.evaluate('e=>e.checkValidity()')
         address.fill('192.0.2.9')
         assert address.evaluate('e=>e.checkValidity()')
-        page.locator('.q-meta a').click()
+        links = page.locator('#quality .q-links a')
+        assert links.count()==4
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
+        for width in (1740,1440,1280):
+            page.set_viewport_size({'width':width,'height':940})
+            page.evaluate('document.fonts.ready')
+            assert links.evaluate_all('els => new Set(els.map(e => Math.round(e.getBoundingClientRect().top))).size')==1
+        page.set_viewport_size({'width':390,'height':660})
+        page.locator('.q-links a[href*="view=history"]').click()
         page.locator('section#q-dialog').wait_for()
         page.locator('#q-3').check()
         assert page.locator('#q-1').is_disabled()
@@ -103,14 +111,65 @@ def test_quality_dialogs(ui,monkeypatch,engine):
         assert page.locator('.q-modal .modal-body').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
         page.locator('.cp-mobile select').select_option(label='Диагностика')
         page.locator('.q-route').click()
+        page.wait_for_load_state('domcontentloaded')
         page.locator('#q-route [name=destination]').select_option('gamma')
         assert not calls
         page.locator('.btn-primary[form=q-route]').click()
         page.locator('#q-route-results .auto-stats').wait_for(timeout=6000)
         assert 'двусторонний обмен' in page.locator('#q-route-results').inner_text()
         assert calls[0]['source']=='alpha' and calls[0]['destination']=='gamma'
+        assert page.locator('.cp-totals strong').all_text_contents()==['12','10']
+        page.reload()
+        assert page.locator('#q-route [name=destination]').input_value()=='gamma'
+        assert page.locator('#cp-last').is_visible()
+        page.locator('#cp-last button').click()
+        assert not page.locator('#q-route [name=destination]').input_value()
         page.locator('#q-route [name=source]').select_option('gamma')
         assert not page.locator('#q-route-results .auto-stats').count()
+        browser.close()
+
+
+@pytest.mark.parametrize('engine', ENGINES)
+def test_full_client_diagnostics(ui,monkeypatch,engine):
+    import hashlib
+    from test_monitor112 import link_ui
+    app,client,_,path=link_ui(ui,monkeypatch)
+    before=app.ctl
+    calls=[]
+    def fake(op,data=None):
+        if op=='client-mtu' and not data.get('quality'):
+            calls.append('mtu')
+            assert 'trial' not in data and not data.get('host')
+            return dict(status='pass',samples=[[1380,3]],candidate=1380,ip='10.77.10.2',
+                        peer_id=hashlib.sha256(b'abc').hexdigest()[:16],configured=1380,live=1380)
+        if op=='client-mtu':
+            calls.append('quality')
+        result=before(op,data)
+        if op=='probe':
+            calls.append('udp')
+            result.update(port=45678,peer_id=hashlib.sha256(b'abc').hexdigest()[:16])
+        return result
+    monkeypatch.setattr(app,'ctl',fake)
+    serve=serve_from(client)
+    def handle(route):
+        if route.request.method=='GET':
+            return serve(route)
+        reply=client.post(urlsplit(route.request.url).path,content=route.request.post_data,
+                          headers={'content-type':route.request.headers['content-type'],
+                                   'accept':route.request.headers['accept']},follow_redirects=False)
+        headers={k:v for k,v in reply.headers.items() if k in ('location','content-type')}
+        route.fulfill(status=reply.status_code,headers=headers,body=reply.content)
+    with playwright.sync_playwright() as runtime:
+        browser=launch(runtime,engine)
+        page=browser.new_page(viewport={'width':390,'height':710})
+        page.route('**/*',handle)
+        page.goto('http://panel.test'+path)
+        assert not calls
+        page.locator('#cp-suite button').click()
+        page.locator('#cp-suite progress[value="10"]').wait_for(timeout=15000)
+        page.locator('[data-check=udp]').get_by_text('UDP-пакеты в обе стороны',exact=False).wait_for(timeout=6000)
+        assert calls==['quality','mtu','udp']
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
         browser.close()
 
 

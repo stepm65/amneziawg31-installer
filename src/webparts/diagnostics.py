@@ -16,6 +16,8 @@ def client_quality_test(request: Request, name: str, csrf: str = Form(...), inte
         request.session.pop('quality_error', None)
     else:
         request.session['quality_error'] = dict(result, name=name, iface=iface, ts=time.time())
+    if request.headers.get('accept')=='application/json':
+        return JSONResponse({'status':result['status']},headers={'Cache-Control':'no-store'})
     return RedirectResponse(f'/servers/{iface}/clients/{quote(name,safe="")}/diagnostics#quality', status_code=303)
 
 
@@ -63,7 +65,7 @@ def quality_data(request, state, peer, t, lang):
     ok = not measurement['loss'] and ref in (None, 20)
     if not ok:
         notes.append(t('quality_retry' if measurement['received'] and ref != 0 else 'quality_silent'))
-    return measurement, who+' · '+stamp, ok, notes
+    return measurement, who+' · '+stamp+' · '+ago_text(lang,max(0,now-measurement['ts'])), ok, notes
 
 
 QUALITY_KEYS = ('avg', 'jitter', 'loss', 'received')
@@ -96,7 +98,7 @@ def quality_row(request, peer, data, path, t, lang):
     host = m['target'] if m and m['target'] != peer['ip'] else ''
     body = quality_plot(m, t, lang) if m else ''
     if notes:
-        body += f'<div class="q-line">{icon("info",16)}<span>{h(" ".join(notes))}</span></div>'
+        body += f'<div class="q-line cp-notice">{icon("info",16)}<span>{h(" ".join(notes))}</span></div>'
     lans = [str(n) for n in map_lans(peer)]
     form = ''
     busy = h(t('mtu_busy'))
@@ -116,13 +118,14 @@ def quality_row(request, peer, data, path, t, lang):
         <button type="submit" class="quiet-link" data-busy-text="{busy}">{h(t('quality_test'))} · {h(peer['ip'])}</button></form>'''
     return f'''<div class="nm-test {cls}" id="quality">{icon(glyph,20)}<div><h3>{h(t('quality_title'))}</h3>
         <small>{h(detail)}</small></div><form class="q-action" method="post" action="{action}">{csrf(request)}
-        <input type="hidden" name="host" value="{h(host)}"><button type="submit" class="btn btn-secondary btn-small"
+        <input type="hidden" name="host" value="{h(host)}"><button type="submit" class="btn btn-primary"
         data-busy-text="{busy}">{h(button)}</button></form><div class="q-body">{body}
-        <div class="q-meta">{form}<a class="quiet-link" href="{h(path)}?view=history#quality">{icon("clock",15)}
-        {h(t('quality_history'))}</a>{direct}</div><div class="link-row">
+        <div class="q-meta">{form}{direct}</div>
+        <nav class="q-links" aria-label="{h(t('quality_title'))}">
+        <a class="quiet-link" href="{h(path)}?view=history#quality">{icon("clock",15)}{h(t('quality_history'))}</a>
         <a class="quiet-link" href="{h(path)}?view=monitor#quality">{icon('activity',15)}{h(t('mon_settings'))}</a>
         <a class="quiet-link" href="{h(path)}?view=connections#quality">{icon('clock',15)}{h(t('mon_events'))}</a>
-        <a class="quiet-link" href="{h(path)}?view=udp#quality">{icon('radio',15)}{h(t('mon_udp'))}</a></div></div></div>'''
+        <a class="quiet-link" href="{h(path)}?view=udp#quality">{icon('radio',15)}{h(t('mon_udp'))}</a></nav></div></div>'''
 
 
 def diagnostic_dialog(title, glyph, body, buttons, t):
@@ -141,6 +144,28 @@ def path_line(title, detail, glyph='check', tip=False):
     text = h(detail) if tip else f'<small>{h(detail)}</small>'
     return (f'<div class="{cls}"><span class="{color}">{icon(glyph,18)}</span>'
             f'<div><{tag}>{h(title)}</{tag}>{text}</div></div>')
+
+
+def pair_flow(result, iface, t, seconds):
+    counts = result.get('counts')
+    if counts is None:
+        return ''
+    names, ips = result['names'], result['ips']
+    firewall = result.get('firewall') or ['unknown','unknown']
+    def node(label,ip,glyph):
+        return f'<div class="cp-node">{icon(glyph,21)}<b>{h(label)}</b><small>{h(ip)}</small></div>'
+    arrows, totals = [], []
+    for i,n in enumerate(counts):
+        blocked = firewall[i] in ('drop','reject')
+        tone = 'blocked' if blocked else 'active' if n else 'silent'
+        arrows.append(f'<i class="cp-arrow {tone}"></i>')
+        totals.append(f'<div class="cp-line"><div><b>{h(names[i])} → {h(names[1-i])}</b>'
+                      f'<small>{h(t("cp_packets").format(seconds=seconds))}</small></div>'
+                      f'<strong class="{"" if n else "cp-zero"}">{int(n)}</strong></div>')
+    road = '<div class="cp-road">'+''.join(arrows)+'</div>'
+    return ('<div class="cp-route">'+node(names[0],ips[0],'network')+road+
+            node(iface,t('selected_server'),'server')+road+node(names[1],ips[1],'network')+
+            '</div><div class="cp-totals">'+''.join(totals)+'</div>')
 
 
 def path_results(result, iface, t, lang):
@@ -209,8 +234,19 @@ def path_results(result, iface, t, lang):
         else:
             title = title or t('path_quiet' if ok else 'path_partial')
             details.append(t('path_idle'))
-        rows = [rows[0], path_line(title,' '.join(details),glyph,True),
-                f'<details><summary>{h(t("cp_details"))}</summary><div class="link-stack">{"".join(rows[1:])}</div></details>']
+        if counts is not None and not blocks:
+            if all(counts):
+                details.insert(0,title)
+                title, glyph = t('cp_confirmed'), 'check'
+            elif not any(counts):
+                details.insert(0,title)
+                title = t('cp_no_flow')
+            else:
+                details.append(t('cp_reverse'))
+        tone = 'blocked' if blocks else 'confirmed' if counts and all(counts) else 'partial' if counts and any(counts) else 'idle'
+        description = ' '.join(s.rstrip('.')+'.' for s in details)
+        verdict = f'<div class="cp-{tone}">'+path_line(title,description,glyph,True)+'</div>'
+        rows = [verdict, pair_flow(result,iface,t,15), *rows]
     return ''.join(rows)
 
 
@@ -244,6 +280,7 @@ def run_peer_path(request: Request, interface: str, name: str, csrf: str = Form(
                 verdict = 'path_exchange' if all(counts) else 'path_one' if any(counts) else 'cp_quiet'
                 note = t('cp_watch').format(a=source,b=destination,n=counts[0],m=counts[1]) if any(counts) else t('cp_idle')
                 content = path_line(t(verdict),note,'check' if all(counts) else 'info',True)
+                content += pair_flow(result,interface,t,60)
         else:
             content = path_results(result,interface,t,lang)
     elif status=='waiting':
@@ -262,10 +299,14 @@ def path_dialog(request, path, state, source_name, destination, t, on_map=False)
     names = {p['name'] for p in peers}
     if (source_name and source_name not in names) or (destination and (destination not in names or destination==source_name)):
         raise HTTPException(400)
+    # Keep only opaque per-session identifiers in the tab. A replaced peer must be selected again.
+    def choice_id(p):
+        key = (request.session.get('sid',''),selected_server(request),p['name'],p['ip'],p.get('public_key',''))
+        return hashlib.sha256(json.dumps(key).encode()).hexdigest()[:24]
     def select(field,label,value):
-        options = ''.join(f'<option value="{h(p["name"])}" data-ip="{h(p["ip"])}"{" selected" if p["name"] == value else ""}>'
+        options = ''.join(f'<option value="{h(p["name"])}" data-choice="{choice_id(p)}" data-ip="{h(p["ip"])}"{" selected" if p["name"] == value else ""}>'
                           f'{h(p["name"])} · {h(p["ip"])}</option>' for p in peers)
-        return f'''<label class="field">{h(label)}<select name="{field}" required>
+        return f'''<label class="field">{h(label)}<select name="{field}" autocomplete="off" required>
             <option value="">{h(t('quality_select'))}</option>{options}</select></label>'''
     body = f'''<form id="q-route" method="post" action="{h(path)}/path"
         data-prefix="/servers/{h(selected_server(request))}/clients/"
@@ -275,10 +316,12 @@ def path_dialog(request, path, state, source_name, destination, t, on_map=False)
         <div class="q-picker">{select('source',t('quality_from'),source_name)}
         {select('destination',t('quality_to'),destination)}</div>
         <label class="field cp-search"><input type="search" autocomplete="off" placeholder="{h(t('cp_search'))}" aria-label="{h(t('cp_search'))}"></label>
-        <div class="cp-choices" hidden></div></form>
+        <div class="cp-choices" hidden></div>
+        <div class="cp-line" id="cp-last" hidden><small>{h(t('cp_pair_saved'))}</small>
+        <button type="button" class="quiet-link">{h(t('cp_clear_pair'))}</button></div></form>
         <div id="q-route-results" class="q-path" aria-live="polite">
         {path_line(t('path_intro'),(t('cp_pick')+' '+t('path_help')) if len(peers)>1 else t('mx_few'),'info',True)}</div>
-        <template id="q-progress"><div class="q-tip auto-progress">
+        <template id="q-progress" data-more="{h(t('cp_watch_more'))}"><div class="q-tip auto-progress">
         <div class="q-intro"><b>{h(t('path_watch'))}</b><span class="q-label"></span></div>
         <progress value="0" max="15" aria-label="{h(t('path_watch'))}"></progress><small></small></div></template>'''
     controls = (f'<button type="submit" form="q-route" class="btn btn-secondary" id="q-more" hidden>{h(t("cp_more"))}</button>'

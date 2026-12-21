@@ -3,6 +3,13 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.13.1] — 2026-12-21
+
+- Run client diagnostics in sequence with progress, results and recommendations. Repeat individual tests on their own tabs. Quality chart shortcuts now share a row on wide screens.
+- Pair checks remember the last selection during the session and show packet directions and counts. Separate idle traffic, one-way traffic and confirmed FORWARD blocks.
+- Monitoring keeps the VPN or LAN target across periods and reports. Show outage duration and last recovery. Hide the missing-reply legend when every check received a reply.
+- Highlight unsaved client changes, allow discarding them and confirm saves. Add space below the action buttons.
+
 ## [1.13.0] — 2026-12-21
 
 - Seven sections organize each client page. Use the local side menu on desktop or the section selector on a phone. Each tab has a direct URL.
