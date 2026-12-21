@@ -88,8 +88,8 @@ def client_overview(request, peer, t, lang):
     stamp = (peer.get('stats') or {}).get('handshake')
     now = int(time.time())
     last = ago_text(lang,max(0,now-int(stamp))) if stamp else t('never')
-    cfg = peer.get('monitor') or {}
-    samples = peer.get('monitor_state') or {}
+    cfg = (peer.get('monitor') or {}) if is_admin(request) else {}
+    samples = (peer.get('monitor_state') or {}) if is_admin(request) else {}
     checked = samples.get('at',0)
     def metric(kind,ip):
         sample = samples.get(ip,{})
@@ -252,15 +252,19 @@ def detail(request: Request, name: str, interface: str = ''):
     </div>'''
     policy_form=f'''<section class="card detail-card client-policy" data-cp="profile limits">
       <div class="section-title"><h2>{icon('lock',20)}{h(t('cp_access'))}</h2></div>
-      <form method="post" action="/client/{name_url}/policy">{csrf(request)}
-      <div data-cp="profile"><div class="fields-grid">
+      <form method="post" action="/client/{name_url}/policy" data-cp="profile">{csrf(request)}
+      <input type="hidden" name="part" value="profile">
+      <div class="fields-grid">
         {owner_select(owners_all(), obj.get('owner_id') or '', 'policy-owner', lang)}
         {group_field(obj.get('group_name',''), 'policy', lang, known_groups(request))}
         {form_field('comment',obj.get('comment',''),t('comment'),required=False,field_id='policy-comment')}
         <p>Telegram ID · {h(obj.get('telegram_id') or '—')}</p>
       </div>
-      <label class="check-field"><input type="checkbox" name="owner_export" value="1"{' checked' if obj.get('owner_export') else ''}><span>{h(t('owner_export'))}</span></label></div>
-      <div data-cp="limits">
+      <label class="check-field"><input type="checkbox" name="owner_export" value="1"{' checked' if obj.get('owner_export') else ''}><span>{h(t('owner_export'))}</span></label>
+      <button class="btn btn-primary" type="submit">{h(t('cp_save'))}</button>
+      </form>
+      <form method="post" action="/client/{name_url}/policy" data-cp="limits">{csrf(request)}
+      <input type="hidden" name="part" value="limits">
       <p class="info-line">{h(t('policy_note'))}</p>
       <p>{h(t('usage'))} · <strong>{h(gib_format(obj.get('used_bytes',0)))} GiB</strong></p>
       <div class="fields-grid">
@@ -268,8 +272,8 @@ def detail(request: Request, name: str, interface: str = ''):
         {form_field('quota_gib',gib_format(obj.get('traffic_limit_bytes',0)),t('quota'),required=False,field_id='policy-quota')}
         {policy_extra_fields({**obj,'_lang':lang}, 'policy', include_group=False)}
       </div><details class="cp-schedule"{' open' if obj.get('schedule') else ''}>
-        <summary>{h(t('sched_title'))}</summary>{schedule_fields(obj.get('schedule') or '', t)}</details></div>
-      <button class="btn btn-primary" type="submit"><span data-cp="profile">{h(t('cp_save'))}</span><span data-cp="limits">{h(t('save_policy'))}</span></button>
+        <summary>{h(t('sched_title'))}</summary>{schedule_fields(obj.get('schedule') or '', t)}</details>
+      <button class="btn btn-primary" type="submit">{h(t('save_policy'))}</button>
       </form></section>'''
     rekeyed = (f'<p class="bulk-notice" role="status">{icon("key",16)}<span>{h(t("rekeyed"))}</span></p>'
                if request.query_params.get('rekeyed') == '1' else '')
@@ -365,17 +369,26 @@ async def client_network(request: Request, name: str, interface: str = ''):
 async def policy_update(request: Request, name: str, interface: str = ''):
     form=await request.form()
     require_csrf(request,form.get('csrf',''))
-    payload={'name':name,'comment':str(form.get('comment','')),
-             'expires_at':str(form.get('expires_at','')),
-             'traffic_limit_bytes':gib_bytes(form.get('quota_gib','0')),
-             **owner_choice(form),
-             'owner_export':form.get('owner_export')=='1', **policy_extras(form)}
-    if form.get('schedule_present') == '1':
-        payload['schedule'] = schedule_from_form(form)
+    # Older clients submit both sections. New forms only write their own fields.
+    part = form.get('part','')
+    if part not in ('','profile','limits'):
+        raise HTTPException(400)
+    payload = {'name':name}
+    if part != 'limits':
+        payload.update(comment=str(form.get('comment','')), **owner_choice(form),
+                       owner_export=form.get('owner_export')=='1',
+                       group=' '.join(str(form.get('group','')).split())[:64])
+    if part != 'profile':
+        limits = policy_extras(form)
+        limits.pop('group')
+        payload.update(expires_at=str(form.get('expires_at','')),
+                       traffic_limit_bytes=gib_bytes(form.get('quota_gib','0')), **limits)
+        if form.get('schedule_present') == '1':
+            payload['schedule'] = schedule_from_form(form)
     try: control(request,'client-policy',payload)
     except RuntimeError as exc: return error_page(request,tr(lang_of(request),'error'),exc)
     audit_event('client_modified',f'{selected_server(request)}/{name}')
-    return RedirectResponse(scoped_client(request,name),status_code=303)
+    return RedirectResponse(scoped_client(request,name) + ('?tab='+part if part else ''),status_code=303)
 
 
 @app.get('/api/history')
@@ -611,7 +624,7 @@ async def client_invite_revoke(request: Request, name: str, interface: str = '')
     if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
     try: control(request, 'client-invite', {'name': name, 'action': 'revoke'})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
-    return RedirectResponse(scoped_client(request, name), status_code=303)
+    return RedirectResponse(scoped_client(request, name)+'?tab=issue', status_code=303)
 
 
 @app.post('/client/{name}/invite')
@@ -645,7 +658,7 @@ async def client_invite_create(request: Request, name: str, interface: str = '')
       <div class="invite-text"><label class="field" for="invite-link"><span>{h(t('invite_link'))}</span>
       <input id="invite-link" class="mono" readonly value="{h(link)}"></label>
       <div class="cfgx-actions"><button class="btn btn-primary" type="button" data-copy-target="invite-link">{h(t('copy'))}</button>
-      <a class="btn btn-secondary" href="{h(scoped_client(request, name))}">{h(t('invite_back'))}</a></div>
+      <a class="btn btn-secondary" href="{h(scoped_client(request, name))}?tab=issue">{h(t('invite_back'))}</a></div>
       <p class="access-hint">{h(t('invite_once'))}</p></div></div>
       <p class="sr-only" aria-live="polite" id="copy-status" data-copy-ok="{h(t('copy_ok'))}" data-copy-failed="{h(t('copy_failed'))}"></p>
     </section>'''

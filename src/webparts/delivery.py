@@ -224,7 +224,7 @@ def sub_link_page(request, name, url, site, lang, created=''):
       <p class="info-line">{icon('info',14)}<span>{h(hint)}</span></p>
       <label class="field" for="sub-link"><span>{h(t('sub_link'))}</span><input id="sub-link" class="mono" readonly value="{h(url)}"></label>
       <div class="cfgx-actions"><button class="btn btn-primary" type="button" data-copy-target="sub-link">{h(t('copy'))}</button>
-      <a class="btn btn-secondary" href="{h(scoped_client(request, name))}">{h(t('invite_back'))}</a></div>
+      <a class="btn btn-secondary" href="{h(scoped_client(request, name))}?tab=issue&amp;delivery=subscription">{h(t('invite_back'))}</a></div>
       {f'<p class="info-line">{icon("lock",14)}<span>{h(t("sub_pinned"))}</span></p>' if pin else ''}
       <h3 class="sub-script-title">{h(t('sub_script'))}</h3>
       <p class="access-hint">{h(t('sub_script_hint'))}</p>
@@ -245,7 +245,7 @@ async def subscription_revoke(request: Request, name: str, interface: str = ''):
     try: control(request, 'sub-token', {'name': name, 'action': 'revoke'})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
     audit_event('subscription_revoked', f'{selected_server(request)}/{name}')
-    return RedirectResponse(scoped_client(request, name), status_code=303)
+    return RedirectResponse(scoped_client(request, name)+'?tab=issue&delivery=subscription', status_code=303)
 
 
 @app.post('/client/{name}/subscription/unbind')
@@ -256,7 +256,7 @@ async def subscription_unbind(request: Request, name: str, interface: str = ''):
     try: control(request, 'sub-token', {'name': name, 'action': 'unbind'})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
     audit_event('subscription_unbound', f'{selected_server(request)}/{name}')
-    return RedirectResponse(scoped_client(request, name), status_code=303)
+    return RedirectResponse(scoped_client(request, name)+'?tab=issue&delivery=subscription', status_code=303)
 
 
 ROTATE_PARTS = ('port', 'obfuscation', 'key', 'client_keys')

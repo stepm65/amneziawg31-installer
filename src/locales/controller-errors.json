@@ -187,6 +187,7 @@
  "ru": {
   "Invalid monitor settings": "Проверьте интервал, порог задержки и процент потерь",
   "Invalid filter": "Недопустимый фильтр",
+  "Invalid measurement filter": "Недопустимый фильтр замеров",
   "Invalid monitor window": "Недопустимый период мониторинга",
   "Invalid probe token": "Недопустимый идентификатор проверки",
   "Invalid probe phase": "Недопустимый этап проверки",

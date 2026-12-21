@@ -160,7 +160,7 @@ def once_link_page(request, name, url, result, lang, shown=False):
       <p class="info-line">{icon('info',14)}<span>{h(hint)}</span></p>
       <label class="field" for="once-link"><span>{h(t('once_link'))}</span><input id="once-link" class="mono" readonly value="{h(url)}"></label>
       <div class="cfgx-actions"><button class="btn btn-primary" type="button" data-copy-target="once-link">{h(t('copy'))}</button>
-      <a class="btn btn-secondary" href="{h(scoped_client(request, name))}">{h(t('invite_back'))}</a></div>
+      <a class="btn btn-secondary" href="{h(scoped_client(request, name))}?tab=issue&amp;delivery=once">{h(t('invite_back'))}</a></div>
       <p class="access-hint">{h(t('once_again'))}</p>
       <p class="sr-only" aria-live="polite" id="copy-status" data-copy-ok="{h(t('copy_ok'))}" data-copy-failed="{h(t('copy_failed'))}"></p>
     </section>"""
@@ -175,7 +175,7 @@ async def once_revoke(request: Request, name: str, interface: str = ''):
     try: control(request, 'once-link', {'name': name, 'action': 'revoke'})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
     audit_event('once_link_revoked', f'{selected_server(request)}/{name}')
-    return RedirectResponse(scoped_client(request, name), status_code=303)
+    return RedirectResponse(scoped_client(request, name)+'?tab=issue&delivery=once', status_code=303)
 
 
 def _before_catch_all(*paths):

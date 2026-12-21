@@ -53,15 +53,21 @@
   mobile.addEventListener('change', () => {
     const destination = mobile.value;
     render();
-    location.assign(destination);
+    navigate(destination);
   });
   const delivery = panel.querySelectorAll('[data-issue]');
   function issue(key) {
     for (const button of delivery) button.setAttribute('aria-pressed',String(button.dataset.issue === key));
     panel.querySelectorAll('[data-delivery]').forEach(group => {group.hidden = group.dataset.delivery !== key;});
   }
-  for (const button of delivery) button.addEventListener('click',() => issue(button.dataset.issue));
-  issue('invite');
+  for (const button of delivery) button.addEventListener('click',() => {
+    issue(button.dataset.issue);
+    const url = new URL(location.href);
+    url.searchParams.set('delivery',button.dataset.issue);
+    history.replaceState(null,'',url);
+  });
+  const method = new URL(location.href).searchParams.get('delivery');
+  issue([...delivery].some(button => button.dataset.issue === method) ? method : 'invite');
   const fields = [...panel.querySelectorAll('#net-form,.client-policy form,[data-route-form],#link-settings form')];
   const snapshot = form => new URLSearchParams(new FormData(form)).toString();
   const saved = new Map();
@@ -84,14 +90,27 @@
     });
   }
   panel.addEventListener('cp-saved',() => {leaving = true;});
+  function navigate(destination) {
+    if (!dirty()) return location.assign(destination);
+    const warning = document.querySelector('.awg-confirm-dialog').cloneNode(true);
+    warning.querySelector('p').textContent = panel.dataset.unsaved;
+    warning.querySelector('[data-cancel]').onclick = () => warning.close();
+    warning.querySelector('[data-accept]').onclick = () => {
+      warning.close();
+      leaving = true;
+      location.assign(destination);
+    };
+    warning.addEventListener('close', () => warning.remove(), {once:true});
+    document.body.append(warning);
+    warning.showModal();
+  }
   panel.addEventListener('click',event => {
     const link = event.target.closest('a[href]');
     if (!link || link.hasAttribute('download') || event.ctrlKey || event.metaKey || event.shiftKey ||
         link.target || link.search.includes('report=true')) return;
     if (dirty()) {
-      if (!window.confirm(panel.dataset.unsaved)) {event.preventDefault();return;}
-      leaving = true;
-      setTimeout(() => {leaving = false;}, 0);
+      event.preventDefault();
+      navigate(link.href);
     }
   });
 })();

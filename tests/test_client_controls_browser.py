@@ -234,6 +234,23 @@ def test_network_review_preserves_input_and_only_writes_after_confirmation(page,
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
 
 
+def test_unsaved_client_changes_and_old_network_link(page):
+    page.set_viewport_size({'width':1360,'height':840})
+    path = 'http://panel.test/servers/awg0/clients/alpha'
+    page.goto(path+'#client-network')
+    field = page.locator('#edit-routed-subnets')
+    field.fill('192.168.10.0/24')
+    link = page.locator('.cp-rail a[href$="?tab=config"]')
+    link.click()
+    page.locator('.awg-confirm-dialog[open] [data-cancel]').click()
+    assert field.input_value() == '192.168.10.0/24'
+    link.click()
+    page.locator('.awg-confirm-dialog[open] [data-accept]').click()
+    page.wait_for_url(path+'?tab=config')
+    assert page.locator('#cfgx-panel-conf').is_visible()
+    assert not field.is_visible()
+
+
 def test_template_blocks_go_in_with_their_own_comments(page):
     """A template adds only the blocks whose commands are missing, each with its comment, set apart by a blank line."""
     import web

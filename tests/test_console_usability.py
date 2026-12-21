@@ -67,6 +67,24 @@ def test_russian_host_metric_labels(ui):
         assert label in root
 
 
+def test_client_sections_only_save_their_own_fields(ui):
+    _, client, calls = ui
+    path = '/servers/awg1/clients/beta'
+    for part in ('profile','limits'):
+        form = {'csrf':token(client.get(path)), 'part':part, 'comment':'NAS', 'quota_gib':'1',
+                'owner_export':'1', 'group':'Lab'}
+        response = client.post(path+'/policy',data=form,follow_redirects=False)
+        assert response.status_code == 303
+        assert response.headers['location'] == path+'?tab='+part
+        payload = [data for op,data in calls if op == 'client-policy'][-1]
+        if part == 'profile':
+            assert payload['comment'] == 'NAS' and payload['group'] == 'Lab'
+            assert not {'expires_at','traffic_limit_bytes','schedule','speed_limit_mbit'} & payload.keys()
+        else:
+            assert payload['traffic_limit_bytes'] == 1024**3
+            assert not {'comment','owner_export','group','owner_id'} & payload.keys()
+
+
 def test_client_expiry_edit_preserves_time_and_submits_single_value(ui):
     app, client, calls = ui
     original = app.ctl
