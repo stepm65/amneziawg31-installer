@@ -34,13 +34,13 @@ def group_field(value, prefix, lang, groups=()):
             f'<datalist id="{prefix}-groups">{options}</datalist><small>{h(tr(lang, "group_hint"))}</small></label>')
 
 
-def policy_extra_fields(obj, prefix):
+def policy_extra_fields(obj, prefix, include_group=True):
     # Download and upload stand side by side; the group follows them.
     return (form_field('speed_limit_mbit', str(int(obj.get('speed_limit_mbit') or 0)), tr(obj['_lang'], 'speed_down'),
                          tr(obj['_lang'], 'speed_down_hint'), required=False, field_id=prefix + '-speed')
             + form_field('speed_up_mbit', str(int(obj.get('speed_up_mbit') or 0)), tr(obj['_lang'], 'speed_up'),
                          tr(obj['_lang'], 'speed_up_hint'), required=False, field_id=prefix + '-speed-up')
-            + group_field(obj.get('group_name', ''), prefix, obj['_lang'], obj.get('_groups', ()))
+            + (group_field(obj.get('group_name', ''), prefix, obj['_lang'], obj.get('_groups', ())) if include_group else '')
             + f'<label class="check-field"><input type="checkbox" name="quota_monthly" value="1"'
               f'{" checked" if obj.get("quota_period") == "monthly" else ""}><span>{h(tr(obj["_lang"], "quota_monthly"))}</span></label>')
 

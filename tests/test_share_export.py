@@ -117,9 +117,9 @@ def test_authenticated_tab_qrs_download_and_no_cache(tmp_path,monkeypatch):
     page = client.get('/client/Laptop')
     assert page.status_code == 200
     assert 'AmneziaVPN Link' in page.text
-    assert 'cfgx-tab-conf' in page.text
-    assert 'cfgx-tab-vpn' in page.text
-    assert 'role="tabpanel"' in page.text
+    for tab, panel in [('config','conf'), ('vpn','vpn')]:
+        assert f'href="/client/Laptop?tab={tab}"' in page.text
+        assert f'id="cfgx-panel-{panel}" data-cp="{tab}"' in page.text
     assert 'clientPrivateBase64key' in page.text
     assert 'Cache-Control' in page.headers
     assert page.headers['Cache-Control'] == 'no-store'

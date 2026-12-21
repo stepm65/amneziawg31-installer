@@ -51,14 +51,15 @@ def test_link_dialogs(ui,monkeypatch,engine):
         page.route('**/*',handle)
         for view in ('monitor','connections','udp'):
             page.goto('http://panel.test'+path+'?view='+view)
-            page.locator('#q-dialog[open]').wait_for()
+            page.locator('section#q-dialog').wait_for()
+            assert not page.locator('dialog[open]').count()
             if view=='udp':
                 assert not calls
                 page.locator('[form=link-udp]').click()
                 page.locator('.link-packet').first.wait_for()
                 assert '192.0.2.1:34567' in page.locator('#link-result').inner_text()
             assert page.locator('#q-dialog .modal-body').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
-            page.locator('#q-dialog .modal-close').first.click()
+            assert page.locator('.cp-mobile select').is_visible()
         browser.close()
 
 
@@ -85,7 +86,7 @@ def test_quality_dialogs(ui,monkeypatch,engine):
         browser = launch(runtime,engine)
         page = browser.new_page(viewport={'width':390,'height':660})
         page.route('**/*',handle)
-        page.goto('http://panel.test'+path)
+        page.goto('http://panel.test'+path+'?view=quality')
         page.locator('#quality summary').click()
         address = page.locator('#q-ip')
         address.fill('127.0.0.1')
@@ -93,23 +94,64 @@ def test_quality_dialogs(ui,monkeypatch,engine):
         address.fill('192.0.2.9')
         assert address.evaluate('e=>e.checkValidity()')
         page.locator('.q-meta a').click()
-        page.locator('#q-dialog[open]').wait_for()
+        page.locator('section#q-dialog').wait_for()
         page.locator('#q-3').check()
         assert page.locator('#q-1').is_disabled()
         page.locator('#q-2').check()
         page.locator('[form=q-history]').click()
         page.locator('.q-compare').wait_for()
         assert page.locator('.q-modal .modal-body').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
-        page.locator('.q-modal .modal-close').first.click()
+        page.locator('.cp-mobile select').select_option(label='Диагностика')
         page.locator('.q-route').click()
         page.locator('#q-route [name=destination]').select_option('gamma')
         assert not calls
-        page.locator('[form=q-route]').click()
+        page.locator('.btn-primary[form=q-route]').click()
         page.locator('#q-route-results .auto-stats').wait_for(timeout=6000)
         assert 'двусторонний обмен' in page.locator('#q-route-results').inner_text()
         assert calls[0]['source']=='alpha' and calls[0]['destination']=='gamma'
         page.locator('#q-route [name=source]').select_option('gamma')
         assert not page.locator('#q-route-results .auto-stats').count()
+        browser.close()
+
+
+@pytest.mark.parametrize('engine', ENGINES)
+def test_matrix_manual_start_and_pair_on_map(ui,monkeypatch,engine):
+    from test_monitor112 import link_ui
+    app,client,_,_ = link_ui(ui,monkeypatch)
+    base = app.ctl
+    requests = []
+    def fake(op,data=None):
+        if op=='monitor-now':
+            requests.append(data)
+            return dict(status='ok',at=100,peers=[['alpha','10.77.10.2'],['gamma','10.77.10.3']],
+                        flows=[[0,1],[1,0]],counts=[12,10],blocked=[])
+        result = base(op,data)
+        if op=='list' and len(result.get('clients',[]))==1:
+            result['clients'].append(dict(result['clients'][0],name='gamma',ip='10.77.10.3'))
+        return result
+    monkeypatch.setattr(app,'ctl',fake)
+    serve = serve_from(client)
+    def handle(route):
+        if route.request.method=='GET':
+            return serve(route)
+        reply = client.post(urlsplit(route.request.url).path,content=route.request.post_data,
+                            headers={'content-type':route.request.headers['content-type']})
+        route.fulfill(status=reply.status_code,content_type='application/json',body=reply.content)
+    with playwright.sync_playwright() as runtime:
+        browser = launch(runtime,engine)
+        page = browser.new_page(viewport={'width':390,'height':750})
+        page.route('**/*',handle)
+        page.goto('http://panel.test/servers/awg0/network')
+        page.locator('[data-modal-open=mx-dialog]').click()
+        assert page.locator('#q-route select').first.is_visible()
+        page.locator('[data-mode=matrix]').click()
+        assert page.locator('#mx-board a').first.is_visible() and not requests
+        page.locator('[form=mx-form]').click()
+        page.locator('#mx-board .mx-both').first.click()
+        assert '12 / 10' in page.locator('#mx-picked').inner_text()
+        page.locator('#mx-picked button').click()
+        assert page.locator('#q-route [name=destination]').input_value()=='gamma'
+        assert requests==[dict(interface='awg0',matrix=True)]
         browser.close()
 
 
