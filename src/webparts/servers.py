@@ -399,6 +399,10 @@ def server_content(request: Request, section: str = 'overview'):
             ('schedule', bool(c.get('schedule'))), ('routing', bool(c.get('routing'))), ('shared', bool(c.get('shared_at'))),
             ('expiring', bool(c.get('expires_at')) and active and c['expires_at'] <= soon),
             ('recent', bool(hs) and now_ts - hs <= 86400), ('quota_near', quota_near(c))))
+        if is_admin(request):
+            status = monitor_status(c,now_ts)
+            if status:
+                flag_on.update({'mon_all':True,'mon_'+status:True})
         flags = ' '.join(flag for flag, on in flag_on.items() if on)
         # Presence (is the tunnel up right now?) and access (is the client allowed?) are different questions.
         if hs:
@@ -438,7 +442,7 @@ def server_content(request: Request, section: str = 'overview'):
                    '</div></details></div>')
         rows += (f'<tr class="client-row" data-name="{h(c["name"].lower())}" data-ip="{h(c["ip"])}" data-enabled="{int(active)}" '
                  f'data-group="{h(group)}" data-flags="{flags}" data-text="{h(" ".join(x for x in (group, owner_name, c.get("comment") or "") if x).lower())}" '
-                 f'data-handshake="{hs}" data-traffic="{traffic_total}" data-presence="{"online" if is_online else "offline"}"><td><input class="peer-select" type="checkbox" form="bulk-delete-form" name="names" value="{name}" aria-label="{name}"></td><td class="client-name">'
+                 f'data-handshake="{hs}" data-traffic="{traffic_total}" data-presence="{"online" if is_online else "offline"}"><td><input class="peer-select" type="checkbox" form="bulk-delete-form" data-monitor="{h(c.get("monitor_revision",""))}" name="names" value="{name}" aria-label="{name}"></td><td class="client-name">'
                  # A dot on the client icon marks extra [Interface] lines (variant B chosen by the author).
                  + (f'<span class="client-icon has-extra" title="{h(t("extra_badge_hint"))}">{icon("server",16)}'
                     f'<span class="extra-dot" aria-hidden="true"></span><span class="sr-only">{h(t("extra_badge_hint"))}</span></span>'
@@ -466,6 +470,8 @@ def server_content(request: Request, section: str = 'overview'):
         f'<button type="button" class="filter-chip" data-client-chip="{chip}" aria-pressed="{"true" if chip == "all" else "false"}">'
         f'<span>{h(t("chip_" + chip))}</span><b>{sum(chip_matches(chip, c) for c in clients_all)}</b></button>'
         for chip in ('all', 'online', 'offline', 'disabled'))
+    mon_button = (f'<button type="button" class="btn btn-secondary btn-small" data-modal-open="mon-batch" '
+                  f'data-needs-selection disabled>{icon("activity",16)}{h(t("nav_monitoring"))}</button>' if is_admin(request) else '')
     clients = f'''<section class="card clients-card" id="clients">
         <div class="section-title"><div><span class="section-overline">PEERS / ACCESS</span>
         <h2>{icon('users',20)}{h(t('clients'))}</h2>
@@ -481,7 +487,7 @@ def server_content(request: Request, section: str = 'overview'):
           <option value="">{h(t('group_none'))}</option></select></label>
         <label class="table-filter"><span class="sr-only">{h(t('filter_state'))}</span><select id="client-state-filter" aria-label="{h(t('filter_state'))}">
           {''.join(f'<option value="{key}">{h(t("filter_" + (key or "all")))}</option>' for key in ('', 'expiring', 'stale', 'quota_near', 'quota', 'expired', 'recent', 'sub', 'owner', 'schedule', 'routing', 'shared'))}
-          </select></label>
+          {monitor_options(request,t)}</select></label>
         <span class="table-count mono" id="client-count" data-total="{len(clients_all)}" aria-live="polite">{len(clients_all)} {h('клиентов' if lang=='ru' else 'peers')}</span>
         <a class="btn btn-secondary btn-small" href="/servers/{h(state['interface'])}/export/clients.csv" download title="{h(t('export_csv_hint'))}">{icon('download',15)}{h(t('export_csv'))}</a></div></div>
         {bulk_notice(request, t)}
@@ -497,13 +503,14 @@ def server_content(request: Request, section: str = 'overview'):
         <button type="button" class="btn btn-secondary btn-small" data-modal-open="bulk-owner-modal" data-needs-selection disabled>{icon('users',15)}{h(t('owner'))}</button>
         <button id="bulk-extra-button" type="button" class="btn btn-secondary btn-small" data-modal-open="bulk-extra-modal" data-needs-selection disabled>{icon('file',16)}{h(t('extra_bulk'))}</button>
         {'<button type="button" class="btn btn-secondary btn-small" data-modal-open="bulk-routing-modal" data-needs-selection disabled>' + icon('route',15) + h(t('bulk_routing')) + '</button>' if state.get('mode') == 'full' else ''}
-        <button id="bulk-delete-button" type="submit" class="btn btn-danger btn-small" disabled>{icon('trash',16)}{h(t('bulk_delete'))}</button>
+        {mon_button}<button id="bulk-delete-button" type="submit" class="btn btn-danger btn-small" disabled>{icon('trash',16)}{h(t('bulk_delete'))}</button>
         <button type="button" class="bulk-clear" id="bulk-clear" aria-label="{h(t('selected_clear'))}" title="{h(t('selected_clear'))}">{icon('x',18)}</button></div></form>
         <div class="table-scroll"><table><thead><tr>
         <th><input type="checkbox" id="select-all-peers" aria-label="{h(t('select_all'))}"></th>{sort_head('name',t('name'))}{sort_head('ip',t('vpn_ip'))}{sort_head('presence',t('presence'))}<th>{h(t('mon_column'))}</th>{sort_head('status',t('access'))}
         {sort_head('traffic',t('traffic'))}<th class="actions-head">{h(t('actions'))}</th></tr></thead><tbody data-sortable-clients>{rows}</tbody></table></div>
         </section>
 
+        {monitor_batch_dialog(request,state['interface'],t)}
         <!-- Add client modal -->
         <dialog id="add-client-modal" class="awg-modal">
           <div class="modal-header"><h2>{icon('plus',20)}{h(t('add_client'))}</h2>
@@ -780,7 +787,7 @@ def server_content(request: Request, section: str = 'overview'):
             <button class="btn btn-secondary btn-small" type="submit" data-busy-text="{h(t('probe_running'))}">{icon('activity',15)}{h(t('probe_button'))}</button></form>
           </section></div>{overview_second_row(request, state, t, overview, friendly_size)}'''
     if section=='monitoring':
-        section_html = '<div class="server-monitor-stack">' + head[head.index('<section class="card graph-card"'):head.rfind('</section></div>')+10] + history_html + '</div>'
+        section_html = '<div class="server-monitor-stack">' + monitor_summary(request,clients_all,now_ts,t,lang) + head[head.index('<section class="card graph-card"'):head.rfind('</section></div>')+10] + history_html + '</div>'
     return page(section_titles[section], section_html, request)
 
 

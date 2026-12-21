@@ -3,6 +3,14 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.12.1] — 2026-12-18
+
+- The network map shows traffic between VPN addresses observed over 15 seconds. Select a pair for route diagnostics. Silence alone is never reported as a block.
+- The monitoring summary links to filtered client lists and accounts for both the VPN and the host behind the router.
+- Configure monitoring for selected clients in bulk. Individual routed hosts are retained when monitoring is turned off.
+- Check VPN and LAN on demand from link quality or the client list. Observations update history without advancing the scheduled checks or notification counters.
+- What's new covers all stable releases newer than the installed version through the latest one. Expand releases individually or all at once.
+
 ## [1.12.0] — 2026-12-18
 
 - The client list shows link quality. Opt in per client to check its VPN address and an optional routed host every 1, 5 or 15 minutes. Existing configurations and keys stay unchanged.

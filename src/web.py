@@ -78,22 +78,46 @@ def panel_version():
 def _fetch_latest_release(force=False):
     import urllib.request
     try:
-        # The highest version among the releases, not GitHub's "Latest" mark: an older version
-        # published later takes that mark (0.32.1).
-        request = urllib.request.Request(f'https://api.github.com/repos/{REPOSITORY}/releases?per_page=30',
-                                         headers={'Accept': 'application/vnd.github+json', 'User-Agent': 'awg31-console'})
-        with urllib.request.urlopen(request, timeout=8) as reply:
-            releases = json.loads(reply.read(4 << 20))
-        releases = [r for r in releases if isinstance(r, dict) and not r.get('draft') and not r.get('prerelease')
-                    and _version_tuple(r.get('tag_name'))] if isinstance(releases, list) else []
-        data = max(releases, key=lambda r: _version_tuple(r['tag_name']), default={})
-        tag = str(data.get('tag_name', ''))
-        if _version_tuple(tag):
-            url = str(data.get('html_url', ''))
-            _latest.update(tag=tag, body=str(data.get('body') or '')[:20000],
-                           url=url if url.startswith(f'https://github.com/{REPOSITORY}/') else '')
-            return True
-        return False
+        installed = _version_tuple(panel_version())
+        history = {}
+        complete = False
+        deadline = time.monotonic() + 16
+        for page_number in range(1, 21):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            url = f'https://api.github.com/repos/{REPOSITORY}/releases?per_page=30'
+            if page_number > 1:
+                url += f'&page={page_number}'
+            request = urllib.request.Request(url, headers={'Accept': 'application/vnd.github+json',
+                                                           'User-Agent': 'awg31-console'})
+            try:
+                with urllib.request.urlopen(request, timeout=min(remaining, 8)) as reply:
+                    releases = json.loads(reply.read(4 << 20))
+                if not isinstance(releases, list):
+                    break
+            except (OSError, ValueError):
+                break
+            for item in releases:
+                if not isinstance(item, dict) or item.get('draft') or item.get('prerelease'):
+                    continue
+                tag = str(item.get('tag_name', ''))
+                version = _version_tuple(tag)
+                if not version:
+                    continue
+                link = str(item.get('html_url', ''))
+                history.setdefault(version, dict(tag=tag, body=str(item.get('body') or '')[:65536],
+                    date=str(item.get('published_at') or '')[:10],
+                    url=link if link.startswith(f'https://github.com/{REPOSITORY}/') else ''))
+            # Releases are ordered by creation, not SemVer. Don't stop at the first lower tag.
+            if len(releases) < 30 or installed in history:
+                complete = True
+                break
+        if not history:
+            return False
+        latest = history[max(history)]
+        _latest.update(**latest, history=history, partial=not complete)
+        return True
     except Exception:
         return False                           # offline, rate-limited or blocked: simply no hint
     finally:

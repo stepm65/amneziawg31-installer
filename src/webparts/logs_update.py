@@ -179,6 +179,39 @@ def release_notes_text(body, lang='en', limit=4000):
     return text[:limit] + ('…' if len(text) > limit else '')
 
 
+def release_range(version, newer, t, lang):
+    start, end = _version_tuple(version), _version_tuple(newer)
+    history = _latest.get('history', {})
+    releases = [history[v] for v in sorted(history, reverse=True) if start and end and start < v <= end]
+    if not releases or releases[0]['tag'] != newer:
+        releases = [dict(tag=newer, body=_latest.get('body'))]
+    rows = []
+    for i, item in enumerate(releases):
+        notes = (release_notes_text(_latest.get('body'), lang) if not history else
+                 release_notes_text(item.get('body'), lang, limit=65536))
+        date = item.get('date', '')
+        if re.fullmatch(r'\d{4}-\d\d-\d\d', date):
+            date = '.'.join(reversed(date.split('-'))) if lang == 'ru' else date
+        else:
+            date = ''
+        lines = re.split(r'(?m)^[-*] ', notes)
+        bullets = [x.strip() for x in lines if x.strip()]
+        first = bullets[0].splitlines()[0] if bullets else t('rel_empty')
+        title = first.split('. ')[0].rstrip('.')
+        if len(title) > 85:
+            title = title[:82].rsplit(' ', 1)[0] + '…'
+        body = ''.join(f'<li>{h(line)}</li>' for line in bullets) or f'<li>{h(t("rel_empty"))}</li>'
+        rows.append(f'<details{" open" if not i else ""}><summary>{icon("chevron-right",14)}'
+                    f'<b class="mono">{h(item["tag"])}</b><span>{h(title)}</span><small>{h(date)}</small>'
+                    f'</summary><ul>{body}</ul></details>')
+    warning = f'<p class="info-line">{h(t("rel_partial"))}</p>' if _latest.get('partial') else ''
+    return (f'<div class="release-range"><div class="link-row"><span><b>{h(RELEASE_NOTES_HEADS[lang])}</b> · '
+            f'{h(t("rel_after").format(version=version, count=len(rows)))}</span>'
+            f'<button type="button" class="quiet-link" id="release-toggle" data-open="{h(t("rel_open"))}" '
+            f'data-close="{h(t("rel_close"))}" hidden>{h(t("rel_open"))}</button></div>{warning}'
+            f'<div class="release-list">{"".join(rows)}</div></div>')
+
+
 def update_tab(request, t, lang, part='version'):
     status = ctl('update-status')
     state = status.get('state') or {}
@@ -215,10 +248,9 @@ def update_tab(request, t, lang, part='version'):
             return notice + '<section class="maint-form-panel update-card">' + unavailable
         return notice + head + unavailable + module_card(request, t)   # 1.1: the module has its own updater
     if newer:
-        notes = release_notes_text(_latest.get('body'), lang)
         url = _latest.get('url') or f'https://github.com/{REPOSITORY}/releases/tag/{newer}'
         head += (f'<div class="update-new"><h3>{icon("arrow-up",18)}{h(t("update_available").format(version=newer))}</h3>'
-                 + (f'<pre class="release-notes">{h(notes)}</pre>' if notes else '')
+                 + release_range(version, newer, t, lang)
                  + f'<p><a href="{h(url)}" target="_blank" rel="noopener noreferrer">{h(t("update_notes_link"))}</a></p>'
                  f'<form method="post" action="/maintenance/update" class="update-form" data-confirm="{h(t("update_confirm").format(version=newer))}">{csrf(request)}'
                  f'<input type="hidden" name="action" value="update"><input type="hidden" name="target" value="{h(newer)}">'
@@ -337,7 +369,8 @@ async def snapshot_delete_route(request: Request):
 @app.post('/maintenance/update/check')
 async def update_check(request: Request):
     form = await request.form(); require_csrf(request, form.get('csrf', ''))
-    ok = _fetch_latest_release(force=True)
+    from starlette.concurrency import run_in_threadpool
+    ok = await run_in_threadpool(_fetch_latest_release, force=True)
     _latest['checked'] = time.time()
     return RedirectResponse('/maintenance?tab=update&checked=' + ('1' if ok else '0'), status_code=303)
 

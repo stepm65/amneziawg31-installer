@@ -2437,3 +2437,215 @@ const awgChart = {
     }
   });
 })();
+
+
+// Release notes preserve independent native details controls without JavaScript.
+(() => {
+  const button = document.getElementById('release-toggle');
+  if (!button) return;
+  const rows = [...document.querySelectorAll('.release-list details')];
+  const sync = () => {
+    const all = rows.every(row => row.open);
+    button.textContent = all ? button.dataset.close : button.dataset.open;
+    button.setAttribute('aria-expanded', String(all));
+  };
+  button.hidden = rows.length < 2;
+  rows.forEach(row => row.addEventListener('toggle', sync));
+  button.addEventListener('click', () => {
+    const open = !rows.every(row => row.open);
+    rows.forEach(row => { row.open = open; });
+    sync();
+  });
+  sync();
+})();
+
+(() => {
+  const byId = id => document.getElementById(id);
+  async function send(form, body, url = form.action) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 39000);
+    try {
+      const response = await fetch(url, {method:'POST', body, signal:controller.signal, cache:'no-store'});
+      const data = await response.json();
+      if (data.error) return {error:data.error};
+      if (!response.ok) throw new Error();
+      return data;
+    } catch {
+      return {error:form.dataset.fail};
+    } finally { clearTimeout(timeout); }
+  }
+  function message(node, text) {
+    node.hidden = false;
+    node.textContent = text;
+  }
+  function render(node, html) {
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    node.hidden = false;
+    node.append(...Array.from(doc.body.childNodes));
+  }
+  const single = byId('mon-single');
+  single?.addEventListener('submit',async e => {
+    e.preventDefault();
+    const button = document.querySelector('[form="mon-single"]');
+    if (button.disabled) return;
+    const out = single.querySelector('[role=status]');
+    const path = location.href;
+    button.disabled = true;
+    message(out,single.dataset.wait);
+    try {
+      const result = await send(single,new URLSearchParams(new FormData(single)));
+      if (result.error) return message(out,result.error);
+      out.replaceChildren();
+      render(out,result.html);
+      if (!result.ok || !single.closest('dialog').open) return;
+      const response = await fetch(path,{cache:'no-store'});
+      const doc = new DOMParser().parseFromString(await response.text(),'text/html');
+      const chart = doc.getElementById('mon-chart');
+      if (!response.ok || !chart) throw new Error();
+      byId('mon-chart').replaceChildren(...Array.from(chart.childNodes));
+    } catch { out.append(single.dataset.fail); }
+    finally { button.disabled = false; }
+  });
+  const form = byId('mon-settings');
+  if (form) {
+    const output = byId('mon-output');
+    const test = byId('mon-test');
+    const apply = document.querySelector('[form="mon-settings"]');
+    let peers = [];
+    let generation = 0;
+    document.querySelector('[data-modal-open="mon-batch"]').addEventListener('click', () => {
+      generation++;
+      form.reset();
+      peers = [...document.querySelectorAll('.peer-select:checked')].map(x => [x.value,x.dataset.monitor]);
+      byId('mon-count').textContent = byId('mon-apply-count').textContent = peers.length;
+      byId('mon-peers').replaceChildren(...peers.map(([name]) => {
+        const node = document.createElement('span');
+        node.className = 'mono';
+        node.textContent = name;
+        return node;
+      }));
+      output.hidden = true;
+      test.disabled = apply.disabled = !peers.length || peers.length > 256;
+      if (apply.disabled) message(output,form.dataset.limit);
+    });
+    byId('mon-batch').addEventListener('close', () => { generation++; });
+    form.addEventListener('submit',async e => {
+      e.preventDefault();
+      if (apply.disabled) return;
+      const body = new URLSearchParams(new FormData(form));
+      if (!['enabled','interval','loss','rtt','notify'].some(k => body.get(k))) {
+        return message(output,form.dataset.empty);
+      }
+      body.set('selection',JSON.stringify(Object.fromEntries(peers)));
+      test.disabled = apply.disabled = true;
+      const result = await send(form,body);
+      if (result.ok) location.reload();
+      else {
+        message(output,result.error || form.dataset.fail);
+        test.disabled = apply.disabled = false;
+      }
+    });
+    test.addEventListener('click',async () => {
+      const run = generation;
+      const selected = peers;
+      test.disabled = apply.disabled = true;
+      message(output,form.dataset.wait);
+      output.scrollIntoView({block:'nearest'});
+      for (let i=0; i<selected.length; i+=4) {
+        const body = new URLSearchParams({csrf:form.elements.csrf.value,
+          selection:JSON.stringify(Object.fromEntries(selected.slice(i,i+4)))});
+        const data = await send(form,body,new URL('group',form.action));
+        if (generation !== run) return;
+        if (!i) output.replaceChildren();
+        if (data.error) { output.append(data.error); break; }
+        render(output,data.html);
+        if (!data.ok) break;
+      }
+      test.disabled = apply.disabled = false;
+    });
+  }
+  const matrix = byId('mx-form');
+  if (!matrix) return;
+  const board = byId('mx-board');
+  const status = matrix.querySelector('[role=status]');
+  const check = document.querySelector('[form="mx-form"]');
+  function draw(data) {
+    const flows = new Set(data.flows.map(String));
+    const blocked = new Set(data.blocked === 'all' ? [] : data.blocked.map(String));
+    const legend = matrix.querySelectorAll('.mx-legend span');
+    const table = document.createElement('table');
+    const head = table.createTHead().insertRow();
+    const body = table.createTBody();
+    const node = (el,tag,text) => {
+      const item = document.createElement(tag);
+      item.textContent = text;
+      el.append(item);
+      return item;
+    };
+    node(head,'th',matrix.dataset.axis);
+    data.peers.forEach(([name],i) => {
+      const th = node(head,'th','');
+      th.scope = 'col';
+      th.title = name;
+      node(th,'span',name);
+      node(th,'b',i+1);
+    });
+    // For large networks create only the visible rows, with sticky row and column labels.
+    const addRow = i => {
+      const [from,ip] = data.peers[i];
+      const row = body.insertRow();
+      const th = node(row,'th','');
+      th.scope = 'row';
+      node(th,'em',(i+1)+'. ');
+      th.append(from);
+      node(th,'small',ip).className = 'mono';
+      data.peers.forEach(([to],j) => {
+        const td = row.insertCell();
+        if (i===j) { td.textContent = '—'; return; }
+        const fwd = flows.has([i,j].toString()), rev = flows.has([j,i].toString());
+        const deny = data.blocked === 'all' || blocked.has([Math.max(i,j),Math.min(i,j)].toString());
+        const kind = fwd && rev ? 0 : fwd || rev ? 1 : deny ? 2 : 3;
+        const link = node(td,'a',kind===1 && rev ? '←' : '');
+        if (!(kind===1 && rev)) link.append(legend[kind].firstElementChild.cloneNode(true));
+        link.className = ['mx-both','mx-one','mx-block','mx-unknown'][kind];
+        const description = (kind===1 && rev ? to+' → '+from : from+' → '+to)+' · '+legend[kind].lastChild.textContent;
+        link.title = description;
+        link.setAttribute('aria-label',description);
+        link.href = matrix.dataset.prefix+encodeURIComponent(from)+'/diagnostics?view=path&destination='+encodeURIComponent(to)+'#quality';
+      });
+    };
+    board.replaceChildren(table);
+    board.hidden = false;
+    let next = 0;
+    const more = () => {
+      const stop = Math.min(next+16,data.peers.length);
+      while (next < stop) addRow(next++);
+    };
+    more();
+    board.onscroll = () => {
+      if (board.scrollTop+board.clientHeight > board.scrollHeight-120) more();
+    };
+  }
+  document.querySelector('[data-modal-open="mx-dialog"]').addEventListener('click',() => {
+    if (!check.disabled) matrix.requestSubmit();
+  });
+  matrix.addEventListener('submit',async e => {
+    e.preventDefault();
+    if (check.disabled) return;
+    check.disabled = true;
+    board.hidden = true;
+    byId('mx-count').textContent = '';
+    let remaining = 15;
+    const tick = () => { status.textContent = matrix.dataset.wait+' · '+Math.max(0,remaining--)+' / 15'; };
+    tick();
+    const timer = setInterval(tick,1000);
+    try {
+      const result = await send(matrix,new URLSearchParams(new FormData(matrix)));
+      if (result.error) return message(status,result.error);
+      byId('mx-count').textContent = result.peers.length;
+      status.textContent = matrix.dataset.duration+' · '+result.stamp;
+      draw(result);
+    } catch { message(status,matrix.dataset.fail); }
+    finally { clearInterval(timer); check.disabled = false; }
+  });
+})();

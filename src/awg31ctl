@@ -251,6 +251,7 @@ def get_conn(create=False):
     if columns:
         new_columns = {'address_mask': "TEXT NOT NULL DEFAULT 'inherit'",
                        'monitor': "TEXT NOT NULL DEFAULT '{}'",
+                       'monitor_saved': "TEXT NOT NULL DEFAULT '{}'",
                        'monitor_state': "TEXT NOT NULL DEFAULT '{}'",
                        'routed_subnets': "TEXT NOT NULL DEFAULT ''",
                        'i_enabled': 'INTEGER NOT NULL DEFAULT 0',
@@ -2573,7 +2574,7 @@ def clients_action(con, which):
                 **({'free_ips': list(free_client_ips(cfg, peers))[:4],
                     'reserved_ips': sorted(reserved_ips(cfg), key=ipaddress.IPv4Address),
                     'network_revision': network_revision(row),
-                    'monitor': json.loads(row['monitor']),
+                    'monitor': json.loads(row['monitor']), 'monitor_saved': json.loads(row['monitor_saved']),
                     'address_mask': row['address_mask'], 'client_subnet': cfg['client_subnet']} if request.get('edit_network') else {}),
                 'extra_lines':row['extra_lines'],
                 'routed_subnets':row['routed_subnets'],
@@ -3897,6 +3898,7 @@ def get_status(con, with_clients=False):
         result['clients'] = [
             {k:p[k] for k in ('name','ip','public_key','enabled','created_at','routed_subnets','i_enabled','comment','expires_at','traffic_limit_bytes','used_bytes','disabled_reason','last_handshake','telegram_id','owner_export','speed_limit_mbit','speed_up_mbit','quota_period','group_name','owner_id','schedule','routing','shared_at','share_ok')}
             | {'extra_lines': bool(p.get('extra_lines')), 'subscription': bool(p.get('sub_hash')),
+               'monitor_revision': monitor_revision(p), 'monitor_saved': json.loads(p.get('monitor_saved','{}')),
                'monitor': json.loads(p.get('monitor','{}')), 'monitor_state': json.loads(p.get('monitor_state','{}')),
                'live_peer': p['public_key'] in stats, 'has_export': bool(p.get('exported_hash')),
                'sub_last_fetch': p.get('sub_last_fetch', ''),
@@ -4158,25 +4160,119 @@ def clear_links(con, peer):
 MON_SPANS = {'1h':3600, '24h':86400, '7d':604800, '30d':2592000}
 
 
+def monitor_revision(p):
+    return config_fingerprint(json.dumps([p.get(k) for k in (
+        'name','public_key','enabled','ip','routed_subnets','monitor','monitor_saved')]))[:32]
+
+
+def monitor_selection(con, selection, limit):
+    if not isinstance(selection, dict) or not 1 <= len(selection) <= limit:
+        raise ValueError('Invalid monitor settings')
+    for name, revision in selection.items():
+        if not isinstance(name, str) or not NAME_RE.fullmatch(name):
+            raise ValueError('Invalid client name')
+        row = con.execute('SELECT * FROM clients WHERE name=?', (name,)).fetchone()
+        if not row or revision != monitor_revision(dict(row)):
+            raise ValueError('Client settings changed. Reload the page before editing.')
+        yield dict(row)
+
+
+def validate_monitor(values):
+    limits = {'interval':(60,300,900), 'rtt':range(1,10001), 'loss':range(1,101)}
+    for k,v in values.items():
+        if k in ('enabled','notify'):
+            if type(v) is bool:
+                continue
+        elif k in limits and type(v) is int and v in limits[k]:
+            continue
+        raise ValueError('Invalid monitor settings')
+
+
+def monitor_write(con, row, enabled, options):
+    name = row['name']
+    if enabled:
+        mtu_target(con, dict(name=name, host=options['host'], mode='extended'))
+    active, saved = (options,{}) if enabled else ({},options)
+    if active != json.loads(row['monitor']) or saved != json.loads(row['monitor_saved']):
+        con.execute("UPDATE clients SET monitor=?,monitor_saved=?,monitor_state='{}' WHERE name=?",
+                    (json.dumps(active),json.dumps(saved),name))
+
+
 def monitor_set(con, data):
+    if 'selection' in data:
+        changes = data.get('changes')
+        if not isinstance(changes,dict) or not changes:
+            raise ValueError('Invalid monitor settings')
+        validate_monitor(changes)
+        with con:
+            for row in monitor_selection(con,data['selection'],256):
+                active = json.loads(row['monitor'])
+                options = dict(interval=60,rtt=150,loss=10,notify=False,host='')
+                options.update(active or json.loads(row['monitor_saved']))
+                options.update(changes)
+                enabled = options.pop('enabled',bool(active))
+                monitor_write(con,row,enabled,options)
+        return {'ok':True}
     name = data.get('name')
     if not isinstance(name, str) or not NAME_RE.fullmatch(name):
         raise ValueError('Invalid client name')
     row = con.execute('SELECT * FROM clients WHERE name=?', (name,)).fetchone()
     if not row or data.get('revision') != network_revision(row):
         raise ValueError('Client settings changed. Reload the page before editing.')
-    interval, rtt, loss = (data.get(k) for k in ('interval','rtt','loss'))
-    if (any(type(x) is not int for x in (interval,rtt,loss)) or interval not in (60,300,900)
-            or not 1 <= rtt <= 10000 or not 1 <= loss <= 100
-            or any(type(data.get(k)) is not bool for k in ('enabled','notify'))):
-        raise ValueError('Invalid monitor settings')
-    host = data.get('host','') if data['enabled'] else ''
-    mtu_target(con, dict(name=name, host=host, mode='extended'))
-    options = dict(interval=interval,rtt=rtt,loss=loss,notify=data['notify'],host=host) if data['enabled'] else {}
-    if options != json.loads(row['monitor']):
-        con.execute("UPDATE clients SET monitor=?,monitor_state='{}' WHERE name=?", (json.dumps(options),name))
-        con.commit()
+    options = {k:data.get(k) for k in ('interval','rtt','loss','enabled','notify')}
+    validate_monitor(options)
+    enabled = options.pop('enabled')
+    options['host'] = data.get('host','')
+    mtu_target(con,dict(name=name,host=options['host'],mode='extended'))
+    with con:
+        monitor_write(con,row,enabled,options)
     return {'ok':True}
+
+
+def monitor_now(selection):
+    """Manual samples enter the chart, never the timer's schedule or Telegram alarm counters."""
+    from concurrent.futures import ThreadPoolExecutor
+    with LOCK.with_name(IFACE + '-mtu.lock').open('a') as guard:
+        try:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return dict(status='busy')
+        if trial_read().get('status') in TRIAL_ACTIVE:
+            return dict(status='busy')
+        with open(LOCK,'a+') as lock:
+            fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
+            con = get_conn()
+            try:
+                jobs = []
+                for p in monitor_selection(con,selection,4):
+                    cfg = json.loads(p['monitor']) or json.loads(p['monitor_saved'])
+                    for host in ('',cfg.get('host')) if cfg.get('host') else ('',):
+                        try:
+                            target,_ = mtu_target(con,dict(name=p['name'],host=host,mode='extended'))
+                        except ValueError:
+                            target = None
+                        jobs.append((p,host or p['ip'],cfg.get('interval',60),target if p['enabled'] else None))
+            finally:
+                con.close()
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            samples = list(pool.map(lambda j: monitor_ping(j[3]) if j[3] else None,jobs))
+        now = int(_time.time())
+        results = {name:{} for name in selection}
+        with open(LOCK,'a+') as lock:
+            fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
+            con = get_conn()
+            try:
+                # Reject stale results after an address, route, key or monitor change.
+                list(monitor_selection(con,selection,4))
+                with con:
+                    for (p,address,interval,_),sample in zip(jobs,samples):
+                        results[p['name']]['VPN' if address==p['ip'] else 'LAN'] = sample
+                        if sample is not None:
+                            con.execute('INSERT OR IGNORE INTO link_samples VALUES(?,?,?,?,?,?,?)',
+                                        (diagnostic_key(p),address,now,interval,sample['avg'],sample['jitter'],sample['loss']))
+            finally:
+                con.close()
+        return dict(status='ok',results=results)
 
 
 def record_connections(con, rows, stats, now, settings):
@@ -4234,9 +4330,10 @@ def monitor_read(con, peer, data):
     start = now-span
     # Return bounded chart buckets even for 30 days of minute samples. Keep raw
     # counts for the summary, so an empty interval never counts as downtime.
-    bucket = max(peer['monitor'].get('interval',60),span//240)
+    cfg = peer['monitor'] or peer.get('monitor_saved',{})
+    bucket = max(cfg.get('interval',60),span//240)
     out = {}
-    for target in (peer['ip'],peer['monitor'].get('host')):
+    for target in (peer['ip'],cfg.get('host')):
         if not target:
             continue
         args = (key,target,start,now)
@@ -4461,7 +4558,7 @@ def forward_walk(chains, root, policy, parse):
     return verdicts.pop() if len(verdicts) == 1 else 'unknown'
 
 
-def forward_decision(rules, source, destination):
+def forward_rules(rules):
     """IPv4 filter table. A live path check evaluates new flows, never just established replies."""
     import shlex
     policy, chains = 'unknown', {'FORWARD': []}
@@ -4475,7 +4572,12 @@ def forward_decision(rules, source, destination):
                 words = shlex.split(line)
                 chains.setdefault(words[1], []).append(words[2:])
     except (ValueError, IndexError):
-        return 'unknown'
+        return {},'unknown'
+    return chains, policy
+
+
+def forward_decision(rules, source, destination):
+    chains, policy = forward_rules(rules) if isinstance(rules,str) else rules
 
     def parse(words):
         match, op, target = True, 'continue', None
@@ -4596,12 +4698,12 @@ def path_firewall(peers):
         return ['unknown','unknown']
 
 
-def path_observe(peers, deadline):
+def observe_flows(peers, deadline):
     """Count only forwarded IPv4 egress on this tunnel. Do not retain headers or read payloads."""
     import socket
     import struct
-    a,b = (ipaddress.IPv4Address(p['ip']).packed for p in peers)
-    counts = [0,0]
+    addresses = {ipaddress.IPv4Address(p['ip']).packed:i for i,p in enumerate(peers)}
+    counts = {}
     try:
         # ETH_P_ALL on bind includes PACKET_OUTGOING. Start with protocol 0 to avoid other devices.
         with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, 0) as sock:
@@ -4615,16 +4717,87 @@ def path_observe(peers, deadline):
                 if (addr[0] != IFACE or addr[1]!=0x0800 or addr[2]!=socket.PACKET_OUTGOING
                         or len(header)!=20 or header[0] >> 4 != 4):
                     continue
-                if header[12:20] == a+b:
-                    counts[0] += 1
-                elif header[12:20] == b+a:
-                    counts[1] += 1
+                a,b = addresses.get(header[12:16]),addresses.get(header[16:20])
+                if a is not None and b is not None and a != b:
+                    counts[a,b] = counts.get((a,b),0)+1
             # SOL_PACKET / PACKET_STATISTICS. An overrun is not evidence that the path was idle.
             if struct.unpack('II',sock.getsockopt(263,6,8))[1]:
                 return None
         return counts
     except (AttributeError, OSError, struct.error):
         return None
+
+
+def path_observe(peers, deadline):
+    flows = observe_flows(peers,deadline)
+    return None if flows is None else [flows.get((0,1),0),flows.get((1,0),0)]
+
+
+def matrix_peers():
+    with sqlite3.connect(f'file:{DB.as_posix()}?mode=ro', uri=True, timeout=2) as con:
+        con.row_factory = sqlite3.Row
+        return sorted((dict(p) for p in con.execute('SELECT name,ip,public_key,enabled FROM clients')),
+                      key=lambda p: ipaddress.IPv4Address(p['ip']))
+
+
+def matrix_blocks(peers, flows):
+    """Report only definite blocks of both directions. Unknown rules leave the pair unverified."""
+    blocked = []
+    try:
+        if Path('/proc/sys/net/ipv4/ip_forward').read_text().strip() == '0':
+            return 'all'
+        cp = subprocess.run(['iptables','-w','1','-t','filter','-S'], check=True, timeout=3,
+                            capture_output=True, text=True)
+        rules = forward_rules(cp.stdout)
+        table = None
+        if shutil.which('firewall-cmd') and shutil.which('nft'):
+            native = subprocess.run(['nft','-j','list','table','inet','firewalld'],
+                                    timeout=3, capture_output=True, text=True)
+            if native.returncode == 0:
+                table = json.loads(native.stdout)
+        def denied(a,b):
+            verdict = forward_decision(rules,a,b)
+            if table and verdict=='accept':
+                verdict = firewalld_decision(table,a,b)
+            return verdict in ('drop','reject')
+        deadline = _time.monotonic()+4
+        for i,p in enumerate(peers):
+            for j in range(i):
+                if _time.monotonic() > deadline:
+                    return blocked
+                if (i,j) in flows or (j,i) in flows:
+                    continue
+                a,b = p['ip'],peers[j]['ip']
+                if denied(a,b) and denied(b,a):
+                    blocked.append([i,j])
+    except (OSError,ValueError,KeyError,IndexError,TypeError,AttributeError,StopIteration,subprocess.SubprocessError):
+        pass
+    return blocked
+
+
+def monitor_matrix():
+    with LOCK.with_name(IFACE + '-mtu.lock').open('a') as guard:
+        try:
+            fcntl.flock(guard, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return dict(status='busy')
+        if trial_read().get('status') in TRIAL_ACTIVE:
+            return dict(status='busy')
+        index = trial_index()
+        if not index:
+            return dict(status='offline')
+        peers = matrix_peers()
+        if len(peers)<2:
+            return dict(status='few')
+        flows = observe_flows(peers,_time.monotonic()+15)
+        if flows is None:
+            return dict(status='error')
+        stamp = int(_time.time())
+        blocks = matrix_blocks(peers,flows)
+        if index != trial_index() or matrix_peers()!=peers:
+            return dict(status='changed')
+        return dict(status='ok',at=stamp,peers=[[p['name'],p['ip']] for p in peers],
+                    flows=list(flows),blocked=blocks)
 
 
 def path_targets(con, data):
@@ -4983,6 +5156,16 @@ def main():
         if sys.argv[1] == 'mtu-worker':
             trial_worker(sys.argv[2])
             return
+    if sys.argv[1:] == ['monitor-now']:
+        data = read_json()
+        if set(data) == {'selection'}:
+            result = monitor_now(data['selection'])
+        elif data == {'matrix': True}:
+            result = monitor_matrix()
+        else:
+            raise ValueError('Invalid monitor settings')
+        print(json.dumps(result))
+        return
     if sys.argv[1:] == ['monitor-run']:
         print(json.dumps({'alerts':monitor_run()}))
         return

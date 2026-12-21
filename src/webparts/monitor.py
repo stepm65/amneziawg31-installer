@@ -4,10 +4,10 @@
 def monitor_form(request, name, obj, t):
     if not is_admin(request):
         return ''
-    cfg = obj.get('monitor') or {}
+    cfg = obj.get('monitor') or obj.get('monitor_saved') or {}
     options = ''.join(f'<option value="{sec}"{" selected" if sec==cfg.get("interval",60) else ""}>{sec//60} {h(t("mon_min"))}</option>'
                       for sec in (60,300,900))
-    checked = ' checked' if cfg else ''
+    checked = ' checked' if obj.get('monitor') else ''
     notify = ' checked' if cfg.get('notify') else ''
     expanded = ' open' if request.query_params.get('monitor')=='saved' else ''
     return f'''<details class="cps-box" id="link-settings"{expanded}><summary>{h(t('mon_settings'))}</summary>
@@ -64,8 +64,7 @@ def monitor_cell(c,base,now,t,lang):
         title = t('mon_pending' if not vpn else 'mon_stale')
     else:
         title = label(vpn)
-        statuses = {row['status'] for row in (vpn,lan) if row}
-        tone = next(k for k in ('down','poor','unknown','ok') if k in statuses)
+        tone = monitor_status(c,now)
         if lan:
             extra = 'LAN · '+label(lan)
         elif tone=='poor':
@@ -193,13 +192,21 @@ def monitor_dialog(request,path,peer,state,view,t,lang,report):
     if events:
         body += link_history(data,t,lines)
     else:
-        body += link_quality(data,peer,t,lang,lines)
+        url = f'/servers/{h(state["interface"])}/monitor/now'
+        body += (f'<form id="mon-single" method="post" action="{url}" data-wait="{h(t("mon_running"))}" '
+                 f'data-fail="{h(t("mon_error"))}">{csrf(request)}'
+                 f'<input type="hidden" name="selection" value="{h(json.dumps({name:peer.get("monitor_revision","")}))}">'
+                 f'<div role="status" hidden></div></form><div id="mon-chart" class="link-stack">'
+                 +link_quality(data,peer,t,lang,lines)+'</div>')
         body += f'<a class="quiet-link" href="{h(scoped_client(request,name))}#link-settings">{h(t("mon_settings"))}</a>'
     if report:
         return Response('\n'.join(lines)+'\n',media_type='text/plain',headers={'Cache-Control':'no-store',
                         'Content-Disposition':f'attachment; filename="awg31-{view}.txt"'})
     buttons = (f'<button type="button" class="btn btn-secondary modal-close">{h(t("trial_close"))}</button>'
                f'<a class="btn btn-primary" href="{h(path)}?view={view}&amp;period={selected}&amp;report=true">{icon("download",16)}{h(t("map_report"))}</a>')
+    if not events:
+        buttons = (f'<button type="submit" class="btn btn-primary" form="mon-single">{icon("play",16)}{h(t("update_check"))}</button>'
+                   + buttons.replace('btn-primary','btn-secondary'))
     return diagnostic_dialog(title,'clock' if events else 'activity','<div class="link-stack">'+body+'</div>',buttons,t)
 
 
@@ -253,3 +260,137 @@ def udp_request(request: Request,interface: str,name: str,csrf: str=Form(...),to
         audit_event('packet_probe',f'{interface}/{name}')
     t = lambda key:tr(lang_of(request),key)
     return JSONResponse(dict(html=udp_results(result,name,t),status=result['status']),headers={'Cache-Control':'no-store'})
+
+
+def monitor_status(c,now):
+    cfg = c.get('monitor')
+    if not cfg or not c['enabled']:
+        return ''
+    state = c.get('monitor_state') or {}
+    if now-state.get('at',0)>cfg['interval']*2+30:
+        return 'unknown'
+    targets = [c['ip']] + ([cfg['host']] if cfg.get('host') else [])
+    statuses = {state.get(ip,{}).get('status','unknown') for ip in targets}
+    return next((k for k in ('down','poor','unknown','ok') if k in statuses),'unknown')
+
+
+def monitor_filters(t):
+    return {'mon_all':t('nav_monitoring'), **{'mon_'+k:t('mon_'+k) for k in ('ok','poor','down','unknown')}}
+
+
+def monitor_summary(request,clients,now,t,lang):
+    if not is_admin(request):
+        return ''
+    base = clients_url(request)
+    statuses = [monitor_status(c,now) for c in clients]
+    monitored = sum(bool(k) for k in statuses)
+    vpn = [c['monitor_state'][c['ip']] for c,status in zip(clients,statuses)
+           if status and c.get('monitor_state',{}).get(c['ip'],{}).get('status') in ('ok','poor','down')
+           and now-c['monitor_state'].get('at',0)<=c['monitor']['interval']*2+30]
+    def average(key,unit):
+        values = [p[key] for p in vpn if p.get(key) is not None]
+        if not values:
+            return '—'
+        value = sum(values)/len(values)
+        return (str(int(value)) if value.is_integer() else quality_number(value,lang))+' '+unit
+    counts = [t('mon_of').format(n=monitored,total=len(clients))]+[statuses.count(k) for k in ('ok','poor','down')]
+    stats = ''.join(f'<a href="{base}?flag={key}"><span>{h(label)} {icon("chevron-right",13)}</span>'
+                    f'<b class="link-{key[4:]}">{h(str(n))}</b></a>'
+                    for (key,label),n in zip(monitor_filters(t).items(),counts))
+    return f'''<section class="card mon-summary"><div class="link-row">
+        <h2>{icon("users",18)}{h(t("mon_summary"))}</h2><a class="quiet-link" href="{base}">{h(t("all_clients"))} {icon("chevron-right",15)}</a></div>
+        <div class="mon-totals">{stats}
+        <div><span>{h(t('mon_average'))}</span><b>{h(average('avg',t('quality_ms')))}</b></div>
+        <div><span>{h(t('mon_mean_loss'))}</span><b>{h(average('loss','%'))}</b></div></div>
+        <small>{h(t('mon_caption'))} {link_stamp(now,'%H:%M:%S')} UTC</small></section>'''
+
+
+def monitor_options(request,t):
+    if not is_admin(request):
+        return ''
+    return ''.join(f'<option value="{k}">{h(t("mon_column"))} · {h(label)}</option>'
+                   for k,label in monitor_filters(t).items())
+
+
+def monitor_batch_dialog(request,iface,t):
+    if not is_admin(request):
+        return ''
+    def choice(key,label,values):
+        opts = ''.join(f'<option value="{v}">{h(text)}</option>' for v,text in values)
+        return (f'<label class="field"><span>{h(t(label))}</span><select name="{key}">'
+                f'<option value="">{h(t("prof_no_changes"))}</option>{opts}</select></label>')
+    toggle = [('1',t('bulk_enable')),('0',t('bulk_disable'))]
+    intervals = [(v,f'{v//60} {t("mon_min")}') for v in (60,300,900)]
+    return f'''<dialog class="awg-modal q-modal" id="mon-batch" aria-labelledby="mon-title">
+        <div class="modal-header"><h2 id="mon-title">{icon('activity',18)}{h(t('mon_batch'))}</h2>
+        <button type="button" class="icon-btn modal-close" aria-label="{h(t('close_window'))}">{icon('x')}</button></div>
+        <div class="modal-body"><form id="mon-settings" class="link-stack" action="/servers/{h(iface)}/monitor/batch" method="post"
+        data-wait="{h(t('mon_running'))}" data-fail="{h(t('mon_error'))}" data-empty="{h(t('mon_choose'))}"
+        data-limit="{h(t('mon_limit_batch'))}">{csrf(request)}
+        <b>{h(iface)} · {h(t('selected_count'))} <span id="mon-count"></span></b><div id="mon-peers" class="link-row"></div>
+        <div class="link-fields">{choice('enabled','nav_monitoring',toggle)}{choice('interval','mon_interval',intervals)}
+        <label class="field"><span>{h(t('mon_rtt'))}</span><input type="number" name="rtt" min="1" max="10000" placeholder="{h(t('prof_no_changes'))}"></label>
+        <label class="field"><span>{h(t('mon_loss'))}</span><input type="number" name="loss" min="1" max="100" placeholder="{h(t('prof_no_changes'))}"></label></div>
+        {choice('notify','mon_tg_label',toggle)}
+        <div class="q-tip">{icon('info',17)}<div>{h(t('mon_keep'))}</div></div>
+        <div id="mon-output" role="status" hidden></div></form></div>
+        <div class="modal-footer"><button type="button" id="mon-test" class="btn btn-secondary">{icon('play',16)}{h(t('update_check'))}</button>
+        <button type="button" class="btn btn-secondary modal-close">{h(t('cancel'))}</button>
+        <button type="submit" form="mon-settings" class="btn btn-primary">{icon('check',16)}{h(t('mon_apply'))} (<span id="mon-apply-count"></span>)</button></div></dialog>'''
+
+
+def monitor_result_html(result,t,lang,group):
+    if result['status']!='ok':
+        return h(t('mon_busy' if result['status']=='busy' else 'mon_error'))
+    rows = []
+    for name,samples in result['results'].items():
+        labels = []
+        good = True
+        for label,sample in samples.items():
+            value = t('mon_unknown')
+            if sample:
+                value = quality_value('avg',sample['avg'],t,lang) if sample['avg'] is not None else t('mon_down')
+                value += f' · {t("mon_losses").lower()} {sample["loss"]} %'
+            if not sample or sample['avg'] is None:
+                good = False
+            labels.append(label+' · '+value)
+        title = name if group else t('mon_done')
+        glyph = 'check' if good else 'info'
+        rows.append(f'<div class="q-tip">{icon(glyph,17)}<div><b>{h(title)}</b><small>{h(" / ".join(labels))}</small></div></div>')
+    return ''.join(rows)
+
+
+@app.post('/servers/{interface}/monitor/{action}')
+def monitor_action(request: Request,interface: str,action: str,csrf: str=Form(...),selection: str=Form(...),
+                   enabled: str=Form(''),interval: str=Form(''),rtt: str=Form(''),loss: str=Form(''),notify: str=Form('')):
+    require_admin(request)
+    require_csrf(request,csrf)
+    lang = lang_of(request)
+    t = lambda key:tr(lang,key)
+    try:
+        peers = json.loads(selection)
+        if (not isinstance(peers,dict) or not 1<=len(peers)<=(256 if action=='batch' else 4)
+                or any(not CLIENT_NAME_RE.fullmatch(n) or not isinstance(v,str) or not re.fullmatch('[a-f0-9]{32}',v)
+                       for n,v in peers.items())):
+            raise HTTPException(422)
+        if action=='batch':
+            changes = {k:int(v) for k,v in [('interval',interval),('rtt',rtt),('loss',loss)] if v}
+            for k,v in [('enabled',enabled),('notify',notify)]:
+                if v not in ('','0','1'):
+                    raise HTTPException(422)
+                if v:
+                    changes[k] = v=='1'
+            if not changes:
+                raise HTTPException(422)
+            control(request,'monitor-set',dict(selection=peers,changes=changes))
+            audit_event('monitor_changed',f'{interface} / {len(peers)}')
+            return JSONResponse(dict(ok=True))
+        if action not in ('now','group'):
+            raise HTTPException(404)
+        result = control(request,'monitor-now',dict(selection=peers))
+        return JSONResponse(dict(ok=result['status']=='ok',html=monitor_result_html(result,t,lang,action=='group')),
+                            headers={'Cache-Control':'no-store'})
+    except ValueError:
+        raise HTTPException(422) from None
+    except RuntimeError as exc:
+        return JSONResponse(dict(error=controller_message(lang,str(exc))),status_code=409)
