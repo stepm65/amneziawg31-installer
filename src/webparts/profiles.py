@@ -260,6 +260,7 @@ async def client_routing(request: Request, name: str, interface: str = ''):
     if result.get('config_changed'):
         # The bot sends the new configuration to an owner allowed to get it.
         audit_event('client_routes_updated', f'{selected_server(request)}/{name}')
+    request.session['cp_saved'] = [selected_server(request), name]
     return RedirectResponse(scoped_client(request, name) + '?routed=1#routing', status_code=303)
 
 

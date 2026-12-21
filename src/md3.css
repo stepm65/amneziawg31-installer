@@ -2306,7 +2306,11 @@ css="""
 #quality>svg{margin-top:2px}
 #quality>.q-body{grid-column:2/-1;min-width:0}
 #quality .q-meta{display:flex;align-items:center;gap:7px 21px;flex-wrap:wrap;margin-top:3px}
-#quality .q-meta a{display:inline-flex;font-size:13px;font-weight:550;align-items:center;gap:6px}
+#quality .q-links{display:flex;align-items:center;flex-wrap:wrap;gap:10px 22px;margin-top:14px}
+#quality .q-links a{display:inline-flex;font-size:13px;font-weight:550;align-items:center;gap:6px;padding:3px 0;line-height:1.5}
+#quality .q-links svg{flex-shrink:0}
+@media(max-width:1300px){#quality .q-links{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 16px}}
+@media(max-width:560px){#quality .q-links{grid-template-columns:minmax(0,1fr)}}
 #quality details{margin:0;font-size:13px}
 #quality summary{cursor:pointer;line-height:1.55}
 #quality .q-field{display:flex;flex-direction:row;margin-bottom:0;align-items:center;gap:10px;margin-top:11px}
@@ -2380,13 +2384,11 @@ css="""
 }
 #quality .q-meta{align-items:flex-start}
 #quality .q-meta details[open]{flex:1 1 100%}
-#quality .q-meta a{padding:1px 0}
 #quality .q-meta button.quiet-link{border:0;background:transparent;cursor:pointer;padding:1px 0;white-space:normal;font-family:inherit;text-align:left}
 #quality{scroll-margin-top:90px}
 #quality .q-host .field input{margin:0}
 #quality .q-action{margin:0}
 #quality .q-action button{max-width:100%}
-#quality .q-meta details[open]+a{margin-top:5px}
 .q-modal form{display:contents}
 .q-modal .q-pages{display:flex;gap:12px;flex-wrap:wrap}
 .q-modal .q-history label{display:block;cursor:pointer}
@@ -2776,6 +2778,50 @@ dialog.q-modal:has(.link-stack){width:min(754px,calc(100vw - 28px));max-height:c
 .cp-metric strong{font-size:22px;font-weight:600}
 .cp-metric:only-child{grid-column:1/-1}
 .cp-rule{border-top:1px solid var(--stroke);padding-top:16px}
+.cp [data-cp="actions"]>.cp-line{padding-bottom:22px}
+.cp [data-cp="actions"]>.cp-line form{margin:0}
+.cp .cp-notice{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:12px 14px;margin:10px 0;border-radius:12px;background:var(--panel-2);overflow-wrap:anywhere}
+.cp .cp-notice svg{flex-shrink:0}
+.cp .cp-dirty,.cp .cp-badge{color:var(--warn-ink,var(--warn));background:rgba(248,180,68,.10)}
+.cp .cp-dirty{grid-column:1/-1}
+.cp .cp-dirty button{margin-left:auto}
+.cp :is(input,textarea,select).cp-edited{border-color:var(--warn-ink,var(--warn));outline:1px solid var(--warn-ink,var(--warn))}
+.cp .cp-error,.cp #cp-host-error{color:var(--crit-ink,var(--crit))}
+.cp #cp-monitor-host[aria-invalid=true]{outline:1px solid var(--crit-ink,var(--crit))}
+.cp .cp-badge{margin-left:auto;min-width:21px;text-align:center;border-radius:20px;font-size:12px}
+.cp.cp-editing .cp-rail a[aria-current]::after{content:"";margin-left:auto;border-radius:50%;width:7px;height:7px;background:var(--amber)}
+.cp .cp-suite{margin:14px 0 4px;display:grid;gap:10px}
+.cp .cp-suite form{margin:0;display:grid;gap:14px}
+.cp .cp-suite .cp-line>small{flex:1 1 270px}
+.cp .cp-suite progress{display:block;width:100%;height:8px;margin-top:8px;accent-color:var(--amber)}
+.cp .cp-suite-progress .cp-line>small{text-align:right;flex:auto}
+.cp #cp-diagnostics .nm-test .quiet-link{font-size:13px}
+.cp #cp-diagnostics .nm-test .quiet-link svg{vertical-align:middle}
+.cp #mon-chart .link-ok svg{vertical-align:middle}
+.cp #mon-chart .link-four b{font-size:18px}
+.cp #mon-chart .cp-notice{margin:0}
+:is(.cp,#mx-dialog) .cp-route{display:grid;grid-template-columns:auto minmax(20px,1fr) auto minmax(20px,1fr) auto;align-items:center;gap:10px;border:1px solid var(--stroke);border-radius:12px;padding:16px}
+:is(.cp,#mx-dialog) .cp-node{display:grid;justify-items:center;gap:4px;text-align:center;overflow-wrap:anywhere;max-width:16ch}
+:is(.cp,#mx-dialog) .cp-node svg{color:var(--warn-ink,var(--warn))}
+:is(.cp,#mx-dialog) .cp-road{display:grid;gap:20px}
+:is(.cp,#mx-dialog) .cp-arrow{display:block;position:relative;border-top:2px solid currentColor}
+:is(.cp,#mx-dialog) .cp-arrow.active{color:var(--ok-ink,var(--ok))}
+:is(.cp,#mx-dialog) .cp-arrow.silent{border-top-style:dashed;color:var(--muted)}
+:is(.cp,#mx-dialog) .cp-arrow.blocked{border-top-style:dashed;color:var(--crit-ink,var(--crit))}
+:is(.cp,#mx-dialog) .cp-arrow::after{content:"";position:absolute;right:0;top:-5px;width:8px;height:8px;border-top:2px solid;border-right:2px solid;transform:rotate(45deg)}
+:is(.cp,#mx-dialog) .cp-arrow:last-child{transform:rotate(180deg)}
+:is(.cp,#mx-dialog) .cp-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+:is(.cp,#mx-dialog) .cp-totals>div{background:var(--panel-2);padding:12px;border-radius:10px;overflow-wrap:anywhere}
+:is(.cp,#mx-dialog) .cp-totals strong{font-size:20px}
+:is(.cp,#mx-dialog) .cp-totals small{display:block;color:var(--muted)}
+:is(.cp,#mx-dialog) #cp-last{margin-top:10px}
+@media(max-width:700px){
+  :is(.cp,#mx-dialog) .cp-totals{grid-template-columns:minmax(0,1fr)}
+  :is(.cp,#mx-dialog) .cp-route{padding:12px 6px;gap:5px}
+  :is(.cp,#mx-dialog) .cp-node,:is(.cp,#mx-dialog) .cp-node small{font-size:11px;max-width:21vw}
+  .cp .cp-dirty button{margin:0}
+  .cp [data-cp="actions"]>.cp-line{padding-bottom:18px}
+}
 .cp-nets span{border:1px solid var(--stroke);border-radius:8px;padding:5px 9px;font-size:13px}
 .cp #net-edit,.cp #net-preview .net-layout{grid-template-columns:minmax(0,1fr)}
 .cp .cp-free{margin:8px 0 16px}
@@ -3930,6 +3976,22 @@ css="""
 .cp-tabs [aria-current],.cp-tabs [aria-pressed=true],.cp-choices [aria-pressed=true]{color:var(--warn-ink,var(--warn-ink,var(--warn)));background:var(--panel);box-shadow:0 1px 5px rgba(20,24,30,0.03)}
 .cp-metric{border:1px solid var(--stroke);background:var(--panel-2)}
 .cp-rule{border-top:1px solid var(--stroke)}
+.cp .cp-notice{background:var(--panel-2)}
+.cp .cp-dirty,.cp .cp-badge{color:var(--warn-ink,var(--warn-ink,var(--warn)));background:rgba(248,180,68,.10)}
+.cp :is(input,textarea,select).cp-edited{border-color:var(--warn-ink,var(--warn));outline:1px solid var(--warn-ink,var(--warn-ink,var(--warn)))}
+.cp .cp-error,.cp #cp-host-error{color:var(--crit-ink,var(--crit-ink,var(--crit)))}
+.cp #cp-monitor-host[aria-invalid=true]{outline:1px solid var(--crit-ink,var(--crit-ink,var(--crit)))}
+.cp.cp-editing .cp-rail a[aria-current]::after{background:var(--amber)}
+.cp .cp-suite progress{accent-color:var(--amber)}
+:is(.cp,#mx-dialog) .cp-route{border:1px solid var(--stroke)}
+:is(.cp,#mx-dialog) .cp-node svg{color:var(--warn-ink,var(--warn-ink,var(--warn)))}
+:is(.cp,#mx-dialog) .cp-arrow{border-top:2px solid currentColor}
+:is(.cp,#mx-dialog) .cp-arrow.active{color:var(--ok-ink,var(--ok-ink,var(--ok)))}
+:is(.cp,#mx-dialog) .cp-arrow.silent{color:var(--muted)}
+:is(.cp,#mx-dialog) .cp-arrow.blocked{color:var(--crit-ink,var(--crit-ink,var(--crit)))}
+:is(.cp,#mx-dialog) .cp-arrow::after{border-top:2px solid;border-right:2px solid}
+:is(.cp,#mx-dialog) .cp-totals>div{background:var(--panel-2)}
+:is(.cp,#mx-dialog) .cp-totals small{color:var(--muted)}
 .cp-nets span{border:1px solid var(--stroke)}
 .cp .cfgx-config-details summary{color:var(--text)}
 .cp-result .modal-body,.cp-result .modal-footer{background:transparent;border:0}

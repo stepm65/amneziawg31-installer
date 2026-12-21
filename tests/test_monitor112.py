@@ -54,6 +54,9 @@ def test_samples_thresholds_recovery_and_stale_results(diagnostic_db,monkeypatch
     assert data[p['ip']]['summary']==[5,5,16,0,0]
     assert data[cfg['host']]['summary']==[5,1,20,0,80]
     assert data[cfg['host']]['outages'][0][1]==clock[0]
+    assert data[cfg['host']]['downtime']==data[cfg['host']]['longest']==240
+    assert data[cfg['host']]['restored']==clock[0]
+    assert data[p['ip']]['downtime']==0 and data[p['ip']]['restored'] is None
     assert ctl.monitor_result({'count':2,'at':clock[0]},dict(loss=10,avg=10),cfg,clock[0]+60)[1]=='mon_poor'
     con.execute("UPDATE clients SET public_key='new'")
     assert ctl.peer_rows(con)[0]['monitor_state']=='{}'
@@ -131,6 +134,28 @@ def link_ui(ui,monkeypatch):
         return result
     monkeypatch.setattr(app,'ctl',fake)
     return app,client,calls,path
+
+
+def test_target_filter_and_replies_legend(ui,monkeypatch):
+    app,client,_,path=link_ui(ui,monkeypatch)
+    original=app.ctl
+    def fake(op,data=None):
+        state=original(op,data)
+        if op=='client-check':
+            state['link']['targets']['192.0.2.9']=dict(summary=[1440,1440,93.2,0.3,0],
+                points=[[0,93.2,0,0]],total=0,outages=[])
+        return state
+    monkeypatch.setattr(app,'ctl',fake)
+    url=path+'?view=monitor&period=24h&target=192.0.2.9'
+    page=client.get(url)
+    assert 'Нет ответа' not in page.text and 'Без ответа —' not in page.text
+    assert '1440 из 1440' in page.text and '100,00 %' in page.text
+    assert 'UTC UTC' not in page.text and page.text.count('1440 из 1440')==1
+    assert 'period=7d&amp;target=192.0.2.9' in page.text
+    assert 'view=outages&amp;period=24h&amp;target=192.0.2.9' in page.text
+    report=client.get(url+'&report=true').text
+    assert 'LAN · 192.0.2.9' in report and 'VPN · 10.77.10.2' not in report
+    assert 'Без ответа — 1' in client.get(path+'?view=monitor').text
 
 
 def test_monitor_web(ui,monkeypatch):

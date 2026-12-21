@@ -234,6 +234,27 @@ def test_network_review_preserves_input_and_only_writes_after_confirmation(page,
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
 
 
+def test_actions_spacing_and_monitor_reset(page):
+    path='http://panel.test/servers/awg0/clients/alpha'
+    page.goto(path+'?tab=actions')
+    for width in (1740,390):
+        page.set_viewport_size(dict(width=width,height=820))
+        gap=page.locator('[data-cp="actions"]').evaluate("""el =>
+          el.querySelector('.access-block').getBoundingClientRect().top -
+          Math.max(...[...el.querySelectorAll('.cp-line button')].map(b=>b.getBoundingClientRect().bottom))""")
+        assert gap>=16
+    page.goto(path+'?tab=settings')
+    loss=page.locator('#link-settings [name=loss]')
+    loss.fill('5')
+    page.locator('#link-settings .cp-dirty').wait_for()
+    assert '10 → 5' in page.locator('#link-settings .cp-dirty').inner_text()
+    page.locator('#cp-monitor-host').fill('127.0.0.1')
+    assert page.locator('#cp-host-error').is_visible()
+    page.locator('#link-settings .cp-dirty button').click()
+    page.locator('#link-settings .cp-dirty').wait_for(state='hidden')
+    assert loss.input_value()=='10'
+
+
 def test_unsaved_client_changes_and_old_network_link(page):
     page.set_viewport_size({'width':1360,'height':840})
     path = 'http://panel.test/servers/awg0/clients/alpha'

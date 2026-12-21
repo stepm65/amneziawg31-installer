@@ -19,7 +19,13 @@ def client_sections(request, name, t):
     def local(key):
         return base + '?tab=' + key
     def view(key):
-        return diag + '?view=' + key
+        url = diag + '?view=' + key
+        if key in ('monitor','outages') and request.query_params.get('view') in ('monitor','outages'):
+            for param in ('period','target'):
+                value = request.query_params.get(param)
+                if value:
+                    url += '&'+param+'='+quote(value,safe='')
+        return url
     return [
         ('nav_overview', 'server', [('overview', 'nav_overview', base)]),
         ('client_details', 'file', [('config','share_conf_tab',local('config')),
@@ -69,7 +75,9 @@ def client_shell(request, name, state, peer, t, active, body, notice=''):
     mask = peer.get('address_mask','inherit')
     subnet = mask == 'subnet' or (mask == 'inherit' and state.get('client_subnet')=='on')
     bits = state.get('subnet','').partition('/')[2] if subnet else '32'
-    return f"""<div class="cp" data-active="{active}" data-unsaved="{h(t('cp_changed'))}">
+    return f"""<div class="cp" data-active="{active}" data-badge="{h(t('cp_badge'))}" data-dirty="{h(t('cp_dirty'))}"
+      data-cancel="{h(t('cp_cancel'))}" data-deltas="{h(t('cp_deltas'))}" data-save-error="{h(t('cp_save_fail'))}"
+      data-unsaved="{h(t('cp_changed'))}">
       <div class="cp-line cp-head"><div><a class="quiet-link" href="{h(clients_url(request))}">‹ {h(t('clients'))} / {h(selected_server(request))}</a>
         <div class="cp-row"><h2>{h(name)}</h2><span class="presence-state {'is-online' if presence=='online_now' else 'is-offline'}"><i></i>{h(t(presence))}</span></div>
         <span class="mono">{h(peer.get('ip',''))}/{h(bits or '32')}</span></div>
@@ -282,6 +290,9 @@ def detail(request: Request, name: str, interface: str = ''):
     if (obj.get('shared') or {}).get('at') and not (obj.get('shared') or {}).get('trusted') and obj.get('share_guard') != 'off':
         rekeyed += (f'<p class="bulk-notice is-warn" role="status">{icon("users",16)}<span>{h(t("share_notice"))} '
                     f'<a href="#device-guard">{h(t("share_notice_link"))}</a></span></p>')
+    if admin and request.session.pop('cp_saved', None)==[selected_server(request),name]:
+        label = 'cp_mon_saved' if request.query_params.get('monitor')=='saved' else 'cp_saved'
+        rekeyed += f'<div class="cp-notice link-ok" role="status">{icon("check",18)}{h(t(label))}</div>'
     body = client_overview(request,peer,t,lang)
     if admin:
         body += (contents + network_form + policy_form +
@@ -359,6 +370,7 @@ async def client_network(request: Request, name: str, interface: str = ''):
         if reviewed:
             return JSONResponse({'error': controller_message(lang_of(request), exc)}, status_code=400)
         return error_page(request,tr(lang_of(request),'error'),exc)
+    request.session['cp_saved'] = [selected_server(request),name]
     if reviewed:
         return JSONResponse({'url': scoped_client(request, name)})
     return RedirectResponse(scoped_client(request,name),status_code=303)
@@ -388,6 +400,7 @@ async def policy_update(request: Request, name: str, interface: str = ''):
     try: control(request,'client-policy',payload)
     except RuntimeError as exc: return error_page(request,tr(lang_of(request),'error'),exc)
     audit_event('client_modified',f'{selected_server(request)}/{name}')
+    request.session['cp_saved'] = [selected_server(request),name]
     return RedirectResponse(scoped_client(request,name) + ('?tab='+part if part else ''),status_code=303)
 
 
