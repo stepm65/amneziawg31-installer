@@ -15,7 +15,7 @@ import sqlite3
 import subprocess
 import sys
 import time
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlsplit, urlencode
 
 import awg31client
 import re
@@ -589,7 +589,8 @@ def page(title, content, request, *, heading_action=''):
     def nav_link(label, href, icon_name, nav_key):
         active = ((href == '/' and path == '/') or (href == '/servers' and path == '/servers')
                   or (nav_key == 'maintenance' and path.startswith('/maintenance'))
-                  or (nav_key == 'owners' and path.startswith('/owners')))
+                  or (nav_key == 'monitor' and path == '/monitor') or
+                  (nav_key == 'owners' and path.startswith('/owners')))
         return (f'<a class="side-link{" side-active" if active else ""}" href="{h(href)}" '
                 f'data-nav-key="{h(nav_key)}" title="{h(label)}"'
                 f'{" aria-current=page" if active else ""}>'
@@ -613,6 +614,8 @@ def page(title, content, request, *, heading_action=''):
         top_links=(nav_link(t('nav_overview'), '/', 'home','overview')+
                    nav_link(t('all_servers'), '/servers', 'server', 'servers')+
                    nav_link(t('owners'), '/owners', 'users', 'owners'))
+        if is_admin(request):
+            top_links += nav_link(t('mb_board'), '/monitor', 'activity', 'monitor')
         server_links=''.join(
             f'<a class="instance-nav-link{" instance-current" if scoped.startswith("/servers/"+item["interface"]) else ""}" '
             f'href="/servers/{h(item["interface"])}/overview" '
@@ -749,7 +752,7 @@ def javascript():
 
 # 1.0.3: the pages and routes live in webparts/*.py. They run here, in this module's namespace and in
 # this order (routes are matched in the order they are added), exactly as if they were written below.
-PARTS = ('telemetry', 'signin', 'servers', 'clients', 'network', 'diagnostics', 'monitor', 'ports', 'delivery', 'maintenance', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles')
+PARTS = ('telemetry', 'signin', 'servers', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'ports', 'delivery', 'maintenance', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('webparts') / f'{_part}.py'
     exec(compile(_path.read_text(encoding='utf-8'), str(_path), 'exec'), globals())

@@ -593,6 +593,7 @@ def load_config(path=CONFIG):
             digest = 'off'
     return {'token': str(data['token']), 'admins': admins, 'lang': lang if lang in TEXT else 'ru',
             'events': events, 'thresholds': thresholds, 'backup_file': bool(data.get('backup_file', groups['backups'])),
+            'monitor_options':data.get('monitor_options') or {},
             # Viewers see the menus and get notifications but cannot change anything.
             'viewers': {int(item) for item in data.get('viewers', [])} - admins,
             'digest': CRON_ALIASES.get(digest, digest),
@@ -1689,6 +1690,46 @@ class Bot:
     def on(self, event):
         return bool(self.config.get('events', {}).get(event, EVENTS.get(event) != 'ports' and event != 'mon_ip'))
 
+    def link_alert(self, event, target, info):
+        if not info or event=='mon_ip':
+            return self.t('n_'+event,target=target)
+        ru = self.config['lang']=='ru'
+        prefs = self.config.get('monitor_options',{})
+        iface = target.split('/')[0]
+        name = info.get('name','')
+        if not IFACE_RE.fullmatch(iface) or not NAME_RE.fullmatch(name):
+            return self.t('n_'+event,target=target)
+        recovery = event=='mon_back'
+        head = {'mon_back':('Связь восстановлена','Connection restored'),
+                'mon_down':('Нет ответа','No reply'),
+                'mon_poor':('Ухудшение связи','Link degraded')}[event][not ru]
+        lines = ['<b>'+head+'</b>',f'{name} · {iface}']
+        if prefs.get('addr',False):
+            lines.append('VPN · '+html.escape(info['ip']))
+        if info.get('label'):
+            lines.append('LAN'+(' · '+html.escape(info['label']+' · '+info['address']) if prefs.get('lan') else ''))
+        since = int(info['since'])
+        lines.append(('Начало' if ru else 'Started')+' · '+datetime.fromtimestamp(since,timezone.utc).strftime('%d.%m %H:%M UTC'))
+        lines.append(('Проверок подряд' if ru else 'Consecutive checks')+' · '+str(info['count']))
+        if recovery:
+            lines.append(('Длительность' if ru else 'Duration')+' · '+str(timedelta(seconds=max(0,info['first']-since))))
+        if info.get('avg') is not None and (not recovery or prefs.get('recovery',True)):
+            ms = ' мс' if ru else ' ms'
+            lines.append('Ping · '+str(info['avg'])+ms+' · '+('потери' if ru else 'loss')+' '+str(info['loss'])+' %')
+            if info.get('jitter') is not None:
+                lines.append(('Джиттер' if ru else 'Jitter')+' · '+str(info['jitter'])+ms)
+            if info.get('threshold'):
+                metric = {'loss':('Потери','Loss'),'rtt':('Ping','Ping'),'jitter':('Джиттер','Jitter')}[info['cause']][not ru]
+                lines.append(('Порог' if ru else 'Threshold')+' · '+metric+' '+str(info['threshold'])+(' %' if info['cause']=='loss' else ms))
+        if prefs.get('hs',True) and info.get('handshake'):
+            lines.append(('Рукопожатие' if ru else 'Handshake')+' · '+datetime.fromtimestamp(info['handshake'],timezone.utc).strftime('%d.%m %H:%M UTC'))
+        if prefs.get('others',True) and info.get('others') is not None:
+            lines.append(('Другие VPN отвечают' if ru else 'Other VPN peers replying')+f" · {info['others']}/{info['total']}")
+        url = prefs.get('url','')
+        if prefs.get('link') and re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?',url):
+            lines.append(f'<a href="{url}/servers/{iface}/clients/{name}/diagnostics">'+('Открыть диагностику' if ru else 'Open diagnostics')+'</a>')
+        return '\n'.join(lines)
+
     def check_audit(self):
         entries = self.ctl('audit-list').get('entries', [])
         seen = self.state.get('audit_seen')
@@ -1721,7 +1762,7 @@ class Bot:
             if event == 'login_success' and self.on('login'):
                 self.notify(self.t('n_login', target=target) + (self.t('n_by', who=html.escape(who)) if who else ''))
             elif event in ('mon_down','mon_back','mon_poor','mon_ip') and self.on(event):
-                self.notify(self.t('n_'+event,target=html.escape(target)))
+                self.notify(self.link_alert(event,target,entry.get('monitor')))
             elif event == 'firewall_reverted' and self.on('fw_undo'):
                 match = re.fullmatch(r'(awg[0-9]{1,2}) [\w-]+ ((?:UDP|TCP) \d+(?: (?:UDP|TCP) \d+)?) timeout', target)
                 if match:

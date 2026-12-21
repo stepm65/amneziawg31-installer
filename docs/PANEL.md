@@ -2,6 +2,16 @@
 
 **English** · [Русский](PANEL.ru.md) · ← [README](../README.md)
 
+## Availability monitoring
+
+1. Open Checks in the client's monitoring settings. Enable VPN checks, choose a 1, 5 or 15 minute interval and save. Under LAN devices, add up to eight addresses in the networks routed through that client. Each device has its own notification switch. Upgrades keep the existing address.
+2. Open Monitoring from the administrator sidebar. The overview lists enabled, monitored clients and separates VPN and LAN results. VPN availability uses completed checks, including maintenance. Missing samples do not count as losses. Table preferences and filters can be saved for the session.
+3. Open the details to compare VPN and LAN replies with the latest handshake. The server uses ICMP. A missing reply alone does not establish a tunnel failure. Manual checks enter the history without changing alert counters.
+4. Review affected clients under Thresholds before applying changes. New checks default to 200 ms latency, 30 ms jitter, 5% loss, three consecutive failures and two successful checks for recovery. Existing individual thresholds are preserved. Enable inheritance in the client's settings to follow server rules.
+5. Filter Incidents, open an event chart or export CSV. Client statistics retention limits history to at most 30 days. Each query returns up to 2,000 events per server.
+6. In Monitoring → Maintenance select a client, group or server. Membership is captured when saving. Use UTC for windows of up to 30 days. Measurements continue while monitoring alerts pause. Planned downtime is counted separately. Windows can end early.
+7. Choose events in Telegram settings and expand the monitoring details. Addresses and links are hidden by default. To include diagnostic links, enter the administrator-facing HTTPS panel address, for example `https://vpn.example.org:8443`. Previews send no messages.
+
 | Clients | Export |
 |---|---|
 | ![Clients](screenshots/en-clients.png) | ![Client export](screenshots/en-client-export.png) |

@@ -807,8 +807,11 @@ def monitor_all():
     admin = load_source('awg31admin',Path(__file__).with_name('awg31admin.py'))
     def check(iface):
         try:
-            for event,who in child(iface,'monitor-run',{}).get('alerts',[]):
-                admin.audit({'event':event,'target':f'{iface}/{who}'})
+            result = child(iface,'monitor-run',{})
+            details = result.get('details',[])
+            for i,(event,who) in enumerate(result.get('alerts',[])):
+                admin.audit({'event':event,'target':f'{iface}/{who}'},
+                            monitor=details[i] if i<len(details) else None)
         except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:
             print(f'{iface} monitor: {exc}',file=sys.stderr)
     with ThreadPoolExecutor(max_workers=2) as pool:

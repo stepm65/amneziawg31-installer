@@ -3,6 +3,13 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.14.0] — 2026-12-21
+
+- Cross-server monitoring with filters, adjustable columns and automatic refresh. Incident log with charts, troubleshooting suggestions and CSV export.
+- Up to eight LAN devices per client, each with its own measurements, history and notifications. Existing targets and custom thresholds are retained.
+- Inherit server rules or set per-client latency, loss, jitter, failure and recovery thresholds and repeat alerts.
+- Schedule maintenance for a client, group or server with automatic expiry and separate planned downtime. Customize Telegram alert details and links to diagnostics.
+
 ## [1.13.1] — 2026-12-21
 
 - Run client diagnostics in sequence with progress, results and recommendations. Repeat individual tests on their own tabs. Quality chart shortcuts now share a row on wide screens.

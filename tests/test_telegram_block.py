@@ -102,6 +102,23 @@ def test_link_alerts_respect_switches_and_cursor(env):
     assert 'External IP changed' in notifications(api,0)[-1]
 
 
+def test_monitoring_message_details_are_opt_in(env):
+    bot, _, _, _ = env
+    bot.config.update(lang='ru',monitor_options={})
+    info = dict(since=1000,first=1240,count=2,name='alpha',ip='10.1.1.2',address='192.0.2.9',
+                label='Camera <test>',handshake=998,avg=93,jitter=1,loss=0,others=1,total=2)
+    def message():
+        return bot.link_alert('mon_back','awg0/alpha · LAN',info)
+    plain = message()
+    assert '0:04:00' in plain and 'Camera' not in plain and '10.1.1.2' not in plain and '192.0.2.9' not in plain
+    bot.config['monitor_options'] = dict(addr=True,lan=True,link=True,url='https://panel.example:8443',recovery=False)
+    detail = message()
+    assert 'Camera &lt;test&gt;' in detail and '192.0.2.9' in detail and '10.1.1.2' in detail
+    assert 'https://panel.example:8443/servers/awg0/clients/alpha/diagnostics' in detail and 'Ping' not in detail
+    bot.config['monitor_options']['url'] = 'http://panel.example'
+    assert 'href=' not in message()
+
+
 def test_ports_opt_in_and_deduplication(env):
     bot, api, ctl, _ = env
     sample = dict(udp='accept', live='45670', https='8443', scope='one', access=['accept', 'policy'])
