@@ -1492,10 +1492,14 @@ const awgChart = {
     const labels = route.dataset;
     const last = route.querySelector('#cp-last');
     const storageKey = 'awg31.pair.' + labels.prefix;
-    const initialSource = from.value;
+    // Firefox may restore live select values on reload before deferred scripts run.
+    // Start from the server selection and honour explicit links before session choices.
+    const initialSource = from.querySelector('option[selected]')?.value || '';
+    from.value = initialSource;
+    to.value = to.querySelector('option[selected]')?.value || '';
     const choice = select => select.selectedOptions[0]?.dataset.choice;
     const url = new URL(location.href);
-    if (!to.value && !url.searchParams.has('destination') && !url.searchParams.has('source')) {
+    if (!url.searchParams.has('destination') && !url.searchParams.has('source')) {
       try {
         const ids = JSON.parse(sessionStorage.getItem(storageKey));
         if (Array.isArray(ids) && ids.length === 2 && ids.every(v => typeof v==='string')) {

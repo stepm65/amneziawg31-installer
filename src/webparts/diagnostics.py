@@ -306,7 +306,7 @@ def path_dialog(request, path, state, source_name, destination, t, on_map=False)
     def select(field,label,value):
         options = ''.join(f'<option value="{h(p["name"])}" data-choice="{choice_id(p)}" data-ip="{h(p["ip"])}"{" selected" if p["name"] == value else ""}>'
                           f'{h(p["name"])} · {h(p["ip"])}</option>' for p in peers)
-        return f'''<label class="field">{h(label)}<select name="{field}" required>
+        return f'''<label class="field">{h(label)}<select name="{field}" autocomplete="off" required>
             <option value="">{h(t('quality_select'))}</option>{options}</select></label>'''
     body = f'''<form id="q-route" method="post" action="{h(path)}/path"
         data-prefix="/servers/{h(selected_server(request))}/clients/"
