@@ -13,7 +13,7 @@
 AWG31_SUDO_COMMANDS=(
   port-status firewall-preview firewall-apply firewall-confirm firewall-revert
   servers server-create server-start server-stop server-restart server-delete
-  status list add download enable disable delete delete-batch settings reserve-ips monitor-set client-check client-mtu client-network-preview
+  status list add download enable disable delete delete-batch settings reserve-ips monitor-set monitor-now client-check client-mtu client-network-preview
   client-network client-extra client-rename client-rekey client-batch client-invite client-move sub-token sub-fetch rotate rotate-schedule mask-apply probe watch-set client-policy history sessions client-history once-link once-fetch client-routing routes-refresh geo-status geo-refresh share-set routing-check routing-templates routing-batch routing-services overview host-history diagnostics
   profile-export profile-import profile-preview profile-apply profile-undo profile-undo-info owners owner-set owner-delete owner-device-add clients-import
   backup-create backup-list backup-export backup-delete backup-policy
@@ -57,9 +57,17 @@ awg31_install_bot_sudoers() {
 
 # shellcheck disable=SC2120  # the manager path is optional; tests pass another one
 awg31_render_sudoers() {
-  local manager="${1:-/usr/local/sbin/awg31mgr}" line='' command
+  # sudo-rs limits one command list to 128 entries. Keep exact commands on
+  # independent, complete rules also understood by the control helper.
+  local manager="${1:-/usr/local/sbin/awg31mgr}" line='' command count=0
   for command in "${AWG31_SUDO_COMMANDS[@]}"; do
+    if (( count == 64 )); then
+      printf 'awgpanel ALL=(root) NOPASSWD: %s\n' "$line"
+      line=''
+      count=0
+    fi
     line+="${line:+, }$manager $command"
+    count=$((count + 1))
   done
   printf 'awgpanel ALL=(root) NOPASSWD: %s\n' "$line"
 }

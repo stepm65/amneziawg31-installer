@@ -401,6 +401,15 @@ import json,sys
 targets=json.load(sys.stdin)["link"]["targets"]
 assert len(targets)==2 and "192.0.2.9" in targets,targets
 assert all(d["summary"][1] for d in targets.values()),targets'
+        step 'Manual VPN and LAN check through the panel permission'
+        echo '{"interface":"awg0"}' | panel_mgr list | python3 -c '
+import json,sys
+peer=next(p for p in json.load(sys.stdin)["clients"] if p["name"]=="team-03")
+print(json.dumps(dict(interface="awg0",selection={"team-03":peer["monitor_revision"]})))' \
+            | panel_mgr monitor-now | python3 -c '
+import json,sys
+result=json.load(sys.stdin)["results"]["team-03"]
+assert set(result)=={"VPN","LAN"} and all(s["avg"] is not None for s in result.values()),result'
         monitor_peer false
         [[ $(sha256sum /etc/amnezia/amneziawg/awg0.conf) == "$config_hash" ]] || fail 'monitor changed config'
         step 'Automatic peer path, server pings and forwarded counters in both directions'
@@ -433,6 +442,19 @@ s=json.load(sys.stdin)
 assert s["status"]=="done" and s["forward"] and s["routes"],s
 assert s["counts"]==[4,4] and [p["received"] for p in s["pings"]]==[10,10],s
 assert s["firewall"]==["accept","accept"],s'
+        wait "$ping_pid"
+        step 'Observe the same VPN pair in the connectivity matrix'
+        (
+            sleep 4
+            ip netns exec mtu-client ping -4 -n -c 3 -W 2 "$remote_ip" >/dev/null
+        ) &
+        ping_pid=$!
+        echo '{"interface":"awg0","matrix":true}' | panel_mgr monitor-now | python3 -c '
+import json,sys
+s=json.load(sys.stdin)
+peers=[p[0] for p in s["peers"]]
+a,b=peers.index("team-03"),peers.index("ci-client")
+assert [a,b] in s["flows"] and [b,a] in s["flows"],s'
         wait "$ping_pid"
         echo '{"interface":"awg0","name":"team-03","routed_subnets":""}' | panel_mgr client-network >/dev/null
     )

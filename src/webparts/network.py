@@ -228,19 +228,23 @@ def network_page(request, state, t):
     if result:
         result = f'<div role="status" class="nm-bar nm-result">{result}<a class="quiet-link" href="{prefix}/network">{h(t("map_reset"))}</a></div>'
     body = ''.join(row for _, row in rows) or f'<div class="nm-branch"><p class="nm-sub">{h(t("no_matching_clients"))}</p></div>'
+    matrix_button = (f'<button type="button" class="btn btn-secondary" data-modal-open="mx-dialog">'
+                     f'{icon("network",16)}{h(t("mx_title"))}</button>' if is_admin(request) else '')
     content = f'''<section class="card nm-card nm-stack" id="nm-topology">
       <form class="nm-bar" method="get" action="{prefix}/network">
         <div class="nm-row"><input type="search" name="ip" aria-label="{h(t('map_destination'))}" placeholder="{h(t('map_destination'))}" value="{h(target)}" maxlength="48">
         <button class="btn btn-primary">{icon('search',16)}{h(t('map_find'))}</button></div>
         <div class="nm-row"><select name="show" aria-label="{h(t('status'))}">{options}</select>
         <button class="btn btn-secondary" name="filter" value="1">{icon('settings',15)}{h(t('map_filter'))}</button>
-        <button class="btn btn-secondary" type="button" data-nm-zoom data-exit="{h(t('close_window'))}" aria-pressed="false">{h(t('map_fullscreen'))}</button></div>
+        {matrix_button}<button class="btn btn-secondary" type="button" data-nm-zoom data-exit="{h(t('close_window'))}" aria-pressed="false">{h(t('map_fullscreen'))}</button></div>
       </form>{result}
       <div class="nm-board"><div class="nm-head"><b>{h(t('selected_server'))}</b><b>{h(t('clients'))} · {len(rows)} / {len(peers)}</b>
       <b>{h(t('peer_routes_short'))}</b></div>
       <div class="nm-tree"><div class="nm-root"><a class="nm-node nm-peer" href="{prefix}/overview">{icon('server',22)}
       <span><strong>{h(state['interface'])}</strong><small class="mono">{h(host)}</small></span></a></div>
       <div class="nm-branches">{body}</div></div></div></section>'''
+    if matrix_button:
+        content += matrix_dialog(request,prefix,t)
     return page(t('map_network'), content, request)
 
 
@@ -637,3 +641,34 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
     if mtu:
         content += trial_dialog(request, name, mtu, t) + dialog
     return page(title, content, request)
+
+
+def matrix_dialog(request,prefix,t):
+    legend = ''.join(f'<span><b class="link-{color}">{glyph}</b>{h(t("mx_"+key))}</span>'
+                     for glyph,color,key in [('↔','ok','both'),('→','poor','one'),(icon('lock',15),'down','block'),('?','unknown','unknown')])
+    return f'''<dialog class="awg-modal q-modal" id="mx-dialog" aria-labelledby="mx-title">
+      <div class="modal-header"><h2 id="mx-title">{icon('network',18)}{h(t('mx_title'))}</h2>
+      <button class="icon-btn modal-close" type="button" aria-label="{h(t('close_window'))}">{icon('x')}</button></div>
+      <div class="modal-body"><form id="mx-form" class="link-stack" action="{prefix}/network/matrix" method="post"
+       data-wait="{h(t('path_watch'))}" data-fail="{h(t('mon_error'))}" data-prefix="{prefix}/clients/"
+       data-axis="{h(t('mx_axis'))}" data-duration="{h(t('mx_time'))}">{csrf(request)}
+      <div class="link-row"><b>{h(selected_server(request))} · {h(t('clients'))} <span id="mx-count"></span></b>
+      <small role="status"></small></div><div id="mx-board" hidden></div>
+      <div class="mx-legend">{legend}</div><div class="q-tip">{icon('info',17)}<div>{h(t('mx_note'))}</div></div></form></div>
+      <div class="modal-footer">{diagnostic_buttons('mx-form',t('path_again'),t)}</div></dialog>'''
+
+
+@app.post('/servers/{interface}/network/matrix')
+def matrix_request(request: Request,interface: str,csrf: str=Form(...)):
+    require_admin(request)
+    require_csrf(request,csrf)
+    try:
+        result = control(request,'monitor-now',dict(matrix=True))
+    except RuntimeError:
+        raise HTTPException(503) from None
+    if result['status']!='ok':
+        key = {'few':'mx_few','offline':'mx_offline','changed':'path_changed','busy':'mon_busy'}
+        result = dict(error=tr(lang_of(request),key.get(result['status'],'mon_error')))
+    else:
+        result['stamp'] = link_stamp(result['at'],'%H:%M:%S')+' UTC'
+    return JSONResponse(result,headers={'Cache-Control':'no-store'})
