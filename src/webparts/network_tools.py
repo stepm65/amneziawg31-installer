@@ -153,7 +153,7 @@ def nx_map(req,state,nt):
     return mb_card(mb_title(nt('topology'),'network',nx_row(nx_detail(nt('filters'),filters),nx_detail(nt('find'),find))),
         nx_row(*(nx_dot(nt,k) for k in statuses),'<span data-nx-time>'+nx_date(int(time.time()))+'</span>'),
         '<div class="nx-pan"><div class="nx-tree">'+mb_div('nx-root',icon('server',24),h(iface),
-            f'<small>{h(state.get("server_ip",""))} · UDP {state["port"]}</small>')+mb_div('nx-branches',*nodes)+'</div></div>',
+            f'<small>{h(state.get("server_ip") or str(ipaddress.ip_network(state["subnet"])[1]))} · UDP {state["port"]}</small>')+mb_div('nx-branches',*nodes)+'</div></div>',
         mb_div('cp-line',nx_row(btn('minus','−'),'<output data-nx-scale>100 %</output>',btn('plus','+'),btn('fit',nt('fit'))),
                nx_row('<span data-nx-total></span>',btn('full',nt('full')))),prefs,nx_box(nt('hint')))
 
@@ -467,7 +467,8 @@ def nx_sites(view,servers,nt):
         data = nx_peers(view.req,iface,view.period)
         summary = nx_read(iface,'summary')
         groups.update(p['group'] for p in data['clients'])
-        clients = {p['name']:p for p in data['clients'] if not view.q.get('group') or p['group']==view.q['group']}
+        clients = {p['name']:p for p in data['clients'] if (not view.q.get('group') or p['group']==view.q['group'])
+                   and (p['enabled'] or 'showoff' in view.q)}
         peers.extend(clients.values())
         events.extend(dict(e,iface=iface) for e in data['events'] if not e['finish'] and e['name'] in clients)
         pairs.extend(dict(p,iface=iface) for p in summary['pairs'] if not p.get('removed') and
@@ -510,13 +511,17 @@ def nx_sites(view,servers,nt):
     def event_row(e):
         url = '/monitor?'+urlencode(dict(view='analysis',server=e['iface'],name=e['name'],id=e['id']))
         return [mb_link(url,e['iface']+' · '+e['name']),h(e['target']),h(e['kind']),nx_date(e['start'])]
-    events.sort(key=lambda e:(e['kind']=='down',e['start']),reverse=True)
+    events.sort(key=lambda e:(e['kind']=='down' and 'chronological' not in view.q,e['start']),reverse=True)
     label = [nt('client'),nt('net'),nt('status'),nt('open')]
+    planned = [[mb_link(p['path'],p['name']),nx_date(p['until'])] for p in peers if p['until']]
+    pairrows = [[mb_link(nx_pairs_url(p['iface'],p['id']),p['label']),nx_dot(nt,nx_pair_status(p)),nx_flows(p['state'])] for p in pairs]
     return mb_card(mb_title(nt('sites'),'activity',nx_date(view.now)),nx_filters(nt,view,servers,groups),prefs,
         mb_stats((nt('tunnels'),f'{active} / {len(peers)}'),(nt('both'),f'{sum(nx_pair_status(p)=="both" for p in pairs)} / {len(pairs)}'),
                  (nt('problems'),f'{bad} / {total}'),(nt('events'),len(events))),
         section('events',[nt('client'),nt('target'),nt('status'),nt('since')],[event_row(e) for e in events],mb_link('/monitor?view=incidents',nt('open'))),
-        section('problems',label,networks),section('separate',label,missing),
+        section('problems',label,networks+(missing if 'combined' in view.q else [])),section('separate',label,missing),
+        section('workshow',[nt('client'),nt('until')],planned),
+        section('pairs',[nt('pair'),nt('status'),nt('counts')],pairrows),
         section('tunnels',[nt('client'),nt('status'),nt('hs'),'ms',nt('uptime')],cards,mb_link('/monitor?view=pairs',nt('pairs'))),
         section('issues',[nt('client'),nt('what'),nt('net'),nt('time')],issues),
         section('stale',[nt('client'),nt('issued'),nt('status')],files),

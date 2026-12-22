@@ -59,10 +59,10 @@ def test_conflicts_and_redaction(diagnostic_db):
     assert 'secret' not in json.dumps(policy)
 
 
-def test_network_restore(diagnostic_db,monkeypatch):
+def test_network_restore(diagnostic_db,monkeypatch,tmp_path):
     con = diagnostic_db
     monkeypatch.setattr(ctl,'read_json',lambda:dict(name='alpha',ip='10.77.10.8',routed_subnets='192.0.2.8/29'))
-    monkeypatch.setattr(ctl,'peer_backup',lambda *args:None)
+    monkeypatch.setenv('AWG31_PEER_BACKUPS',str(tmp_path/'backup'))
     monkeypatch.setattr(ctl,'apply',lambda *args:None)
     monkeypatch.setattr(ctl,'parse_routes',lambda value,*args,**kw:value)
     ctl.client_network_update(con)
@@ -100,3 +100,32 @@ def test_site_pages(monitored,monkeypatch):
     response = client.post('/network-tools',data=dict(data,csrf=token(client.get('/monitor?view=pairs&new=1'))))
     assert 'Test' in response.text and 'nx-chart' in response.text
     assert client.get(str(response.url)+'&csv=1').headers['content-type'].startswith('text/csv')
+
+
+def test_pair_cycle_and_route(diagnostic_db,monkeypatch):
+    con = diagnostic_db
+    second(con)
+    data = dict(kind='hosts',a='alpha',b='beta',aip='192.0.2.9',bip='192.0.2.17')
+    pid = ctl.monitor_set(con,dict(data,action='nx-save',label='Test',opts=ctl.NX_OPTIONS))['id']
+    monkeypatch.setattr(ctl,'trial_index',lambda:1)
+    monkeypatch.setattr(ctl,'nx_transit',lambda peers,seconds:{i:[[5,100,1],[3,80,2]] for i in peers})
+    monkeypatch.setattr(ctl._time,'sleep',lambda delay:None)
+    monkeypatch.setattr(ctl,'mtu_route_active',lambda p:True)
+    monkeypatch.setattr(ctl,'quality_ping',lambda ip,n:[15]*n)
+    monkeypatch.setattr(ctl.subprocess,'run',lambda *args,**kw: type('Result',(),dict(stdout='-P FORWARD ACCEPT')))
+    assert not ctl.nx_cycle()
+    sample, = ctl.monitor_set(con,dict(action='nx-history',id=pid))['samples']
+    assert sample['status']=='both' and sample['flows'][0][0]==5
+    results = ctl.nx_test(dict(data,action='nx-route',count=10,ping=True))
+    assert results['flows']==sample['flows'] and results['echoes'][1]['received']==10
+    assert ctl.nx_test(dict(data,action='nx-route',token='old',count=10))['status']=='changed'
+    smart = ctl.nx_test(dict(data,action='nx-smart',count=20,ping=True,lan=True))
+    assert len(smart['echoes'])==2 and smart['echoes'][0]['received']==20
+    assert 'public_key' not in json.dumps(smart)
+
+
+def test_trace_rules():
+    trace = []
+    rules = '-P FORWARD DROP\n-N ufw-user-forward\n-A FORWARD -j ufw-user-forward\n-A ufw-user-forward -d 10.77.10.3/32 -j ACCEPT'
+    assert ctl.forward_decision(rules,'10.77.10.2','10.77.10.3',trace)=='accept'
+    assert trace==[['ufw-user-forward',1,'accept']]

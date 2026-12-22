@@ -3322,7 +3322,7 @@ const awgChart = {
     };
     restore();
     function prefs(){
-      for (const el of all('[data-nx-col]')) el.hidden=!field[el.dataset.nxCol]?.checked;
+      for (const el of all('[data-nx-col]')) el.hidden=field[el.dataset.nxCol]?.checked===false;
       if (tree) {
         tree.classList.toggle('nx-lr',field.layout.value==='lr'||(field.layout.value==='auto'&&innerWidth>700&&all('.nx-node').length>6));
         for (const el of all('.nx-branch')) el.open=field.branches.checked;
@@ -3330,6 +3330,39 @@ const awgChart = {
       }
     }
     prefs();
+    if(scope==='sites'){
+      const query=one('[data-nx-query]'), params=new URLSearchParams(location.search), original=params.toString();
+      const stored=read('site-query',sessionStorage);
+      if(!params.has('server')&&stored.keep){
+        for(const k of ['server','group','period','keep'])if(stored[k])params.set(k,stored[k]);
+      }
+      const sync=()=>{
+        for(const [k,v] of [['showoff','showoff'],['critical','chronological'],['separate','combined']]){
+          if(field[k].checked===(k==='showoff'))params.set(v,'1');else params.delete(v);
+        }
+      };
+      sync();
+      if(params.toString()!==original){location.replace('/monitor?'+params);return;}
+      query.addEventListener('submit',()=>{
+        const fd=new FormData(query);
+        save('site-query',fd.has('keep')?Object.fromEntries(fd):{},sessionStorage);
+      });
+      one('a',query).addEventListener('click',()=>save('site-query',{},sessionStorage));
+      const refreshRows=()=>{
+        const sections=all('[data-nx-col]');
+        sections.forEach(section=>{
+          if(section.dataset.nxCol==='tunnels'){
+            const rows=all('tr',section);
+            for(const row of rows)row.lastElementChild.hidden=!field.uptime.checked;
+          }
+        });
+        const cards=all('.nx > .mb-card > .mb-stats > div');
+        ['tunnels',null,'problems','events'].forEach((k,i)=>{if(cards[i]&&k)cards[i].hidden=!field[k].checked;});
+      };
+      refreshRows();
+      const expanded=read('sections'+key,sessionStorage);
+      if(Array.isArray(expanded))all('[data-nx-col] details').forEach((d,i)=>{if(i<expanded.length)d.open=expanded[i];});
+    }
     pref.addEventListener('submit',e=>{
       e.preventDefault();
       const obj={};
@@ -3343,7 +3376,11 @@ const awgChart = {
     if (interval>=15) setInterval(async()=>{
       if (document.hidden||dirty||one('dialog[open]',document)||one('input:focus,select:focus')||document.fullscreenElement) return;
       if (!tree) {
-        if (!one('details[open] form')) location.reload();
+        if (!one('details[open] form')) {
+          const sections=all('[data-nx-col] details');
+          save('sections'+key,sections.map(d=>d.open),sessionStorage);
+          location.reload();
+        }
         return;
       }
       try {

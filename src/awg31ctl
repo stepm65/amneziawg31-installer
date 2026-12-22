@@ -3670,11 +3670,11 @@ def client_network_update(con, preview=False, restore=None):
             return impact
         if 'review' in data and data['review'] != impact['review']:
             raise ValueError('Network impact changed. Review the changes again.')
+    if address_changed or routes_changed or cps_changed or extra != row['extra_lines'] or mask != row['address_mask']:
+        peer_backup(con, name)
     if address_changed or routes_changed or mask!=row['address_mask']:
         nx_record(con,name,nx_snapshot(row),nx_snapshot(new),impact['affected'],diagnostic_key(row),
                   restore['reason'] if restore else '')
-    if address_changed or routes_changed or cps_changed or extra != row['extra_lines'] or mask != row['address_mask']:
-        peer_backup(con, name)
     con.execute('''UPDATE clients SET ip=?, address_mask=?, routed_subnets=?, i_enabled=?,
                    i1=?,i2=?,i3=?,i4=?,i5=?, extra_lines=? WHERE name=?''',
                 (address,mask,routes,cps['i_enabled'],*(cps[key] for key in I_KEYS),extra,name))
