@@ -354,6 +354,9 @@ def finish(item, before, undo):
     systemctl('restart', 'awg31-panel.service')
     if systemctl('is-enabled', '--quiet', 'awg31-bot.service') == 0:
         systemctl('restart', 'awg31-bot.service')
+    if (ROOT / UNIT_DIR / 'awg31-network.service').exists():
+        systemctl('enable', 'awg31-network.service')
+        systemctl('restart', 'awg31-network.service')
     for timer in ('awg31-sampler.timer', 'awg31-kernel-check.timer'):
         if (ROOT / UNIT_DIR / timer).exists():
             systemctl('enable', '--now', timer)

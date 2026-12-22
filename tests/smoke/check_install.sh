@@ -443,6 +443,27 @@ assert s["status"]=="done" and s["forward"] and s["routes"],s
 assert s["counts"]==[4,4] and [p["received"] for p in s["pings"]]==[10,10],s
 assert s["firewall"]==["accept","accept"],s'
         wait "$ping_pid"
+        step '1.15: verify scoped LAN checks and site transit counters through the helper'
+        systemctl is-active --quiet awg31-network.service || fail 'site observer is not active'
+        echo '{"interface":"awg0","action":"nx-smart","a":"team-03","aip":"192.0.2.9","ping":true,"lan":true,"routes":true,"count":10}' \
+            | panel_mgr monitor-now | python3 -c '
+import json,sys
+s=json.load(sys.stdin)
+assert s["status"]=="done" and s["routes"]==[True,True],s
+assert [v["received"] for v in s["echoes"]]==[10,10],s'
+        (
+            sleep 4
+            ip netns exec mtu-client ping -4 -n -c 3 -i 0.4 -W 2 "$remote_ip" >/dev/null
+        ) &
+        ping_pid=$!
+        echo '{"interface":"awg0","action":"nx-route","kind":"vpn","a":"team-03","b":"ci-client","count":10,"ping":true,"routes":true,"firewall":true}' \
+            | panel_mgr monitor-now | python3 -c '
+import json,sys
+s=json.load(sys.stdin)
+assert s["status"]=="done" and s["forward"] and s["routes"]==[True,True],s
+assert [v["received"] for v in s["echoes"]]==[10,10],s
+assert all(n==3 and size>=3*64 and last>0 for n,size,last in s["flows"]),s'
+        wait "$ping_pid"
         step 'Observe the same VPN pair in the connectivity matrix'
         (
             sleep 4

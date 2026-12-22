@@ -4419,6 +4419,10 @@ def nx_targets(con,data):
             net = data.get(key+'net')
             if net not in [str(n) for n in string_routes(p['routed_subnets'])]:
                 raise ValueError('Invalid MTU destination')
+            scope = ipaddress.ip_network(net)
+            if (scope.prefixlen<8 or scope.overlaps(parse_network(get_settings(con)['subnet']))
+                    or any(scope.overlaps(b) for b in ROUTE_BLOCKLIST)):
+                raise ValueError('Invalid MTU destination')
             p.update(scope=net,route=net,target='')
         targets.append(p)
     a,b = targets
@@ -4636,6 +4640,11 @@ def nx_read(con,data,now):
             item = json.loads(raw)
             item.pop('identity',None)
             if i==data.get('id') or not data.get('id'):
+                if not data.get('id'):
+                    item['affected'] = bool(item['affected'])
+                    for key in ('before','after'):
+                        if 'allowed' in item[key]:
+                            item[key]['allowed'] = config_fingerprint(item[key]['allowed'])
                 logs.append(dict(item,id=i,at=at))
         return dict(logs=logs)
     if action=='nx-issues':
@@ -4670,7 +4679,7 @@ def nx_configure(con,data,now):
                 if (not isinstance(rules,dict) or set(rules)!=set(NX_RULES) or rules['period'] not in (0,900,3600,21600,86400)
                         or any(type(rules[k]) is not type(v) for k,v in NX_RULES.items())):
                     raise ValueError('Invalid monitor settings')
-                policy.update(rules=rules,at=0)
+                policy.update(rules=rules,at=0,revision='',items=[])
                 con.execute('INSERT OR REPLACE INTO nx_config VALUES(1,?)',(json.dumps(policy),))
                 return dict(ok=True)
             alerts = nx_scan(con,policy,now)

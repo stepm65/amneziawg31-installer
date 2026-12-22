@@ -178,8 +178,10 @@ def apply(name):
     # On an empty destination we must start the restored instances; on existing destination only restart ones formerly up.
     if not existing:active={iface:True for iface in ifaces}
     panel_running=execute('systemctl','is-active','--quiet','awg31-panel.service',check=False).returncode==0
+    network_running=execute('systemctl','is-active','--quiet','awg31-network.service',check=False).returncode==0
     changed=[]
     def stop_services():
+        if network_running:execute('systemctl','stop','awg31-network.service')
         execute('systemctl','stop','awg31-sampler.timer',check=False)
         for iface in reversed(ifaces):execute('systemctl','stop',f'awg-quick@{iface}.service',check=False)
         execute('systemctl','stop','awg31-panel.service',check=False)
@@ -205,6 +207,7 @@ def apply(name):
             if active[iface]:execute('systemctl','start',f'awg-quick@{iface}.service')
         if panel_running:execute('systemctl','start','awg31-panel.service')
         execute('systemctl','start','awg31-sampler.timer',check=False)
+        if network_running:execute('systemctl','start','awg31-network.service',check=False)
     except Exception:
         stop_services()
         for key in changed:
@@ -216,6 +219,7 @@ def apply(name):
             if active[iface]:execute('systemctl','start',f'awg-quick@{iface}.service',check=False)
         if panel_running:execute('systemctl','start','awg31-panel.service',check=False)
         execute('systemctl','start','awg31-sampler.timer',check=False)
+        if network_running:execute('systemctl','start','awg31-network.service',check=False)
         raise
     print(json.dumps({'ok':True,'restored':name,'pre_restore_backup':safe_copy['name'],'interfaces':ifaces}))
 

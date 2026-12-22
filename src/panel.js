@@ -3578,7 +3578,7 @@ const awgChart = {
       if(directions.length===1&&seen.length)verdict=directions[0]===0?t.out:t.in;
       for(const i of directions){
         const [n,bytes,last]=flows[i];
-        lines.push(names[i]+' → '+names[1-i]+' · '+n+' '+t.packets+' · '+bytes+' '+t.bytes+' · '+date(last));
+        lines.push(names[i]+' → '+names[1-i]+' · '+t.packets+' '+n+' · '+t.bytes+' '+bytes+' · '+date(last));
       }
     }else if(smart){
       if(echo[0]?.received===0)verdict=t.vpnfail;
@@ -3586,6 +3586,7 @@ const awgChart = {
       else if(echo[0]?.received&&(!data.get('aip')||!data.has('hosts')||echo[1]?.received))verdict=t.smartok;
       if(smartRoute.includes(false))verdict=t.noroute;
     }
+    if(!smart&&smartRoute.includes(false))checks.push(t.noroute);
     if(!smart&&directions.some(i=>['drop','reject'].includes(fw[i])))checks.push(t.blocked);
     row(verdict,'mb-box');
     for(const s of [...lines,...checks])row(s);
@@ -3606,6 +3607,7 @@ const awgChart = {
       data=new FormData(form);elapsed=0;first=null;report=null;
       flows=[[0,0,0],[0,0,0]];
       if(smart)data.set('events','1');
+      if(smart)one('[data-nx-preview]').textContent='';
     }
     const duration=smart?10:more?60:Number(data.get('seconds'));
     const offset=elapsed;
