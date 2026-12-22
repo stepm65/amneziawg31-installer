@@ -148,6 +148,10 @@ def link_plot(data,t):
     for addr,s in data['targets'].items():
         color = 'var(--info-ink,var(--info))' if addr!=data.get('vpn',addr) else 'var(--warn-ink,var(--warn))'
         previous = None
+        for a,b in s.get('missing_ranges',[]):
+            left = 36+640*(a-start)/(end-start)
+            width = max(2,640*(b-a)/(end-start))
+            plot.append(f'<rect class="mx-missing" x="{left:.1f}" y="16" width="{width:.1f}" height="179" fill="var(--muted)" opacity=".15"/>')
         for window in s.get('planned',[]):
             left = 36+640*(window['start']-start)/(end-start)
             width = max(2,640*(window['finish']-window['start'])/(end-start))
@@ -173,8 +177,8 @@ def link_plot(data,t):
                 continue
             y = 168-152*avg/top
             if previous and previous[0]+1==i and not miss:
-                plot.append(f'<path d="M{x(i-1):.1f} {previous[1]:.1f}L{pos:.1f} {y:.1f}" stroke="{color}" stroke-width="2"/>')
-            plot.append(f'<circle cx="{pos:.1f}" cy="{y:.1f}" r="1.5" fill="{color}"><title>{link_stamp(start+i*bucket)} UTC · {avg:.1f} {h(t("quality_ms"))}</title></circle>')
+                plot.append(f'<path class="mx-ping" d="M{x(i-1):.1f} {previous[1]:.1f}L{pos:.1f} {y:.1f}" stroke="{color}" stroke-width="2"/>')
+            plot.append(f'<circle class="mx-ping" cx="{pos:.1f}" cy="{y:.1f}" r="1.5" fill="{color}"><title>{link_stamp(start+i*bucket)} UTC · {avg:.1f} {h(t("quality_ms"))}</title></circle>')
             previous = (i,y) if not miss else None
     return f'<svg class="link-plot" tabindex="0" viewBox="0 0 710 226" role="img" aria-label="{h(t("mon_plot"))}">{"".join(plot)}</svg>'
 
@@ -199,7 +203,12 @@ def link_history(data,t,lines):
             (f'<small>{h(t("mon_limit"))}</small>' if data.get('more') else ''))
 
 
-def link_quality(data,peer,t,lang,lines,outages_only=False):
+def plot_period(request):
+    value = request.cookies.get('awg31_plot','24h')
+    return value if value in MB_PERIODS else '24h'
+
+
+def link_quality(data,peer,t,lang,lines,outages_only=False,period_pref='24h'):
     if not any(d['summary'][0] for d in data['targets'].values()):
         lines.append(t('mon_empty'))
         return f'<p>{h(t("mon_empty"))}</p>'
@@ -241,7 +250,7 @@ def link_quality(data,peer,t,lang,lines,outages_only=False):
             plot_stats.extend([(t('mb_outside'),mb_ratio(*d['outside'])),
                                (t('mb_plannedtime'),duration(sum(w['seconds'] for w in d['planned'])))])
         lines.append(label+' · '+samples+' · '+' · '.join(a+' '+b for a,b in stats+plot_stats))
-        metrics.append('<div class="link-four">'+''.join(f'<div><small>{h(a)}</small><b>{h(b)}</b></div>' for a,b in stats)+'</div>')
+        metrics.append('<div class="link-four mx-stats">'+''.join(f'<div><small>{h(a)}</small><b>{h(b)}</b></div>' for a,b in stats)+'</div>')
         note = samples+' · ' if outages_only or missing else ''
         metrics.append(f'<small>{h(note+t("mon_observed"))}</small>')
         if restored:
@@ -251,7 +260,9 @@ def link_quality(data,peer,t,lang,lines,outages_only=False):
         if d['total']:
             metrics.append(f'<small>{h(t("mon_closed"))}</small>')
         if not outages_only:
-            metrics.append('<div class="link-row">'+''.join(f'<span>{h(a)} · <b>{h(b)}</b></span>' for a,b in plot_stats)+'</div>')
+            metrics.append('<div class="link-row">'+''.join(f'<span class="{"mx-outside" if a==t("mb_outside") else "mx-stat"}">{h(a)} · <b>{h(b)}</b></span>' for a,b in plot_stats)+'</div>')
+        elif d.get('planned'):
+            metrics.append(mb_div('link-row mb-work',h(t('mb_plannedtime')),h(duration(sum(w['seconds'] for w in d['planned'])))))
         outages.append(f'<b>{h(label)} · {h(t("mon_outages"))} — {int(d["total"])}</b>')
         for work in d.get('planned',[]):
             detail = link_stamp(work['start'])+' – '+link_stamp(work['finish'])+' UTC · '+work['reason']
@@ -272,7 +283,10 @@ def link_quality(data,peer,t,lang,lines,outages_only=False):
     result = f'<small>{period}</small>'+''.join(metrics)
     if outages_only:
         return result+''.join(outages)
-    options = mb_div('cp-row',mb_check('p95','P95',True),mb_check('loss',t('mon_losses'),True),
+    options = mb_div('mb-cols',mb_field('mxPeriod',t('mb_defaultspan'),period_pref,[(k,t('mon_'+k)) for k in MB_PERIODS]),
+                     mb_field('mxMeasure',t('mon_up'),'both',[(k,t('mb_'+k)) for k in ('inside','outside','both')]))
+    options += mb_div('cp-row',mb_check('ping',t('mon_average'),True),mb_check('missing',t('mb_gaps')),
+                     mb_check('p95','P95',True),mb_check('loss',t('mon_losses'),True),
                      mb_check('gaps',t('mb_interrupt'),True),mb_check('work',t('mb_work'),True))
     return result+mb_div('mx-chart',mb_div('link-row',f'<b>{h(t("mon_plot"))}</b>',
         '<details class="mb-expand"><summary>'+h(t('mb_plotopts'))+'</summary>'+options+'</details>'),
@@ -293,7 +307,7 @@ def monitor_dialog(request,path,peer,state,view,t,lang,report):
     lines = [title,head]
     choices = ({k:t('mon_'+k) for k in ('all','handshake','address')} if events else
                {k:t('mon_'+k) for k in ('1h','24h','7d','30d')})
-    selected = request.query_params.get('period','all' if events else '24h')
+    selected = request.query_params.get('period','all' if events else plot_period(request))
     target = ''
     body = ''
     if not events:
@@ -319,7 +333,7 @@ def monitor_dialog(request,path,peer,state,view,t,lang,report):
                  f'data-fail="{h(t("mon_error"))}">{csrf(request)}'
                  f'<input type="hidden" name="selection" value="{h(json.dumps({name:peer.get("monitor_revision","")}))}">'
                  f'<div role="status" hidden></div></form><div id="mon-chart" class="link-stack">'
-                 +link_quality(data,peer,t,lang,lines,view=='outages')+'</div>')
+                 +link_quality(data,peer,t,lang,lines,view=='outages',plot_period(request))+'</div>')
         other = 'outages' if view=='monitor' else 'monitor'
         body += (f'<div class="link-row"><a class="quiet-link" href="{h(path)}?view={other}&amp;period={selected}{target}">'
                  f'{h(t("cp_outages" if other=="outages" else "mon_up"))}</a>'

@@ -724,7 +724,7 @@ class MonitorView:
             for iface,srv in data.items():
                 health = srv.get('health')
                 if (health and health['prefs']['show'] and (not self.ic or iface==self.ic)
-                        and (health['overload'] or health['stale'] and any(p['active'] for p in srv['clients']))):
+                        and (health['prefs']['queueon'] and health['overload'] or health['prefs']['staleon'] and health['stale'] and any(p['active'] for p in srv['clients']))):
                     nav += mb_div('cp-notice',mb_link('/monitor?view=service&server='+iface,
                                   iface+' · '+mt('noruns' if health['stale'] else 'overload')))
         elif view=='reports':
@@ -819,7 +819,7 @@ async def monitoring_update(request: Request):
         if action=='health':
             tab = 'service'
             data['prefs'] = {k:int(form[k]) for k in ('cycles','queue','stale')}
-            data['prefs'].update({k:k in form for k in ('show','telegram','recovery')})
+            data['prefs'].update({k:k in form for k in ('show','telegram','recovery','queueon','staleon')})
         elif action in ('preview','policy'):
             data['rules'] = mb_rules(form)
             if action=='preview':

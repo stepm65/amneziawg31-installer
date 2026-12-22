@@ -10,7 +10,7 @@ def mb_guide(view):
 
 def mb_batch(view):
     mt = view.mt
-    return f"""<div data-mx-batch data-wait="{h(mt('checking'))}" data-done="{h(mt('finished'))}" hidden>
+    return f"""<div data-mx-batch data-pending="{h(mt('waiting'))}" data-wait="{h(mt('checking'))}" data-done="{h(mt('finished'))}" hidden>
     <div class="mb-box mb-stack">{csrf(view.req)}
     <div class="cp-line"><b>{h(mt('selected'))} · <span data-mx-count></span></b>
     <button type="button" class="quiet-link" data-mx-clear>{h(mt('deselect'))}</button></div>
@@ -156,15 +156,17 @@ def mb_service(view,data,servers):
                            for k,v in [('cycles',30),('queue',4096)]))
             fields += mb_field('stale',mt('stalelim'),prefs['stale'],[(n,str(n//60)+' '+mt('min')) for n in (180,300,600,900)])
             fields += mb_div('mb-cols',*(mb_check(k,mt(label),prefs[k]) for k,label in
-                            [('show','banner'),('telegram','sendtg'),('recovery','recovery')]))
+                            [('queueon','queueon'),('staleon','staleon'),('show','banner'),('telegram','sendtg'),('recovery','recovery')]))
             cards.append(mb_card(title,mb_title(mt('warnings'),'bell'),view.form('health',fields+
-                       mb_div('mb-foot',mb_submit(mt('save')),mb_link(base,mt('cancel'))),iface=iface)))
+                       mb_div('mb-foot',mb_submit(mt('save')),mb_link('/maintenance?tab=telegram&sub=notify','Telegram'),mb_link(base,mt('cancel'))),iface=iface)))
             continue
         if mode=='inspect':
             timer = {'active':'timeractive','inactive':'inactive','failed':'failtimer'}.get(health['timer'],'unknown')
             cards.append(mb_card(title,mb_stats((mt('timer'),mt(timer)),(mt('device'),mt('ok' if health['interface'] else 'off')),
                          (mt('sample'),link_stamp(health['sample'])),(mt('lastcycle'),link_stamp(cycles[0]['at'] if cycles else None))),
+                         mb_stats((mt('process'),mt(health['process'])),(mt('datafile'),mt('dbready'))),
                          h(mt('checktimer')) if status!='running' else h(mt('cyclehint')),
+                         mb_link('/maintenance?tab=logs&source=sampler',mt('timerlog')),
                          mb_div('mb-foot',mb_link(view.url(),mt('inspect'),'btn btn-primary','restart'),mb_link(base,mt('back')))))
             continue
         selected = next((v for v in cycles if str(v['at'])==q.get('at')),cycles[0] if cycles else None)

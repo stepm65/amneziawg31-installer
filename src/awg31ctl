@@ -4224,12 +4224,12 @@ def monitor_selection(con, selection, limit):
 # Older clients keep explicit limits, one-check recovery and the original LAN destination.
 MON_DEFAULT = dict(packets=20,interval=60,rtt=200,loss=5,jitter=30,fail=3,restore=2,repeat=1800)
 MON_LEGACY = dict(packets=10,interval=60,rtt=150,loss=10,jitter=0,fail=3,restore=1,repeat=0)
-MON_HEALTH = dict(queue=1,cycles=3,stale=300,show=True,telegram=False,recovery=True)
+MON_HEALTH = dict(queue=1,cycles=3,stale=300,show=True,telegram=False,recovery=True,queueon=True,staleon=True)
 
 
 def monitor_policy(con):
     saved = con.execute('SELECT rules FROM monitor_policy WHERE id=1').fetchone()
-    return {**MON_DEFAULT,**json.loads(saved[0])} if saved else MON_DEFAULT.copy()
+    return {**MON_DEFAULT,'packets':10,**json.loads(saved[0])} if saved else MON_DEFAULT.copy()
 
 
 def monitor_hosts(cfg):
@@ -4434,6 +4434,7 @@ def monitor_metrics(con,key,target,start,end,work,chart=False):
     minimum,maximum,first,last = con.execute('SELECT MIN(avg),MAX(avg),MIN(at),MAX(at)'+where,args).fetchone()
     planned = [dict(start=a,finish=b,reason=s,seconds=0,checks=0,replies=0) for a,b,s in windows]
     gaps = pos = 0
+    missing_ranges = []
     outages = []
     prev = None
     for at,interval,avg in con.execute('SELECT at,interval,avg'+where+' ORDER BY at',args):
@@ -4444,6 +4445,8 @@ def monitor_metrics(con,key,target,start,end,work,chart=False):
             before,step,miss,was_inside,old = prev
             if at-before>step*1.6:
                 gaps += max(1,round((at-before)/step)-1)
+                if chart and len(missing_ranges)<240:
+                    missing_ranges.append([before+step,at])
             elif miss:
                 if was_inside:
                     planned[old]['seconds'] += min(at,windows[old][1])-before
@@ -4464,14 +4467,14 @@ def monitor_metrics(con,key,target,start,end,work,chart=False):
     closed = [finish for begin,finish,_ in outages if finish is not None]
     durations = [max(0,(finish or last_bad)-begin) for begin,finish,last_bad in outages]
     return dict(summary=summary,minimum=minimum,maximum=maximum,p95=p95,first=first,last=last,
-                outside=[total,answered],gaps=gaps,planned=planned,downtime=sum(durations),
+                outside=[total,answered],gaps=gaps,missing_ranges=missing_ranges,planned=planned,downtime=sum(durations),
                 longest=max(durations,default=0),restored=closed[-1] if closed else None,
                 outages=outages[-20:][::-1] if chart else outages[::-1],total=len(outages))
 
 
 def monitor_thresholds(con):
     row = con.execute('SELECT rules FROM monitor_health WHERE id=1').fetchone()
-    return json.loads(row[0]) if row else MON_HEALTH.copy()
+    return dict(MON_HEALTH,**json.loads(row[0])) if row else MON_HEALTH.copy()
 
 
 def monitor_health(con,now,full):
@@ -4481,14 +4484,18 @@ def monitor_health(con,now,full):
     result = dict(cycles=rows,prefs=prefs,stale=not last or now-last['at']>=prefs['stale'],
                   overload=last.get('streak',0)>=prefs['cycles'])
     if full:
-        timer = 'unknown'
+        timer = process = 'unknown'
         try:
             proc = subprocess.run(['systemctl','is-active','awg31-sampler.timer'],capture_output=True,text=True,timeout=2)
             if proc.stdout.strip() in ('active','inactive','failed'):
                 timer = proc.stdout.strip()
+            proc = subprocess.run(['systemctl','show','awg31-sampler.service','-p','Result','--value'],
+                                  capture_output=True,text=True,timeout=2)
+            if proc.returncode==0 and proc.stdout.strip():
+                process = 'completed' if proc.stdout.strip()=='success' and rows else 'unknown' if not rows else 'failed'
         except (OSError,subprocess.TimeoutExpired):
             pass
-        result.update(timer=timer,interface=bool(interface_mtu()),
+        result.update(timer=timer,process=process,interface=bool(interface_mtu()),
                       sample=con.execute('SELECT MAX(at) FROM link_samples').fetchone()[0])
     return result
 
@@ -4762,12 +4769,13 @@ def monitor_read(con, peer, data):
     cfg = peer['monitor'] or peer.get('monitor_saved',{})
     bucket = max(cfg.get('interval',60),span//240)
     out = {}
+    windows = monitor_work(con,now,True)
     for target in [peer['ip']]+[v['ip'] for v in monitor_hosts(cfg)]:
         if not target:
             continue
         args = (key,target,start,now)
         where = ' FROM link_samples WHERE peer=? AND target=? AND at BETWEEN ? AND ?'
-        metrics = monitor_metrics(con,key,target,start,now,monitor_work(con,now,True),True)
+        metrics = monitor_metrics(con,key,target,start,now,windows,True)
         points = list(con.execute('SELECT (at-?)/?,AVG(avg),MAX(loss),SUM(avg IS NULL),'
                                   'SUM(COALESCE(packets,10)),SUM(ROUND(COALESCE(packets,10)*(100-loss)/100.0)),MAX(at)'
                                   +where.replace('link_samples','link_samples LEFT JOIN monitor_counts USING(peer,target,at)')
@@ -4888,7 +4896,7 @@ def monitor_run(details=None,budget=30):
         i,address,_ = task
         _,p,options,state,_,_ = jobs[i]
         due = state.get(address,{}).get('at',0)+options['interval']
-        return (due if due<=now-options['interval'] else now,address!=p['ip'],due)
+        return (due if due<now-5 else now,address!=p['ip'],due)
     tasks.sort(key=priority)
     results = [[] for _ in jobs]
     with ThreadPoolExecutor(max_workers=8) as pool:

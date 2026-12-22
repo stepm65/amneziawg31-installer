@@ -817,8 +817,8 @@ def monitor_warnings():
                     continue
                 cycle = db.execute('SELECT data FROM monitor_cycles ORDER BY at DESC LIMIT 1').fetchone()
                 last = json.loads(cycle[0]) if cycle else {}
-                condition = ('stale' if time.time()-last.get('at',0)>=prefs['stale'] else
-                             'queue' if last['streak']>=prefs['cycles'] else 'ok')
+                condition = ('stale' if prefs.get('staleon',True) and time.time()-last.get('at',0)>=prefs['stale'] else
+                             'queue' if prefs.get('queueon',True) and last.get('streak',0)>=prefs['cycles'] else 'ok')
                 out[iface] = dict(condition=condition,recovery=prefs['recovery'])
             finally:
                 db.close()

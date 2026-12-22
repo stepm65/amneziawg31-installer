@@ -23,7 +23,7 @@ def test_reports_and_service(monitored):
     csrf = token(client.get('/monitor'))
     opts = dict(action='health',iface='awg0',csrf=csrf,queue=3,cycles=5,stale=180,show=1,telegram=1)
     assert client.post('/monitor',data=opts).status_code==200
-    assert ctl.monitor_thresholds(db)==dict(queue=3,cycles=5,stale=180,show=True,telegram=True,recovery=False)
+    assert ctl.monitor_thresholds(db)==dict(queue=3,cycles=5,stale=180,show=True,telegram=True,recovery=False,queueon=False,staleon=False)
     assert client.post('/monitor',data=dict(opts,csrf='bad')).status_code==403
     assert client.post('/monitor',data=dict(opts,cycles='x')).status_code==400
     assert board(db)['health']['cycles'][0]['done']==2

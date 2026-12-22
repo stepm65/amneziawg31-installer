@@ -2680,6 +2680,12 @@ css="""
 .mx-chart .link-plot{touch-action:pan-y;cursor:crosshair}
 .mx-chart output{color:var(--muted);font-size:13px;min-height:22px}
 .mx-chart .check-field{margin:0}
+.mx-chart .mb-cols{margin-top:14px}
+.mx-hide-ping .mx-ping,.mx-hide-missing .mx-missing,[data-mx-measure=outside] .mx-stats>div:first-child,[data-mx-measure=inside] .mx-outside{display:none}
+#mb-root button.quiet-link{border:0;background:transparent;padding:5px 0;cursor:pointer}
+#mb-root button.quiet-link:hover{text-decoration:underline}
+#mb-root .mx-progress{width:100%;accent-color:var(--warn)}
+#mb-root .mx-state .mb-box{margin-top:0}
 .mx-chart .mb-expand .cp-row{margin-top:14px;gap:18px}
 .mx-chart [data-mx-value]{stroke:var(--muted);stroke-width:1;opacity:0}
 .mx-chart .mx-active[data-mx-value]{opacity:1}
@@ -4051,6 +4057,8 @@ css="""
 .mb-work{color:var(--info-ink,var(--info))}
 [data-mx-batch] progress{accent-color:var(--warn)}
 .mx-chart output{color:var(--muted)}
+#mb-root button.quiet-link{border:0;background:transparent}
+#mb-root .mx-progress{accent-color:var(--warn)}
 .mx-chart [data-mx-value]{stroke:var(--muted)}
 .mb-tg,.mb-expand{border:1px solid var(--stroke)}
 .mb-tg summary svg{color:var(--warn-ink,var(--warn))}

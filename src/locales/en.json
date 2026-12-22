@@ -2544,5 +2544,12 @@
  "mb_tgclient": "Client",
  "mb_groupname": "Group or client name",
  "mb_monset": "Check grouping options and pause duration.",
- "mb_resumealerts": "Resume now"
+ "mb_resumealerts": "Resume now",
+ "mb_defaultspan": "Default period",
+ "mb_timerlog": "Service log",
+ "mb_process": "Last service run",
+ "mb_datafile": "Measurement database",
+ "mb_queueon": "Alert on queued checks",
+ "mb_staleon": "Watch for missing cycles",
+ "mb_dbready": "Available"
 }
