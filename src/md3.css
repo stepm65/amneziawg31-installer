@@ -2653,7 +2653,7 @@ css="""
 .nx .mb-table td{overflow-wrap:anywhere;white-space:normal;max-width:450px}
 .nx .mb-table .quiet-link{white-space:normal;min-width:0;max-width:100%;overflow-wrap:anywhere}
 .nx .nx-actions{display:flex;flex-wrap:wrap;gap:10px 14px;align-items:center;justify-content:flex-end;margin-left:auto}
-.nx form>.btn,.nx [data-nx-swap],.nx .mb-card>.btn{justify-self:end}
+.nx form>.btn,.nx button[data-nx-swap],.nx .mb-card>.btn{justify-self:end}
 .nx .cp-line>:last-child:not(:first-child){margin-left:auto}
 .nx .cp-line>.cp-row:last-child{justify-content:flex-end}
 @media(max-width:680px){

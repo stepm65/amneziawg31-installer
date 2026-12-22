@@ -241,8 +241,8 @@ def test_network_pages_fit_and_keep_buttons_right(monitored,monkeypatch):
                     '/monitor?view=sites','/maintenance?tab=audit&network=1']:
                 page.goto('http://panel.test'+path)
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1'),(path,width)
-                # The main button of every visible form ends where its form ends.
-                gaps = page.evaluate("""[...document.querySelectorAll('.nx form .btn-primary[type=submit]')]
+                # The main button of every visible form (and the swap button) ends where its form ends.
+                gaps = page.evaluate("""[...document.querySelectorAll('.nx form .btn-primary[type=submit],.nx [data-nx-swap]')]
                     .filter(b=>b.offsetParent && b.closest('form').offsetWidth>200)
                     .map(b=>Math.round(b.closest('form').getBoundingClientRect().right-b.getBoundingClientRect().right))""")
                 assert all(0<=gap<=2 for gap in gaps),(path,width,gaps)
