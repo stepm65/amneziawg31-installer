@@ -447,7 +447,7 @@ def diagnostic_request(request, name, view, index, source, destination):
         if destination and (source or name) == destination:
             raise HTTPException(400)
     elif view in ('monitor','outages'):
-        period = request.query_params.get('period','24h')
+        period = request.query_params.get('period',plot_period(request))
         if period not in ('1h','24h','7d','30d'):
             raise HTTPException(400)
         payload['monitor'] = period

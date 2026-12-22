@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.14.1] — 2026-12-22
+
+- Monitoring now explains each status and shows an hourly trend, last reply and next check. Run VPN-only or VPN and LAN checks on selected clients.
+- Choose 10, 20 or 50 packets. Client charts show minimum, maximum, P95 and maintenance windows. Compare availability with and without maintenance and export reports as CSV.
+- The Service tab shows cycles, queued checks and skip reasons. Optional Telegram alerts cover delayed checks, grouping concurrent VPN incidents and pausing reminders.
+
 ## [1.14.0] — 2026-12-21
 
 - Cross-server monitoring with filters, adjustable columns and automatic refresh. Incident log with charts, troubleshooting suggestions and CSV export.

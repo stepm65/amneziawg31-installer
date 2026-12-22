@@ -101,6 +101,13 @@ def test_link_dialogs(ui,monkeypatch,engine):
             page.goto('http://panel.test'+path+'?view='+view)
             page.locator('section#q-dialog').wait_for()
             assert not page.locator('dialog[open]').count()
+            if view=='monitor':
+                plot = page.locator('.mx-chart .link-plot')
+                plot.press('ArrowRight')
+                assert 'UTC' in page.locator('.mx-chart output').inner_text()
+                page.locator('.mx-chart summary').click()
+                page.locator('.mx-chart input[name=p95]').uncheck()
+                assert page.locator('.mx-hide-p95').count()==1
             if view=='udp':
                 assert not calls
                 page.locator('[form=link-udp]').click()

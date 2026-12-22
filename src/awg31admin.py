@@ -1182,6 +1182,34 @@ def telegram_disconnect(data=None):
     return {'ok':True}
 
 
+def validate_link_preferences(opts):
+    if not isinstance(opts,dict):
+        raise ValueError('Invalid notification settings')
+    base = {k:v for k,v in opts.items() if k not in ('grouping','mute')}
+    if (set(base)!={'addr','lan','hs','others','recovery','link','url'}
+            or any(type(v) is not bool for k,v in base.items() if k!='url')
+            or not isinstance(base['url'],str) or len(base['url'])>200
+            or (base['url'] and not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?',base['url']))
+            or (base['link'] and not base['url'])):
+        raise ValueError('Invalid notification settings')
+    if 'grouping' in opts:
+        g = opts['grouping']
+        flags = {'enabled','down','poor','full','partial'}
+        if (not isinstance(g,dict) or set(g)!=flags|{'count','window'} or any(type(g[k]) is not bool for k in flags)
+                or type(g['count']) is not int or not 2<=g['count']<=100 or type(g['window']) is not int
+                or g['window'] not in (30,60,120,300) or g['enabled'] and not (g['down'] or g['poor'])):
+            raise ValueError('Invalid notification grouping')
+    mute = opts.get('mute',{})
+    if mute!={}:
+        if (not isinstance(mute,dict) or set(mute)!={'scope','until','iface','name'}
+                or mute['scope'] not in ('all','server','group','client')
+                or type(mute['until']) is not int or not time.time()<mute['until']<253402300800
+                or not isinstance(mute['iface'],str) or not isinstance(mute['name'],str)
+                or mute['scope']!='all' and not re.fullmatch(r'awg[0-9]{1,2}',mute['iface'])
+                or mute['scope'] in ('client','group') and (not mute['name'].isprintable() or not 1<=len(mute['name'])<=64)):
+            raise ValueError('Invalid reminder pause')
+
+
 def telegram_set(data):
     file=bot_config_file()
     if not file.is_file(): raise ValueError('The bot is not connected: connect it first')
@@ -1239,12 +1267,7 @@ def telegram_set(data):
     enabled=data.get('enabled',True) is not False
     if 'monitor_options' in data:
         opts = data['monitor_options']
-        if (not isinstance(opts,dict) or set(opts)!={'addr','lan','hs','others','recovery','link','url'}
-                or any(type(v) is not bool for k,v in opts.items() if k!='url')
-                or not isinstance(opts['url'],str) or len(opts['url'])>200
-                or (opts['url'] and not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?',opts['url']))
-                or (opts['link'] and not opts['url'])):
-            raise ValueError('Invalid notification settings')
+        validate_link_preferences(opts)
         config['monitor_options'] = opts
     if 'requests' in data:
         config['requests']=telegram_requests(data['requests'])
