@@ -110,6 +110,27 @@ def render_metrics(data):
         metric('awg31_client_used_bytes', 'gauge', 'Traffic counted against the client quota.', each('used'))
         metric('awg31_client_limit_bytes', 'gauge', 'Traffic quota of the client (0: none).', each('limit'))
         metric('awg31_client_last_handshake_timestamp_seconds', 'gauge', 'Unix time of the latest handshake (0: never).', each('handshake'))
+    # 1.16: the availability checks. Only fresh measurements; an unanswered one has no round-trip time.
+    watch = [(s['interface'], s['monitor']) for s in servers if s.get('monitor')]
+    metric('awg31_monitor_last_cycle_timestamp_seconds', 'gauge', 'Unix time of the latest monitoring cycle (0: none).',
+           [({'server': i}, int(m.get('at') or 0)) for i, m in watch])
+    metric('awg31_monitor_waiting_targets', 'gauge', 'Addresses the latest cycle had no time for.',
+           [({'server': i}, int(m.get('waiting') or 0)) for i, m in watch])
+    metric('awg31_monitor_open_incidents', 'gauge', 'Open monitoring incidents.',
+           [({'server': i}, int(m.get('incidents') or 0)) for i, m in watch])
+    if per_client:
+        links = [({'server': s['interface'], 'client': c['name'], 'target': x['target']}, x)
+                 for s in servers for c in (s.get('clients') or []) for x in (c.get('links') or [])]
+        metric('awg31_client_link_up', 'gauge', 'The address answered the latest check: the VPN address or a LAN device behind the client.',
+               [(tag, int(x['avg'] is not None)) for tag, x in links])
+        metric('awg31_client_link_rtt_seconds', 'gauge', 'Average round-trip time of the latest check.',
+               [(tag, round(x['avg'] / 1000, 6)) for tag, x in links if x['avg'] is not None])
+        metric('awg31_client_link_jitter_seconds', 'gauge', 'Jitter of the latest check.',
+               [(tag, round(x['jitter'] / 1000, 6)) for tag, x in links if x.get('jitter') is not None])
+        metric('awg31_client_link_loss_ratio', 'gauge', 'Share of lost packets in the latest check, 0 to 1.',
+               [(tag, x['loss'] / 100) for tag, x in links if x.get('loss') is not None])
+        metric('awg31_client_link_checked_timestamp_seconds', 'gauge', 'Unix time of the latest check.',
+               [(tag, int(x['at'])) for tag, x in links])
     backups = data.get('backups') or {}
     metric('awg31_backups', 'gauge', 'Backups kept on the server.', [({}, int(backups.get('count') or 0))])
     metric('awg31_backup_last_timestamp_seconds', 'gauge', 'Unix time of the newest backup (0: none).', [({}, int(backups.get('last') or 0))])

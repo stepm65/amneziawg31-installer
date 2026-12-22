@@ -8,6 +8,8 @@ Stable since 1.0 ([what that means](docs/STABILITY.md)) · latest release on the
 
 ![Infrastructure overview](docs/screenshots/en-dashboard.png)
 
+![Availability monitoring](docs/screenshots/en-monitor.png)
+
 ## What you get
 
 - **AmneziaWG 3.1 only.** The wizard builds the official kernel module (pinned commit) and tools (pinned tag) and refuses to continue with any other version.
@@ -19,8 +21,11 @@ Stable since 1.0 ([what that means](docs/STABILITY.md)) · latest release on the
 - **I1–I5 packets:** a Generate button for each field and ready-made templates for `I1` (random bytes, DNS query, STUN binding request, QUIC-shaped packet). Enabling them with empty fields creates `I1` automatically.
 - **Extra [Interface] lines** for clients on a router, in a container or on a Linux gateway: `PostUp`, `PostDown`, `Table` and the like go into the `.conf`, its QR code and the bot, but not into the `vpn://` link. Ready-made templates and applying them to several clients at once.
 - **Monitoring:** host CPU, RAM, swap, disk and uplink traffic, per-server traffic charts, 30 days of history collected by a systemd timer.
+- **Availability monitoring:** the server checks clients and up to eight LAN devices behind each on a schedule. Round-trip time, loss and jitter for 30 days, incidents, thresholds, maintenance windows, CSV reports, Telegram messages; times in the browser's time zone.
+- **Diagnostics and network map:** link quality, MTU tuning, a path check between clients, a network diagram, subnet conflicts, traffic between sites, a log of network changes with restore.
+- **Ports and firewall:** checks iptables, UFW and firewalld and adds the missing rules, with an automatic rollback after 3 minutes.
 - **Backups:** full archives with checksums, download, schedule (daily or weekly), retention, restore with a safety snapshot (also from a backup file uploaded from your computer, e.g. one taken on another server), scheduled checks (the remote copy too); optional passphrase encryption (OpenPGP), after which the bot delivers every new backup to Telegram.
-- **Prometheus metrics:** token-protected metrics — servers, clients, traffic, backups.
+- **Prometheus metrics:** token-protected metrics — servers, clients, traffic, availability, backups.
 - **Two-factor sign-in:** TOTP codes from any authenticator app in addition to the password, and 10 one-time recovery codes for a lost phone.
 - **Passkeys:** sign in with the device's fingerprint, face or PIN, without a password or code; a passkey does not work on a fake site.
 - **Several accounts:** administrators and viewers (read only, no keys or configurations), the account name in the audit log, and a list of active sessions where any of them can be ended.

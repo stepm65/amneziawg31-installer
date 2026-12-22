@@ -3939,15 +3939,31 @@ def metrics_snapshot(con):
     """What /metrics shows (0.27): cheap numbers only, no keys and no configurations."""
     cfg = get_settings(con)
     stats = live_stats()
-    clients = []
+    clients, now = [], int(_time.time())
     for p in peer_rows(con):
         live = stats.get(p['public_key']) or {'handshake': p['last_handshake'], 'received': p['last_rx'], 'sent': p['last_tx']}
         clients.append({'name': p['name'], 'enabled': bool(p['enabled']), 'used': int(p.get('used_bytes') or 0),
                         'limit': int(p.get('traffic_limit_bytes') or 0), 'handshake': int(live.get('handshake') or 0),
                         'received': int(live.get('received') or 0), 'sent': int(live.get('sent') or 0),
-                        'group': p.get('group_name') or ''})
+                        'group': p.get('group_name') or '', 'links': link_metrics(p, now)})
+    cycle = con.execute('SELECT at,data FROM monitor_cycles ORDER BY at DESC LIMIT 1').fetchone()
+    incidents = con.execute('SELECT COUNT(*) FROM monitor_incidents WHERE finish IS NULL').fetchone()[0]
     running = subprocess.run(['ip', 'link', 'show', IFACE], capture_output=True).returncode == 0
-    return {'interface': IFACE, 'running': running, 'port': int(cfg['port']), 'clients': clients}
+    return {'interface': IFACE, 'running': running, 'port': int(cfg['port']), 'clients': clients,
+            'monitor': {'at': cycle['at'] if cycle else 0, 'waiting': int(json.loads(cycle['data']).get('pending') or 0) if cycle else 0,
+                        'incidents': incidents}}
+
+
+def link_metrics(p, now):
+    """The latest measurement of every monitored address. Old and impossible ones are left out, not repeated."""
+    options, state = json.loads(p.get('monitor') or '{}'), json.loads(p.get('monitor_state') or '{}')
+    if not options or not p['enabled']: return []
+    out = []
+    for target, label in [(p['ip'], 'vpn')]+[(v['ip'], v['ip']) for v in monitor_hosts(options)]:
+        item = state.get(target) or {}
+        if item.get('status', 'unknown') == 'unknown' or now-item.get('at', 0) > options['interval']*2+30: continue
+        out.append({'target': label, 'at': item['at'], 'avg': item.get('avg'), 'jitter': item.get('jitter'), 'loss': item.get('loss')})
+    return out
 
 
 def db_maintain(con):
@@ -4173,21 +4189,29 @@ def mtu_search(address, limit, mode='quick'):
         return result('error')
 
 
-def mtu_route_active(peer):
-    """Check the actual tunnel peer and reject a different or more specific live route."""
-    dest = ipaddress.IPv4Address(peer['target'])
-    allowed = run('awg', 'show', IFACE, 'allowed-ips')
-    owned = set()
-    for line in allowed.splitlines():
+def allowed_table(text):
+    """`awg show IFACE allowed-ips` once parsed: what each key owns, and every IPv4 network as numbers."""
+    owned, nets = {}, []
+    for line in text.splitlines():
         fields = line.replace(',', ' ').split()
         if not fields:
             continue
-        if fields[0] == peer['public_key']:
-            owned.update(fields[1:])
+        owned.setdefault(fields[0], set()).update(fields[1:])
         for cidr in fields[1:]:
-            if '/' in cidr and ':' not in cidr and dest in ipaddress.IPv4Network(cidr):
-                if fields[0] != peer['public_key'] or cidr != peer['route']:
-                    return False
+            if '/' in cidr and ':' not in cidr:
+                net = ipaddress.IPv4Network(cidr)
+                nets.append((int(net.network_address), int(net.netmask), fields[0], cidr))
+    return owned, nets
+
+
+def mtu_route_active(peer, table=None):
+    """Check the actual tunnel peer and reject a different or more specific live route."""
+    dest = int(ipaddress.IPv4Address(peer['target']))
+    owners, nets = table or allowed_table(run('awg', 'show', IFACE, 'allowed-ips'))
+    for start, mask, key, cidr in nets:
+        if dest & mask == start and (key != peer['public_key'] or cidr != peer['route']):
+            return False
+    owned = owners.get(peer['public_key'], set())
     if not {peer['ip']+'/32', peer['route']} <= owned:
         return False
     if peer['target'] != peer['ip']:
@@ -4307,6 +4331,7 @@ def clear_links(con, peer):
         con.execute(f'DELETE FROM {table} WHERE peer=?',(key,))
 
 
+MON_WORKERS = 64                  # pings at the same time on one server
 MON_SPANS = {'1h':3600, '24h':86400, '7d':604800, '30d':2592000}
 
 
@@ -5432,9 +5457,9 @@ def monitor_read(con, peer, data):
     return dict(targets=out,start=start,end=now,bucket=bucket)
 
 
-def monitor_ping(target):
+def monitor_ping(target,table=None):
     try:
-        if not mtu_route_active(target):
+        if not (mtu_route_active(target) if table is None else mtu_route_active(target,table)):
             return None
         count = target.get('packets',10)
         if count not in (10,20,50):
@@ -5491,8 +5516,10 @@ def monitor_record(con,p,address,state,event,options,now,handshake):
                     (key,address,kind,state['since'],now,json.dumps(snapshot)))
 
 
-def monitor_run(details=None,budget=30):
-    """Use a bounded pool without holding the controller lock during ICMP checks."""
+def monitor_run(details=None,budget=30,workers=None):
+    """Use a bounded pool without holding the controller lock during ICMP checks.
+
+    A check mostly waits for replies, so dozens run side by side (1.16; there were eight)."""
     from concurrent.futures import ThreadPoolExecutor
     alerts = []
     started = _time.monotonic()
@@ -5531,11 +5558,16 @@ def monitor_run(details=None,budget=30):
             con.close()
     deadline = started+budget
     jobs.sort(key=lambda j:j[0])
+    # One look at the tunnel's peers for the whole cycle. Every result is compared with the database afterwards.
+    try:
+        table = allowed_table(run('awg','show',IFACE,'allowed-ips'))
+    except (OSError,ValueError,RuntimeError,subprocess.SubprocessError):
+        table = None
     def check(task):
         index,address,target = task
         if _time.monotonic() >= deadline:
             return None
-        return index,address,monitor_ping(target) if target else None
+        return index,address,monitor_ping(target,table) if target else None
     tasks = [(i,addr,target) for i,job in enumerate(jobs) for addr,target in job[4]]
     # A deferred destination keeps its own due time even if a sibling ran.
     def priority(task):
@@ -5545,7 +5577,7 @@ def monitor_run(details=None,budget=30):
         return (due if due<now-5 else now,address!=p['ip'],due)
     tasks.sort(key=priority)
     results = [[] for _ in jobs]
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=max(1,min(workers or MON_WORKERS,len(tasks) or 1))) as pool:
         for result in pool.map(check,tasks):
             if result:
                 index,address,sample = result
@@ -6360,7 +6392,8 @@ def main():
     if sys.argv[1:] == ['monitor-run']:
         details = []
         budget = min(30,max(2,int(os.environ.get('AWG31_CYCLE_BUDGET','30'))))
-        print(json.dumps({'alerts':monitor_run(details,budget),'details':details}))
+        workers = min(MON_WORKERS,max(4,int(os.environ.get('AWG31_CYCLE_WORKERS',MON_WORKERS))))
+        print(json.dumps({'alerts':monitor_run(details,budget,workers),'details':details}))
         return
     if len(sys.argv) != 2 or sys.argv[1] not in ('init','status','list','add','download','enable','disable','delete','delete-batch','client-network','client-extra','client-policy','settings','sample','history','add-batch','sessions',
                                                     'client-rename','client-rekey','client-batch','client-invite','invite-redeem',

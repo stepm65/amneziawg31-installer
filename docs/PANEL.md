@@ -17,17 +17,23 @@ The audit stores up to 2,000 network changes per server, starting at upgrade. On
 3. Open the details to compare VPN and LAN replies with the latest handshake. The server uses ICMP. A missing reply alone does not establish a tunnel failure. Manual checks enter the history without changing alert counters.
 4. Review affected clients under Thresholds before applying changes. New checks default to 200 ms latency, 30 ms jitter, 5% loss, three consecutive failures and two successful checks for recovery. Existing individual thresholds are preserved. Enable inheritance in the client's settings to follow server rules.
 5. Filter Incidents, open an event chart or export CSV. Client statistics retention limits history to at most 30 days. Each query returns up to 2,000 events per server.
-6. In Monitoring → Maintenance select a client, group or server. Membership is captured when saving. Use UTC for windows of up to 30 days. Measurements continue while monitoring alerts pause. Planned downtime is counted separately. Windows can end early.
+6. In Monitoring → Maintenance select a client, group or server. Membership is captured when saving. Times are in the browser's time zone, windows last up to 30 days. Measurements continue while monitoring alerts pause. Planned downtime is counted separately. Windows can end early.
 7. Choose events in Telegram settings and expand the monitoring details. Addresses and links are hidden by default. To include diagnostic links, enter the administrator-facing HTTPS panel address, for example `https://vpn.example.org:8443`. Previews send no messages.
 
 8. Open a status in the overview for an explanation. Select clients to check VPN alone or VPN and LAN. The manual result stays until the next automatic check. The countdown shows when a check is due. A queue can delay it.
 9. Choose 10, 20 or 50 packets in Thresholds. One lost packet means 10%, 5% or 2%. Existing checks without a packet setting use 10. New checks default to 20. P95 uses successful sample averages. Each chart point reports the last check time, average latency, maximum loss and total replies in that bucket.
-10. Reports accept UTC dates within the past 30 days. Availability is the share of checks with a reply. Excluding maintenance removes all checks in planned windows. Downtime sums client durations. Export summaries, interruptions or maintenance separately as CSV.
+10. Reports accept dates within the past 30 days. Availability is the share of checks with a reply. Excluding maintenance removes all checks in planned windows. Downtime sums client durations. Export summaries, interruptions or maintenance separately as CSV.
 11. In Service, check timer status, skipped targets and alert thresholds per server. Telegram can group VPN alerts of the same kind on one server. The bot polls every minute. Pausing reminders preserves new alerts and recoveries.
+12. Monitoring, diagnostics, the network map and the network log show times in the browser's time zone, always with the offset, for example `UTC+7` (since 1.16). Without a zone from the browser they stay in UTC. Telegram messages, schedules, client end dates and backups remain in UTC.
+13. A server runs up to 64 checks at the same time (32 with less than 1 GB of memory); several servers share them equally. With 20 packets a check that is about 500 addresses a minute.
 
 | Clients | Export |
 |---|---|
 | ![Clients](screenshots/en-clients.png) | ![Client export](screenshots/en-client-export.png) |
+
+| Client card | Client monitoring |
+|---|---|
+| ![Client card](screenshots/en-client.png) | ![Client monitoring](screenshots/en-link.png) |
 
 | Traffic | Server settings |
 |---|---|
@@ -84,7 +90,7 @@ A backup you cannot restore from is worse than none. So after a scheduled backup
 
 ## Monitoring: Prometheus metrics
 
-For those who already run Prometheus and Grafana. **Maintenance → Health → Monitoring** turns on `/metrics` in the Prometheus format: servers (interface up, port), clients by state and online (a handshake within 3 minutes), traffic of each server and client, quota used, last handshake time, the number of backups, the time and result of the latest check, and panel sessions. No keys or configurations; per-client metrics (with client names as labels) can be turned off.
+For those who already run Prometheus and Grafana. **Maintenance → Health → Monitoring** turns on `/metrics` in the Prometheus format: servers (interface up, port), clients by state and online (a handshake within 3 minutes), traffic of each server and client, quota used, last handshake time, the number of backups, the time and result of the latest check, and panel sessions. Since 1.16 also the availability checks: whether the client or a LAN device answered (`awg31_client_link_up`), round-trip time, jitter and loss of the latest check, open incidents, the time of the latest cycle and the addresses it had no time for. Outdated measurements are left out. No keys or configurations; per-client metrics (with client names as labels) can be turned off.
 
 Access needs a token, `Authorization: Bearer …`: it is shown once when metrics are turned on (the panel keeps only its hash) and can be regenerated. While off the address answers 404, with a wrong token 401, and such attempts are rate limited. Turning metrics on or off needs the panel password. Through HTTPS (`sudo awg31 nginx`) the metrics are reachable from outside — if the site has an address allow list, add the Prometheus address to it. The page shows a `prometheus.yml` example:
 

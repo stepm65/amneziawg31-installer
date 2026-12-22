@@ -1,5 +1,19 @@
 /* Progressive enhancements. No external dependencies. Pair choices use opaque per-session IDs. */
 
+// 1.16: the server writes monitoring times in this browser's time zone; it learns its name from a cookie.
+(() => {
+  let zone='';
+  try { zone=Intl.DateTimeFormat().resolvedOptions().timeZone||''; } catch {}
+  if(/^[A-Za-z0-9_+\-/]{1,60}$/.test(zone)&&!document.cookie.split('; ').includes('awg31_tz='+zone))
+    document.cookie='awg31_tz='+zone+'; Path=/; Max-Age=31536000; SameSite=Lax';
+})();
+function localStamp(date){
+  const offset=-date.getTimezoneOffset(),part=n=>String(n).padStart(2,'0');
+  const rest=Math.abs(offset)%60,hours=Math.floor(Math.abs(offset)/60);
+  return date.getFullYear()+'-'+part(date.getMonth()+1)+'-'+part(date.getDate())+' '+part(date.getHours())+':'+part(date.getMinutes())+':'+
+    part(date.getSeconds())+' UTC'+(offset?(offset>0?'+':'−')+hours+(rest?':'+part(rest):''):'');
+}
+
 // Server-rendered forms work without JS. Only the server can commit or revert a trial.
 // Client-local navigation. Normal links keep history, reload and opening in another tab native.
 (() => {
@@ -3400,7 +3414,7 @@ const awgChart = {
         });
         rates();filter();
         const stamp=one('[data-nx-time]');
-        if(stamp)stamp.textContent=new Date().toISOString().slice(0,19).replace('T',' ')+' UTC';
+        if(stamp)stamp.textContent=localStamp(new Date());
       } catch {}
     },interval*1000);
     const previous=new Map();
@@ -3523,7 +3537,7 @@ const awgChart = {
   const progress=one('progress',output),box=one('[role=status]',output);
   const stop=one('[data-nx-do=stop]'),extend=one('[data-nx-do=extend]'),download=one('[data-nx-do=report]');
   const info=smart?JSON.parse(root.dataset.info):{};
-  const date=v=>v?new Date(v*1000).toISOString().slice(0,19).replace('T',' ')+' UTC':'—';
+  const date=v=>v?localStamp(new Date(v*1000)):'—';
   const platformKey='platform.'+f.iface.value+'.'+f.a.value;
   const flag=name=>one('input[name="'+name+'"]',root)?.checked;
   let data,first,flows,rough,elapsed,report,stopping=false,running=false;

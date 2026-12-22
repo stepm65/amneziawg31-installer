@@ -44,10 +44,10 @@ def mb_report(view,peers,servers,data):
     kind = q.get('kind','summarycsv')
     labels = [mt('name'),mt('server')]+(['VPN'] if ip else [])
     metrics = [mt(k) if k!='p95' else 'P95' for k in fields]
-    csv_head = labels+(metrics if kind=='summarycsv' else [mt('start')+' UTC',mt('end')+' UTC',mt('duration'),mt('reason')])
+    csv_head = labels+(metrics if kind=='summarycsv' else [mt('start')+(' '+zone_mark()),mt('end')+(' '+zone_mark()),mt('duration'),mt('reason')])
     rows,records = [],[]
     first = next(iter(data.values()))
-    period = link_stamp(first['start'],'%Y-%m-%d %H:%M')+' – '+link_stamp(first['end'],'%Y-%m-%d %H:%M')+' UTC'
+    period = link_stamp(first['start'],'%Y-%m-%d %H:%M')+' – '+link_stamp(first['end'],'%Y-%m-%d %H:%M')+(' '+zone_mark())
     total = down = planned = 0
     partial = False
     detail = ''
@@ -77,7 +77,7 @@ def mb_report(view,peers,servers,data):
         works = [[link_stamp(w['start']),link_stamp(w['finish']),view.duration(w['seconds']),w['reason']] for w in m['planned']]
         records.extend([base+selected] if kind=='summarycsv' else [base+r for r in (works if kind=='work' else outages)])
         if q.get('mode')=='detail':
-            head = [mt('since')+' UTC',mt('until')+' UTC',mt('downtime'),mt('reason')]
+            head = [mt('since')+(' '+zone_mark()),mt('until')+(' '+zone_mark()),mt('downtime'),mt('reason')]
             detail = mb_card(mb_title(p['name']+' · '+p['iface'],'activity',mb_link(view.url(mode='',name=''),mt('back'))),
                 h(period),mb_stats(*[(mt(k),values[k]) for k in ('inside','outside','interrupt','downtime')]),
                 mb_div('mb-box',h(mt('measured')+' · '+covered),h(mt('answers')+f' · {ok} / {n}'),
@@ -117,7 +117,7 @@ def mb_report(view,peers,servers,data):
                    icon('download',16)+h(mt('csv'))+'</button>')+'</form>',
             mb_div('mb-box',h(mt('example')),f'<pre class="mx-sample">{h(encode(3))}</pre>'))
     choices = [(k,tr(view.lang,'mon_'+k)) for k in ('24h','7d','30d')]
-    dates = mb_div('mb-cols',*(mb_field(k,mt(k)+' UTC',q.get(k,''),kind='datetime-local') for k in ('since','until')))
+    dates = mb_div('mb-cols',*(mb_field(k,mt(k)+(' '+zone_mark()),q.get(k,''),kind='datetime-local') for k in ('since','until')))
     selector = mb_div('mb-cols',mb_field('server',mt('server'),view.ic,[('',mt('servers'))]+[(i,i) for i in servers]),
                       mb_field('group',mt('group'),q.get('group'),[('',mt('groups'))]+[(g,g) for g in groups]))
     filters = ('<form method="get" class="mb-stack" action="/monitor">'+mb_hidden(view='reports',columns=1)+selector+
@@ -175,7 +175,7 @@ def mb_service(view,data,servers):
         parts = [title]
         if selected:
             x = selected
-            parts.extend([h(mt('lastcycle' if not q.get('at') else 'elapsed')+' · '+link_stamp(x['at'])+' UTC'),
+            parts.extend([h(mt('lastcycle' if not q.get('at') else 'elapsed')+' · '+link_stamp(x['at'])+(' '+zone_mark())),
                 mb_stats((mt('elapsed'),str(x['elapsed'])+' '+mt('sec')),(mt('completed'),f'{x["done"]} / {x["total"]}'),
                          (mt('skipped'),x['skipped']),(mt('queued'),x['pending'])),
                 f'<progress class="mx-progress" value="{x["done"]}" max="{max(1,x["total"])}"></progress>',
@@ -185,7 +185,7 @@ def mb_service(view,data,servers):
                              for name,ip,reason in x['issues']],mt('noresults')))
                 if x['pending']+x['skipped']>len(x['issues']):
                     parts.append(h(mt('issuecap')))
-            parts.append('<details class="mb-expand"><summary>'+h(mt('cycles'))+' · UTC</summary>'+
+            parts.append('<details class="mb-expand"><summary>'+h(mt('cycles'))+f' · {zone_mark()}</summary>'+
                 mb_table([mt('start'),mt('elapsed'),mt('completed'),mt('queued'),mt('skipped'),mt('details')],
                     [[link_stamp(v['at']),str(v['elapsed'])+' '+mt('sec'),str(v['done'])+' / '+str(v['total']),
                       str(v['pending']),str(v['skipped']),mb_link(base+'&at='+str(v['at']),mt('details'))] for v in cycles],
@@ -221,6 +221,6 @@ def mb_spark(p,now):
         y = round(20-16*(v-low)/max(1,high-low),1)
         if previous and at-previous[0]<=1.6*p['cfg']['interval']:
             plot.append(f'<path d="M{previous[1]} {previous[2]}L{x} {y}" stroke="currentColor" stroke-width="1.6"/>')
-        plot.append(f'<circle cx="{x}" cy="{y}" r="1.35" fill="currentColor"><title>{link_stamp(at)} UTC · {v:g} ms</title></circle>')
+        plot.append(f'<circle cx="{x}" cy="{y}" r="1.35" fill="currentColor"><title>{link_stamp(at)} {zone_mark()} · {v:g} ms</title></circle>')
         previous = (at,x,y)
     return '<svg class="mx-spark" viewBox="0 0 100 24">'+''.join(plot)+'</svg>'

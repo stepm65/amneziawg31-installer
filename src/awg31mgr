@@ -843,12 +843,18 @@ def monitor_all():
                             monitor=details[i] if i<len(details) else None)
         except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:
             print(f'{iface} monitor: {exc}',file=sys.stderr)
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        names = interfaces()
-        if names:
-            offset = int(time.time()//60)%len(names)
-            os.environ['AWG31_CYCLE_BUDGET'] = str(max(2,36//((len(names)+1)//2)-6))
-            list(pool.map(check,names[offset:]+names[:offset]))
+    names = interfaces()
+    if not names:
+        return
+    # All servers at once share the pings, so each has the full half minute (1.16). Before, two servers ran
+    # side by side and eight of them had three seconds each.
+    try:
+        small = os.sysconf('SC_PAGE_SIZE')*os.sysconf('SC_PHYS_PAGES') < 1<<30
+    except (OSError,ValueError):
+        small = True
+    os.environ['AWG31_CYCLE_WORKERS'] = str(max(4,(32 if small else 64)//len(names)))
+    with ThreadPoolExecutor(max_workers=len(names)) as pool:
+        list(pool.map(check,names))
 
 
 def nx_watch():

@@ -3,6 +3,13 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.16.0] — 2026-12-22
+
+- **Many more monitored addresses.** A server now runs up to 64 checks at the same time instead of eight (32 with less than 1 GB of memory), and all servers are checked together. With the default 20 packets a check that is about 500 addresses a minute instead of about 60; with several servers the gain is larger still.
+- **Times in the browser's time zone** in monitoring, diagnostics, the network map, the network log and the port checks, on charts, in forms and in CSV, always with the offset, for example `UTC+7`. Telegram messages, schedules, client end dates and backups remain in UTC.
+- **Availability in Prometheus:** whether each client and LAN device answered, round-trip time, jitter and loss of the latest check, open incidents, the time of the latest cycle and the addresses it had no time for.
+- The README lists monitoring, diagnostics, the network map and the firewall; new screenshots. Buttons of the monitoring pages are on the right.
+
 ## [1.15.1] — 2026-12-22
 
 - **Monitoring history takes about 19 times less space.** In a test with 100 addresses checked every minute for 30 days the database went from 1.8 GB to 94 MB, with every measurement kept. The history is converted once after the update; on a very large database this takes up to half a minute, and the freed space goes back to the disk within a day.

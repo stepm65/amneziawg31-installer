@@ -70,11 +70,11 @@ def mb_alarm(sample,now,interval):
 
 
 def mb_clock(value):
-    return datetime.fromtimestamp(value,timezone.utc).strftime('%Y-%m-%dT%H:%M') if value else ''
+    return page_time(value).strftime('%Y-%m-%dT%H:%M') if value else ''
 
 
 def mb_time(raw):
-    value = datetime.strptime(raw,'%Y-%m-%dT%H:%M').replace(tzinfo=timezone.utc)
+    value = datetime.strptime(raw,'%Y-%m-%dT%H:%M').replace(tzinfo=_PAGE_ZONE.get())
     return int(value.timestamp())
 
 
@@ -105,7 +105,7 @@ def mb_telegram_extra(opts,t):
     status = ''
     if active:
         status = mb_div('mb-box',h(mt('muted')+' · '+(pause.get('iface') or mt('servers'))+' · '+pause.get('name','')),
-                        h(mt('until')+' · '+link_stamp(pause['until'])+' UTC'),
+                        h(mt('until')+' · '+link_stamp(pause['until'])+(' '+zone_mark())),
                         '<button class="btn btn-secondary" name="mx_resume" value="1">'+h(mt('resumealerts'))+'</button>')
     fields = mb_check('mx_mute',mt('mute'),active)
     fields += mb_options('mx_scope',pause.get('scope','all'),[(k,mt(label)) for k,label in
@@ -114,7 +114,7 @@ def mb_telegram_extra(opts,t):
                      mb_field('mx_name',mt('groupname'),pause.get('name',''),attrs='maxlength="64"'))
     fields += mb_div('mb-cols',mb_field('mx_duration',mt('mutetime'),0 if active else 1800,
                      [(n,str(n//60)+' '+mt('min')) for n in (1800,3600,10800)]+[(0,mt('customend'))]),
-                     mb_field('mx_until',mt('until')+' UTC',mb_clock(pause['until']) if active else '',kind='datetime-local'))
+                     mb_field('mx_until',mt('until')+(' '+zone_mark()),mb_clock(pause['until']) if active else '',kind='datetime-local'))
     return (f'<details class="mb-expand"><summary>{h(mt("grouping"))}</summary>'+
             mb_div('mb-stack',groups,f'<small>{h(mt("groupnote"))}</small>')+'</details>'+
             f'<details class="mb-expand"><summary>{h(mt("reminders"))}</summary>'+
@@ -322,7 +322,7 @@ class MonitorView:
     def duration_fields(self):
         mt = self.mt
         return (mb_field('duration',mt('duration'),'3600',[(900,'15 '+mt('min')),(3600,'1 '+mt('hour')),
-                (10800,'3 '+mt('hour')),(0,mt('custom'))])+mb_div('mb-finish',mb_field('finish',mt('until')+' · UTC',
+                (10800,'3 '+mt('hour')),(0,mt('custom'))])+mb_div('mb-finish',mb_field('finish',mt('until')+f' · {zone_mark()}',
                 mb_clock(self.now+3600),kind='datetime-local')))
 
     def preferences(self):
@@ -358,7 +358,7 @@ class MonitorView:
                        mb_field('status',mt('status'),q.get('status'),[(v,mt(v or 'all')) for v in ('','open','closed')]),
                        self.period_field()]
             for k in ('since','until'):
-                fields.append(mb_field(k,mt(k)+' · UTC',q.get(k,''),kind='datetime-local'))
+                fields.append(mb_field(k,mt(k)+f' · {zone_mark()}',q.get(k,''),kind='datetime-local'))
             fields.append(mb_check('planned',mt('planned'),q.get('planned')))
         else:
             fields.insert(0,mb_field('search',mt('search'),q.get('search',''),kind='search',attrs='maxlength="64"'))
@@ -430,12 +430,12 @@ class MonitorView:
                 since = changed.get('at',0)+p['cfg'].get('interval',60)*2+30 if changed else None
             reason = mt({'problem':'lan_tip','unknown':'stale','off':'offhint','workstate':'jobhint'}.get(state,state+'_tip'))
             if state=='workstate':
-                reason += ' · '+mt('until')+' '+link_stamp(p['until'])+' UTC'
+                reason += ' · '+mt('until')+' '+link_stamp(p['until'])+(' '+zone_mark())
             if state=='problem':
                 reason = ', '.join(v['label']+' · '+v['ip'] for v in p['hosts'] if p['statuses'][v['ip']]=='down')+' · '+reason
             name = mt({'down':'nolink','poor':'badlink'}.get(state,state))
             pop = ('<details class="mx-state"><summary>'+self.tone(state,name)+'</summary>'+mb_div('mb-box',
-                   h(reason),f'<small>{h(mt("sincechange"))} · {link_stamp(since)} UTC</small>' if since else '',
+                   h(reason),f'<small>{h(mt("sincechange"))} · {link_stamp(since)} {zone_mark()}</small>' if since else '',
                    mb_link(detail,mt('details')))+'</details>')
             due = p['scheduled'].get(p['ip'],{}).get('at',0)+p['cfg'].get('interval',60)
             countdown = f'<span data-mx-due="{max(0,due-self.now)}">—</span>' if p['enabled'] else '—'
@@ -451,7 +451,7 @@ class MonitorView:
             data.append([label]+[values[k] for k in columns]+[actions])
         table = mb_table([mt('name')]+[labels[k] for k in columns]+[mt('actions')],data,mt('noresults' if watched else 'noclients'))
         refresh = self.prefs.get('auto',30)
-        clock = mt('auto')+' '+link_stamp(self.now,'%H:%M:%S')+' UTC · '+(str(refresh)+' '+mt('sec') if refresh else mt('manual'))
+        clock = mt('auto')+' '+link_stamp(self.now,'%H:%M:%S')+f' {zone_mark()} · '+(str(refresh)+' '+mt('sec') if refresh else mt('manual'))
         batch = mb_batch(self)
         content = f'<div data-mb-refresh="{refresh}" class="mb-stack">'+table+'</div>'
         return mb_card(mb_title(mt('title'),'activity',mb_link(self.url(),mt('refresh'),'btn btn-secondary','restart')),
@@ -466,7 +466,7 @@ class MonitorView:
             raise HTTPException(404)
         manual = p.get('manual',{})
         if manual:
-            self.req.session['mb_message'] = mt('manual_result')+' · '+link_stamp(max(v['at'] for v in manual.values()))+' UTC · '+mt('manualhint')
+            self.req.session['mb_message'] = mt('manual_result')+' · '+link_stamp(max(v['at'] for v in manual.values()))+f' {zone_mark()} · '+mt('manualhint')
         vpn = p['vpn']
         others = [v for v in peers if v['iface']==self.ic and v['name']!=p['name'] and v['vpn']=='down' and
                   abs(v['sample'].get('first',0)-p['sample'].get('first',0))<=60 and v['sample'].get('first')]
@@ -486,7 +486,7 @@ class MonitorView:
             rows.append([mb_link(url,host['label'])+f'<small>{h(ip)}</small>',self.tone(p['statuses'][ip]),
                          self.metric(sample.get('avg')),self.metric(sample.get('loss'),'%'),link_stamp(sample.get('at'))])
         head = mb_title(p['name']+' · '+self.ic,'search',self.tone(vpn,'VPN · '+mt(vpn)))
-        checks = mb_table([mt('target'),mt('current'),'Ping',mt('loss'),mt('latest')+' UTC'],rows,'')
+        checks = mb_table([mt('target'),mt('current'),'Ping',mt('loss'),mt('latest')+(' '+zone_mark())],rows,'')
         actions = mb_div('mb-foot','<form method="post" action="/monitor">'+csrf(self.req)+mb_hidden(action='now',iface=self.ic,
                             name=p['name'],revision=p['revision'])+mb_submit(mt('now'),'play')+'</form>',
                          mb_link(p['path']+'/diagnostics',mt('diag')),mb_link(p['path']+'?tab=settings&folder=hosts',mt('hosts')),
@@ -495,7 +495,7 @@ class MonitorView:
             previous = p['scheduled'].get(p['ip'],{})
             note += '<details class="mb-expand"><summary>'+h(mt('autoresult'))+'</summary>'+h(
                 link_stamp(previous.get('at'))+' · '+mt(previous.get('status','unknown'))+' · '+self.metric(previous.get('avg')))+'</details>'
-        return (self.event(event) if event else '')+mb_card(head,note,f'<small>{h(mt("hs"))} · {link_stamp(hs)+" UTC" if hs else "—"}</small>',checks,actions)
+        return (self.event(event) if event else '')+mb_card(head,note,f'<small>{h(mt("hs"))} · {link_stamp(hs)+(" "+zone_mark()) if hs else "—"}</small>',checks,actions)
 
     def event(self,e):
         mt = self.mt
@@ -510,7 +510,7 @@ class MonitorView:
         facts = mb_stats((mt('type'),mt(e['kind'])),(mt('limit'),self.rule_value(e['kind'],s['threshold']) if s.get('threshold') else '—'),(mt('hs'),link_stamp(s.get('handshake'))),
                          (mt('times'),s['count']))
         closed = h(mt('pausedstate')) if e['closed'] not in ('','restored') else ''
-        return mb_card(header,stats,facts,closed,f'<small>{h(mt("graph"))} · UTC</small>',graph,
+        return mb_card(header,stats,facts,closed,f'<small>{h(mt("graph"))} · {zone_mark()}</small>',graph,
                        mb_link(self.url(view='incidents',report=1),mt('report')))
 
     def journal(self,peers,servers,events,works):
@@ -551,8 +551,8 @@ class MonitorView:
             rows.append([link_stamp(e['start']),f'<b>{h(p["name"])}</b><small>{h(e["iface"]+" · "+e["target"])}</small>',
                          h(mt(e['kind'])),self.tone(status),self.duration(age),mb_link(detail,mt('detailslog'))])
         if q.get('report'):
-            return mb_csv([mt('since')+' UTC',mt('server'),mt('name'),mt('target'),mt('type'),mt('status'),mt('duration'),mt('until')+' UTC'],records)
-        table = mb_table([mt('since')+' UTC',mt('name'),mt('type'),mt('status'),mt('duration'),mt('details')],rows,mt('noresults'))
+            return mb_csv([mt('since')+(' '+zone_mark()),mt('server'),mt('name'),mt('target'),mt('type'),mt('status'),mt('duration'),mt('until')+(' '+zone_mark())],records)
+        table = mb_table([mt('since')+(' '+zone_mark()),mt('name'),mt('type'),mt('status'),mt('duration'),mt('details')],rows,mt('noresults'))
         stats = mb_stats((mt('total'),len(rows)),(mt('open'),opened),(mt('closed'),len(rows)-opened),(mt('longest'),self.duration(longest)))
         filters = '<details class="mb-expand"><summary>'+h(mt('filters'))+'</summary>'+self.filters(peers,servers,True)+'</details>'
         periods = mb_div('mb-pills',*(mb_link(self.url(period=k,since='',until=''),tr(self.lang,'mon_'+k),
@@ -618,19 +618,19 @@ class MonitorView:
             if not names:
                 return mb_card(picker,cancel)
         if w:
-            start = (mb_field('start',mt('since')+' · UTC',mb_clock(w['start']),kind='datetime-local',attrs='required')
-                     if w['start']>self.now else h(link_stamp(w['start'])+' UTC'))
-            when = mb_div('mb-cols',start,mb_field('finish',mt('until')+' · UTC',mb_clock(w['finish']),kind='datetime-local',attrs='required'))
+            start = (mb_field('start',mt('since')+f' · {zone_mark()}',mb_clock(w['start']),kind='datetime-local',attrs='required')
+                     if w['start']>self.now else h(link_stamp(w['start'])+(' '+zone_mark())))
+            when = mb_div('mb-cols',start,mb_field('finish',mt('until')+f' · {zone_mark()}',mb_clock(w['finish']),kind='datetime-local',attrs='required'))
         else:
             when = (mb_div('mb-pills',mb_link(self.url(later=''),mt('immediate'),'item' if q.get('later') else 'selected'),
                             mb_link(self.url(later=1),mt('schedule'),'selected' if q.get('later') else 'item')))
             if q.get('later'):
-                when += mb_div('mb-cols',*(mb_field(k,mt(title)+' · UTC',mb_clock(self.now+delay),kind='datetime-local',attrs='required')
+                when += mb_div('mb-cols',*(mb_field(k,mt(title)+f' · {zone_mark()}',mb_clock(self.now+delay),kind='datetime-local',attrs='required')
                           for k,title,delay in [('start','since',3600),('finish','until',7200)]))
             else:
                 when += self.duration_fields()
         fields = when+mb_field('reason',mt('reason'),w['reason'] if w else '',attrs='maxlength="140" required')
-        fields += mb_div('mb-box',h(mt('jobhint')),h(mt('workssoon')))+mb_div('mb-foot',mb_submit(mt('save') if w else mt('newjob')),cancel)
+        fields += mb_div('mb-box',h(mt('jobhint')),h(mt('workssoon').replace('{tz}',zone_mark())))+mb_div('mb-foot',mb_submit(mt('save') if w else mt('newjob')),cancel)
         return mb_card(mb_title(mt('jobs')+' · '+self.ic,'calendar'),picker,self.form('work',fields,scope=scope,label=label,**base))
 
     def work(self,items,server):
@@ -643,7 +643,7 @@ class MonitorView:
         items = [w for w in items if not self.ic or self.ic==w['iface']]
         previous = [w for w in items if self.now-MB_SECONDS[self.period]<w['finish']<=self.now]
         if q.get('report'):
-            return mb_csv([mt('server'),mt('scope'),mt('reason'),mt('since')+' UTC',mt('until')+' UTC',mt('plannedtime')],
+            return mb_csv([mt('server'),mt('scope'),mt('reason'),mt('since')+(' '+zone_mark()),mt('until')+(' '+zone_mark()),mt('plannedtime')],
                           [[w['iface'],w['label'],w['reason'],mb_clock(w['start']),mb_clock(w['finish']),self.duration(w['planned'])] for w in previous])
         sections = []
         for title,subset in [('currentjobs',[w for w in items if w['start']<=self.now<w['finish']]),
@@ -655,7 +655,7 @@ class MonitorView:
                 controls = mb_div('cp-line',mb_link(self.url(mode='edit',**urls),mt('edit')),
                             mb_link(self.url(mode='end',**urls),mt('endwork' if title=='currentjobs' else 'cancelwork')))
                 parts.append(mb_div('mb-box',mb_div('cp-line',f'<b>{h(titletext)}</b>',
-                             h(link_stamp(w['start'])+' – '+link_stamp(w['finish'])+' UTC')),h(w['reason']),
+                             h(link_stamp(w['start'])+' – '+link_stamp(w['finish'])+(' '+zone_mark()))),h(w['reason']),
                              h(', '.join(w['members'])),h(mt('plannedtime')+' · '+self.duration(w['planned'])),
                              h(mt('remaining')+' · '+self.duration(w['finish']-self.now)) if title=='currentjobs' else '',
                              controls if title!='past' else ''))

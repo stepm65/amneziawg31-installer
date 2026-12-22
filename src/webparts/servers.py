@@ -193,7 +193,7 @@ def status_card(request, state, t, lang, clients, connected, total, friendly_siz
     now = int(time.time())
     started = (overview or {}).get('started')
     if running and started:
-        stamp = time.strftime('%d.%m %H:%M UTC', time.gmtime(int(started)))
+        stamp = page_time(int(started)).strftime('%d.%m %H:%M ') + zone_mark(int(started))
         uptime = (f'<p class="status-uptime">{icon("clock",14)}<span>{h(t("status_up").format(d=uptime_text(now - int(started), t)))}'
                   f' · <span class="muted">{h(t("status_since").format(when=stamp))}</span></span></p>')
     else:
@@ -406,7 +406,7 @@ def server_content(request: Request, section: str = 'overview'):
         flags = ' '.join(flag for flag, on in flag_on.items() if on)
         # Presence (is the tunnel up right now?) and access (is the client allowed?) are different questions.
         if hs:
-            stamp = time.strftime('%Y-%m-%d %H:%M UTC', time.gmtime(hs))
+            stamp = page_time(hs).strftime('%Y-%m-%d %H:%M ') + zone_mark(hs)
             last = (f'<small class="handshake" data-since="{hs}" title="{h(t("last_seen"))}: {h(stamp)}">'
                     f'{h(ago_text(lang, now_ts - hs))}</small>')
         else:

@@ -127,7 +127,7 @@ def link_tabs(path,view,choices,current,target=""):
 
 
 def link_stamp(ts,fmt='%d.%m %H:%M:%S'):
-    return time.strftime(fmt,time.gmtime(ts)) if ts else '—'
+    return page_time(ts).strftime(fmt) if ts else '—'
 
 
 def link_plot(data,t):
@@ -166,7 +166,7 @@ def link_plot(data,t):
             if idx<len(s.get('counts',[])):
                 sent,received,stamp = s['counts'][idx]
                 value += f' · {t("mb_answers")} {int(received)}/{sent}'
-            value = f'{link_stamp(stamp)} UTC · {value} · {t("mb_peakloss")} {loss:g} %'
+            value = f'{link_stamp(stamp)} {zone_mark()} · {value} · {t("mb_peakloss")} {loss:g} %'
             if miss:
                 value += ' · '+t('mon_missed').format(n=miss)
             if any(w['start']<=stamp<w['finish'] for w in s.get('planned',[])):
@@ -182,7 +182,7 @@ def link_plot(data,t):
             y = 168-152*avg/top
             if previous and previous[0]+1==i and not miss:
                 plot.append(f'<path class="mx-ping" d="M{x(i-1):.1f} {previous[1]:.1f}L{pos:.1f} {y:.1f}" stroke="{color}" stroke-width="2"/>')
-            plot.append(f'<circle class="mx-ping" cx="{pos:.1f}" cy="{y:.1f}" r="1.5" fill="{color}"><title>{link_stamp(start+i*bucket)} UTC · {avg:.1f} {h(t("quality_ms"))}</title></circle>')
+            plot.append(f'<circle class="mx-ping" cx="{pos:.1f}" cy="{y:.1f}" r="1.5" fill="{color}"><title>{link_stamp(start+i*bucket)} {zone_mark()} · {avg:.1f} {h(t("quality_ms"))}</title></circle>')
             previous = (i,y) if not miss else None
     return f'<svg class="link-plot" tabindex="0" viewBox="0 0 710 226" role="img" aria-label="{h(t("mon_plot"))}">{"".join(plot)}</svg>'
 
@@ -197,13 +197,13 @@ def link_history(data,t,lines):
         stamp = link_stamp(item['at'])
         desc = (item['before']+' → ' if item['before'] else '')+item['address']
         title = t('mon_'+kind)
-        lines.append(f'{stamp} UTC · {title} · {desc}')
+        lines.append(f'{stamp} {zone_mark()} · {title} · {desc}')
         glyph = {'handshake':'check','ip':'globe','port':'route'}[kind]
         rows.append(f'<div class="link-event"><span class="link-{"ok" if kind=="handshake" else "poor"}">{icon(glyph,17)}</span>'
                     f'<small class="mono">{stamp}</small><div><b>{h(title)}</b><small class="mono">{h(desc)}</small></div></div>')
     note = t('mon_explain') if data['mode']=='none' else t('mon_mask')
     lines.append(note if rows else t('mon_empty'))
-    return (f'<small>UTC · {h(note)}</small>'+(''.join(rows) or h(t('mon_empty')))+
+    return (f'<small>{zone_mark()} · {h(note)}</small>'+(''.join(rows) or h(t('mon_empty')))+
             (f'<small>{h(t("mon_limit"))}</small>' if data.get('more') else ''))
 
 
@@ -216,7 +216,7 @@ def link_quality(data,peer,t,lang,lines,outages_only=False,period_pref='24h'):
     if not any(d['summary'][0] for d in data['targets'].values()):
         lines.append(t('mon_empty'))
         return f'<p>{h(t("mon_empty"))}</p>'
-    period = link_stamp(data['start'])+' – '+link_stamp(data['end'])+' UTC'
+    period = link_stamp(data['start'])+' – '+link_stamp(data['end'])+(' '+zone_mark())
     lines.append(period)
     legend,metrics,outages = [],[],[]
     for address,d in data['targets'].items():
@@ -258,7 +258,7 @@ def link_quality(data,peer,t,lang,lines,outages_only=False,period_pref='24h'):
         note = samples+' · ' if outages_only or missing else ''
         metrics.append(f'<small>{h(note+t("mon_observed"))}</small>')
         if restored:
-            recovery = t('mon_restore')+' · '+link_stamp(restored)+' UTC'
+            recovery = t('mon_restore')+' · '+link_stamp(restored)+(' '+zone_mark())
             metrics.append(f'<div class="cp-notice">{icon("clock",16)} {h(recovery)}</div>')
             lines.append(recovery)
         if d['total']:
@@ -269,7 +269,7 @@ def link_quality(data,peer,t,lang,lines,outages_only=False,period_pref='24h'):
             metrics.append(mb_div('link-row mb-work',h(t('mb_plannedtime')),h(duration(sum(w['seconds'] for w in d['planned'])))))
         outages.append(f'<b>{h(label)} · {h(t("mon_outages"))} — {int(d["total"])}</b>')
         for work in d.get('planned',[]):
-            detail = link_stamp(work['start'])+' – '+link_stamp(work['finish'])+' UTC · '+work['reason']
+            detail = link_stamp(work['start'])+' – '+link_stamp(work['finish'])+f' {zone_mark()} · '+work['reason']
             lines.append(t('mb_work')+' · '+detail)
             outages.append(mb_div('link-row mb-work',h(t('mb_work')),h(detail),h(duration(work['seconds']))))
         if d['total']>len(d['outages']):
@@ -281,9 +281,9 @@ def link_quality(data,peer,t,lang,lines,outages_only=False,period_pref='24h'):
                 status = duration(end-start)+' · '+t('mb_cutshort')
             if end and end-start==longest:
                 status += ' · '+t('mon_longest')
-            lines.append(label+' · '+detail+' UTC · '+status)
+            lines.append(label+' · '+detail+f' {zone_mark()} · '+status)
             outages.append(f'<div class="link-row"><small>{detail}</small><small>{h(status)}</small></div>')
-        lines.append('UTC · '+t('mon_plot')+' · '+t('mon_average')+' / '+t('mon_maxloss'))
+        lines.append(f'{zone_mark()} · '+t('mon_plot')+' · '+t('mon_average')+' / '+t('mon_maxloss'))
         for i,value,loss,miss in d['points']:
             lines.append(f'{label} · {link_stamp(data["start"]+i*data["bucket"])} · {quality_number(value,lang)} / {loss} % · {miss}')
     result = f'<small>{period}</small>'+''.join(metrics)
@@ -372,7 +372,7 @@ def last_udp(request,state,peer,t,lang):
             or last.get('peer_id')!=identity or last.get('port')!=state['port'] or not 0<=age<600):
         return t('cp_empty'),None
     detail,ok = udp_verdict(last['counts'],t)
-    return detail+' · '+link_stamp(last['ts'])+' UTC · '+ago_text(lang,age),ok
+    return detail+' · '+link_stamp(last['ts'])+f' {zone_mark()} · '+ago_text(lang,age),ok
 
 
 def udp_dialog(request,path,head,state,peer,t):
@@ -402,13 +402,13 @@ def udp_results(result,name,t):
         return f'<div><div class="link-packet link-head">{header}</div>{"".join(items)}</div>'
     status = h(t('mon_'+result['status']))
     elapsed = int(result['elapsed'])
-    stamp = link_stamp(result['latest'])+' UTC' if result['latest'] else t('never')
+    stamp = link_stamp(result['latest'])+(' '+zone_mark()) if result['latest'] else t('never')
     hint = t('mon_fresh' if result['fresh'] else 'mon_nohs')
     detail = ''
     if result['status']=='done':
         counts = next((row[2:] for row in result['known'] if row[0]==name),[None,None])
         verdict,_ = udp_verdict(counts,t)
-        detail = f'<div class="cp-notice">{h(verdict)} · {link_stamp(time.time())} UTC</div>'
+        detail = f'<div class="cp-notice">{h(verdict)} · {link_stamp(time.time())} {zone_mark()}</div>'
     return f'''{detail}<div class="link-row"><b>{status}</b><span>{elapsed} / 30 {h(t('mon_sec'))}</span></div>
         <progress value="{elapsed}" max="30"></progress><b>{h(t('mon_known'))}</b>{table(result['known'])}
         <div class="q-tip">{icon("check" if result['fresh'] else "info",17)}<div>
@@ -477,7 +477,7 @@ def monitor_summary(request,clients,now,t,lang):
         <div class="mon-totals">{stats}
         <div><span>{h(t('mon_average'))}</span><b>{h(average('avg',t('quality_ms')))}</b></div>
         <div><span>{h(t('mon_mean_loss'))}</span><b>{h(average('loss','%'))}</b></div></div>
-        <small>{h(t('mon_caption'))} {link_stamp(now,'%H:%M:%S')} UTC</small></section>'''
+        <small>{h(t('mon_caption'))} {link_stamp(now,'%H:%M:%S')} {zone_mark()}</small></section>'''
 
 
 def monitor_options(request,t):

@@ -7,7 +7,7 @@ NX_REPORT = ('conclusion','measure','routes','advice','events','version')
 
 
 def nx_t(request):
-    return lambda key:tr(lang_of(request),'nx_'+key)
+    return lambda key:tr(lang_of(request),'nx_'+key).replace('{tz}',zone_mark())
 
 
 def nx_tabs(items,active):
@@ -39,7 +39,7 @@ def nx_box(msg):
 
 
 def nx_date(at):
-    return mb_clock(at).replace('T',' ')+' UTC' if at else '—'
+    return mb_clock(at).replace('T',' ')+' '+zone_mark(at) if at else '—'
 
 
 def nx_num(key,title,val,values,scale=1,zero='—'):
@@ -261,7 +261,7 @@ def nx_pair_detail(view,nt,p):
     title = p['a']+' · '+p['left']+' ↔ '+p['b']+' · '+p['right']
     samples = nx_read(iface,'history',id=pid,period=view.period)['samples']
     if view.q.get('csv'):
-        return mb_csv(['UTC',nt('status'),'→','←','→ B','← B','→ UTC','← UTC'],(
+        return mb_csv([nt('time'),nt('status'),'→','←','→ B','← B',f'→ {zone_mark()}',f'← {zone_mark()}'],(
             [nx_date(s['at']),nt(s.get('warning') or s['status'])]+
             [nx_date(f[i]) if i==2 else ('≥ ' if s.get('rough') else '')+str(f[i]) for i in range(3) for f in s.get('flows',[])] for s in samples))
     page_no = nx_number(view.q.get('page','0'))
