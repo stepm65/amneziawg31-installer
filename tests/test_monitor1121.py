@@ -108,6 +108,8 @@ def test_actions_and_filters(ui,monkeypatch):
             if data.get('matrix'):
                 return dict(status='ok',at=100,peers=[],flows=[],blocked=[])
             return dict(status='ok',results={'alpha':{'VPN':dict(avg=42,loss=0)}})
+        if op=='monitor-set':
+            return dict(clients=[],pairs=[],items=[])
         state = base(op,data)
         if op in ('list','client-check'):
             p = state['clients'][0]

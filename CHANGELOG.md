@@ -3,6 +3,16 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.18.0] — 2026-12-22
+
+- **One network map instead of two.** Clients stand in their groups, or as routers and devices when there are no groups. The colour of a line shows the quality of the link, a blue line shows the traffic between the networks of watched sites. A click on a client opens its details at the side: round-trip time, loss, networks, monitored devices, sites.
+- **The route is found on the diagram.** Type a client, an address or a network in two fields: the path is highlighted, the steps and the result stand at the side. All options of the former Route tab are there. One end may be a client's own VPN address and the other a device behind another client.
+- **Many clients:** from 30 clients on the groups start folded and show how many clients are fine and how many are in trouble. One button unfolds them all, a search looks inside folded groups.
+- **The list is a real table:** troubled clients first, sorting by any column, filters by group, state and networks, CSV, a link to the client on the diagram. On a phone the list opens first.
+- **Conflicting networks are marked** on the diagram and in the list.
+- The diagram refreshes without reloading the page: what is open, chosen and folded stays.
+- When measurements are not available, the map still shows the clients and their networks.
+
 ## [1.17.0] — 2026-12-22
 
 - **The server settings are in parts** with a menu on the left: connection, access and network, obfuscation, parameter change, protection, new clients, history. Obfuscation is described in plain words, with all 20 parameters folded away.

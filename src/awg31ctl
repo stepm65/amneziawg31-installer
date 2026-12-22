@@ -4780,7 +4780,9 @@ def nx_targets(con,data,active=True):
         host = data.get(key+'ip','') if mode=='hosts' else ''
         if mode=='hosts' and not host:
             raise ValueError('Invalid MTU destination')
-        p,_ = mtu_target(con,dict(name=name,host=host,mode='extended'))
+        own = con.execute('SELECT ip FROM clients WHERE name=?',(name,)).fetchone()
+        # 1.18: one end may be the VPN address itself, the other a device behind the other client.
+        p,_ = mtu_target(con,dict(name=name,host='' if own and host==own[0] else host,mode='extended'))
         if active and not p['enabled']:
             raise ValueError('Invalid monitor settings')
         p.update(name=name,scope=p['target']+'/32')

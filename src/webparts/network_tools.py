@@ -2,7 +2,6 @@
 NX_FLAGS = ('maintenance','notify','one','blocked','back','quiet','mute','link','showip')
 NX_NUM = ('interval','days','minimum','windows','silence','repeat','recover')
 NX_RULE_KEYS = ('overlap','duplicate','pool','inactive','linux','stale','changedscan','active','notify','warnings','resolved')
-NX_MAP = ('ip','status','pinglabel','loss','speed','hs','branches','hosts','showoff','remember')
 NX_REPORT = ('conclusion','measure','routes','advice','events','version')
 
 
@@ -77,7 +76,7 @@ def nx_pairs_url(iface,pid=0):
 
 
 def nx_refresh(nt,fields,scope):
-    return ('<details class="nx-detail"><summary>'+h(nt('view' if scope=='map' else 'edit'))+'</summary>'
+    return ('<details class="nx-detail"><summary>'+h(nt('edit'))+'</summary>'
             f'<form class="mb-stack" data-nx-pref="{scope}">'+fields+
             nx_num('refresh',nt('refresh'),30,[0,15,30,60,300],zero=nt('manual'))+
             nx_actions(f'<button type="reset" class="btn btn-secondary">{h(nt("reset"))}</button>',mb_submit(nt('save')))+
@@ -93,97 +92,6 @@ def nx_peers(req,iface,period='24h'):
     return data
 
 
-def nx_map(req,state,nt):
-    iface = state['interface']
-    data = nx_peers(req,iface)
-    peers = {p['name']:p for p in data['clients']}
-    nodes = []
-    statuses = ('ok','poor','lan','down','work','unknown','off')
-    for peer in state['clients']:
-        name = peer['name']
-        if name not in peers:
-            continue
-        p = peers[name]
-        status = {'paused':'unknown','workstate':'work'}.get(p['vpn'],p['vpn'])
-        if status=='ok' and p['worst'] in ('down','poor'):
-            status='lan'
-        path = p['path']
-        diag = path+'/diagnostics'
-        sample = p['sample']
-        stats = peer.get('stats',{})
-        def metric(key,value,unit=''):
-            return (f'<div class="cp-line" data-nx-col="{key}"><small>{h(nt(key))}</small>'
-                    f'<b>{h(str(value)+unit if value is not None else "—")}</b></div>')
-        routes = []
-        for net in map_lans(peer):
-            rows = []
-            for host in p['hosts']:
-                addr = host['ip']
-                if ipaddress.IPv4Address(addr) not in net:
-                    continue
-                m = p['state'].get(addr,{})
-                rows.append(mb_div('nx-host',mb_link(diag+'?view=monitor&target='+addr,host['label']+' · '+addr),
-                    nx_dot(nt,{'paused':'unknown','workstate':'work'}.get(p['statuses'][addr],p['statuses'][addr])),
-                    h(str(m.get('avg') or '—')+' ms · '+str(m.get('loss','—'))+' % · '+nx_date(m.get('at'))),
-                    h(str(p['cfg'].get('interval','—'))+' s · '+str(p['cfg'].get('packets',10))+' ICMP · Telegram '+nt('yes' if host.get('notify') else 'no')),
-                    mb_link(diag+'?host='+addr+'#nx-smart',nt('now'))))
-            routes.append('<details class="nx-net"><summary>'+str(net)+' · '+str(len(rows))+'</summary>'+
-                          ''.join(rows)+mb_link(path+'?tab=settings',nt('addhost'))+'</details>')
-        node = (f'<article data-name="{h(name)}" data-group="{h(p["group"])}" data-ip="{h(p["ip"])}" '
-                f'data-state="{status}" data-net="{h(peer.get("routed_subnets",""))}" data-rx="{int(stats.get("received") or 0)}" '
-                f'data-tx="{int(stats.get("sent") or 0)}" class="nx-node"><div class="nx-head">'+
-                nx_row(icon('network',18),mb_link(path,name))+f'<small data-nx-col="ip">{h(p["ip"])}</small>'+
-                f'<div data-nx-col="status">{nx_dot(nt,status)}</div>'+metric('pinglabel',sample.get('avg'),' ms')+
-                metric('loss',sample.get('loss'),' %')+metric('speed','—')+metric('hs',nx_date(p['handshake']))+
-                nx_detail(nt('open'),h(p['group'] or '—'),mb_link(diag+'?view=quality',nt('quality')),
-                    mb_link(path+'?tab=network',nt('lans')),mb_link(path+'?tab=config',nt('config')),
-                    mb_link(nx_path(iface)+'?view=route&a='+quote(name),nt('checkpath')),mb_link(diag,nt('diag')))+
-                '</div>'+('' if not routes else '<details class="nx-branch" open><summary>'+h(nt('lans'))+
-                '</summary>'+''.join(routes)+'</details>')+'</article>')
-        nodes.append(node)
-    prefs = nx_refresh(nt,mb_div('mb-cols',mb_field('layout',nt('layout'),'auto',[(k,nt(k)) for k in ('auto','tb','lr')]),
-              mb_field('zoom',nt('zoom'),'fit',[('fit',nt('fit')),('100','100 %'),('last',nt('last'))]))+
-              mb_div('mb-cols',*(mb_check(k,nt(k),k not in ('hs','hosts','showoff')) for k in NX_MAP)),'map')
-    groups = sorted({p['group'] for p in peers.values() if p['group']})
-    filters = ('<form class="mb-stack" data-nx-filter>'+mb_div('mb-cols',mb_field('group',nt('group'),'', [('',nt('all'))]+[(g,g) for g in groups]),
-               mb_field('search',nt('search'),req.query_params.get('client','')))+
-               nx_row(*(mb_check('state',nt(k)).replace('value="1"',f'value="{k}"') for k in statuses))+
-               nx_row(mb_check('only',nt('only')),mb_check('keep',nt('keep')))+nx_actions(
-               '<button type="reset" class="btn btn-secondary">'+h(nt('reset'))+'</button>',mb_submit(nt('apply')))+'</form>')
-    find = ('<form class="mb-stack" data-nx-find>'+mb_field('host',nt('find'),'',
-            attrs='placeholder="10.10.11.20" required')+mb_div('cp-line',mb_check('visible',nt('visible')),nx_actions(mb_submit(nt('find'),'search')))+
-            '<output aria-live="polite"></output></form>')
-    def btn(key,label):
-        return f'<button type="button" class="btn btn-secondary" data-nx-tool="{key}">{h(label)}</button>'
-    return mb_card(mb_title(nt('topology'),'network',nx_row(nx_detail(nt('filters'),filters),nx_detail(nt('find'),find))),
-        nx_row(*(nx_dot(nt,k) for k in statuses),'<span data-nx-time>'+nx_date(int(time.time()))+'</span>'),
-        '<div class="nx-pan"><div class="nx-tree">'+mb_div('nx-root',icon('server',24),h(iface),
-            f'<small>{h(state.get("server_ip") or str(ipaddress.ip_network(state["subnet"])[1]))} · UDP {state["port"]}</small>')+mb_div('nx-branches',*nodes)+'</div></div>',
-        mb_div('cp-line',nx_row(btn('minus','−'),'<output data-nx-scale>100 %</output>',btn('plus','+'),btn('fit',nt('fit'))),
-               nx_row('<span data-nx-total></span>',btn('full',nt('full')))),prefs,nx_box(nt('hint')))
-
-
-def nx_network(req,state,content):
-    if not is_admin(req):
-        return content
-    nt = nx_t(req)
-    iface = state['interface']
-    q = req.query_params
-    view = q.get('view','list')
-    nav = nx_tabs([(k,nt(k),nx_path(iface)+'?view='+k) for k in ('list','map','route','issues')],view)
-    if view=='list':
-        return nx_view(nav)+content
-    if view=='map':
-        body = nx_map(req,state,nt)
-    elif view=='route':
-        body = nx_route(req,iface,state['clients'],nt,dict(q))
-    elif view=='issues':
-        body = nx_issues(req,iface,nt)
-    else:
-        raise HTTPException(404)
-    return nx_view(nav,body)
-
-
 def nx_endpoints(nt,peers,q):
     clients = [(p['name'],p['name']+' · '+p['ip']) for p in peers if p['enabled']]
     nets = {p['name']:[str(n) for n in map_lans(p)] for p in peers if p['enabled']}
@@ -197,17 +105,6 @@ def nx_endpoints(nt,peers,q):
             mb_field('kind',nt('kind'),q.get('kind','vpn'),[('vpn',nt('vpn')),('lan',nt('nets')),('hosts',nt('devices'))])+
             mb_div('mb-cols',side('a',first,'first'),side('b',q.get('b') or other,'second'))+
             f'<button type="button" class="btn btn-secondary" data-nx-swap>{h(nt("swap"))}</button></div>')
-
-
-def nx_route(req,iface,peers,nt,q):
-    if sum(bool(p['enabled']) for p in peers)<2:
-        return nx_box(nt('two'))
-    actions = nx_actions(f'<button type="button" class="btn btn-secondary" data-nx-savepair>{h(nt("savepair"))}</button>',mb_submit(nt('checkpath'),'play'))
-    opts = nx_detail(nt('options'),mb_field('direction',nt('direction'),'both',[(k,nt(k)) for k in ('both','out','in')]),
-        mb_div('mb-cols',nx_num('seconds',nt('seconds'),15,[15,30,60,120]),nx_num('count',nt('count'),10,[10,20,50])),
-        *(mb_check(k,nt(k),True) for k in ('routes','firewall','ping')))
-    return mb_card(mb_title(nt('path'),'route',mb_link(nx_pairs_url(iface),nt('pairs'))),
-            nx_form(req,iface,'route',nx_endpoints(nt,peers,q)+opts+nx_box(nt('note'))+actions)+nx_result(nt))
 
 
 def nx_result(nt):

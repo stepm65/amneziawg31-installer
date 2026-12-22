@@ -1350,20 +1350,6 @@ const awgChart = {
   if (active && bar.scrollWidth > bar.clientWidth) {
     bar.scrollLeft = active.offsetLeft - bar.offsetLeft - (bar.clientWidth - active.offsetWidth) / 2;
   }
-  const map = document.getElementById('nm-topology');
-  const zoom = map?.querySelector('[data-nm-zoom]');
-  if (!zoom) return;
-  const label = zoom.textContent;
-  function expand(on) {
-    map.classList.toggle('nm-zoom', on);
-    zoom.textContent = on ? zoom.dataset.exit : label;
-    zoom.setAttribute('aria-pressed', String(on));
-    zoom.focus();
-  }
-  zoom.addEventListener('click', () => expand(!map.classList.contains('nm-zoom')));
-  document.addEventListener('keydown', event => {
-    if (event.key === 'Escape' && map.classList.contains('nm-zoom')) expand(false);
-  });
 })();
 
 // Client diagnostics. The server validates the IP, ownership and selected measurement pair again.
@@ -3326,7 +3312,7 @@ const awgChart = {
   const one=(s,r=root)=>r.querySelector(s), all=(s,r=root)=>Array.from(r.querySelectorAll(s));
   const read=(key,store=localStorage)=>{try{return JSON.parse(store.getItem('awg31.nx.'+key))||{};}catch{return {};}};
   const save=(key,obj,store=localStorage)=>{try{store.setItem('awg31.nx.'+key,JSON.stringify(obj));}catch{}};
-  const pref=one('[data-nx-pref]'), pan=one('.nx-pan'), tree=one('.nx-tree');
+  const pref=one('[data-nx-pref]');
   if (pref) {
     const field=pref.elements, scope=pref.dataset.nxPref, key=scope+location.pathname;
     const restore=()=>{
@@ -3338,11 +3324,6 @@ const awgChart = {
     restore();
     function prefs(){
       for (const el of all('[data-nx-col]')) el.hidden=field[el.dataset.nxCol]?.checked===false;
-      if (tree) {
-        tree.classList.toggle('nx-lr',field.layout.value==='lr'||(field.layout.value==='auto'&&innerWidth>700&&all('.nx-node').length>6));
-        for (const el of all('.nx-branch')) el.open=field.branches.checked;
-        for (const el of all('.nx-net')) el.open=field.hosts.checked;
-      }
     }
     prefs();
     if(scope==='sites'){
@@ -3384,123 +3365,18 @@ const awgChart = {
       for (const el of field) if(el.name) obj[el.name]=el.type==='checkbox'?el.checked:el.value;
       save(key,obj);location.reload();
     });
-    pref.addEventListener('reset',()=>{save(key,{});save('position'+key,{});setTimeout(()=>location.reload(),0);});
+    pref.addEventListener('reset',()=>{save(key,{});setTimeout(()=>location.reload(),0);});
     const interval=Number(field.refresh.value);
     let dirty=false;
     root.addEventListener('input',()=>{dirty=true;});
     if (interval>=15) setInterval(async()=>{
       if (document.hidden||dirty||one('dialog[open]',document)||one('input:focus,select:focus')||document.fullscreenElement) return;
-      if (!tree) {
-        if (!one('details[open] form')) {
-          const sections=all('[data-nx-col] details');
-          save('sections'+key,sections.map(d=>d.open),sessionStorage);
-          location.reload();
-        }
-        return;
+      if (!one('details[open] form')) {
+        const sections=all('[data-nx-col] details');
+        save('sections'+key,sections.map(d=>d.open),sessionStorage);
+        location.reload();
       }
-      try {
-        const res=await fetch(location.href,{cache:'no-store'});
-        if(!res.ok)return;
-        const page=new DOMParser().parseFromString(await res.text(),'text/html');
-        if(!one('.nx-tree',page)) return;
-        const fresh=all('.nx-node',page);
-        if(fresh.map(n=>n.dataset.name).join('|')!==all('.nx-node').map(n=>n.dataset.name).join('|'))return location.reload();
-        all('.nx-node').forEach((node,i)=>{
-          const expanded=all('details',node).map(d=>d.open);
-          const hit=node.classList.contains('nx-hit'),hidden=node.hidden;
-          const next=fresh[i];
-          node.replaceWith(next);next.hidden=hidden;next.classList.toggle('nx-hit',hit);
-          all('details',next).forEach((d,j)=>{if(j<expanded.length)d.open=expanded[j];});
-          all('[data-nx-col]',next).forEach(el=>{el.hidden=!field[el.dataset.nxCol].checked;});
-        });
-        rates();filter();
-        const stamp=one('[data-nx-time]');
-        if(stamp)stamp.textContent=localStamp(new Date());
-      } catch {}
     },interval*1000);
-    const previous=new Map();
-    function rates(){
-      const now=performance.now();
-      for(const node of all('.nx-node')){
-        const {name,rx,tx}=node.dataset, old=previous.get(name);
-        if(old&&rx>=old.rx&&tx>=old.tx){
-          const speed=(n,key)=>((n-old[key])*8/(now-old.at)/1000).toFixed(2);
-          one('[data-nx-col=speed] b',node).textContent='↓ '+speed(rx,'rx')+' ↑ '+speed(tx,'tx')+' Mbps';
-        }
-        previous.set(name,{rx:Number(rx),tx:Number(tx),at:now});
-      }
-    }
-    const form=one('[data-nx-filter]'), find=one('[data-nx-find]');
-    const matches=(ip,net)=>{
-      const number=s=>s.split('.').reduce((n,v)=>n*256+Number(v),0);
-      if(!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)||ip.split('.').some(v=>Number(v)>255))return false;
-      const [address,prefix]=net.trim().split('/');
-      return address && Math.floor(number(address)/2**(32-Number(prefix)))===Math.floor(number(ip)/2**(32-Number(prefix)));
-    };
-    const owns=(n,ip)=>n.dataset.ip===ip||n.dataset.net.split(',').some(net=>matches(ip,net));
-    function filter(){
-      const f=new FormData(form),states=f.getAll('state'),term=f.get('search').trim().toLowerCase();
-      for(const n of all('.nx-node')){
-        const d=n.dataset;
-        n.hidden=!!((!field.showoff.checked&&d.state==='off'&&!states.includes('off'))||(f.get('group')&&f.get('group')!==d.group)||
-          (states.length&&!states.includes(d.state))||(f.has('only')&&!d.net)||(term&&!(d.name+' '+d.ip+' '+d.net).toLowerCase().includes(term)&&!owns(n,term)));
-      }
-      one('[data-nx-total]').textContent=all('.nx-node:not([hidden])').length+' / '+all('.nx-node').length;
-    }
-    if (tree){
-      rates();
-      const position=read('position'+key),stored=read('filters'+key,sessionStorage);
-      if(!location.search.includes('client='))for(const e of form.elements)if(stored[e.name]){
-        if(e.type==='checkbox')e.checked=stored[e.name].includes(e.value);else e.value=stored[e.name][0];
-      }
-      filter();
-      const zoom=n=>{
-        const scale=Math.min(2,Math.max(.35,n));
-        tree.style.zoom=String(scale);one('[data-nx-scale]').textContent=Math.round(100*scale)+' %';
-      };
-      const fit=()=>{tree.style.zoom='1';zoom(Math.min(1,pan.clientWidth/tree.scrollWidth));};
-      field.zoom.value==='fit'?fit():zoom(field.zoom.value==='last'?position.zoom||1:1);
-      if(field.remember.checked)pan.scrollTo(position.x||0,position.y||0);
-      const remember=()=>save('position'+key,{x:pan.scrollLeft,y:pan.scrollTop,zoom:Number(tree.style.zoom)});
-      pan.addEventListener('scroll',remember);
-      form.onsubmit=e=>{
-        e.preventDefault();filter();dirty=false;
-        const fd=new FormData(form);
-        save('filters'+key,fd.has('keep')?Object.fromEntries(Array.from(fd.keys(),k=>[k,fd.getAll(k)])):{},sessionStorage);
-        form.closest('details').open=false;fit();
-      };
-      form.onreset=()=>{save('filters'+key,{},sessionStorage);setTimeout(()=>{form.elements.search.value='';filter();dirty=false;fit();},0);};
-      find.onsubmit=e=>{
-        e.preventDefault();
-        const ip=find.elements.host.value.trim(),out=one('output',find);
-        const found=all('.nx-node').filter(n=>owns(n,ip)&&(!find.elements.visible.checked||!n.hidden));
-        all('.nx-node').forEach(n=>n.classList.toggle('nx-hit',found.includes(n)));
-        out.replaceChildren();
-        if(!found.length)out.textContent=ip+' → —';
-        for(const n of found){
-          n.hidden=false;
-          const link=document.createElement('a');
-          link.className='quiet-link';link.textContent=n.dataset.name+' → '+ip+' › ';
-          link.href=one('.nx-head a',n).getAttribute('href')+'/diagnostics?host='+encodeURIComponent(ip===n.dataset.ip?'':ip)+'#nx-smart';
-          out.append(link);n.scrollIntoView({block:'nearest',inline:'center'});
-        }
-        dirty=false;
-      };
-      for(const button of all('[data-nx-tool]'))button.onclick=()=>{
-        const action=button.dataset.nxTool;
-        if(action==='full'){
-          if(document.fullscreenElement)document.exitFullscreen();else pan.closest('.mb-card').requestFullscreen?.();
-        }else if(action==='fit')fit();else zoom(Number(tree.style.zoom)+(action==='plus'?.1:-.1));
-        remember();
-      };
-      let drag;
-      pan.addEventListener('pointerdown',e=>{
-        if(e.pointerType!=='mouse'||e.target.closest('a,button,summary'))return;
-        drag=[e.clientX+pan.scrollLeft,e.clientY+pan.scrollTop];pan.setPointerCapture(e.pointerId);e.preventDefault();
-      });
-      pan.onpointermove=e=>{if(drag)pan.scrollTo(drag[0]-e.clientX,drag[1]-e.clientY);};
-      pan.onlostpointercapture=()=>{drag=null;};
-    }
   }
   const ends=one('[data-nx-nets]');
   if(ends){
@@ -3570,6 +3446,12 @@ const awgChart = {
     let verdict=t.partial;
     const lines=[],checks=[];
     const row=(s,cls='')=>{const el=document.createElement('div');el.className=cls;el.textContent=s;box.append(el);};
+    const line=(label,value,tone='')=>{
+      const el=document.createElement('div'),name=document.createElement('span'),what=document.createElement('b');
+      el.className='tm-line';name.textContent=label;what.textContent=value;if(tone)what.className='tm-c-'+tone;
+      el.append(name,what);box.append(el);
+    };
+    const verdictTone=v=>v===true?'ok':v===false?'down':'unknown';
     box.replaceChildren();
     if(smart&&data.has('hs'))checks.push('VPN · '+info.hs);
     if(smart&&data.has('config'))checks.push('Config · '+info.config);
@@ -3604,7 +3486,19 @@ const awgChart = {
     if(!smart&&smartRoute.includes(false))checks.push(t.noroute);
     if(!smart&&directions.some(i=>['drop','reject'].includes(fw[i])))checks.push(t.blocked);
     row(verdict,'mb-box');
-    for(const s of [...lines,...checks])row(s);
+    if(smart)for(const s of [...lines,...checks])row(s);
+    else{
+      const icmp=i=>{const v=echo[i];line(names[i]+' · ICMP',v?v.received?v.received+' / '+first.count+' · '+Math.round(v.avg)+' ms':t.none:t.unknown,v?v.received?'ok':'down':'unknown');};
+      const shown=data.has('ping')&&data.get('kind')!=='lan';
+      if(smartRoute.length)line(names[0]+' · AllowedIPs',bool(smartRoute[0]),verdictTone(smartRoute[0]));
+      for(const i of directions)if(fw[i])line((i?'← ':'→ ')+f.iface.value+' · FORWARD',fw[i]==='unknown'?t.unknown:fw[i].toUpperCase(),fw[i]==='accept'?'ok':fw[i]==='unknown'?'unknown':'down');
+      if(first.forward===false)line(t.forward,t.no,'down');
+      if(smartRoute.length>1)line(names[1]+' · AllowedIPs',bool(smartRoute[1]),verdictTone(smartRoute[1]));
+      if(shown){icmp(0);icmp(1);}
+      if(flows)for(const i of directions)line((i?'← ':'→ ')+t.packets,(rough?'≥ ':'')+flows[i][0],flows[i][0]?'ok':'unknown');
+      if(smartRoute.includes(false))row(t.noroute);
+      if(directions.some(i=>['drop','reject'].includes(fw[i])))row(t.blocked);
+    }
     if(verdict===t.one)row(t.onehint);
     if(verdict===t.empty)row(t.emptyhint);
     report={time:date(first.at),client:smart?[data.get('a'),info.vpn,data.get('aip')]:[...names,data.get('aip'),data.get('bip'),data.get('anet'),data.get('bnet')],
@@ -3732,4 +3626,306 @@ const awgChart = {
     if (!leaving && changes().length) { event.preventDefault(); event.returnValue = true; }
   });
   update();
+})();
+
+// 1.18: the network map. Lines are drawn between the cards as they stand, so filters, folded groups and zoom need no layout maths.
+(() => {
+  const root = document.getElementById('tm');
+  if (!root) return;
+  const one = (s, r = root) => r.querySelector(s), all = (s, r = root) => [...r.querySelectorAll(s)];
+  const table = root.hasAttribute('data-tm-table');
+  const search = one('[data-tm-search]'), group = one('[data-tm-group]'), state = one('[data-tm-state]');
+  const onlyNets = one('[data-tm-nets]'), onlyBad = one('[data-tm-bad]');
+  const trouble = ['down', 'lan', 'poor'];
+  const number = (ip) => /^\d{1,3}(\.\d{1,3}){3}$/.test(ip) && ip.split('.').every((v) => Number(v) < 256) ? ip.split('.').reduce((n, v) => n * 256 + Number(v), 0) : null;
+  const inside = (ip, net) => {
+    const [address, prefix] = net.split('/'), a = number(ip), b = number(address);
+    if (a === null || b === null) return false;
+    const size = 2 ** (32 - Number(prefix));
+    return Math.floor(a / size) === Math.floor(b / size);
+  };
+  const nets = (el) => el.dataset.net ? el.dataset.net.split(',') : [];
+  const wanted = (el, groupName) => {
+    const term = search.value.trim().toLowerCase(), d = el.dataset;
+    return (!group.value || group.value.slice(1) === groupName) && (!state?.value || state.value === d.state) && (!onlyNets?.checked || d.net) &&
+      (!onlyBad?.checked || trouble.includes(d.state)) &&
+      (!term || (d.name + ' ' + d.ip + ' ' + d.net).toLowerCase().includes(term) || nets(el).some((net) => inside(term, net)));
+  };
+  const count = (n, total) => root.dataset.shown.replace('{n}', n).replace('{total}', total);
+
+  if (table) {
+    const body = one('tbody'), info = one('[data-tm-count]');
+    const filter = () => {
+      const rows = all('.tm-item');
+      for (const row of rows) row.hidden = !wanted(row, row.dataset.group);
+      if (info) info.textContent = count(rows.filter((x) => !x.hidden).length, rows.length);
+    };
+    for (const field of [search, group, state, onlyNets]) field.addEventListener('input', filter);
+    for (const button of all('[data-tm-sort]')) button.addEventListener('click', () => {
+      const head = button.closest('th'), up = head.getAttribute('aria-sort') !== 'ascending', index = Number(button.dataset.tmSort);
+      for (const th of all('th[aria-sort]')) th.setAttribute('aria-sort', 'none');
+      head.setAttribute('aria-sort', up ? 'ascending' : 'descending');
+      const key = (row) => row.children[index].dataset.key;
+      const order = button.dataset.kind === 'num' ? (a, b) => Number(key(a)) - Number(key(b)) : (a, b) => key(a).localeCompare(key(b), undefined, {numeric: true});
+      body.append(...all('.tm-item').sort((a, b) => order(a, b) * (up ? 1 : -1)));
+    });
+    filter();
+    return;
+  }
+
+  const pan = one('.tm-pan'), side = one('.tm-side'), info = one('[data-tm-panel=info]'), route = one('[data-tm-panel=route]');
+  const foldAll = one('[data-tm-fold]'), scaleText = one('[data-tm-scale]');
+  let board = one('.tm-board'), pairs = JSON.parse(root.dataset.pairs || '[]'), picked = '', path = null, scale = 1;
+  const read = (key) => { try { return JSON.parse(sessionStorage.getItem('awg31.map.' + key + location.pathname)); } catch { return null; } };
+  const save = (key, value) => { try { sessionStorage.setItem('awg31.map.' + key + location.pathname, JSON.stringify(value)); } catch { /* the map works without it */ } };
+  const rowOf = (name) => all('.tm-row').find((row) => row.dataset.name === name);
+  const folded = new Map(Object.entries(read('folded') || {}));
+  const many = all('.tm-row').length >= Number(root.dataset.fold);
+
+  function draw() {
+    const lines = one('.tm-lines'), box = board.getBoundingClientRect();
+    if (!box.width) return;
+    const at = (el, right) => {
+      const r = el.getBoundingClientRect();
+      return [((right ? r.right : r.left) - box.left) / scale, (r.top + r.height / 2 - box.top) / scale];
+    };
+    lines.replaceChildren();
+    for (const label of all('.tm-pair')) label.remove();
+    const add = (d, css, tone) => {
+      const el = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+      el.setAttribute('d', d);
+      el.setAttribute('class', 'tm-l tm-l-' + tone + ' ' + css);
+      lines.append(el);
+    };
+    const curve = ([x1, y1], [x2, y2], css, tone) => {
+      const middle = (x1 + x2) / 2;
+      add(`M${x1} ${y1}C${middle} ${y1} ${middle} ${y2} ${x2} ${y2}`, css, tone);
+    };
+    const start = at(one('.tm-server'), true);
+    for (const box of all('.tm-group')) {
+      if (box.hidden) continue;
+      if (box.classList.contains('is-folded')) { curve(start, at(one('.tm-ghead', box), false), 'tm-l-wide', box.dataset.tone); continue; }
+      for (const row of all('.tm-row', box)) {
+        if (row.hidden) continue;
+        const css = path ? path.names.includes(row.dataset.name) ? 'tm-l-on' : 'tm-l-dim' : '';
+        curve(start, at(one('.tm-node', row), false), css, row.dataset.tone);
+        for (const net of all('.tm-net', row)) curve(at(one('.tm-node', row), true), at(net, false), path && path.nets.includes(net.dataset.net) ? 'tm-l-on' : css && 'tm-l-dim', net.dataset.tone === 'unknown' ? row.dataset.tone : net.dataset.tone);
+      }
+    }
+    const end = (name, net) => {
+      const row = rowOf(name);
+      if (!row || row.hidden) return null;
+      const box = row.closest('.tm-group');
+      if (box.hidden) return null;
+      if (box.classList.contains('is-folded')) return one('.tm-ghead', box);
+      return (net && all('.tm-net', row).find((x) => x.dataset.net === net)) || one('.tm-node', row);
+    };
+    let step = 0;
+    const edge = path || !pairs.length ? 0 : Math.max(...all('.tm-net,.tm-node,.is-folded .tm-ghead').filter((x) => x.offsetParent).map((x) => at(x, true)[0]));
+    if (!path) for (const pair of pairs) {
+      const a = end(pair.a, pair.an), b = end(pair.b, pair.bn);
+      if (!a || !b || a === b) continue;
+      const [x1, y1] = at(a, true), [x2, y2] = at(b, true);
+      const side = edge + 34 + 14 * (step++ % 4);
+      add(`M${x1} ${y1}C${side} ${y1} ${side} ${y1} ${side} ${(y1 + y2) / 2}C${side} ${y2} ${side} ${y2} ${x2} ${y2}`, 'tm-l-pair', pair.tone);
+      const label = document.createElement('a');
+      label.className = 'tm-pair tm-c-' + pair.tone;
+      label.href = pair.url; label.title = pair.title; label.textContent = pair.text;
+      label.style.left = side + 6 + 'px'; label.style.top = (y1 + y2) / 2 + 'px';
+      board.append(label);
+    }
+  }
+  function zoom(value) {
+    scale = Math.min(2, Math.max(.4, value));
+    board.style.zoom = String(scale);
+    scaleText.textContent = Math.round(scale * 100) + ' %';
+    draw();
+  }
+  const fit = () => { zoom(1); zoom(Math.min(1, (pan.clientWidth - 4) / board.scrollWidth)); };
+
+  function fold() {
+    const term = search.value.trim() || onlyBad.checked;
+    for (const box of all('.tm-group')) {
+      const closed = !term && !path && (folded.has(box.dataset.group) ? folded.get(box.dataset.group) : many);
+      box.classList.toggle('is-folded', closed);
+      one('.tm-ghead', box).setAttribute('aria-expanded', String(!closed));
+    }
+    const open = all('.tm-group').some((box) => !box.classList.contains('is-folded'));
+    foldAll.textContent = open ? foldAll.dataset.close : foldAll.dataset.open;
+  }
+  function filter() {
+    for (const box of all('.tm-group')) {
+      let any = false;
+      for (const row of all('.tm-row', box)) {
+        row.hidden = !wanted(row, box.dataset.group);
+        any ||= !row.hidden;
+      }
+      box.hidden = !any;
+    }
+    fold(); draw();
+  }
+  function select(name, move = false) {
+    const card = all('template[data-tm-card]').find((x) => x.dataset.tmCard === name);
+    picked = card ? name : '';
+    info.replaceChildren((card || one('template[data-tm-summary]')).content.cloneNode(true));
+    for (const row of all('.tm-row')) one('.tm-node', row).setAttribute('aria-pressed', String(row.dataset.name === picked));
+    rates();
+    if (route && !route.hidden) toggleRoute(false);
+    if (move && picked) {
+      const row = rowOf(picked);
+      if (row && row.closest('.is-folded')) { folded.set(row.closest('.tm-group').dataset.group, false); fold(); draw(); }
+      row?.scrollIntoView({block: 'nearest', inline: 'nearest'});
+    }
+    if (picked && window.innerWidth < 1100 && !move) side.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+  }
+  const speeds = new Map(), counters = new Map();
+  function measure() {
+    const now = performance.now();
+    for (const row of all('.tm-row')) {
+      const old = counters.get(row.dataset.name), rx = Number(row.dataset.rx), tx = Number(row.dataset.tx);
+      if (old && rx >= old.rx && tx >= old.tx) {
+        const mbit = (n, before) => ((n - before) * 8 / (now - old.at) / 1000).toFixed(2);
+        speeds.set(row.dataset.name, '↓ ' + mbit(tx, old.tx) + ' · ↑ ' + mbit(rx, old.rx));
+      }
+      counters.set(row.dataset.name, {rx, tx, at: now});
+    }
+  }
+  function rates() { for (const el of all('[data-tm-rate]', info)) el.textContent = speeds.get(el.dataset.tmRate) || '—'; }
+
+  // ---- the route
+  const form = route && one('[data-nx-op=route]');
+  function toggleRoute(on) {
+    if (!route) return;
+    route.hidden = !on; info.hidden = on;
+    if (!on && path) { path = null; board.classList.remove('has-route'); for (const el of all('.is-on')) el.classList.remove('is-on'); fold(); draw(); }
+  }
+  function resolve(text) {
+    const value = text.trim().toLowerCase();
+    for (const row of all('.tm-row')) {
+      if (row.dataset.state === 'off') continue;
+      if (value === row.dataset.name.toLowerCase() || value === row.dataset.ip) return {name: row.dataset.name, vpn: row.dataset.ip};
+    }
+    let best = null;
+    for (const row of all('.tm-row')) {
+      if (row.dataset.state === 'off') continue;
+      for (const net of nets(row)) {
+        if (value === net) return {name: row.dataset.name, net};
+        if (inside(value, net) && (!best || Number(net.split('/')[1]) > Number(best.net.split('/')[1]))) best = {name: row.dataset.name, net, host: value};
+      }
+    }
+    return best;
+  }
+  function mark(a, b) {
+    path = {names: [a.name, b.name], nets: [a.net, b.net].filter(Boolean)};
+    board.classList.add('has-route');
+    for (const row of all('.tm-row')) row.classList.toggle('is-on', path.names.includes(row.dataset.name));
+    for (const net of all('.tm-net')) net.classList.toggle('is-on', path.nets.includes(net.dataset.net) && path.names.includes(net.closest('.tm-row').dataset.name));
+    search.value = ''; group.value = ''; onlyBad.checked = false;
+    filter();
+  }
+  if (form) {
+    const wrong = one('.tm-wrong', form), f = form.elements;
+    const ends = () => ['a', 'b'].map((key) => one(`[data-tm-end=${key}]`, form));
+    const apply = () => {
+      const fields = ends(), found = fields.map((x) => resolve(x.value));
+      const missing = fields.filter((x, i) => !found[i]);
+      wrong.hidden = !missing.length && found[0].name !== found[1].name;
+      if (!wrong.hidden) { wrong.textContent = missing.length ? wrong.dataset.text + missing.map((x) => x.value || '—').join(', ') : wrong.dataset.same; return false; }
+      const [a, b] = found;
+      const kind = a.vpn && b.vpn ? 'vpn' : a.net && b.net && !a.host && !b.host ? 'lan' : 'hosts';
+      f.kind.value = kind; f.a.value = a.name; f.b.value = b.name;
+      f.kind.dispatchEvent(new Event('change', {bubbles: true}));
+      for (const [key, end] of [['a', a], ['b', b]]) {
+        if (kind === 'lan') f[key + 'net'].value = end.net;
+        // A whole network against one device: its first address stands for it only when the reader names one.
+        if (kind === 'hosts') f[key + 'ip'].value = end.host || end.vpn || '';
+      }
+      if (kind === 'hosts' && !(f.aip.value && f.bip.value)) { wrong.hidden = false; wrong.textContent = wrong.dataset.both; return false; }
+      mark(a, b);
+      return true;
+    };
+    form.addEventListener('submit', (event) => { if (!apply()) { event.preventDefault(); event.stopImmediatePropagation(); } }, true);
+    const watch = one('[data-nx-savepair]', form);
+    watch.addEventListener('click', (event) => { if (!apply()) event.stopImmediatePropagation(); }, true);
+    // Chosen by hand in the options: the two fields above follow.
+    form.addEventListener('change', (event) => {
+      if (!event.isTrusted || !['kind', 'a', 'b', 'anet', 'bnet', 'aip', 'bip'].includes(event.target.name)) return;
+      const [a, b] = ends(), kind = f.kind.value;
+      for (const [key, field] of [['a', a], ['b', b]]) field.value = kind === 'lan' ? f[key + 'net'].value : kind === 'hosts' ? f[key + 'ip'].value : f[key].value;
+    });
+    one('[data-tm-route]').addEventListener('click', () => { toggleRoute(true); ends()[0].focus(); });
+    one('[data-tm-close]').addEventListener('click', () => { toggleRoute(false); });
+  }
+
+  root.addEventListener('click', (event) => {
+    const node = event.target.closest('.tm-node'), head = event.target.closest('.tm-ghead');
+    const pick = event.target.closest('[data-tm-pick]'), from = event.target.closest('[data-tm-from]');
+    if (node) select(node.closest('.tm-row').dataset.name === picked && route?.hidden !== false ? '' : node.closest('.tm-row').dataset.name);
+    if (pick) select(pick.dataset.tmPick, true);
+    if (from) { toggleRoute(true); one('[data-tm-end=a]').value = from.dataset.tmFrom; one('[data-tm-end=b]').value = ''; one('[data-tm-end=b]').focus(); }
+    if (head) {
+      const box = head.closest('.tm-group');
+      folded.set(box.dataset.group, !box.classList.contains('is-folded'));
+      save('folded', Object.fromEntries(folded));
+      fold(); draw();
+    }
+  });
+  foldAll.addEventListener('click', () => {
+    const close = all('.tm-group').some((box) => !box.classList.contains('is-folded'));
+    for (const box of all('.tm-group')) folded.set(box.dataset.group, close);
+    save('folded', Object.fromEntries(folded));
+    fold(); draw();
+  });
+  for (const field of [search, group, onlyBad]) field.addEventListener('input', () => { if (path) toggleRoute(false); filter(); });
+  for (const button of all('[data-tm-zoom]')) button.addEventListener('click', () => {
+    if (button.dataset.tmZoom === 'fit') fit(); else zoom(scale + (button.dataset.tmZoom === 'plus' ? .1 : -.1));
+  });
+  one('[data-tm-full]').addEventListener('click', () => { if (document.fullscreenElement) document.exitFullscreen(); else root.requestFullscreen?.(); });
+  let drag = null;
+  pan.addEventListener('pointerdown', (event) => {
+    if (event.pointerType !== 'mouse' || event.target.closest('a,button')) return;
+    drag = [event.clientX + pan.scrollLeft, event.clientY + pan.scrollTop];
+    pan.setPointerCapture(event.pointerId);
+  });
+  pan.addEventListener('pointermove', (event) => { if (drag) pan.scrollTo(drag[0] - event.clientX, drag[1] - event.clientY); });
+  pan.addEventListener('lostpointercapture', () => { drag = null; });
+
+  // The server card stays in sight in a tall diagram, so its lines follow the scroll.
+  let frame = 0;
+  pan.addEventListener('scroll', () => { frame ||= requestAnimationFrame(() => { frame = 0; draw(); }); }, {passive: true});
+
+  // ---- fresh numbers without a reload: what is open, chosen or typed stays
+  const refresh = one('[data-tm-refresh]');
+  let timer = 0;
+  async function reload() {
+    if (document.hidden || path || (route && !route.hidden) || document.querySelector('dialog[open]')) return;
+    try {
+      const reply = await fetch(location.href, {cache: 'no-store'});
+      if (!reply.ok) return;
+      const next = new DOMParser().parseFromString(await reply.text(), 'text/html').getElementById('tm');
+      if (!next || path || (route && !route.hidden)) return;
+      board.replaceWith(document.adoptNode(one('.tm-board', next)));
+      board = one('.tm-board');
+      one('[data-tm-cards]').replaceWith(document.adoptNode(one('[data-tm-cards]', next)));
+      one('template[data-tm-summary]').replaceWith(document.adoptNode(one('template[data-tm-summary]', next)));
+      pairs = JSON.parse(next.dataset.pairs || '[]');
+      watcher.disconnect(); watcher.observe(board);
+      measure();
+      board.style.zoom = String(scale);
+      const keep = picked, y = side.scrollTop;
+      filter(); select(keep, false); side.scrollTop = y;
+    } catch { /* the next round tries again */ }
+  }
+  const every = () => { clearInterval(timer); if (Number(refresh.value)) timer = setInterval(reload, Number(refresh.value) * 1000); };
+  try { const kept = localStorage.getItem('awg31.map.refresh'); if (kept && [...refresh.options].some((o) => o.value === kept)) refresh.value = kept; } catch { /* default */ }
+  refresh.addEventListener('change', () => { try { localStorage.setItem('awg31.map.refresh', refresh.value); } catch { /* not kept */ } every(); });
+
+  const watcher = new ResizeObserver(() => draw());
+  measure(); filter(); fit(); every();
+  if (scale < .7) zoom(.7);          // a phone: readable first, the button shows the whole
+  watcher.observe(board); window.addEventListener('resize', draw);
+  document.fonts?.ready.then(draw);
+  if (root.dataset.picked) select(root.dataset.picked, true);
+  else if (search.value.trim()) { const found = resolve(search.value); if (found) select(found.name, true); }
+  if (root.dataset.route === '1' && route) { toggleRoute(true); }
 })();

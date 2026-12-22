@@ -4,7 +4,15 @@
 
 ## Network map and sites
 
-The network map keeps its list and adds a diagram, a path check for VPN and LAN, and routing conflict checks. Monitoring adds Sites and Network health. Client diagnostics include platform hints and redacted reports. Network changes in the audit log can be compared and client addressing restored after review.
+The network map has three tabs (since 1.18):
+
+- **Diagram:** the server, the clients in their groups and the networks behind them. Without groups the clients are split into routers and devices. The colour of a line is the quality of the link, a blue line is the traffic of a watched pair. A click on a client opens its details at the side. From 30 clients on the groups start folded.
+- **List:** the same clients as a table with sorting, filters and CSV. On a phone it opens first.
+- **Conflicts:** the analysis of overlapping networks. What it finds is marked on the diagram too.
+
+To check a path, press **Find a route** on the diagram and type a client's name, an IP address or a network in both fields. A check runs between two networks or between two devices, not between a network and a single device. "Watch the pair" saves it for monitoring.
+
+Monitoring adds Sites and Network health. Client diagnostics include platform hints and redacted reports. Network changes in the audit log can be compared and client addressing restored after review.
 
 Site monitoring starts observing forwarded IPv4 only after a pair has been saved. The awg31-network service checks for new pairs every 20 seconds and shares one tunnel socket between pairs on each server; the kernel passes it only the packets of saved pairs. A “≥” before a counter means that some packets were not counted under heavy load: traffic did pass, and there was more of it. It retains counters, bytes and last packet times, with a choice of 1, 7 or 30 days. A missing sample or an idle link is not evidence of failure. The path test uses 15-second steps and stops at a step boundary. Only configured hosts may be probed. Subnet tests are passive and use the first host for route checks. Rules for new connections may differ from actual traffic. A tunnel capture does not prove delivery to an application.
 

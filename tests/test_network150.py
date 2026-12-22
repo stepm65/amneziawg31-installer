@@ -17,7 +17,7 @@ def test_pair_lifecycle(diagnostic_db):
     second(con)
     data = dict(action='nx-save',kind='hosts',a='alpha',b='beta',aip='192.0.2.9',bip='192.0.2.17',
                 label='Test',opts=ctl.NX_OPTIONS)
-    for ip in ['127.0.0.1','192.0.2.8','192.0.2.23','192.0.2.17','10.77.10.2','']:
+    for ip in ['127.0.0.1','192.0.2.8','192.0.2.23','192.0.2.17','10.77.10.3','']:
         with pytest.raises(ValueError):
             ctl.monitor_set(con,dict(data,aip=ip))
     pid = ctl.monitor_set(con,data)['id']
@@ -236,14 +236,14 @@ def test_network_pages_fit_and_keep_buttons_right(monitored,monkeypatch):
             page = browser.new_page(viewport=dict(width=width,height=820))
             page.route('http://panel.test/**',serve_from(client))
             page.on('pageerror',lambda e: errors.append(str(e)))
-            for path in ['/servers/awg0/network?view='+k for k in ('map','route','issues')]+[
+            for path in ['/servers/awg0/network?view='+k for k in ('map','list','route','issues')]+[
                     '/monitor?view=pairs','/monitor?view=pairs&new=1',f'/monitor?view=pairs&server=awg0&id={pid}',
                     '/monitor?view=sites','/maintenance?tab=audit&network=1']:
                 page.goto('http://panel.test'+path)
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1'),(path,width)
                 # The main button of every visible form (and the swap button) ends where its form ends.
                 gaps = page.evaluate("""[...document.querySelectorAll('.nx form .btn-primary[type=submit],.nx [data-nx-swap]')]
-                    .filter(b=>b.offsetParent && b.closest('form').offsetWidth>200)
+                    .filter(b=>b.offsetParent && !b.closest('details') && b.closest('form').offsetWidth>200)
                     .map(b=>Math.round(b.closest('form').getBoundingClientRect().right-b.getBoundingClientRect().right))""")
                 assert all(0<=gap<=2 for gap in gaps),(path,width,gaps)
                 if 'id=' in path:

@@ -239,6 +239,8 @@ def test_matrix_manual_start_and_pair_on_map(ui,monkeypatch,engine):
             requests.append(data)
             return dict(status='ok',at=100,peers=[['alpha','10.77.10.2'],['gamma','10.77.10.3']],
                         flows=[[0,1],[1,0]],counts=[12,10],blocked=[])
+        if op=='monitor-set':
+            return dict(clients=[],pairs=[],items=[])
         result = base(op,data)
         if op=='list' and len(result.get('clients',[]))==1:
             result['clients'].append(dict(result['clients'][0],name='gamma',ip='10.77.10.3'))
