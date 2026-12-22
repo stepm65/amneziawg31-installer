@@ -34,6 +34,21 @@ awg31_rocky_repos() {
   dnf -y install epel-release
   dnf -y makecache
 }
+# Rocky keeps xt_conntrack, which the VPN's forwarding rules need, in kernel-modules-extra. That package comes with
+# iptables as a dependency of ANY version: right after a kernel release a mirror can still offer the one of the
+# previous kernel, and awg0 then fails to start with "RULE_INSERT failed". Ask for the running kernel's own (1.16.1).
+awg31_kernel_extra() {
+  local kernel attempt
+  kernel="$(uname -r)"
+  rpm -q "kernel-core-$kernel" >/dev/null 2>&1 || return 0      # not a stock kernel: nothing to look up
+  for attempt in 1 2 3; do
+    if modinfo -k "$kernel" xt_conntrack >/dev/null 2>&1; then return 0; fi
+    if [[ "$attempt" != 1 ]]; then dnf clean metadata >/dev/null 2>&1 || :; sleep "${AWG31_RETRY_PAUSE:-20}"; fi
+    dnf -y install "kernel-modules-extra-$kernel" || :
+  done
+  modinfo -k "$kernel" xt_conntrack >/dev/null 2>&1 && return 0
+  awg31_die "kernel-modules-extra-$kernel is not on the mirror yet, and the VPN needs its xt_conntrack module. Nothing is broken: run the installation again in an hour or two. / Пакета kernel-modules-extra-$kernel ещё нет на зеркале, а без модуля xt_conntrack из него VPN не запустится. Ничего не сломано: запустите установку ещё раз через час-два."
+}
 awg31_install_packages() {
   [[ -d "/lib/modules/$(uname -r)/build" || -d "/usr/src/kernels/$(uname -r)" ]] || :
   if [[ "$AWG31_OS_FAMILY" == deb ]]; then
@@ -58,6 +73,7 @@ awg31_install_packages() {
     dnf -y install "kernel-devel-$(uname -r)" || awg31_die 'Matching kernel-devel unavailable: update kernel packages, reboot, then retry'
     dnf -y install git curl ca-certificates gcc make dkms mokutil \
       python3 python3-pip iproute iproute-tc iputils iptables sudo gnupg2 tar
+    awg31_kernel_extra
   fi
   [[ -d "/lib/modules/$(uname -r)/build" ]] || awg31_die "Missing build tree for running kernel $(uname -r). Reboot after installing the matching kernel-devel package."
   python3 -c 'import venv, ensurepip' || awg31_die 'Python venv/ensurepip unavailable on this OS image'

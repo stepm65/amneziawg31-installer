@@ -227,3 +227,23 @@ def test_totals_start_quietly_on_an_empty_server(diagnostic_db):
 def ctl_root():
     from pathlib import Path
     return Path(__file__).resolve().parents[1]
+
+
+# ------------------------------------------------------------------ Rocky: a mirror behind the kernel
+@pytest.mark.parametrize('stock,arrives,code,asked', [(True, 0, 0, 0), (True, 1, 0, 1), (True, 3, 0, 3), (True, 9, 1, 3), (False, 9, 0, 0)])
+def test_the_running_kernel_gets_its_own_extra_modules(tmp_path, stock, arrives, code, asked):
+    import subprocess
+    script = f'''
+source {ctl_root()}/scripts/os-support.sh
+uname() {{ echo 6.12.0-9.el10; }}
+rpm() {{ [[ "$*" == "-q kernel-core-6.12.0-9.el10" ]] && {'true' if stock else 'false'}; }}
+modinfo() {{ [[ "$*" == "-k 6.12.0-9.el10 xt_conntrack" ]] && (( $(wc -l < {tmp_path}/asked) >= {arrives} )); }}
+dnf() {{ if [[ "$1" == -y ]]; then echo "$*" >> {tmp_path}/asked; fi; return 1; }}
+set -Eeuo pipefail
+awg31_kernel_extra
+'''
+    (tmp_path/'asked').write_text('')
+    done = subprocess.run(['bash', '-c', script], env={'PATH': '/usr/bin:/bin', 'AWG31_RETRY_PAUSE': '0'}, capture_output=True, text=True)
+    assert done.returncode == code, done.stderr
+    assert (tmp_path/'asked').read_text().splitlines() == ['-y install kernel-modules-extra-6.12.0-9.el10']*asked
+    assert ('is not on the mirror yet' in done.stderr) == bool(code)

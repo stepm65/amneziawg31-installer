@@ -12,6 +12,7 @@ What is new in each release. The release script puts the section of its version 
 - **One limit of checks for the machine** (64, or 32 with less than 1 GB of memory) for any number of servers: with 17 or more it was exceeded. Only servers with something to check share it.
 - **Daily monitoring totals** are kept for more than a year: checks and replies, round-trip time, jitter and loss of every day. Later versions will use them to compare periods; the panel does not show them yet.
 - The buttons under the monitoring forms are on the right.
+- **Installation on Rocky Linux right after a kernel release.** When a mirror still offers `kernel-modules-extra` of the previous kernel, the installer asks for the one of the running kernel, and says so plainly if it is not there yet. Before, the installation stopped when starting the VPN.
 - Python packages updated: fastapi 0.168.4, starlette 1.11.2, uvicorn 0.58.0, python-multipart 0.0.37, qrcode 8.3.1.
 
 ## [1.16.0] — 2026-12-22
