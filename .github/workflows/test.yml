@@ -46,7 +46,7 @@ jobs:
         run: |
           python -m pip install playwright
           python -m playwright install --with-deps chromium firefox webkit
-          python -m pytest -q tests/test_csp_browser.py tests/test_client_controls_browser.py
+          python -m pytest -q tests/test_csp_browser.py tests/test_client_controls_browser.py tests/test_monitor141.py tests/test_network150.py
       - name: Installer download, checksum and control helper tests (need root)
         run: |
           sudo env "PATH=$PATH" python -m pytest -q tests/test_quickstart.py tests/test_helper.py

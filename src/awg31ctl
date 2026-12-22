@@ -4444,8 +4444,24 @@ def nx_echo(p,count):
     return None
 
 
+def nx_filter(buckets):
+    """Classic BPF: only forwarded IPv4 of the saved pairs leaves the kernel, 20 bytes of each packet."""
+    import struct
+    # SKF_AD_OFF+PKTTYPE is PACKET_OUTGOING, SKF_AD_OFF+PROTOCOL is IPv4.
+    code = [(0x20,0,0,0xfffff004),(0x15,1,0,4),(0x06,0,0,0),(0x20,0,0,0xfffff000),(0x15,1,0,0x800),(0x06,0,0,0)]
+    for (left,right),pairs in buckets.items():
+        for source,dest in pairs:
+            code.extend([(0x20,0,0,12),(0x54,0,0,left),(0x15,0,4,source),
+                         (0x20,0,0,16),(0x54,0,0,right),(0x15,0,1,dest),(0x06,0,0,20)])
+    code.append((0x06,0,0,0))
+    return b''.join(struct.pack('HBBI',*op) for op in code),len(code)
+
+
 def nx_transit(targets,seconds):
-    """One bounded tunnel socket for all pairs. Match original IPv4 addresses after FORWARD."""
+    """One bounded tunnel socket for all pairs. Match original IPv4 addresses after FORWARD.
+
+    A third element marks counts as a lower bound: the kernel dropped some of the copies."""
+    import ctypes
     import socket
     import struct
     buckets = {}
@@ -4459,6 +4475,14 @@ def nx_transit(targets,seconds):
             buckets.setdefault(mask,{}).setdefault(pair,[]).append(counts[key][i])
     try:
         with socket.socket(socket.AF_PACKET,socket.SOCK_DGRAM,0) as sock:
+            raw,size = nx_filter(buckets)
+            program = ctypes.create_string_buffer(raw,len(raw))
+            # SO_ATTACH_FILTER before bind, so nothing else is ever queued. SO_RCVBUFFORCE needs root.
+            sock.setsockopt(socket.SOL_SOCKET,26,struct.pack('HP',size,ctypes.addressof(program)))
+            try:
+                sock.setsockopt(socket.SOL_SOCKET,33,16<<20)
+            except OSError:
+                pass
             sock.bind((IFACE,3))
             sock.settimeout(.25)
             end = _time.monotonic()+seconds
@@ -4476,7 +4500,8 @@ def nx_transit(targets,seconds):
                         row[1]+=size
                         row[2]=int(_time.time())
             if struct.unpack('II',sock.getsockopt(263,6,8))[1]:
-                return {}
+                # What was seen did pass. A direction without packets proves nothing after an overrun.
+                return {key:[*rows,True] for key,rows in counts.items() if rows[0][0] and rows[1][0]}
         return counts
     except (AttributeError,OSError,struct.error):
         return {}
@@ -4548,7 +4573,8 @@ def nx_test(data):
                 if fw:
                     result.update(firewall=fw.result(),details=details)
             if not smart:
-                result['flows'] = flows.result().get(0)
+                seen = flows.result().get(0)
+                result.update(flows=seen[:2] if seen else None,rough=bool(seen and len(seen)>2))
         if idx!=trial_index() or peers!=targets():
             return dict(status='changed')
         return result
@@ -4743,6 +4769,7 @@ def nx_sample(pair,state,counts,now,paused=False,denied=False,muted=False):
         return dict(status='work' if paused else 'unknown',at=now,last=state.get('last',0)),None
     if now-state.get('tick',now)>75:
         state = dict(last=state.get('last',0))
+    rough = state.pop('rough',False) and 'pending' in state or len(counts)>2
     totals = state.get('pending',[[0,0,0],[0,0,0]])
     for prev,row in zip(totals,counts):
         prev[0]+=row[0]
@@ -4751,7 +4778,7 @@ def nx_sample(pair,state,counts,now,paused=False,denied=False,muted=False):
     ticks = state.get('ticks',0)+1
     state.update(tick=now,last=max(state.get('last',0),counts[0][2],counts[1][2]))
     if ticks*60<opts['interval']:
-        return dict(state,pending=totals,ticks=ticks),None
+        return dict(state,pending=totals,ticks=ticks,rough=rough),None
     state.pop('pending',None)
     a,b = totals[0][0],totals[1][0]
     status = 'both' if a and b else 'one' if a or b else 'empty'
@@ -4762,7 +4789,7 @@ def nx_sample(pair,state,counts,now,paused=False,denied=False,muted=False):
     alarm = ('blocked' if denied and status!='both' else 'one' if streak>=opts['windows'] else
              'quiet' if opts['silence'] and silence>=opts['silence'] else '')
     out = dict(state,at=now,ticks=0,flows=totals,good=good,silence=silence,streak=streak,
-               direction=direction,status=status,warning=alarm,denied=denied)
+               direction=direction,status=status,warning=alarm,denied=denied,rough=rough)
     if opts['notify'] and not muted:
         if good>=opts['recover'] and state.get('alert'):
             out.update(alert='',sent=0)
@@ -4851,14 +4878,14 @@ def nx_cycle():
                                    (json.dumps(updated),pid,raw)).rowcount:
                     continue
                 if updated.get('at')==now:
-                    point = {k:updated[k] for k in ('status','flows','warning','denied') if k in updated}
+                    point = {k:updated[k] for k in ('status','flows','warning','denied','rough') if updated.get(k)}
                     con.execute('INSERT OR REPLACE INTO nx_samples VALUES(?,?,?)',(pid,now,json.dumps(point)))
                 if event:
                     label = pair['label']
                     if pair['opts']['showip']:
                         label+=' · '+pair['left']+' ↔ '+pair['right']
                     alerts.append(dict(kind=event,label=label,link=pair['opts']['link'],pair=pid,
-                                       packets=' / '.join(str(v[0]) for v in updated['flows'])))
+                                       packets=' / '.join(('≥ ' if updated.get('rough') else '')+str(v[0]) for v in updated['flows'])))
         return alerts
     finally:
         con.close()

@@ -24,6 +24,11 @@ def nx_row(*items):
     return mb_div('cp-row',*items)
 
 
+def nx_actions(*items):
+    """Buttons sit on the right, the main one last."""
+    return mb_div('nx-actions',*items)
+
+
 def nx_detail(title,*items,opened=False):
     return ('<details class="nx-detail"'+(' open' if opened else '')+'><summary>'+h(title)+'</summary>'+
             mb_div('mb-stack',*items)+'</details>')
@@ -75,7 +80,7 @@ def nx_refresh(nt,fields,scope):
     return ('<details class="nx-detail"><summary>'+h(nt('view' if scope=='map' else 'edit'))+'</summary>'
             f'<form class="mb-stack" data-nx-pref="{scope}">'+fields+
             nx_num('refresh',nt('refresh'),30,[0,15,30,60,300],zero=nt('manual'))+
-            nx_row(mb_submit(nt('save')),f'<button type="reset" class="btn btn-secondary">{h(nt("reset"))}</button>')+
+            nx_actions(f'<button type="reset" class="btn btn-secondary">{h(nt("reset"))}</button>',mb_submit(nt('save')))+
             '</form></details>')
 
 
@@ -143,10 +148,10 @@ def nx_map(req,state,nt):
     filters = ('<form class="mb-stack" data-nx-filter>'+mb_div('mb-cols',mb_field('group',nt('group'),'', [('',nt('all'))]+[(g,g) for g in groups]),
                mb_field('search',nt('search'),req.query_params.get('client','')))+
                nx_row(*(mb_check('state',nt(k)).replace('value="1"',f'value="{k}"') for k in statuses))+
-               nx_row(mb_check('only',nt('only')),mb_check('keep',nt('keep')),mb_submit(nt('apply')),
-               '<button type="reset" class="btn btn-secondary">'+h(nt('reset'))+'</button>')+'</form>')
+               nx_row(mb_check('only',nt('only')),mb_check('keep',nt('keep')))+nx_actions(
+               '<button type="reset" class="btn btn-secondary">'+h(nt('reset'))+'</button>',mb_submit(nt('apply')))+'</form>')
     find = ('<form class="mb-stack" data-nx-find>'+mb_field('host',nt('find'),'',
-            attrs='placeholder="10.10.11.20" required')+nx_row(mb_check('visible',nt('visible')),mb_submit(nt('find'),'search'))+
+            attrs='placeholder="10.10.11.20" required')+mb_div('cp-line',mb_check('visible',nt('visible')),nx_actions(mb_submit(nt('find'),'search')))+
             '<output aria-live="polite"></output></form>')
     def btn(key,label):
         return f'<button type="button" class="btn btn-secondary" data-nx-tool="{key}">{h(label)}</button>'
@@ -197,7 +202,7 @@ def nx_endpoints(nt,peers,q):
 def nx_route(req,iface,peers,nt,q):
     if sum(bool(p['enabled']) for p in peers)<2:
         return nx_box(nt('two'))
-    actions = nx_row(mb_submit(nt('checkpath'),'play'),f'<button type="button" class="btn btn-secondary" data-nx-savepair>{h(nt("savepair"))}</button>')
+    actions = nx_actions(f'<button type="button" class="btn btn-secondary" data-nx-savepair>{h(nt("savepair"))}</button>',mb_submit(nt('checkpath'),'play'))
     opts = nx_detail(nt('options'),mb_field('direction',nt('direction'),'both',[(k,nt(k)) for k in ('both','out','in')]),
         mb_div('mb-cols',nx_num('seconds',nt('seconds'),15,[15,30,60,120]),nx_num('count',nt('count'),10,[10,20,50])),
         *(mb_check(k,nt(k),True) for k in ('routes','firewall','ping')))
@@ -211,7 +216,7 @@ def nx_result(nt):
             'lanfail','blocked','advice','partial','forward','vpn','host','noroute','onehint','firewall','report','noactive')
     labels = json.dumps({k:nt(k) for k in keys},ensure_ascii=False)
     return (f'<div class="mb-stack" data-nx-result="{h(labels)}" hidden><progress max="1"></progress>'
-            '<div class="mb-stack" role="status"></div>'+nx_row(*(
+            '<div class="mb-stack" role="status"></div>'+nx_actions(*(
             f'<button type="button" class="btn btn-secondary" data-nx-do="{k}">{h(nt(k))}</button>'
             for k in ('stop','extend','report')))+ '</div>')
 
@@ -244,7 +249,7 @@ def nx_pair_status(pair):
 
 
 def nx_flows(sample):
-    return ' / '.join(str(f[0]) for f in sample.get('flows',[])) or '—'
+    return ' / '.join(('≥ ' if sample.get('rough') else '')+str(f[0]) for f in sample.get('flows',[])) or '—'
 
 
 def nx_pair_detail(view,nt,p):
@@ -258,11 +263,11 @@ def nx_pair_detail(view,nt,p):
     if view.q.get('csv'):
         return mb_csv(['UTC',nt('status'),'→','←','→ B','← B','→ UTC','← UTC'],(
             [nx_date(s['at']),nt(s.get('warning') or s['status'])]+
-            [nx_date(f[i]) if i==2 else f[i] for i in range(3) for f in s.get('flows',[])] for s in samples))
+            [nx_date(f[i]) if i==2 else ('≥ ' if s.get('rough') else '')+str(f[i]) for i in range(3) for f in s.get('flows',[])] for s in samples))
     page_no = nx_number(view.q.get('page','0'))
     rows = []
     for s in samples[page_no*48:(page_no+1)*48]:
-        lines = [[h(p['a']+' → '+p['b'] if i==0 else p['b']+' → '+p['a']),str(f[0]),str(f[1]),nx_date(f[2])]
+        lines = [[h(p['a']+' → '+p['b'] if i==0 else p['b']+' → '+p['a']),('≥ ' if s.get('rough') else '')+str(f[0]),('≥ ' if s.get('rough') else '')+str(f[1]),nx_date(f[2])]
                  for i,f in enumerate(s.get('flows',[]))]
         rows.append([nx_detail(nx_date(s['at']),mb_table([nt('direction'),nt('packets'),nt('bytes'),nt('lastseen')],lines,nt('none'))),
                      nx_dot(nt,s.get('warning') or s['status']),nx_flows(s)])
@@ -277,7 +282,7 @@ def nx_pair_detail(view,nt,p):
                mb_table([nt('time'),nt('status'),nt('counts')],rows,nt('none')),pages,mb_link(nx_pairs_url(iface),nt('pairs')))
     if p.get('removed'):
         return body
-    pause = (form('pause',mb_hidden(duration=0),nx_row(h(nx_date(p['until'])+' · '+p['reason']),mb_submit(nt('resume'),'play')))
+    pause = (form('pause',mb_hidden(duration=0),mb_div('cp-line',h(nx_date(p['until'])+' · '+p['reason']),mb_submit(nt('resume'),'play')))
              if p['until']>time.time() else '')
     return body+mb_card(nx_detail(nt('edit'),form('save',mb_hidden(**params),nx_watch_fields(nt,p),mb_submit(nt('save')))),
             nx_detail(nt('pause'),pause,form('pause',mb_field('duration',nt('pause'),1800,[(1800,'30 min'),(3600,'1 h'),(-1,nt('until'))]),
@@ -295,7 +300,7 @@ def nx_filters(nt,view,servers,groups=()):
             mb_field('period',nt('period'),view.period,[(k,k) for k in MB_PERIODS]),
             mb_field('state',nt('status'),view.q.get('state'),[('',nt('all'))]+[(k,nt(k)) for k in
                 ('both','one','empty','unknown','blocked','quiet','work','archived')]) if view.view=='pairs' else
-            mb_check('keep',nt('keep'),'keep' in view.q))+nx_row(mb_submit(nt('apply'),'search'),mb_link('/monitor?view='+view.view,nt('reset')))+'</form>')
+            mb_check('keep',nt('keep'),'keep' in view.q))+nx_actions(mb_link('/monitor?view='+view.view,nt('reset')),mb_submit(nt('apply'),'search'))+'</form>')
 
 
 def nx_pairs(view,servers,nt):
@@ -412,7 +417,7 @@ def nx_log_detail(req,nt,iface,pid,stage):
             return mb_card(mb_title(nt('preview')+' · '+name),nx_box(nt('safe')),
                 mb_table([nt('what'),nt('before'),nt('after')],[[a,c,b] for a,b,c in rows[:3]],nt('none')),
                 nx_box(nt('affected')+' · '+(', '.join(a['name'] for a in impact['affected']) or '—')),
-                action,mb_link(url,nt('backto')))
+                nx_actions(mb_link(url,nt('backto')),action) if stage=='preview' else action+mb_link(url,nt('backto')))
     return mb_card(mb_title(nt('compare')+' · '+(name or iface),'clock'),h(' · '.join(filter(None,[nx_date(item['at']),item['actor'],item['reason']]))),
         mb_table([nt('what'),nt('before'),nt('after')],rows,nt('none')),
         nx_detail(nt('affected')+' · '+str(len(affected)),mb_table([nt('client'),nt('what'),nt('issued'),nt('status')],affected,nt('none')),
@@ -510,7 +515,7 @@ def nx_sites(view,servers,nt):
     prefs = nx_refresh(nt,mb_div('mb-cols',*(mb_check(k,nt(k),k!='showoff') for k in options)),'sites')
     def event_row(e):
         url = '/monitor?'+urlencode(dict(view='analysis',server=e['iface'],name=e['name'],id=e['id']))
-        return [mb_link(url,e['iface']+' · '+e['name']),h(e['target']),h(e['kind']),nx_date(e['start'])]
+        return [mb_link(url,e['iface']+' · '+e['name']),h(e['target']),h(view.mt(e['kind'])),nx_date(e['start'])]
     events.sort(key=lambda e:(e['kind']=='down' and 'chronological' not in view.q,e['start']),reverse=True)
     label = [nt('client'),nt('net'),nt('status'),nt('open')]
     planned = [[mb_link(p['path'],p['name']),nx_date(p['until'])] for p in peers if p['until']]

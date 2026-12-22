@@ -138,7 +138,8 @@ def test_live_monitor_controls(monitored):
             page.locator('[name=scope][value=vpn]').check()
             page.locator('[data-mx-start]').click()
             page.locator('[data-mx-results] div').wait_for()
-            page.wait_for_function("!document.querySelector('[data-mx-start]').disabled")
+            # Not wait_for_function: it evaluates its string on the page, which the CSP forbids.
+            runtime.expect(page.locator('[data-mx-start]')).to_be_enabled()
             assert '93' in page.locator('[data-mx-results]').inner_text()
             assert 'LAN' not in page.locator('[data-mx-results]').inner_text()
             assert page.locator('[data-mx-pick]').first.is_checked()

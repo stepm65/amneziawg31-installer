@@ -3526,7 +3526,7 @@ const awgChart = {
   const date=v=>v?new Date(v*1000).toISOString().slice(0,19).replace('T',' ')+' UTC':'—';
   const platformKey='platform.'+f.iface.value+'.'+f.a.value;
   const flag=name=>one('input[name="'+name+'"]',root)?.checked;
-  let data,first,flows,elapsed,report,stopping=false,running=false;
+  let data,first,flows,rough,elapsed,report,stopping=false,running=false;
   function platform(){
     all('[data-nx-os]').forEach(p=>{p.hidden=p.dataset.nxOs!==f.platform.value;});
     save(platformKey,{name:f.remember.checked?f.platform.value:''});
@@ -3578,7 +3578,7 @@ const awgChart = {
       if(directions.length===1&&seen.length)verdict=directions[0]===0?t.out:t.in;
       for(const i of directions){
         const [n,bytes,last]=flows[i];
-        lines.push(names[i]+' → '+names[1-i]+' · '+t.packets+' '+n+' · '+t.bytes+' '+bytes+' · '+date(last));
+        lines.push(names[i]+' → '+names[1-i]+' · '+t.packets+' '+(rough?'≥ ':'')+n+' · '+t.bytes+' '+(rough?'≥ ':'')+bytes+' · '+date(last));
       }
     }else if(smart){
       if(echo[0]?.received===0)verdict=t.vpnfail;
@@ -3605,7 +3605,7 @@ const awgChart = {
     if(running)return;
     if(!more){
       data=new FormData(form);elapsed=0;first=null;report=null;
-      flows=[[0,0,0],[0,0,0]];
+      flows=[[0,0,0],[0,0,0]];rough=false;
       if(smart)data.set('events','1');
       if(smart)one('[data-nx-preview]').textContent='';
     }
@@ -3631,6 +3631,7 @@ const awgChart = {
         if(!first){first=result;data.set('token',result.token);}
         if(!smart){
           elapsed+=15;
+          rough=rough||result.rough;
           if(!result.flows)flows=null;
           else if(flows)result.flows.forEach(([n,b,last],i)=>{
             flows[i][0]+=n;flows[i][1]+=b;flows[i][2]=Math.max(last,flows[i][2]);
