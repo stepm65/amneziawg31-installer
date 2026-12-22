@@ -803,6 +803,7 @@ const awgChart = {
         if (field) field.value = String(value);
       }
       byId('obfuscation')?.setAttribute('open','');
+      document.dispatchEvent(new Event('awg31:generated'));
     } catch (_) {
       window.alert(document.documentElement.lang === 'en' ?
         'Unable to generate parameters.' : 'Не удалось сгенерировать параметры.');
@@ -3671,4 +3672,64 @@ const awgChart = {
     a.download='awg31-network.'+(smart?one('[name=format]').value:'json');a.click();
     setTimeout(()=>URL.revokeObjectURL(a.href),1000);
   };
+})();
+
+// 1.17: the settings of a server. What was edited is named above the buttons, and leaving with edits asks first.
+(() => {
+  const root = document.querySelector('[data-conf]');
+  if (!root) return;
+  const legacy = {'#rotation': 'rotate', '#server-mode': 'access', '#obfuscation': 'obf', '#routing-templates': 'new'}[location.hash];
+  if (legacy && !new URLSearchParams(location.search).has('part')) {
+    location.replace(location.pathname + '?part=' + legacy);
+    return;
+  }
+  root.querySelector('[data-conf-nav]')?.addEventListener('change', (event) => { location.href = event.target.value; });
+  const form = root.querySelector('[data-conf-form]');
+  if (!form) return;
+  const was = JSON.parse(form.dataset.was || '{}');
+  const box = form.querySelector('[data-conf-changes]');
+  const key = form.elements.namedItem('HeaderProtectionKey');
+  const firstKey = key ? key.defaultValue : '';
+  let leaving = false;
+  const valueOf = (name) => {
+    const field = form.elements.namedItem(name);
+    return field ? String(field.value).trim() : was[name];
+  };
+  const shown = (name, value) => {
+    const field = form.elements.namedItem(name);
+    if (field && field.tagName === 'SELECT') return [...field.options].find((o) => o.value === value)?.text.split(':')[0] || value;
+    if (name === 'mode') return [...form.querySelectorAll('input[name="mode"]')].find((o) => o.value === value)?.closest('label')?.querySelector('strong')?.textContent.trim() || value;
+    return value || '—';
+  };
+  const labelOf = (name) => {
+    const field = form.elements.namedItem(name);
+    if (name === 'mode') return form.querySelector('.mode-choice legend')?.textContent || name;
+    return field?.closest?.('label')?.querySelector('span')?.textContent || name;
+  };
+  const changes = () => {
+    const list = Object.keys(was).filter((name) => valueOf(name) !== was[name]);
+    if (key && key.value !== firstKey) list.push('HeaderProtectionKey');
+    return list;
+  };
+  const update = () => {
+    const list = changes();
+    box.hidden = !list.length;
+    box.replaceChildren();
+    if (!list.length) return;
+    const title = document.createElement('b');
+    title.textContent = form.dataset.changed + ' · ' + list.length;
+    const text = document.createElement('span');
+    text.textContent = list.map((name) => labelOf(name) + (name in was ? ' ' + shown(name, was[name]) + ' → ' + shown(name, valueOf(name)) : '')).join('  ·  ');
+    box.append(title, text);
+  };
+  form.addEventListener('input', update);
+  form.addEventListener('change', update);
+  document.addEventListener('awg31:generated', update);
+  form.addEventListener('submit', () => { leaving = true; });
+  form.querySelector('.mb-foot a')?.addEventListener('click', () => { leaving = true; });
+  window.addEventListener('pageshow', () => { leaving = false; });
+  window.addEventListener('beforeunload', (event) => {
+    if (!leaving && changes().length) { event.preventDefault(); event.returnValue = true; }
+  });
+  update();
 })();

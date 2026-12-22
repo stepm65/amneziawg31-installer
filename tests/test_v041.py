@@ -36,8 +36,9 @@ def test_settings_change_the_mode_and_say_clients_need_new_files(db, monkeypatch
     result = call(ctl.settings_update, {**keep, 'mode': 'split'})
     assert result['rerouted'] is True and seen['reroute'] is True and result['reimport_clients'] is True
     assert ctl.get_settings(con)['mode'] == 'split'
+    seen.clear()
     again = call(ctl.settings_update, {**keep, 'mode': 'split'})
-    assert again['rerouted'] is False and seen['reroute'] is False
+    assert again['rerouted'] is False and not seen.get('reroute')
     with pytest.raises(ValueError):
         call(ctl.settings_update, {**keep, 'mode': 'full', 'uplink': 'bad name!'})
 
@@ -90,7 +91,7 @@ def test_the_create_dialog_and_the_settings_explain_the_modes(ui):
     dialog = servers.split('id="create-server-modal"')[1].split('</dialog>')[0]
     assert dialog.count('class="mode-card"') == 2 and 'value="full" checked' in dialog and '<select name="mode">' not in dialog
     assert 'VPN: весь интернет через сервер' in dialog and 'интернет клиентов идёт напрямую' in dialog
-    settings = client.get('/servers/awg0/settings').text
+    settings = client.get('/servers/awg0/settings?part=access').text
     box = settings.split('id="server-mode"')[1].split('</section>')[0]
     assert 'name="uplink"' in box and box.count('name="mode"') == 2 and 'выдать заново' in box
     token = __import__('re').search(r'name="csrf" value="([^"]+)"', settings).group(1)
@@ -109,5 +110,5 @@ def test_a_split_server_says_so(ui):
         return result
     app.ctl = fake
     overview = client.get('/servers/awg0').text
-    assert 'mode-notice' in overview and 'href="/servers/awg0/settings#server-mode"' in overview
-    assert 'mode-notice' in client.get('/servers/awg0/settings').text
+    assert 'mode-notice' in overview and 'href="/servers/awg0/settings?part=access"' in overview
+    assert 'mode-notice' in client.get('/servers/awg0/settings?part=access').text

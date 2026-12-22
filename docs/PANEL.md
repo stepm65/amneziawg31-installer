@@ -208,7 +208,14 @@ The client page has a chart of download and upload over 24 hours, 7 days or 30 d
 
 ## When the port gets blocked
 
-Under **Server settings → Masking and parameter change**:
+**The server settings** are in parts: connection, access and network, obfuscation, parameter change, protection, new clients, history. **Review changes** saves nothing: it shows what was and what will be, whether the VPN restarts, who needs a new configuration and who fetches it by subscription.
+
+- **No needless restarts.** The address and domain of the server, DNS, the clients' address prefix and IPv6 are only in their configurations: the VPN keeps running when these change.
+- **Three minutes to confirm.** With “Go back to the former settings…” ticked, the new settings work at once and every page shows a reminder. Without **Keep the new ones** within 3 minutes the former settings come back during the next minute. Until then no other change of this server's settings is accepted, and the bot does not send owners their new configurations.
+- **History** keeps the last 200 changes: who, when and what. A restore goes through the same review. The server's key is neither stored there nor restored.
+- **Copy to another server** (in History, with several servers) takes over MTU, DNS, mode, access rules, junk packets and timings.
+
+Under **Settings → Parameter change**:
 
 - **Masking profile** moves the server to the profile's port and writes the same kind of `I1` for every client: QUIC (443), STUN (3478), DTLS 1.2 as in WebRTC calls (8801), a DNS query (53) or a Steam game server query (27015). The “Custom” profile takes a port and an `I1` packet by hand. The content is random each time; only the packet shape repeats. A profile does not guarantee getting past blocking: test it on the network where you use the VPN. New clients get the profile's `I1` by themselves.
 - **Change now**: a new random port 20000–59999, new `S1–S4`, `H1–H4`, header key and `Jc`, and, if you like, a new server key and new keys for the clients with a subscription (routers fetch them by themselves). Clients, their addresses, keys (other than those chosen) and limits stay; so do your `Jmin/Jmax`, timings, `RandomTrailers` and `DisableCookies`. ufw and firewalld get the new port opened automatically; a cloud firewall is up to you.

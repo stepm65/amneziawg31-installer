@@ -315,7 +315,7 @@ async def server_routing_templates(request: Request, interface: str):
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
     audit_event('routing_template_changed', f'{interface}: {action} {tid or "none"}')
     if action == 'delete': return RedirectResponse('/maintenance?tab=templates&saved=1', status_code=303)
-    return RedirectResponse(f'/servers/{interface}/settings?templates=1#routing-templates', status_code=303)
+    return RedirectResponse(f'/servers/{interface}/settings?part=new&templates=1', status_code=303)
 
 
 @app.post('/routing/templates')

@@ -694,7 +694,7 @@ def page(title, content, request, *, heading_action=''):
     {nav_overlay}<div class="shell {'shell-auth' if not authenticated else ''}">{sidebar}<main class="main {'main-login' if not authenticated else ''}">
     <div class="page-heading"><div><div class="eyebrow">{h((('СЕРВЕРЫ / ' if lang=='ru' else 'SERVERS / ')+context.upper()) if scoped else ('AWG CONSOLE / SYSTEM' if is_maintenance else 'AWG CONSOLE'))}</div>
     <h1>{h(title)}</h1>{f'<p class="heading-subtitle">{h(subtitle)}</p>' if subtitle else ''}{login_intro}</div>{heading_action}</div>
-    {viewer_note}{server_tabs}{scope_content(request, content)}</main></div></body></html>'''
+    {viewer_note}{conf_trial_note(request) if authenticated else ''}{server_tabs}{scope_content(request, content)}</main></div></body></html>'''
     return HTMLResponse(body, headers={
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
@@ -754,7 +754,7 @@ def javascript():
 
 # 1.0.3: the pages and routes live in webparts/*.py. They run here, in this module's namespace and in
 # this order (routes are matched in the order they are added), exactly as if they were written below.
-PARTS = ('zone', 'telemetry', 'signin', 'servers', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles')
+PARTS = ('zone', 'telemetry', 'signin', 'servers', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('webparts') / f'{_part}.py'
     exec(compile(_path.read_text(encoding='utf-8'), str(_path), 'exec'), globals())

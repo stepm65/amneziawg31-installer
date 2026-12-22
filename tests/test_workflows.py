@@ -76,7 +76,7 @@ def test_fleet_home_and_server_pages_are_separate(ui):
     assert 'href="/servers/awg1/clients/beta"' in awg1.text
     assert 'name="csrf"' in awg1.text
     settings=c.get('/servers/awg1/settings')
-    assert 'action="/servers/awg1/settings"' in settings.text
+    assert 'action="/servers/awg1/settings/review"' in settings.text
     assert '10.77.20.0/24' in settings.text and '51821' in settings.text
     assert 'client-search' not in settings.text
     assert 'name="server-picker"' not in root.text

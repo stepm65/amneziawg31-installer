@@ -375,7 +375,9 @@ def profile_apply(iface, incoming, groups, admin, note='', undo=True, replace=Fa
     result = {'ok': True, 'configs_changed': 0, 'reimport_clients': False, 'applied': groups}
     try:
         if settings:
-            done = child(iface, 'settings', settings)
+            os.environ['AWG31_SETTINGS_SOURCE'] = 'profile'          # for the settings history
+            try: done = child(iface, 'settings', settings)
+            finally: os.environ.pop('AWG31_SETTINGS_SOURCE', None)
             result.update(configs_changed=done.get('configs_changed', 0), reimport_clients=done.get('reimport_clients', False))
     except Exception:
         if point:                                  # nothing changed: no point for it
@@ -616,6 +618,10 @@ def main():
                 admin.audit({'event':'server_rotated','target':f'{name}: {", ".join(rotated["parts"])}, port {rotated["old_port"]} → {rotated["port"]} (schedule)'})
             elif rotated:
                 admin.audit({'event':'server_rotate_failed','target':f'{name}: {rotated.get("error","")}'})
+            reverted=results[name].get('reverted')
+            if reverted:
+                admin.audit({'event':'server_settings_reverted' if reverted.get('ok') else 'server_settings_revert_failed',
+                             'target':f'{name}: '+(f'{len(reverted["changes"])} settings, port {reverted["port"]} (not confirmed in time)' if reverted.get('ok') else reverted.get('error',''))})
             watch=results[name].get('watch') or {}
             if watch.get('event')=='silent':
                 admin.audit({'event':'server_silent','target':f'{name}: {watch["count"]} clients gone, {watch["minutes"]} min without handshakes'})
@@ -733,7 +739,7 @@ def main():
                 admin.audit({'event':'subscription_other_device',
                              'target':f'{iface}/{result["name"]}: {result.get("addr") or "?"}{" (no device ID)" if result.get("unknown") else ""}'})
             return result
-        if op=='settings' and payload.get('mode','')=='full':
+        if op=='settings' and payload.get('mode','')=='full' and payload.get('action','apply')=='apply':
             uplink_check(payload.get('uplink', info(iface).get('uplink', '')))
             forwarding_on()                              # a server switched to the full tunnel (0.41)
         if op=='settings' and 'port' in payload:
@@ -782,11 +788,13 @@ def allow_follow_servers(admin):
 
 def sync_firewall(op, result):
     """Run after successful commits, including scheduled rotations and access-list rollback."""
+    if op == 'settings' and result.get('preview'):          # a look at the settings changes nothing (1.17)
+        return
     pending = Path('/run/awg31-firewall-pending.json').exists() or Path('/etc/awg31-panel/firewall-trial.json').exists()
     if not (Path('/etc/awg31-panel/firewall.json').exists() or pending):
         return
     if op == 'sample-all':
-        changed = any(item.get('rotated') or (item.get('watch') or {}).get('rotated')
+        changed = any(item.get('rotated') or item.get('reverted') or (item.get('watch') or {}).get('rotated')
                       for item in result.get('servers', {}).values())
         if not changed:
             return

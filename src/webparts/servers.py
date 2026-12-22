@@ -80,7 +80,7 @@ def switch_field(field_id, name, text_prefix, state, lang, order=('on', 'off')):
 def split_notice(state, t, link=True):
     """A server without the full tunnel says so where it is looked at (0.41): a handshake and no internet was the symptom."""
     if state.get('mode') == 'full': return ''
-    more = f' <a href="/servers/{h(state["interface"])}/settings#server-mode">{h(t("mode_switch_link"))}</a>' if link else ''
+    more = f' <a href="/servers/{h(state["interface"])}/settings?part=access">{h(t("mode_switch_link"))}</a>' if link else ''
     return f'<p class="bulk-notice is-warn mode-notice" role="status">{icon("alert",16)}<span>{h(t("mode_split_notice"))}{more}</span></p>'
 
 
@@ -291,6 +291,9 @@ def server_content(request: Request, section: str = 'overview'):
                  'endpoint':'vpn.example.com','mode':'full','uplink':'ens3',
                  'obfuscation':{}}
 
+    conf_sync(request, state)
+    if section == 'settings':
+        return conf_page(request, state, t, lang)
     if section == 'addresses':
         return address_page(request, state, t)
     if section == 'network':
@@ -696,69 +699,14 @@ def server_content(request: Request, section: str = 'overview'):
           <div class="modal-footer"><button class="btn btn-primary" type="submit">{icon('plus',16)}{h(t('new_server'))}</button></div>
           </form></div></dialog>'''
 
-    fields = ''.join([
-        form_field('endpoint', state['endpoint'], t('public_endpoint')),
-        form_field('endpoint_domain', state.get('endpoint_domain', ''), t('domain_label'), t('domain_help'), required=False),
-        switch_field('use-domain', 'use_domain', 'dom', state, lang, order=('off', 'on')),
-        form_field('port', state['port'], t('server_port')),
-        form_field('mtu', state['mtu'], t('mtu_label')),
-        form_field('dns', state['dns'], t('client_dns'), t('client_dns_hint')),
-        switch_field('client-to-client', 'client_to_client', 'c2c', state, lang),
-        mask_field(state, t, server=True),
-        switch_field('host-access', 'host_access', 'host', state, lang),
-        switch_field('mss-clamp', 'mss_clamp', 'mss', state, lang, order=('off', 'on')),
-        *([switch_field('private-access', 'private_access', 'private', state, lang),
-           switch_field('ipv6-block', 'ipv6_block', 'ipv6', state, lang, order=('off', 'on'))]
-          if state.get('mode') == 'full' else []),
-    ])
-    obf=state.get('obfuscation') or {}
-    obf_labels={key:key for key in OBF_EDIT_FIELDS}
-    obf_inputs=''.join(form_field(key, obf.get(key,''), obf_labels[key], required=(key not in ('RekeyAfterTime','RekeyTimeout','RejectAfterTime','KeepaliveTimeout','MaxHandshakeAttempts')))
-                       for key in OBF_EDIT_FIELDS if key not in ('RandomTrailers','DisableCookies'))
-    obf_inputs+=''.join('<label class="field"><span>'+h(key)+'</span><select name="'+key+'">'
-             +''.join('<option value="'+val+'" '+('selected' if obf.get(key,'on')==val else '')+'>'
-             +val+'</option>' for val in ('on','off'))+'</select></label>'
-             for key in ('RandomTrailers','DisableCookies'))
-    static_headers = [str(obf.get(f'H{n}','')) for n in range(1,5)] == ['1','2','3','4']
-    static_warning = (f'<p class="obf-static-warning" role="alert">{icon("info",16)}{h(t("obf_static_warning"))}</p>'
-                      if static_headers else '')
-    advanced=f'''<section class="advanced-box" id="obfuscation"><h3>{icon('settings',16)}{h(t('advanced'))}</h3>
-          <p class="info-line">{h(t('advanced_hint'))}</p>{static_warning}
-          <div class="obf-generate-controls"><button class="btn btn-secondary" id="generate-obf" type="button">{icon('restart',16)}{h(t('generate'))}</button>
-          <label class="obf-timing-switch"><input type="checkbox" id="generate-timings"><span>{'Генерировать тайминги AWG 3.1' if lang=='ru' else 'Generate AWG 3.1 timing ranges'}</span></label></div>
-          <p class="obf-help">{'По умолчанию тайминги остаются пустыми; включайте только при необходимости. Изменения применятся после сохранения сервера.' if lang=='ru' else 'Timings remain unset by default. Enable only when needed; save the server to apply changes.'}</p>
-          <div class="fields-grid" id="obfuscation-fields">{obf_inputs}</div></section>'''
-    saved_notice = (f'<div class="settings-success" role="status">{icon("check",20)}'
-                    f'<div><strong>{h(t("settings_saved"))}</strong><p>{h(t("settings_saved_hint"))}</p></div>'
-                    f'<a class="btn btn-secondary btn-small" href="/servers/{h(state["interface"])}/clients">{h(t("clients"))}</a></div>'
-                    if request.query_params.get('saved') == '1' else '')
-    domain_warning = request.query_params.get('domain', '')
-    if domain_warning in ('unresolved', 'mismatch') and state.get('endpoint_domain'):
-        seen = [a for a in request.query_params.get('seen', '').split(',') if re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{1,3}){3}', a)][:4]
-        key = 'dom_warn_mismatch_seen' if domain_warning == 'mismatch' and seen else 'dom_warn_' + domain_warning
-        saved_notice += (f'<p class="bulk-notice is-warn" role="alert">{icon("alert",16)}<span>'
-                         f'{h(t(key).format(d=state["endpoint_domain"], ip=state["endpoint"], seen=", ".join(seen)))}</span></p>')
-    settings = f'''{saved_notice}{split_notice(state, t, link=False)}<section class="card settings-card" id="settings">
-        <form method="post" action="/settings" data-confirm="{h(t('confirm_restart'))}">{csrf(request)}
-        <div class="config-group-header"><div><h2>{h('Подключение' if lang=='ru' else 'Connection')}</h2>
-        <p>{h('Параметры только этого VPN-интерфейса' if lang=='ru' else 'Settings for this VPN instance only')}</p></div></div>
-        <div class="fields-grid config-fields">{fields}</div>
-        <section class="server-mode-box" id="server-mode" data-mode-box data-mode="{h(state.get('mode', 'full'))}" data-uplink="{h(state.get('uplink', ''))}"><h3>{icon('route',16)}{h(t('server_routing_title'))}</h3>
-          {mode_choice(state.get('mode', 'full'), t, 'settings')}
-          <div class="fields-grid">{uplink_field(state.get('uplink', ''), t, 'settings-uplink')}</div>
-          <p class="info-line">{icon('info',14)}<span>{h(t('mode_change_note'))}</span></p></section>{advanced}
-        <div class="config-savebar"><span>{icon('info',16)}{h(t('settings_hint'))}</span>
-        <button class="btn btn-primary" type="submit">{icon('check',18)}{h(t('save_restart'))}</button></div>
-        </form></section>''' + rotation_card(request, state, t) + routing_templates_card(request, state, t, lang) \
-        + routing_services_card(request, state, t)
     section_titles={'overview':t('server_home'), 'clients':t('server_clients'),
-                    'monitoring':t('server_monitor'), 'settings':t('server_settings'),
+                    'monitoring':t('server_monitor'),
                     'servers':t('all_servers')}
     if section not in section_titles: raise HTTPException(404)
     # Each route renders only its own section, never an anchor in a giant dashboard.
     section_html={'overview':head.split('<section class="card graph-card"')[0]+'</div>',
                   'clients':clients, 'monitoring':head[head.index('<section class="card graph-card"'):]+history_html,
-                  'settings':settings, 'servers':servers_html}[section]
+                  'servers':servers_html}[section]
     if section=='overview':
         details = [
             (t('subnet'),state['subnet']),
@@ -772,7 +720,7 @@ def server_content(request: Request, section: str = 'overview'):
         ]
         details_html=''.join(f'<div class="server-detail"><dt>{h(label)}</dt><dd>{h(value)}</dd></div>' for label,value in details)
         silent = (f'<p class="bulk-notice is-warn" role="alert">{icon("alert",16)}<span>{h(t("watch_silent_overview"))} '
-                  f'<a href="/servers/{h(state["interface"])}/settings#rotation">{h(t("watch_what_now"))}</a></span></p>'
+                  f'<a href="/servers/{h(state["interface"])}/settings?part=rotate">{h(t("watch_what_now"))}</a></span></p>'
                   if (state.get('watch') or {}).get('state') == 'silent' else '')
         silent += split_notice(state, t)
         try: overview = control(request, 'overview')
@@ -979,26 +927,6 @@ def infrastructure_overview(request: Request):
        </div>'''
     return page(t('global_overview'),content,request)
 
-
-@app.post('/settings')
-@app.post('/servers/{interface}/settings')
-async def settings(request: Request, interface: str = ''):
-    form=await request.form()
-    require_csrf(request,form.get('csrf',''))
-    lang=lang_of(request)
-    payload={k: str(form[k]) for k in ('endpoint','endpoint_domain','use_domain','port','mtu','dns','client_to_client','client_subnet','private_access','ipv6_block','host_access','mss_clamp','mode','uplink') if k in form}
-    payload.update({k: str(form[k]) for k in OBF_EDIT_FIELDS if k in form})
-    try:
-        result = control(request,'settings',payload)
-        changed = int((result or {}).get('configs_changed', 0) or 0)
-        audit_event('server_settings_changed', selected_server(request) + (f': {changed} client configurations changed' if changed else ''))
-    except RuntimeError as exc:
-        return error_page(request,tr(lang,'settings_error'),exc)
-    warning = str((result or {}).get('domain_warning') or '')
-    suffix = f'&domain={warning}' if warning in ('unresolved', 'mismatch') else ''
-    seen = [a for a in (result or {}).get('domain_seen') or [] if re.fullmatch(r'[0-9]{1,3}(?:\.[0-9]{1,3}){3}', str(a))][:4]
-    if warning == 'mismatch' and seen: suffix += '&seen=' + ','.join(seen)
-    return RedirectResponse(f'/servers/{selected_server(request)}/settings?saved=1{suffix}',status_code=303)
 
 @app.post('/client')
 @app.post('/servers/{interface}/clients')

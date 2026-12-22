@@ -99,9 +99,9 @@ def test_settings_page_warns_about_static_headers(ui):
             result['obfuscation'] = {'H1': '1', 'H2': '2', 'H3': '3', 'H4': '4'}
         return result
     module.ctl = static
-    assert 'obf-static-warning' in client.get('/servers/awg0/settings').text
+    assert 'obf-static-warning' in client.get('/servers/awg0/settings?part=obf').text
     module.ctl = original
-    assert 'obf-static-warning' not in client.get('/servers/awg0/settings').text
+    assert 'obf-static-warning' not in client.get('/servers/awg0/settings?part=obf').text
 
 
 # --- 7. numeric input ---------------------------------------------------------
@@ -791,7 +791,7 @@ def test_client_networks_live_on_the_server_and_in_other_split_clients():
 
 def test_settings_form_offers_the_client_to_client_switch(ui):
     module, client, calls = ui
-    page = client.get('/servers/awg0/settings')
+    page = client.get('/servers/awg0/settings?part=access')
     assert '<select id="client-to-client" name="client_to_client">' in page.text
     assert '<option value="on" selected>' in page.text
     client.post('/servers/awg0/settings', data={'csrf': token(page), 'endpoint': 'vpn.example.test', 'port': '45678',
@@ -903,7 +903,7 @@ def test_clients_table_shows_the_stale_badge_and_exports_are_marked(ui):
 
 def test_settings_show_the_right_switches_for_each_mode(ui):
     module, client, calls = ui
-    full = client.get('/servers/awg0/settings').text
+    full = client.get('/servers/awg0/settings?part=access').text
     for name in ('client_to_client', 'private_access', 'ipv6_block'):
         assert f'name="{name}"' in full
     original = module.ctl
@@ -913,7 +913,7 @@ def test_settings_show_the_right_switches_for_each_mode(ui):
         if op == 'list': result['mode'] = 'split'
         return result
     module.ctl = split
-    page = client.get('/servers/awg0/settings')
+    page = client.get('/servers/awg0/settings?part=access')
     assert 'name="client_to_client"' in page.text and 'name="private_access"' not in page.text
     module.ctl = original
     client.post('/servers/awg0/settings', data={'csrf': token(page), 'endpoint': 'vpn.example.test', 'port': '45678',

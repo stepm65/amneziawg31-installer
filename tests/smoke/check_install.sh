@@ -541,6 +541,47 @@ if awg show awg0 peers | grep -qxF "$sub_key"; then fail 'the old key of the sub
 awg show awg0 peers | grep -qxF "$other_key" || fail 'a client without a subscription lost its key'
 echo '{"interface":"awg0","days":7,"parts":["port"]}' | panel_mgr rotate-schedule | grep -q '"days": 7' || fail 'rotation schedule not saved'
 echo '{"interface":"awg0","days":0}' | panel_mgr rotate-schedule >/dev/null
+# 1.17: a preview changes nothing, client-only settings restart nothing, unconfirmed settings go back by themselves.
+started(){ systemctl show awg-quick@awg0 -p ActiveEnterTimestampMonotonic --value; }
+settings(){ echo "{\"interface\":\"awg0\",$1}" | panel_mgr settings; }
+port_now(){ "$MGR" status <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; print(json.load(sys.stdin)["port"])'; }
+before_port="$(port_now)"; before_start="$(started)"
+settings '"action":"preview","port":"40112","dns":"9.9.9.9"' \
+  | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["restart"] and {c["key"] for c in r["changes"]}=={"port","dns"}, r'
+settings '"dns":"9.9.9.9"' | grep -q '"restarted": false' || fail 'a DNS change restarted the server'
+[[ "$(port_now)" == "$before_port" && "$(started)" == "$before_start" ]] || fail 'the preview or the DNS change touched the running server'
+settings '"port":"40112","trial":true' | grep -q '"trial_until": [1-9]' || fail 'no time to confirm was set'
+awg show awg0 listen-port | grep -qx 40112 || fail 'the new port is not in use'
+if settings '"dns":"1.1.1.1"' 2>/dev/null; then fail 'a second change was accepted before the first was confirmed'; fi
+python3 - <<'PY'
+import json, sqlite3
+with sqlite3.connect('/var/lib/awg31-panel/state.sqlite3', timeout=15) as db:
+    trial = json.loads(db.execute("SELECT value FROM maintenance WHERE key='settings_trial'").fetchone()[0])
+    db.execute("UPDATE maintenance SET value=? WHERE key='settings_trial'", (json.dumps(dict(trial, until=1)),))
+PY
+for _ in $(seq 15); do "$MGR" sample-all </dev/null >/dev/null || :; [[ "$(port_now)" == "$before_port" ]] && break; sleep 2; done
+awg show awg0 listen-port | grep -qx "$before_port" || fail 'unconfirmed settings did not go back'
+for _ in $(seq 10); do grep -q 'server_settings_reverted' /var/log/awg31-panel/audit.jsonl && break; sleep 1; done
+grep -q 'server_settings_reverted' /var/log/awg31-panel/audit.jsonl || fail 'the way back is not in the audit log'
+settings '"action":"log"' | python3 -c 'import json,sys; r=json.load(sys.stdin)["log"]; assert [x["source"] for x in r[:2]]==["timeout","panel"], r[:3]'
+settings '"dns":"1.1.1.1"' >/dev/null
+# A scheduled rotation when the same run has already written to the database (it used to wait for itself).
+echo '{"interface":"awg0","days":1,"parts":["port"]}' | panel_mgr rotate-schedule >/dev/null
+python3 - <<'PY'
+import sqlite3
+with sqlite3.connect('/var/lib/awg31-panel/state.sqlite3', timeout=15) as db:
+    db.execute("UPDATE config SET value='2020-01-01T00:00:00+00:00' WHERE key IN ('rotated_at','rotate_since')")
+    db.execute("UPDATE clients SET quota_period='monthly', quota_month='2020-01' WHERE name='team-01'")
+PY
+for _ in $(seq 15); do timeout 60 "$MGR" sample-all </dev/null >/dev/null || :; [[ "$(port_now)" != "$before_port" ]] && break; sleep 2; done
+[[ "$(port_now)" != "$before_port" ]] || fail 'the scheduled rotation did not run'
+echo '{"interface":"awg0","days":0}' | panel_mgr rotate-schedule >/dev/null
+python3 - <<'PY'
+import sqlite3
+with sqlite3.connect('/var/lib/awg31-panel/state.sqlite3', timeout=15) as db:
+    db.execute("UPDATE clients SET quota_period='' WHERE name='team-01'")
+PY
+settings "\"port\":\"$before_port\"" >/dev/null || fail 'the former port was not restored'
 # An optional domain in the client configurations instead of the IP (0.19.8).
 echo '{"interface":"awg0","endpoint_domain":"vpn.smoke.invalid","use_domain":"on"}' | panel_mgr settings \
   | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["configs_changed"] > 0 and r["domain_warning"] == "unresolved", r'

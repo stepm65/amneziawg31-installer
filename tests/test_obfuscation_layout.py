@@ -32,7 +32,7 @@ def test_timing_ranges_are_opt_in(ui):
     assert result['RekeyAfterTime']=='112-118'
     assert result['RejectAfterTime']=='176-184'
     assert set(('RekeyTimeout','MaxHandshakeAttempts')) <= result.keys()
-    settings=client.get('/servers/awg1/settings').text
+    settings=client.get('/servers/awg1/settings?part=obf').text
     assert 'id="generate-timings"' in settings
     js=client.get('/assets/panel.js').text
     assert 'timing_ranges=' in js and 'generate-timings' in js

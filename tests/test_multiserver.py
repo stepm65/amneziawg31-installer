@@ -90,7 +90,7 @@ def test_web_server_switch_and_generator(tmp_path,monkeypatch):
     assert c.get('/api/obfuscation/generate').status_code==401
     c.post('/login',data={'password':'testpassword1234'})
     page=c.get('/servers').text
-    settings=c.get('/servers/awg1/settings').text
+    settings=c.get('/servers/awg1/settings?part=obf').text
     assert 'Создать сервер' in page and 'HeaderProtectionKey' in settings
     assert 'Сгенерировать параметры' in settings
     result=c.get('/api/obfuscation/generate')

@@ -41,8 +41,8 @@ def test_bulk_client_delete_scoped_and_validated(ui):
 
 def test_settings_visible_confirm_and_redirect(ui):
     _, client, calls = ui
-    page = client.get('/servers/awg1/settings')
-    assert '<section class="advanced-box" id="obfuscation">' in page.text
+    page = client.get('/servers/awg1/settings?part=obf')
+    assert 'id="obfuscation"' in page.text
     assert '<details class="advanced-box"' not in page.text
     assert 'id="obfuscation-fields"' in page.text
     response = client.post('/servers/awg1/settings',

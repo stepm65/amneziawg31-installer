@@ -133,6 +133,6 @@ def test_bulk_routing_and_the_settings_card(ui):
     assert [d for op, d in calls if op == 'routing-batch'][-1]['routing'] == {}
     assert client.post('/servers/awg0/clients/bulk-routing', data={'csrf': token(page), 'names': ['alpha'], 'source': 'template:tnope'}).status_code == 422
     done = client.post('/servers/awg0/routing-templates', data={'csrf': token(page), 'action': 'default', 'id': 't0000abcd'}, follow_redirects=False)
-    assert done.headers['location'] == '/servers/awg0/settings?templates=1#routing-templates'
+    assert done.headers['location'] == '/servers/awg0/settings?part=new&templates=1'
     assert [d for op, d in calls if op == 'routing-templates'][-1] == {'interface': 'awg0', 'action': 'default', 'id': 't0000abcd'}
     assert client.post('/servers/awg0/routing-templates', data={'csrf': token(page), 'action': 'save'}).status_code == 422

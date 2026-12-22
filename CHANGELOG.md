@@ -3,6 +3,18 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.17.0] — 2026-12-22
+
+- **The server settings are in parts** with a menu on the left: connection, access and network, obfuscation, parameter change, protection, new clients, history. Obfuscation is described in plain words, with all 20 parameters folded away.
+- **A review before saving:** what was and what will be, whether the VPN restarts, how many connections are cut, who needs a new configuration and who fetches it automatically. The same goes for a parameter change and a masking profile.
+- **Three minutes to confirm.** Unconfirmed settings give way to the former ones, even when the connection to the panel is lost. The bot reports it.
+- **A history of the settings** with authors, comparison and restore. Scheduled parameter changes are recorded too.
+- **Copy the settings to another server**, without the address, port and keys.
+- **The VPN no longer restarts needlessly:** changing DNS, the address, the domain, the address prefix or IPv6 of the clients cuts no connection.
+- **Fixed: scheduled parameter changes did not run while clients were connected.** The copy of the database waited for itself, and the statistics collected every minute stopped with it. The automatic port change after a blocking signal could be affected too.
+- **One menu style across the panel:** the tabs of a server and of Maintenance look like those of Monitoring.
+- Viewers no longer see the obfuscation parameters of a server, the header protection key included.
+
 ## [1.16.1] — 2026-12-22
 
 - **Renaming a client no longer breaks anything.** Watched pairs, maintenance windows and the restore of network settings go on under the new name, and the network log records the rename. Pairs that stopped because of earlier renames are found and repaired automatically.

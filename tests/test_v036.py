@@ -110,7 +110,7 @@ def test_built_in_templates_and_the_card(ui):
     client.post('/servers/awg0/clients/alpha/routing', data={'csrf': token(page), 'routing_mode': 'only',
                                                             'routing_lists': ['ru-blocked-community', 'telegram']})
     assert [d for op, d in calls if op == 'client-routing'][-1]['routing']['lists'] == 'ru-blocked-community,telegram'
-    settings = client.get('/servers/awg0/settings').text
+    settings = client.get('/servers/awg0/settings?part=new').text
     card = settings.split('id="routing-templates"')[1].split('</section>')[0]
     # 0.40: the server keeps the template of its new clients; the templates are in Maintenance → Routing.
     assert 'Только заблокированное в РФ</option>' in card and 'value="delete"' not in card and 'Для новых клиентов' in card

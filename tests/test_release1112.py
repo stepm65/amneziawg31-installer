@@ -79,7 +79,7 @@ def test_mask_controls_have_distinct_help(ui):
     page = client.get('/servers/awg0/clients/alpha')
     assert 'Меняет Address' in page.text
     assert 'name="address_mask"' in page.text
-    settings = client.get('/servers/awg0/settings')
+    settings = client.get('/servers/awg0/settings?part=access')
     assert 'name="client_subnet"' in settings.text
     assert 'Маска подсети сервера (/24)' in settings.text
 

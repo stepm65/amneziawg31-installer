@@ -250,7 +250,7 @@ def test_client_page_and_settings_show_the_check(ui, tmp_path):
     text = client.get('/servers/awg0/clients/alpha').text
     assert 'Похоже, этим конфигом' not in text and 'value="check"' in text
 
-    settings = client.get('/servers/awg0/settings')
+    settings = client.get('/servers/awg0/settings?part=guard')
     assert 'action="/servers/awg0/share-guard"' in settings.text and '<option value="notify" selected>' in settings.text
     saved = client.post('/servers/awg0/share-guard', data={'csrf': token(settings), 'mode': 'rekey'}, follow_redirects=False)
     assert saved.status_code == 303 and ('share-set', {'interface': 'awg0', 'mode': 'rekey'}) in calls

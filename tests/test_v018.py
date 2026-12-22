@@ -70,7 +70,7 @@ def test_steam_preset_and_profile(ui):
     value = app.cps_value('steam')
     assert value == '<b 0xffffffff54536f7572636520456e67696e6520517565727900>'
     assert ctl.validate_i_fields({'i_enabled': '1', 'i1': value})['i1'] == value
-    page = client.get('/servers/awg0/settings')
+    page = client.get('/servers/awg0/settings?part=rotate')
     assert 'value="steam"' in page.text and 'value="custom"' in page.text and 'name="custom_i1"' in page.text
     assert 'name="client_keys"' in page.text
     client.post('/servers/awg0/mask', data={'csrf': token(page), 'profile': 'steam', 'clients': '1', 'use_port': '1'})

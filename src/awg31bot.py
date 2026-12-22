@@ -296,6 +296,7 @@ TEXT = {
         'n_sub_other': ('🔒 Ссылку подписки <b>{name}</b> запросило другое устройство ({addr}). Конфиг не выдан: '
                         'подписка привязана к первому роутеру. Если роутер заменили, нажмите «Отвязать» в панели.'),
         'why_shared': 'одним конфигом пользовались несколько устройств',
+        'n_set_back': '↩️ Новые настройки сервера не подтвердили, вернулись прежние: {target}.', 'n_set_stuck': '⚠️ Не удалось вернуть прежние настройки сервера: {target}.',
         'n_rotated': '🔀 Параметры сервера сменены: {target}.', 'n_rotate_failed': '⚠️ Смена параметров сервера не удалась: {target}.',
         'confirm_rekey': ('Выпустить для <b>{name}</b> новый ключ? Текущая конфигурация перестанет работать сразу, '
                           'клиенту нужно будет импортировать новую. Адрес, лимиты, срок и владелец сохранятся.'),
@@ -476,6 +477,7 @@ TEXT = {
         'n_sub_other': ('🔒 Another device ({addr}) asked for the subscription link of <b>{name}</b>. Nothing was sent: '
                         'the subscription is tied to the first router. If the router was replaced, press "Unbind" in the panel.'),
         'why_shared': 'one configuration was used on several devices',
+        'n_set_back': '↩️ The new server settings were not confirmed, the former ones are back: {target}.', 'n_set_stuck': '⚠️ The former server settings could not be restored: {target}.',
         'n_rotated': '🔀 Server parameters changed: {target}.', 'n_rotate_failed': '⚠️ The server parameter change failed: {target}.',
         'confirm_rekey': ('Issue a new key for <b>{name}</b>? The current configuration stops working at once and '
                           'the client must import the new one. Address, limits, expiry and owner stay.'),
@@ -1889,6 +1891,8 @@ class Bot:
                 match = re.match(r'awg[0-9]{1,2}/([A-Za-z0-9_-]{1,32}): (.{0,60})', target)
                 if match:
                     self.notify(self.t('n_sub_other', name=html.escape(match.group(1)), addr=html.escape(match.group(2))))
+            elif event in ('server_settings_reverted', 'server_settings_revert_failed') and self.on('rotation'):
+                self.notify(self.t('n_set_back' if event == 'server_settings_reverted' else 'n_set_stuck', target=html.escape(target or '?')))
             elif event in ('server_rotated', 'server_rotate_failed') and self.on('rotation'):
                 self.notify(self.t('n_rotated' if event == 'server_rotated' else 'n_rotate_failed', target=html.escape(target or '?')))
             elif event in ('owner_blocked', 'owner_unblocked'):

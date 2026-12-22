@@ -1,5 +1,8 @@
 {
  "en": {
+  "Сначала подтвердите или отмените новые настройки сервера": "Confirm or undo the new server settings first",
+  "Новые настройки уже подтверждены или отменены": "The new settings have already been confirmed or undone",
+  "Настройки сервера изменились. Проверьте изменения ещё раз": "The server settings have changed. Review the changes again",
   "Клиент с таким именем уже существует": "A client with this name already exists",
   "DNS должен быть IPv4": "DNS must be an IPv4 address",
   "DNS клиентов находится в частной сети: оставьте доступ к частным сетям включённым или укажите публичный DNS": "The clients' DNS is in a private network: keep access to private networks on or use a public DNS",
@@ -185,6 +188,7 @@
   "пустой список": "empty list"
  },
  "ru": {
+  "Invalid settings record": "Такой записи в истории настроек нет",
   "Invalid monitor settings": "Проверьте интервал, порог задержки и процент потерь",
   "Invalid filter": "Недопустимый фильтр",
   "Invalid measurement filter": "Недопустимый фильтр замеров",

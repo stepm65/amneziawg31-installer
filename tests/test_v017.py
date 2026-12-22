@@ -403,9 +403,9 @@ def test_router_script_updates_the_conf_and_uses_the_etag(ui, tmp_path):
 # ------------------------------------------------------------------ web: rotation, masking, probe, MSS
 def test_settings_page_has_rotation_masking_and_mss(ui):
     app, client, calls = ui
-    page = client.get('/servers/awg0/settings')
-    for needle in ('action="/servers/awg0/mask"', 'action="/servers/awg0/rotate"', 'action="/servers/awg0/rotate-schedule"',
-                   'name="mss_clamp"', 'value="dtls"', 'value="quic"', 'id="rotation"'):
+    assert 'name="mss_clamp"' in client.get('/servers/awg0/settings?part=access').text
+    page = client.get('/servers/awg0/settings?part=rotate')
+    for needle in ('name="kind" value="mask"', 'name="kind" value="rotate"', 'action="/servers/awg0/rotate-schedule"', 'value="dtls"', 'value="quic"', 'id="rotation"'):
         assert needle in page.text, needle
     client.post('/servers/awg0/settings', data={'csrf': token(page), 'endpoint': 'vpn.example.test', 'port': '45678',
                                                 'mtu': '1380', 'dns': '1.1.1.1', 'mss_clamp': 'on'})

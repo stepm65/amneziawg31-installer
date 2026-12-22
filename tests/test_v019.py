@@ -164,12 +164,12 @@ def test_group_field_in_forms_and_csv(ui):
 
 def test_blocking_signal_in_settings_and_overview(ui):
     app, client, calls = grouped(ui)
-    settings = client.get('/servers/awg0/settings')
+    settings = client.get('/servers/awg0/settings?part=guard')
     assert 'action="/servers/awg0/watch"' in settings.text and 'клиенты пропали все сразу' in settings.text
     client.post('/servers/awg0/watch', data={'csrf': token(settings), 'minutes': '60', 'rotate': '1'})
     assert ('watch-set', {'interface': 'awg0', 'minutes': 60, 'rotate': True}) in calls
     overview = client.get('/servers/awg0/overview')
-    assert 'возможно, порт или протокол заблокирован' in overview.text and 'href="/servers/awg0/settings#rotation"' in overview.text
+    assert 'возможно, порт или протокол заблокирован' in overview.text and 'href="/servers/awg0/settings?part=rotate"' in overview.text
     client.post('/servers/awg0/settings', data={'csrf': token(settings), 'endpoint': 'new.example.test', 'port': '45678',
                                                 'mtu': '1380', 'dns': '1.1.1.1'})
     assert ('audit', {'event': 'server_settings_changed', 'target': 'awg0: 3 client configurations changed'}) in calls \

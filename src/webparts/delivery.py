@@ -327,7 +327,7 @@ async def server_mask(request: Request, interface: str):
         return error_page(request, tr(lang, 'error'), exc)
     audit_event('mask_profile_applied', f'{interface}: {profile}, {len(result.get("updated", []))} clients, '
                                         f'port {result.get("old_port")} → {result.get("port")}')
-    return RedirectResponse(f'/servers/{interface}/settings?masked=1#rotation', status_code=303)
+    return RedirectResponse(f'/servers/{interface}/settings?part=rotate&masked=1', status_code=303)
 
 
 @app.post('/servers/{interface}/rotate')
@@ -339,7 +339,7 @@ async def server_rotate(request: Request, interface: str):
     try: result = ctl('rotate', {'interface': interface, 'parts': parts})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
     audit_event('server_rotated', f'{interface}: {", ".join(parts)}, port {result.get("old_port")} → {result.get("port")}')
-    return RedirectResponse(f'/servers/{interface}/settings?rotated=1#rotation', status_code=303)
+    return RedirectResponse(f'/servers/{interface}/settings?part=rotate&rotated=1', status_code=303)
 
 
 @app.post('/servers/{interface}/rotate-schedule')
@@ -352,22 +352,25 @@ async def server_rotate_schedule(request: Request, interface: str):
     try: ctl('rotate-schedule', {'interface': interface, 'days': days, 'parts': parts})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
     audit_event('server_settings_changed', f'{interface}: rotation every {days} d ({", ".join(parts)})')
-    return RedirectResponse(f'/servers/{interface}/settings?scheduled=1#rotation', status_code=303)
+    return RedirectResponse(f'/servers/{interface}/settings?part=rotate&scheduled=1', status_code=303)
 
 
-def rotation_card(request, state, t):
+def rotation_card(request, state, t, part='rotate'):
     iface = state['interface']
     rotation = state.get('rotation') or {}
     clients = state.get('clients', [])
     routers = sum(1 for c in clients if c.get('subscription'))
     notice = ''
-    for key, text in (('rotated', 'rot_done'), ('masked', 'mask_done'), ('scheduled', 'rot_scheduled')):
+    for key, text in (('rotated', 'rot_done'), ('masked', 'mask_done'), ('scheduled', 'rot_scheduled' if part == 'rotate' else 'settings_saved')):
         if request.query_params.get(key) == '1':
             owners = ''
             if key != 'scheduled' and any(c.get('telegram_id') and c.get('owner_export') and not c.get('subscription')
                                           for c in clients):
                 owners = ' ' + t('rot_owners_sent')
             notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t(text) + owners)}</span></p>'
+    if part == 'guard':
+        return (f'{notice}<section class="card settings-card rotation-card" id="guard"><div class="rotation-grid">'
+                f'{watch_block(request, state, t)}{share_guard_block(request, state, t)}</div></section>')
     current = state.get('mask_profile', 'none')
     options = ''.join(f'<option value="{key}"{" selected" if key == current else ""}>{h(t("mask_" + key))} — {port}/udp</option>'
                       for key, port, _ in MASK_PROFILES)
@@ -379,12 +382,15 @@ def rotation_card(request, state, t):
         for p in ROTATE_PARTS)
     days = ''.join(f'<option value="{d}"{" selected" if d == rotation.get("days", 0) else ""}>{h(t("rot_every_" + str(d)))}</option>'
                    for d in (0, 1, 3, 7, 14, 30))
-    last = str(rotation.get('rotated_at') or '')[:16].replace('T', ' ')
+    upcoming = conf_next_rotation(state)
+    last = str(rotation.get('rotated_at') or '')
+    try: last = last and page_time(datetime.fromisoformat(last).timestamp()).strftime('%d.%m.%Y %H:%M') + ' ' + zone_mark()
+    except ValueError: last = ''
     return f'''{notice}<section class="card settings-card rotation-card" id="rotation">
       <div class="config-group-header"><div><h2>{h(t('rot_title'))}</h2><p>{h(t('rot_intro'))}</p></div></div>
       <p class="info-line">{icon('info',14)}<span>{h(t('rot_routers').format(n=routers, total=len(clients)))}</span></p>
       <div class="rotation-grid">
-        <form method="post" action="/servers/{h(iface)}/mask" class="rotation-block" data-confirm="{h(t('mask_confirm'))}">{csrf(request)}
+        <form method="post" action="/servers/{h(iface)}/settings/review" class="rotation-block">{csrf(request)}{mb_hidden(kind='mask')}
           <div class="access-about"><h3>{icon('shield',17)}{h(t('mask_title'))}</h3><p class="access-hint">{h(t('mask_hint'))}</p></div><div class="access-body">
           <label class="field"><span>{h(t('mask_profile'))}</span><select name="profile" data-mask-profile>{options}</select></label>
           <div class="mask-custom" data-mask-custom{'' if current == 'custom' else ' hidden'}>
@@ -393,19 +399,18 @@ def rotation_card(request, state, t):
           placeholder="&lt;b 0x…&gt;&lt;r 32&gt;">{h(state.get('mask_i1', ''))}</textarea></label></div>
           <label class="check-field"><input type="checkbox" name="clients" value="1" checked><span>{h(t('mask_clients'))}</span></label>
           <label class="check-field"><input type="checkbox" name="use_port" value="1"><span>{h(t('mask_port'))}</span></label>
-          <button class="btn btn-secondary" type="submit">{h(t('mask_apply'))}</button></div></form>
-        <form method="post" action="/servers/{h(iface)}/rotate" class="rotation-block" data-confirm="{h(t('rot_confirm'))}">{csrf(request)}
+          <button class="btn btn-primary" type="submit">{icon('check',16)}{h(t('set_review'))}</button></div></form>
+        <form method="post" action="/servers/{h(iface)}/settings/review" class="rotation-block">{csrf(request)}{mb_hidden(kind='rotate')}
           <div class="access-about"><h3>{icon('restart',17)}{h(t('rot_now_title'))}</h3><p class="access-hint">{h(t('rot_now_hint'))}</p></div><div class="access-body">
           {checks({'port', 'obfuscation'})}
           <p class="access-hint">{h(t('rot_last').format(when=last) if last else t('rot_never'))}</p>
-          <button class="btn btn-danger" type="submit">{icon('restart',16)}{h(t('rot_now'))}</button></div></form>
+          <button class="btn btn-primary" type="submit">{icon('check',16)}{h(t('set_review'))}</button></div></form>
         <form method="post" action="/servers/{h(iface)}/rotate-schedule" class="rotation-block">{csrf(request)}
           <div class="access-about"><h3>{icon('calendar',17)}{h(t('rot_schedule'))}</h3><p class="access-hint">{h(t('rot_schedule_hint'))}</p></div><div class="access-body">
           <label class="field"><span>{h(t('rot_period'))}</span><select name="days">{days}</select></label>
           {checks(parts)}
+          {f'<p class="access-hint">{h(t("set_next_rotation").format(when=conf_time(upcoming) + " " + zone_mark()))}</p>' if upcoming else ''}
           <button class="btn btn-secondary" type="submit">{h(t('rot_save'))}</button></div></form>
-        {watch_block(request, state, t)}
-        {share_guard_block(request, state, t)}
       </div></section>'''
 
 
@@ -448,7 +453,7 @@ async def server_share_guard(request: Request, interface: str):
     try: ctl('share-set', {'interface': interface, 'mode': mode})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
     audit_event('share_guard_changed', f'{interface}: {mode}')
-    return RedirectResponse(f'/servers/{interface}/settings?scheduled=1#rotation', status_code=303)
+    return RedirectResponse(f'/servers/{interface}/settings?part=guard&scheduled=1', status_code=303)
 
 
 def share_block(request, name, obj, t):
@@ -503,7 +508,7 @@ async def server_watch(request: Request, interface: str):
     try: ctl('watch-set', {'interface': interface, 'minutes': minutes, 'rotate': rotate_on})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
     audit_event('server_settings_changed', f'{interface}: no-handshake signal {minutes} min' + (', rotate' if rotate_on else ''))
-    return RedirectResponse(f'/servers/{interface}/settings?scheduled=1#rotation', status_code=303)
+    return RedirectResponse(f'/servers/{interface}/settings?part=guard&scheduled=1', status_code=303)
 
 
 @app.post('/servers/{interface}/probe')

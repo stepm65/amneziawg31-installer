@@ -368,6 +368,9 @@ def get_conn(create=False):
         con.execute('''CREATE TRIGGER IF NOT EXISTS link_days_gone AFTER DELETE ON link_series BEGIN
             DELETE FROM link_days WHERE series=OLD.id;
             END''')
+        # 1.17: who changed the server settings, what was before and what came after (all values, without the server's key).
+        con.execute('''CREATE TABLE IF NOT EXISTS settings_log(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
+            actor TEXT NOT NULL, source TEXT NOT NULL, before TEXT NOT NULL, after TEXT NOT NULL, configs INTEGER NOT NULL)''')
         con.execute('CREATE TABLE IF NOT EXISTS monitor_cycles(at INTEGER PRIMARY KEY,data TEXT NOT NULL)')
         con.execute('CREATE TABLE IF NOT EXISTS nx_log(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, body TEXT)')
         con.execute('CREATE TABLE IF NOT EXISTS nx_config(id INTEGER PRIMARY KEY, body TEXT)')
@@ -2477,7 +2480,11 @@ def sample_usage(con, now=None, owners_blocked=None):
     sched_off, sched_on = schedule_enforce(con, now, owners_blocked)
     if changed or revived or owner_off or owner_on or sched_off or sched_on: apply(get_settings(con),con)
     rotated = None
-    if rotation_due(get_settings(con), now):
+    reverted = None
+    if settings_trial(con):
+        con.commit()                             # what was counted so far stays, whatever happens to the settings
+        reverted = settings_overdue(con, instant)
+    if not settings_trial(con) and rotation_due(get_settings(con), now):
         cfg = get_settings(con)
         try:
             rotated = rotate(con, [p for p in str(cfg.get('rotate_parts') or 'port,obfuscation').split(',') if p], reason='schedule')
@@ -2520,7 +2527,7 @@ def sample_usage(con, now=None, owners_blocked=None):
         con.execute('DELETE FROM client_traffic WHERE hour<?', (hour - keep['client_traffic_days'] * 86400,))
     con.commit()
     vacuum_due(con, instant)
-    return {'ok':True,'rx_delta':rx_delta,'tx_delta':tx_delta,'disabled':changed,'enabled':revived,'rotated':rotated,'watch':watch,
+    return {'ok':True,'rx_delta':rx_delta,'tx_delta':tx_delta,'disabled':changed,'enabled':revived,'rotated':rotated,'reverted':reverted,'watch':watch,
             'owner_usage':owner_usage,'owner_disabled':owner_off,'owner_enabled':owner_on,
             'schedule_disabled':sched_off,'schedule_enabled':sched_on,'shared':shared,'monitor_alerts':alerts}
 
@@ -2886,6 +2893,15 @@ def validate_client_address(raw, cfg, con, owner):
     return str(address)
 
 
+def database_copy(con, path):
+    """The database as it is before a change. What this connection has written so far is committed first: SQLite waits
+    for ever on a copy inside its own open transaction, which kept rotations on a schedule from ever running (1.17)."""
+    con.commit()
+    with sqlite3.connect(path) as target:
+        con.backup(target)
+    os.chmod(path, 0o600)
+
+
 def peer_backup(con, label):
     """A copy of server.conf and the database before a client edit."""
     backup_dir = Path(os.environ.get('AWG31_PEER_BACKUPS', '/var/backups/awg31-panel/peers'))
@@ -2895,9 +2911,7 @@ def peer_backup(con, label):
     if CONF.exists():
         shutil.copy2(CONF, backup/'server.conf')
         os.chmod(backup/'server.conf', 0o600)
-    with sqlite3.connect(backup/'state.sqlite3') as target:
-        con.backup(target)
-    os.chmod(backup/'state.sqlite3', 0o600)
+    database_copy(con, backup/'state.sqlite3')
 
 
 def client_extra_update(con):
@@ -3360,18 +3374,27 @@ def settings_backup(con, label):
     if CONF.exists():
         shutil.copy2(CONF, backup / 'server.conf')
         os.chmod(backup / 'server.conf', 0o600)
-    with sqlite3.connect(backup / 'state.sqlite3') as destination:
-        con.backup(destination)
-    os.chmod(backup / 'state.sqlite3', 0o600)
+    database_copy(con, backup / 'state.sqlite3')
     return backup
+
+
+def _config_prints(con, cfg):
+    peers = peer_rows(con)
+    return {p['name']: config_fingerprint(client_config(cfg, p, peers)) for p in peers}
+
+
+def _config_changes(con, cfg, before):
+    return sum(before.get(name) != value for name, value in _config_prints(con, cfg).items())
 
 
 def rotate(con, parts, reason='manual'):
     """New port, obfuscation and/or server key in one restart. Client names, addresses, keys and limits stay."""
     parts = [p for p in ROTATE_PARTS if p in parts]
     if not parts: raise ValueError('Выберите, что сменить: порт, обфускацию или ключ сервера')
+    settings_trial_free(con)
     cfg = get_settings(con)
-    old_port = cfg['port']
+    old_port, was = cfg['port'], settings_values(cfg)
+    former_key, issued = cfg['public_key'], _config_prints(con, cfg)
     stored = {}
     if 'port' in parts:
         stored['port'] = pick_port(old_port)
@@ -3395,6 +3418,8 @@ def rotate(con, parts, reason='manual'):
             rekeyed.append(name)
     cfg = get_settings(con)
     apply(cfg, con, restart=True)
+    settings_record(con, reason if reason in ('schedule', 'silence') else 'rotate', {**was, 'server_key': former_key[:8]},
+                    {**settings_values(cfg), 'server_key': cfg['public_key'][:8]}, _config_changes(con, cfg, issued))
     con.commit()
     firewall = host_firewall_port(cfg['port'], old_port)
     return {'ok': True, 'parts': parts, 'reason': reason, 'port': cfg['port'], 'old_port': old_port,
@@ -3445,8 +3470,9 @@ def mask_apply(con):
     for name, value in values.items():
         cps = validate_i_fields({'i_enabled': '1', 'i1': str(value)})
         checked[name] = cps['i1']
+    settings_trial_free(con)
     cfg = get_settings(con)
-    old_port = cfg['port']
+    old_port, was, issued = cfg['port'], settings_values(cfg), _config_prints(con, cfg)
     port = int(data.get('port') or 0)
     if port:
         port = valid_port(port)
@@ -3465,6 +3491,7 @@ def mask_apply(con):
     cfg = get_settings(con)
     if port and port != old_port:
         apply(cfg, con, restart=True)
+        settings_record(con, 'mask', was, settings_values(cfg), _config_changes(con, cfg, issued))
     con.commit()
     firewall = host_firewall_port(cfg['port'], old_port) if port else ''
     return {'ok': True, 'profile': profile, 'updated': sorted(checked), 'port': cfg['port'], 'old_port': old_port,
@@ -3874,12 +3901,27 @@ def client_network_update(con, preview=False, restore=None):
     return {'ok':True,'name':name,'ip':address,'routed_subnets':routes,'reimport_client':True}
 
 
-def settings_update(con):
+SETTING_KEYS = ('endpoint', 'port', 'endpoint_domain', 'dns', 'mtu', 'mode', 'uplink', *SWITCHES, 'Jc', 'Jmin', 'Jmax', *S_KEYS, *H_KEYS,
+                'HeaderProtectionKey', 'ContentPaddingAddition', 'RandomTrailers', 'DisableCookies', *TIMING_KEYS)
+SETTINGS_TRIAL = 180              # seconds to confirm new settings; the sampler takes them back within the next minute
+SETTINGS_SOURCES = ('panel', 'profile', 'copy', 'restore')
+
+
+def settings_values(cfg):
+    """Every setting a person can change, as text, under the names the settings form uses."""
+    return {k: str(switch(cfg, k) if k in SWITCHES else cfg.get('header_key' if k == 'HeaderProtectionKey' else k, '') or
+                   (0 if k in ('Jc', 'Jmin', 'Jmax') else '')) for k in SETTING_KEYS}
+
+
+def settings_token(cfg):
+    return config_fingerprint(json.dumps([settings_values(cfg), cfg.get('public_key', '')]))[:32]
+
+
+def settings_plan(con, request):
+    """Check a change and tell what it would do. Nothing is written here."""
     old = get_settings(con)
-    request = read_json()
     new = validate_settings(request, old=old)
     obf = validate_obfuscation(request, {**old,**new})
-    old_mode = old['mode']
     # A changed route mode changes all exported configs; clients must reimport.
     switches = {}
     for name in SWITCHES:
@@ -3888,17 +3930,124 @@ def settings_update(con):
             raise ValueError(f'{name}: expected on or off')
         switches[name] = value
     private = [ipaddress.ip_address(x) for x in dns_list(new)]
-    if (old_mode == 'full' and switches['private_access'] == 'off'
+    if (old['mode'] == 'full' and switches['private_access'] == 'off'
             and any(dns.is_private and dns not in ipaddress.ip_network(old['subnet']) for dns in private)):
         raise ValueError('DNS клиентов находится в частной сети: оставьте доступ к частным сетям включённым или укажите публичный DNS')
     if switches['use_domain'] == 'on' and not new['endpoint_domain']:
         raise ValueError('Чтобы клиенты подключались по домену, укажите домен сервера')
-    cfg = {**old, **new, **obf, **switches}
     stored = {**new, **obf, **switches}
     stored['header_key'] = obf['header_key']
+    cfg = {**old, **stored}
     # 0.41: the mode and the uplink can change; the server is stopped with its old file first,
     # so the old mode's rules (NAT on the old uplink) go away before the new file is written.
-    reroute = new['mode'] != old_mode or new['uplink'] != old['uplink']
+    reroute = new['mode'] != old['mode'] or new['uplink'] != old['uplink']
+    peers = peer_rows(con)
+    # 1.17: what only the clients' files hold (DNS, the name of the server, their address prefix) needs no restart.
+    content = server_config(cfg, peers)
+    restart = reroute or content != server_config(old, peers)
+    was, now = settings_values(old), settings_values(cfg)
+    if was == now and CONF.exists():               # saved again as it is: a file of an earlier version is renewed
+        restart = CONF.read_text() != content
+    before = {p['name']: config_fingerprint(client_config(old, p, peers)) for p in peers}
+    stale = [p for p in peers if config_fingerprint(client_config(cfg, p, peers)) != before[p['name']]]
+    return dict(old=old, cfg=cfg, stored=stored, reroute=reroute, restart=restart, peers=peers, stale=stale, was=was, now=now,
+                changes=[k for k in SETTING_KEYS if was[k] != now[k]])
+
+
+def settings_preview(con, request):
+    plan = settings_plan(con, request)
+    stats, instant, seen = live_stats(), int(_time.time()), []
+    live = sum(1 for p in plan['peers'] if p['enabled'] and 0 <= instant - int((stats.get(p['public_key']) or {}).get('handshake') or 0) <= ONLINE_SECONDS)
+    return {'preview': True, 'changes': [{'key': k, 'now': plan['was'][k], 'new': plan['now'][k]} for k in plan['changes']],
+            'restart': plan['restart'], 'connected': live, 'total': len(plan['peers']), 'token': settings_token(plan['old']),
+            'manual': [p['name'] for p in plan['stale'] if not p.get('sub_hash')], 'auto': [p['name'] for p in plan['stale'] if p.get('sub_hash')],
+            'domain_warning': domain_check(plan['cfg'], seen), 'domain_seen': seen}
+
+
+def settings_record(con, source, before, after, configs):
+    """One line of the settings history. The server's private key is never in it."""
+    if before == after: return 0
+    who = os.environ.get('AWG31_ACTOR') or os.environ.get('AWG31_CALLER') or 'system'
+    number = con.execute('INSERT INTO settings_log(at,actor,source,before,after,configs) VALUES(?,?,?,?,?,?)',
+                         (int(_time.time()), who, source, json.dumps(before), json.dumps(after), configs)).lastrowid
+    con.execute('DELETE FROM settings_log WHERE id<=?', (number-200,))
+    return number
+
+
+def settings_trial(con):
+    row = con.execute("SELECT value FROM maintenance WHERE key='settings_trial'").fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def settings_trial_free(con):
+    if settings_trial(con): raise ValueError('Сначала подтвердите или отмените новые настройки сервера')
+
+
+def settings_log(con, data):
+    number = data.get('id', 0)
+    if type(number) is not int: raise ValueError('Invalid settings record')
+    rows = con.execute('SELECT * FROM settings_log WHERE id=?' if number else 'SELECT * FROM settings_log WHERE ?=0 ORDER BY id DESC LIMIT 100', (number,)).fetchall()
+    if number and not rows: raise ValueError('Invalid settings record')
+    items = []
+    for row in rows:
+        before, after = json.loads(row['before']), json.loads(row['after'])
+        item = dict(id=row['id'], at=row['at'], actor=row['actor'], source=row['source'], configs=row['configs'],
+                    changes=[{'key': k, 'now': before.get(k, ''), 'new': after.get(k, '')} for k in (*SETTING_KEYS, 'server_key')
+                             if before.get(k, '') != after.get(k, '')])
+        if number: item['before'] = {k: before[k] for k in SETTING_KEYS if k in before}
+        items.append(item)
+    return {'log': items, 'preview': True}
+
+
+def settings_revert(con, trial, source):
+    """Back to what was there before the unconfirmed change; no new trial."""
+    result = settings_apply(con, trial['before'], source)
+    con.execute("DELETE FROM maintenance WHERE key='settings_trial'")
+    con.commit()
+    return {**result, 'reverted': True}
+
+
+def settings_overdue(con, now):
+    """The sampler: nobody confirmed the new settings in time (the connection of the administrator may be what broke)."""
+    trial = settings_trial(con)
+    if not trial or now < trial['until']: return None
+    try: return {'ok': True, 'port': settings_revert(con, trial, 'timeout')['port'], 'changes': trial['changes']}
+    except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
+        con.rollback()
+        trial['tries'] = trial.get('tries', 0) + 1
+        if trial['tries'] < 5: con.execute("UPDATE maintenance SET value=? WHERE key='settings_trial'", (json.dumps(trial),))
+        else: con.execute("DELETE FROM maintenance WHERE key='settings_trial'")
+        con.commit()
+        return {'ok': False, 'error': str(exc)[:200]} if trial['tries'] >= 5 else None
+
+
+def settings_update(con):
+    request = read_json()
+    action = request.get('action', 'apply')
+    if action == 'preview': return settings_preview(con, request)
+    if action == 'log': return settings_log(con, request)
+    if action in ('confirm', 'revert'):
+        trial = settings_trial(con)
+        if not trial: raise ValueError('Новые настройки уже подтверждены или отменены')
+        if action == 'revert': return settings_revert(con, trial, 'revert')
+        row = con.execute('SELECT configs FROM settings_log WHERE id=?', (trial['id'],)).fetchone()
+        con.execute("DELETE FROM maintenance WHERE key='settings_trial'")
+        con.commit()
+        return {'ok': True, 'confirmed': True, 'preview': True, 'configs_changed': row[0] if row else 0}
+    if action != 'apply': raise ValueError('Invalid settings record')
+    settings_trial_free(con)
+    if request.get('token') and request['token'] != settings_token(get_settings(con)):
+        raise ValueError('Настройки сервера изменились. Проверьте изменения ещё раз')
+    source = request.get('source') or os.environ.get('AWG31_SETTINGS_SOURCE', '')
+    return settings_apply(con, request, source if source in SETTINGS_SOURCES else 'panel', request.get('trial') is True)
+
+
+def settings_apply(con, request, source, trial=False):
+    plan = settings_plan(con, request)
+    old, cfg, peers = plan['old'], plan['cfg'], plan['peers']
+    if not plan['changes'] and not plan['restart']:
+        return {'ok': True, 'reimport_clients': False, 'configs_changed': 0, 'restarted': False, 'rerouted': False,
+                'port': cfg['port'], 'old_port': old['port'], 'domain_warning': '', 'domain_seen': []}
     # Save durable recovery copies before replacing any live config.
     backup = SETTINGS_BACKUPS / (
         datetime.now(timezone.utc).strftime('%Y%m%d-%H%M%S')+'-'+IFACE+'-'+secrets.token_hex(3))
@@ -3907,26 +4056,25 @@ def settings_update(con):
     if CONF.exists():
         shutil.copy2(CONF,backup/'server.conf')
         os.chmod(backup/'server.conf',0o600)
-    with sqlite3.connect(backup/'state.sqlite3') as destination:
-        con.backup(destination)
-    os.chmod(backup/'state.sqlite3',0o600)
-    peers = peer_rows(con)
-    before = {p['name']: config_fingerprint(client_config(old, p, peers)) for p in peers}
+    database_copy(con, backup/'state.sqlite3')
+    stale = {p['name'] for p in plan['stale']}
     nx_record(con,'',{k:old.get(k) for k in NX_SERVER},{k:cfg.get(k) for k in NX_SERVER},
               [dict(name=p['name'],reasons=['server']) for p in peers
-               if any(old.get(k)!=cfg.get(k) for k in NX_SERVER) and config_fingerprint(client_config(cfg,p,peers))!=before[p['name']]])
-    put_settings(con, stored)
-    # A change limited to the exported address prefix needs no interface restart.
-    mask_only = (old['client_subnet'] != cfg['client_subnet']
-                 and all(str(old.get(k, '')) == str(v) for k,v in stored.items() if k != 'client_subnet'))
-    if not mask_only:
-        apply(cfg, con, restart=True, reroute=reroute)
+               if any(old.get(k)!=cfg.get(k) for k in NX_SERVER) and p['name'] in stale])
+    put_settings(con, plan['stored'])
+    if plan['restart']:
+        apply(cfg, con, restart=True, reroute=plan['reroute'])
+    number = settings_record(con, source, plan['was'], plan['now'], len(stale))
+    until = 0
+    if trial and plan['changes']:
+        until = int(_time.time()) + SETTINGS_TRIAL
+        con.execute("INSERT OR REPLACE INTO maintenance(key,value) VALUES('settings_trial',?)",
+                    (json.dumps(dict(until=until, id=number, before=plan['was'], changes=plan['changes'])),))
     con.commit()
-    after = get_settings(con)
-    changed = [p['name'] for p in peers if config_fingerprint(client_config(after, p, peers)) != before[p['name']]]
     seen = []
-    return {'ok':True,'reimport_clients':bool(changed),'configs_changed':len(changed),'backup':str(backup),
-            'domain_warning':domain_check(after, seen), 'domain_seen':seen, 'rerouted':reroute}
+    return {'ok':True,'reimport_clients':bool(stale),'configs_changed':len(stale),'backup':str(backup), 'restarted': plan['restart'],
+            'port': cfg['port'], 'old_port': old['port'], 'trial_until': until,
+            'domain_warning':domain_check(get_settings(con), seen), 'domain_seen':seen, 'rerouted':plan['reroute']}
 
 
 def logging_settings():
@@ -4151,6 +4299,9 @@ def get_status(con, with_clients=False):
     result['routing_templates'] = template_list(cfg)
     result['routing_services'] = routing_services(cfg)
     result['routing_default'] = cfg.get('routing_default', '') if any(x['id'] == cfg.get('routing_default') for x in routing_templates(cfg)) else ''
+    trial = settings_trial(con)
+    result['settings_trial'] = {k: trial[k] for k in ('until', 'changes')} if trial else None
+    result['settings_token'] = settings_token(cfg)
     result['watch'] = {'minutes': watch_minutes, 'rotate': cfg.get('watch_rotate', 'off'), 'state': cfg.get('watch_state', 'ok'),
                        'seen': int(cfg.get('watch_seen') or 0), 'count': int(cfg.get('watch_count') or 0)}
     result['rotation'] = {'days': int(cfg.get('rotate_days') or 0), 'parts': str(cfg.get('rotate_parts') or 'port,obfuscation').split(','),

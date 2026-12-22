@@ -32,8 +32,8 @@ def test_scoped_tabs_server_identity_and_separate_settings(ui):
     for segment in ('overview', 'clients', 'addresses', 'network', 'monitoring', 'settings', 'ports'):
         assert f'href="/servers/awg1/{segment}"' in p1
     assert p1.count('class="server-tab active"') == 1
-    assert '<h2>Подключение</h2>' in p1
-    assert 'action="/servers/awg1/settings"' in p1
+    assert 'Подключение</h2>' in p1
+    assert 'action="/servers/awg1/settings/review"' in p1
     assert 'id="server-picker"' not in p1
     assert 'class="scope-banner"' not in p1
     assert 'class="stats-grid"' not in client.get('/servers/awg1/overview').text
