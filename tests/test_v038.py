@@ -35,7 +35,7 @@ def test_installs_and_ci_use_the_lock_alone():
         # Test tools on the same command line would switch hash checking off for nothing but refuse them.
         assert 'python -m pip install -r src/requirements.txt\n' in text and 'requirements.txt pytest' not in text
     audit = (ROOT / '.github/workflows/deps-audit.yml').read_text()
-    assert "cron: '17 4 * * 1'" in audit and 'pip-audit --strict --require-hashes -r src/requirements.txt' in audit
+    assert "cron: '17 4 * * 1'" in audit and 'pip-audit --strict --require-hashes "${known[@]}" -r src/requirements.txt' in audit
     assert 'uv pip compile' in (ROOT / 'scripts/lock-requirements.sh').read_text()
 
 

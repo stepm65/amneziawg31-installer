@@ -674,6 +674,10 @@ def main():
         row=child(iface,'client-export',{'name':name})['row']
         moved=child(target,'client-import',{'row':row})
         try:
+            child(target,'client-adopt',{'name':name,'source':str(db_path(iface))})
+        except (OSError,RuntimeError,ValueError,subprocess.TimeoutExpired) as exc:
+            print(f'{name}: monitoring history was not moved: {exc}',file=sys.stderr)      # the client itself matters more
+        try:
             child(iface,'delete',{'name':name})
         except (RuntimeError,ValueError):
             child(target,'delete',{'name':name})      # never leave the same key on two servers

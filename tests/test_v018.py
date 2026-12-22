@@ -154,7 +154,7 @@ def test_manager_moves_and_undoes_a_half_move(monkeypatch):
         monkeypatch.setattr(sys, 'stdin', StringIO(json.dumps(data)))
         return mgr.main()
     assert run({'interface': 'awg0', 'name': 'alpha', 'target': 'awg1'}) == {'ok': True, 'name': 'alpha', 'from': 'awg0', 'to': 'awg1', 'ip': '10.88.0.2'}
-    assert [c[:2] for c in log] == [('awg0', 'client-export'), ('awg1', 'client-import'), ('awg0', 'delete')]
+    assert [c[:2] for c in log] == [('awg0', 'client-export'), ('awg1', 'client-import'), ('awg1', 'client-adopt'), ('awg0', 'delete')]
     log.clear(); fail_delete['on'] = True
     with pytest.raises(RuntimeError):
         run({'interface': 'awg0', 'name': 'alpha', 'target': 'awg1'})

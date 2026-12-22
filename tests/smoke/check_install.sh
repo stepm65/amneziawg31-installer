@@ -559,7 +559,26 @@ grep -q '^H1 = ' /etc/amnezia/amneziawg/awg1.conf
 "$MGR" servers | grep -q '"awg1"' || fail 'awg1 is not listed'
 step 'Move a client between servers; a random subnet for a new server'
 moving_key="$("$MGR" list <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; print({c["name"]:c["public_key"] for c in json.load(sys.stdin)["clients"]}["team-03"])')"
+# 1.15.1: monitoring settings and history move with the client. The history belongs to the key, which
+# the rotation above has replaced: give the current key one measurement of its own.
+link_state(){ python3 - "$1" "$moving_key" "${2:-}" <<'PY'
+import hashlib, json, sqlite3, sys
+path = '/var/lib/awg31-panel/state.sqlite3' if sys.argv[1] == 'awg0' else f'/var/lib/awg31-panel/servers/{sys.argv[1]}.sqlite3'
+db = sqlite3.connect(path, timeout=15)
+key = hashlib.sha256(sys.argv[2].encode()).hexdigest()
+ip, active, saved = db.execute('SELECT ip,monitor,monitor_saved FROM clients WHERE public_key=?', (sys.argv[2],)).fetchone()
+if sys.argv[3]:
+    with db:
+        db.execute('INSERT INTO link_series(peer,target) VALUES(?,?)', (key, ip))
+        db.execute("INSERT INTO link_points SELECT id,strftime('%s','now')-60,60,1234,56,0,10 FROM link_series WHERE peer=?", (key,))
+print((json.loads(active) or json.loads(saved)).get('interval', 0),
+      db.execute('SELECT avg,packets FROM link_view WHERE peer=? AND target=?', (key, ip)).fetchall())
+PY
+}
+link_before="$(link_state awg0 seed)"
 echo '{"interface":"awg0","name":"team-03","target":"awg1"}' | panel_mgr client-move | grep -q '"ip": "10.88.0.' || fail 'client-move failed'
+link_after="$(link_state awg1)"; echo "monitoring before the move: $link_before, after: $link_after"
+[[ "$link_after" == "$link_before" && "$link_after" == *'(12.34, 10)'* ]] || fail 'monitoring did not move with the client'
 awg show awg1 peers | grep -qxF "$moving_key" || fail 'the moved client is not on awg1'
 if awg show awg0 peers | grep -qxF "$moving_key"; then fail 'the moved client is still on awg0'; fi
 echo "{\"interface\":\"awg1\",\"token\":\"$SUB\"}" | panel_mgr sub-fetch | grep -q 'Endpoint = 203.0.113.10:51999' \

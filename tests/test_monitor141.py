@@ -58,9 +58,8 @@ def test_percentile_exclusion_and_gaps(diagnostic_db):
     start = int(time.time())-1800
     values = list(range(1,21))+[None,22,None,24]
     for i,avg in enumerate(values):
-        db.execute('INSERT INTO link_samples VALUES(?,?,?,?,?,?,?)',
-                   (key,p['ip'],start+i*60,60,avg,0,100 if avg is None else 0))
-    db.execute('INSERT INTO link_samples VALUES(?,?,?,?,?,?,?)',(key,p['ip'],start+1800,60,100,0,0))
+        ctl.link_save(db,key,p['ip'],start+i*60,60,dict(avg=avg,jitter=0,loss=100 if avg is None else 0),10)
+    ctl.link_save(db,key,p['ip'],start+1800,60,dict(avg=100,jitter=0,loss=0),10)
     window = dict(start=start+20*60,finish=start+21*60,reason='test',members=[key])
     m = ctl.monitor_metrics(db,key,p['ip'],start,start+1800,[window])
     assert m['p95']==24 and m['minimum']==1 and m['maximum']==100

@@ -29,7 +29,7 @@ def test_opt_in_and_validation(diagnostic_db,monkeypatch):
     ctl.monitor_set(con,cfg)
     monkeypatch.setattr(ctl,'mtu_route_active',lambda p:False)
     assert ctl.monitor_run()==[]
-    assert not con.execute('SELECT * FROM link_samples').fetchall()
+    assert not con.execute('SELECT * FROM link_view').fetchall()
     assert json.loads(ctl.peer_rows(con)[0]['monitor_state'])['192.0.2.9']['status']=='unknown'
     ctl.monitor_set(con,dict(cfg,enabled=False))
     assert ctl.peer_rows(con)[0]['monitor']=='{}'

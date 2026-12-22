@@ -46,7 +46,7 @@ def test_manual_samples_do_not_advance_alerts(diagnostic_db,monkeypatch):
     peers = selection(con)
     result = ctl.monitor_now(peers)['results']['alpha']
     assert result['VPN']['avg']==40 and result['LAN']['loss']==100
-    assert con.execute('SELECT count(*) FROM link_samples').fetchone()[0]==2
+    assert con.execute('SELECT count(*) FROM link_view').fetchone()[0]==2
     assert ctl.peer_rows(con)[0]['monitor_state']=='{}' and selection(con)==peers
     con.execute("UPDATE clients SET public_key='replaced'")
     con.commit()

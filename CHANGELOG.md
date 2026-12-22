@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.15.1] — 2026-12-22
+
+- **Monitoring history takes about 19 times less space.** In a test with 100 addresses checked every minute for 30 days the database went from 1.8 GB to 94 MB, with every measurement kept. The history is converted once after the update; on a very large database this takes up to half a minute, and the freed space goes back to the disk within a day.
+- **Monitoring moves with the client.** Moving a client to another server keeps its monitoring settings, the measurements, the incidents and the connection log. Clients that use the server's thresholds take those of the new server.
+- The weekly dependency audit has a temporary exception for CVE-2026-137940 in Pillow 13.0.0: there is no fixed release yet, and the panel does not use the affected function. The exception ends by itself when Pillow is updated.
+
 ## [1.15.0] — 2026-12-22
 
 - The network map keeps its list and adds a diagram, a path check for VPN and LAN, and routing conflict checks. Monitoring adds Sites and Network health. Client diagnostics include platform hints and redacted reports. Network changes in the audit log can be compared and client addressing restored after review.

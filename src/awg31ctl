@@ -349,10 +349,16 @@ def get_conn(create=False):
            ip TEXT NOT NULL, at REAL NOT NULL, kind TEXT NOT NULL, summary TEXT NOT NULL)''')
         con.execute('CREATE INDEX IF NOT EXISTS idx_diag_time ON diagnostics(at)')
         con.execute('CREATE INDEX IF NOT EXISTS idx_diag_peer ON diagnostics(client,identity,ip,at)')
-        con.execute('''CREATE TABLE IF NOT EXISTS link_samples (
-            peer TEXT, target TEXT, at INTEGER, interval INTEGER, avg REAL, jitter REAL, loss INTEGER,
-            PRIMARY KEY(peer,target,at)) WITHOUT ROWID''')
-        con.execute('CREATE INDEX IF NOT EXISTS idx_link_samples_at ON link_samples(at)')
+        # 1.15.1: a sample names its series by a number. Before, every row repeated the 64-character key
+        # and the address in two tables and two indexes. avg and jitter are hundredths of a millisecond.
+        con.execute('''CREATE TABLE IF NOT EXISTS link_series (
+            id INTEGER PRIMARY KEY, peer TEXT NOT NULL, target TEXT NOT NULL, UNIQUE(peer,target))''')
+        con.execute('''CREATE TABLE IF NOT EXISTS link_points (
+            series INTEGER, at INTEGER, interval INTEGER, avg INTEGER, jitter INTEGER, loss INTEGER, packets INTEGER,
+            PRIMARY KEY(series,at)) WITHOUT ROWID''')
+        con.execute('''CREATE VIEW IF NOT EXISTS link_view AS
+            SELECT s.peer, s.target, p.at, p.interval, p.avg/100.0 AS avg, p.jitter/100.0 AS jitter, p.loss, p.packets
+            FROM link_series s JOIN link_points p ON p.series=s.id''')
         con.execute('CREATE TABLE IF NOT EXISTS monitor_cycles(at INTEGER PRIMARY KEY,data TEXT NOT NULL)')
         con.execute('CREATE TABLE IF NOT EXISTS nx_log(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, body TEXT)')
         con.execute('CREATE TABLE IF NOT EXISTS nx_config(id INTEGER PRIMARY KEY, body TEXT)')
@@ -366,9 +372,6 @@ def get_conn(create=False):
         con.execute('CREATE TABLE IF NOT EXISTS monitor_health(id INTEGER PRIMARY KEY CHECK(id=1), rules TEXT NOT NULL)')
         con.execute('''CREATE TABLE IF NOT EXISTS monitor_manual(peer TEXT,target TEXT,revision TEXT,at INTEGER,
                     data TEXT NOT NULL,PRIMARY KEY(peer,target)) WITHOUT ROWID''')
-        con.execute('''CREATE TABLE IF NOT EXISTS monitor_counts(peer TEXT,target TEXT,at INTEGER,packets INTEGER,
-                    PRIMARY KEY(peer,target,at)) WITHOUT ROWID''')
-        con.execute('CREATE INDEX IF NOT EXISTS idx_monitor_counts_at ON monitor_counts(at)')
         con.execute("""CREATE TABLE IF NOT EXISTS monitor_policy (
             id INTEGER PRIMARY KEY CHECK(id=1), rules TEXT NOT NULL)""")
         con.execute("""CREATE TABLE IF NOT EXISTS monitor_work (
@@ -395,7 +398,56 @@ def get_conn(create=False):
             UPDATE clients SET monitor_state='{}' WHERE name=NEW.name;
             END""")
         con.commit()
+        compact_samples(con)
     return con
+
+
+def compact_samples(con):
+    """Once after the update to 1.15.1 (and again after a rollback and a new update): all samples move over."""
+    def old():
+        return {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                                          "AND name IN ('link_samples','monitor_counts')")}
+    if not old():
+        return
+    # A full disk or a busy database must not stop the controller: the old tables wait for the next call.
+    try:
+        if shutil.disk_usage(DB.parent).free < file_size(DB)//4+(50<<20):
+            return
+        con.execute('BEGIN IMMEDIATE')
+    except (OSError,sqlite3.OperationalError):
+        return
+    try:
+        tables = old()
+        if 'link_samples' in tables:
+            counts = 'monitor_counts' in tables
+            con.execute('INSERT OR IGNORE INTO link_series(peer,target) SELECT DISTINCT peer,target FROM link_samples')
+            con.execute('INSERT OR IGNORE INTO link_points SELECT s.id,o.at,o.interval,CAST(ROUND(o.avg*100) AS INTEGER),'
+                        'CAST(ROUND(o.jitter*100) AS INTEGER),o.loss,'+('c.packets' if counts else 'NULL')+
+                        ' FROM link_samples o JOIN link_series s ON s.peer=o.peer AND s.target=o.target '+
+                        ('LEFT JOIN monitor_counts c ON c.peer=o.peer AND c.target=o.target AND c.at=o.at' if counts else ''))
+        for name in tables:
+            con.execute('DROP TABLE '+name)
+        # The freed pages go back to the disk at the next quiet minute, not in a week.
+        con.execute('INSERT OR REPLACE INTO maintenance(key,value) VALUES(?,?)',
+                    ('vacuumed_at',str(int(_time.time())-VACUUM_EVERY)))
+        con.commit()
+    except sqlite3.Error as exc:
+        con.rollback()
+        print(f'{IFACE}: monitoring history keeps its old format: {exc}',file=sys.stderr)
+
+
+def link_save(con,peer,target,at,interval,sample,packets):
+    """One measurement. The first one at a given second stays."""
+    con.execute('INSERT OR IGNORE INTO link_series(peer,target) VALUES(?,?)',(peer,target))
+    avg,jitter = (None if sample[k] is None else round(sample[k]*100) for k in ('avg','jitter'))
+    con.execute('INSERT OR IGNORE INTO link_points SELECT id,?,?,?,?,?,? FROM link_series WHERE peer=? AND target=?',
+                (at,interval,avg,jitter,sample['loss'],packets,peer,target))
+
+
+def link_expire(con,cutoff):
+    for (series,) in con.execute('SELECT id FROM link_series').fetchall():
+        con.execute('DELETE FROM link_points WHERE series=? AND at<?',(series,cutoff))
+    con.execute('DELETE FROM link_series WHERE NOT EXISTS (SELECT 1 FROM link_points WHERE series=id)')
 
 
 def get_settings(con):
@@ -2374,8 +2426,8 @@ def sample_usage(con, now=None, owners_blocked=None):
     keep = logging_settings()
     con.execute('DELETE FROM traffic_samples WHERE measured_at<?',(instant-keep['traffic_days']*86400,))
     con.execute('DELETE FROM diagnostics WHERE at<?', (instant-DIAG_PERIOD,))
-    con.execute('DELETE FROM link_samples WHERE at<?', (instant-min(30,keep['client_traffic_days'])*86400,))
     cutoff = instant-min(30,keep['client_traffic_days'])*86400
+    link_expire(con,cutoff)
     # Close retired peers after disable, rekey or network changes, even with no new probes.
     pending = {r[0] for r in con.execute('SELECT DISTINCT peer FROM monitor_incidents WHERE finish IS NULL')}
     if pending:
@@ -2387,7 +2439,6 @@ def sample_usage(con, now=None, owners_blocked=None):
                         ((instant,key) for key in pending))
     con.execute('DELETE FROM monitor_incidents WHERE finish<?',(cutoff,))
     con.execute('DELETE FROM monitor_manual WHERE at<?',(cutoff,))
-    con.execute('DELETE FROM monitor_counts WHERE at<?',(cutoff,))
     con.execute('DELETE FROM monitor_work WHERE finish<?',(cutoff,))
     con.execute('DELETE FROM monitor_planned WHERE at<? OR work NOT IN (SELECT id FROM monitor_work)',(cutoff,))
     alerts = record_connections(con, rows, stats, instant, keep)
@@ -3469,7 +3520,7 @@ MOVE_KEEP = ('name', 'address_mask', 'private_key', 'public_key', 'psk', 'enable
              'telegram_id', 'owner_export', 'speed_limit_mbit', 'speed_up_mbit', 'quota_period', 'quota_month',
              'invite_hash', 'invite_expires', 'invite_export', 'group_name', 'sub_hash', 'sub_created', 'sub_last_fetch', 'sub_last_addr', 'sub_fetches', 'once_hash', 'once_expires', 'once_uses', 'sub_token', 'once_token', 'once_multi', 'schedule',
              'owner_id', 'routing', 'routing_nets', 'shared_at', 'shared_note', 'share_ok', 'sub_device', 'sub_other_at', 'sub_other_addr',
-             'used_rx_bytes', 'used_tx_bytes')
+             'used_rx_bytes', 'used_tx_bytes', 'monitor', 'monitor_saved')
 
 
 def client_export_row(con):
@@ -3499,12 +3550,46 @@ def client_import_row(con):
     if address is None: raise ValueError(f'На сервере {IFACE} нет свободных адресов')
     address_mask(row['address_mask'])
     values = {**row, 'ip': address, 'routed_subnets': routes, 'extra_lines': extra, **cps}
+    for field in ('monitor', 'monitor_saved'):
+        options = json.loads(row[field])
+        if options.get('inherit'): options.update(monitor_policy(con))      # the thresholds of this server
+        values[field] = json.dumps(options)
     columns = (*MOVE_KEEP, 'ip')
     con.execute(f'INSERT INTO clients ({",".join(columns)}) VALUES ({",".join("?" * len(columns))})',
                 [values[c] for c in columns])
     apply(cfg, con)
     con.commit()
     return {'ok': True, 'name': name, 'ip': address, 'interface': IFACE}
+
+
+def client_history_adopt(con):
+    """The moved client's measurements, incidents and connection log, read from its former server's database.
+    Not in any sudo list: awg31mgr client-move asks before it deletes the client there."""
+    data = read_json()
+    row = con.execute('SELECT * FROM clients WHERE name=?', (str(data.get('name', '')),)).fetchone()
+    source = Path(str(data.get('source', ''))).resolve()
+    if not row or source == DB.resolve() or not source.is_file(): raise ValueError('Клиент не найден')
+    key, now = diagnostic_key(row), int(_time.time())
+    old = sqlite3.connect(source.as_uri()+'?mode=ro', uri=True, timeout=15)
+    try:
+        former = old.execute('SELECT ip FROM clients WHERE public_key=?', (row['public_key'],)).fetchone()
+        if not former: raise ValueError('Клиент не найден')
+        def here(target): return row['ip'] if target == former[0] else target      # LAN addresses do not change
+        with con:
+            for series, target in old.execute('SELECT id,target FROM link_series WHERE peer=?', (key,)).fetchall():
+                con.execute('INSERT OR IGNORE INTO link_series(peer,target) VALUES(?,?)', (key, here(target)))
+                number = con.execute('SELECT id FROM link_series WHERE peer=? AND target=?', (key, here(target))).fetchone()[0]
+                con.executemany(f'INSERT OR IGNORE INTO link_points VALUES({number},?,?,?,?,?,?)', old.execute(
+                    'SELECT at,interval,avg,jitter,loss,packets FROM link_points WHERE series=? ORDER BY at', (series,)))
+            con.executemany('INSERT INTO monitor_incidents(peer,target,kind,start,confirmed,finish,closed,snapshot) VALUES(?,?,?,?,?,?,?,?)',
+                            [(key, here(t), kind, start, confirmed, finish or now, closed if finish else 'settings', snapshot)
+                             for t, kind, start, confirmed, finish, closed, snapshot in old.execute(
+                                 'SELECT target,kind,start,confirmed,finish,closed,snapshot FROM monitor_incidents WHERE peer=? ORDER BY id', (key,))])
+            con.executemany('INSERT INTO link_events(peer,at,hs,kind,mode,address,before) VALUES(?,?,?,?,?,?,?)', old.execute(
+                'SELECT peer,at,hs,kind,mode,address,before FROM link_events WHERE peer=? ORDER BY id', (key,)))
+    finally:
+        old.close()
+    return {'ok': True}
 
 
 KEY_RE = re.compile(r'^[A-Za-z0-9+/]{43}=$')
@@ -4216,8 +4301,10 @@ def record_mtu(name, peer, result):
 
 
 def clear_links(con, peer):
-    for table in ('link_samples','link_events','monitor_incidents','monitor_planned','monitor_counts','monitor_manual'):
-        con.execute(f'DELETE FROM {table} WHERE peer=?',(diagnostic_key(peer),))
+    key = diagnostic_key(peer)
+    con.execute('DELETE FROM link_points WHERE series IN (SELECT id FROM link_series WHERE peer=?)',(key,))
+    for table in ('link_series','link_events','monitor_incidents','monitor_planned','monitor_manual'):
+        con.execute(f'DELETE FROM {table} WHERE peer=?',(key,))
 
 
 MON_SPANS = {'1h':3600, '24h':86400, '7d':604800, '30d':2592000}
@@ -4976,7 +5063,7 @@ def monitor_metrics(con,key,target,start,end,work,chart=False,bucket=None):
     """Split by maintenance windows. Never extrapolate across missing measurements."""
     windows = sorted((max(w['start'],start),min(w['finish'],end),w['reason']) for w in work
                      if key in w['members'] and w['start']<end and w['finish']>start)
-    where = ' FROM link_samples WHERE peer=? AND target=? AND at BETWEEN ? AND ?'
+    where = ' FROM link_view WHERE peer=? AND target=? AND at BETWEEN ? AND ?'
     args = key,target,start,end
     summary = list(con.execute('SELECT COUNT(*),COUNT(avg),AVG(avg),AVG(jitter),AVG(loss)'+where,args).fetchone())
     total,answered = summary[:2]
@@ -5053,7 +5140,8 @@ def monitor_health(con,now,full):
         except (OSError,subprocess.TimeoutExpired):
             pass
         result.update(timer=timer,process=process,interface=bool(interface_mtu()),
-                      sample=con.execute('SELECT MAX(at) FROM link_samples').fetchone()[0])
+                      sample=con.execute(
+                          'SELECT MAX((SELECT MAX(at) FROM link_points WHERE series=id)) FROM link_series').fetchone()[0])
     return result
 
 
@@ -5097,19 +5185,19 @@ def monitor_board(con,rows,policy,token,data,now):
         if view in ('overview','analysis'):
             extra['manual'] = {ip:json.loads(body) for ip,body in con.execute(
                 'SELECT target,data FROM monitor_manual WHERE peer=? AND revision=?',(key,monitor_revision(p)))}
-            extra['reply'] = con.execute('SELECT MAX(at) FROM link_samples WHERE peer=? AND target=? AND avg IS NOT NULL',
+            extra['reply'] = con.execute('SELECT MAX(at) FROM link_view WHERE peer=? AND target=? AND avg IS NOT NULL',
                                          (key,p['ip'])).fetchone()[0]
         if view=='analysis':
             extra.update(routed_subnets=p['routed_subnets'],issued=p['issued_at'],
                          stale=bool(p['exported_hash']) and p['exported_hash']!=config_fingerprint(client_config(get_settings(con),p,rows)))
         if view=='overview':
-            extra['spark'] = [list(v) for v in con.execute('SELECT at,avg FROM link_samples WHERE peer=? AND target=? '
+            extra['spark'] = [list(v) for v in con.execute('SELECT at,avg FROM link_view WHERE peer=? AND target=? '
                 'AND at BETWEEN ? AND ? ORDER BY at DESC LIMIT 120',(key,p['ip'],now-3600,now))]
         if view=='reports':
             extra['metrics'] = monitor_metrics(con,key,p['ip'],start,end,work)
         total,replies = (0,0)
         if active and data.get('view') in ('overview','analysis'):
-            total,replies = con.execute('SELECT COUNT(*),COUNT(avg) FROM link_samples WHERE peer=? AND target=? AND at BETWEEN ? AND ?',
+            total,replies = con.execute('SELECT COUNT(*),COUNT(avg) FROM link_view WHERE peer=? AND target=? AND at BETWEEN ? AND ?',
                                         (key,p['ip'],start,now)).fetchone()
         current = current_work(work,key,now)
         cards.append(dict(name=p['name'],group=p['group_name'],ip=p['ip'],enabled=bool(p['enabled']),
@@ -5132,7 +5220,7 @@ def monitor_board(con,rows,policy,token,data,now):
                 bucket = max(event['snapshot'].get('interval',60), (right-left)//240)
                 event['plot'] = dict(start=left,end=right,bucket=bucket)
                 event['points'] = [list(v) for v in con.execute(
-                    'SELECT (at-?)/?,AVG(avg),MAX(loss),SUM(avg IS NULL) FROM link_samples '
+                    'SELECT (at-?)/?,AVG(avg),MAX(loss),SUM(avg IS NULL) FROM link_view '
                     'WHERE peer=? AND target=? AND at BETWEEN ? AND ? GROUP BY 1 ORDER BY 1',
                     (left,bucket,row['peer'],row['target'],left,right))]
             events.append(event)
@@ -5261,10 +5349,7 @@ def monitor_now(selection,vpn_only=False):
                         con.execute('INSERT OR REPLACE INTO monitor_manual VALUES(?,?,?,?,?)',
                                     (diagnostic_key(p),address,monitor_revision(p),now,json.dumps(state)))
                         if sample is not None:
-                            con.execute('INSERT OR REPLACE INTO monitor_counts VALUES(?,?,?,?)',
-                                        (diagnostic_key(p),address,now,cfg.get('packets',10)))
-                            con.execute('INSERT OR IGNORE INTO link_samples VALUES(?,?,?,?,?,?,?)',
-                                        (diagnostic_key(p),address,now,interval,sample['avg'],sample['jitter'],sample['loss']))
+                            link_save(con,diagnostic_key(p),address,now,interval,sample,cfg.get('packets',10))
             finally:
                 con.close()
         return dict(status='ok',results=results,at=now,readings=readings)
@@ -5334,12 +5419,11 @@ def monitor_read(con, peer, data):
         if not target:
             continue
         args = (key,target,start,now)
-        where = ' FROM link_samples WHERE peer=? AND target=? AND at BETWEEN ? AND ?'
+        where = ' FROM link_view WHERE peer=? AND target=? AND at BETWEEN ? AND ?'
         metrics = monitor_metrics(con,key,target,start,now,windows,True,bucket)
         points = list(con.execute('SELECT (at-?)/?,AVG(avg),MAX(loss),SUM(avg IS NULL),'
                                   'SUM(COALESCE(packets,10)),SUM(ROUND(COALESCE(packets,10)*(100-loss)/100.0)),MAX(at)'
-                                  +where.replace('link_samples','link_samples LEFT JOIN monitor_counts USING(peer,target,at)')
-                                  +' GROUP BY 1 ORDER BY 1',(start,bucket,*args)))
+                                  +where+' GROUP BY 1 ORDER BY 1',(start,bucket,*args)))
         metrics['points'] = [list(r[:4]) for r in points]
         missed = set(metrics.pop('unplanned'))
         metrics['unplanned'] = [r[0] in missed for r in points]
@@ -5504,8 +5588,6 @@ def monitor_run(details=None,budget=30):
                             skipped.append([p['name'],address,'route' if dict(targets)[address] is None else 'unavailable'])
                         else:
                             done+=1
-                            con.execute('INSERT OR REPLACE INTO monitor_counts VALUES(?,?,?,?)',
-                                        (key,address,now,options.get('packets',10)))
                         item,event = monitor_result(state.get(address,{}) if not wid else {},sample,options,now)
                         updated[address] = item
                         if wid:
@@ -5523,9 +5605,7 @@ def monitor_run(details=None,budget=30):
                                                         label=host['label'] if host else '',handshake=hs,
                                                         threshold=options.get(item['cause'])))
                         if sample is not None:
-                            con.execute('INSERT OR IGNORE INTO link_samples VALUES(?,?,?,?,?,?,?)',
-                                        (key,address,now,options['interval'],sample['avg'],
-                                         sample['jitter'],sample['loss']))
+                            link_save(con,key,address,now,options['interval'],sample,options.get('packets',10))
                     con.execute('UPDATE clients SET monitor_state=? WHERE name=?',(json.dumps(updated),p['name']))
                 monitor_cycle(con,now,started,len(tasks),done,skipped,queued)
                 if details:
@@ -6285,7 +6365,7 @@ def main():
     if len(sys.argv) != 2 or sys.argv[1] not in ('init','status','list','add','download','enable','disable','delete','delete-batch','client-network','client-extra','client-policy','settings','sample','history','add-batch','sessions',
                                                     'client-rename','client-rekey','client-batch','client-invite','invite-redeem',
                                                     'sub-token','sub-fetch','rotate','rotate-schedule','mask-apply','probe',
-                                                    'client-export','client-import','watch-set','owner-sync','import-batch','client-history',
+                                                    'client-export','client-import','client-adopt','watch-set','owner-sync','import-batch','client-history',
                                                     'once-link','once-fetch','db-maintain','metrics',
                                                     'client-routing','routing-refresh','share-set','routing-check',
                                                     'routing-templates','routing-batch','routing-services','overview','reserve-ips','monitor-set','client-check','client-mtu','client-network-preview'):
@@ -6375,6 +6455,7 @@ def main():
                 elif op == 'mask-apply': result = mask_apply(con)
                 elif op == 'client-export': result = client_export_row(con)
                 elif op == 'client-import': result = client_import_row(con)
+                elif op == 'client-adopt': result = client_history_adopt(con)
                 elif op == 'watch-set': result = watch_set(con)
                 elif op == 'share-set': result = share_set(con)
                 elif op == 'client-policy': result = client_policy_update(con)

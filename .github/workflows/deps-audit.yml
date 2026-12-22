@@ -25,4 +25,8 @@ jobs:
       - name: Known vulnerabilities in the pinned packages
         run: |
           python -m pip install pip-audit
-          pip-audit --strict --require-hashes -r src/requirements.txt
+          # CVE-2026-137940 (Pillow 13.0.0, ImageMath): no fixed release yet. The panel only draws QR codes and never
+          # calls ImageMath or opens foreign images. The exception ends by itself when the pin moves on.
+          known=()
+          if grep -q '^pillow==13\.0\.0 ' src/requirements.txt; then known+=(--ignore-vuln CVE-2026-137940); fi
+          pip-audit --strict --require-hashes "${known[@]}" -r src/requirements.txt
