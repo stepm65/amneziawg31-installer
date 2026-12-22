@@ -2675,6 +2675,9 @@ css="""
 .mb-stack .quiet-link,.mb-card .quiet-link,.mb-stack .btn,.mb-card .btn{display:inline-flex;align-items:center;gap:6px;font-size:13px;margin:0;text-decoration:none;justify-self:start}
 .mb-stack .btn,.mb-card .btn{padding:9px 16px;min-height:40px}
 .mb-stack>.btn,.mb-card>.btn{justify-self:end}
+.mb-foot{justify-content:flex-end}
+.mb-foot>*{margin:0}
+.mb-foot>.btn-primary{order:1}
 .mb-stack .icon,.mb-card .icon{flex-shrink:0}
 .mb-stack small,.mb-card small{font-size:13px;color:var(--muted);line-height:1.55}
 .mb-cols,.mb-stats,.mb-tools{display:grid;gap:14px;grid-template-columns:repeat(2,minmax(0,1fr));align-items:start}

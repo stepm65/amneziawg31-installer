@@ -48,6 +48,7 @@ DIAG_LABELS = {
     'service':('maint_service','activity'), 'secure_boot':('maint_secureboot','lock'),
     'panel':('maint_panel','globe'), 'upload_shaping':('maint_upload','activity'),
     'mode':('maint_mode','globe'), 'uplink':('maint_uplink','network'), 'nat':('maint_nat','route'),
+    'history':('maint_history','hard-drive'),
 }
 
 
@@ -70,6 +71,7 @@ def diagnostic_card(lang, key, value):
     if key=='upload_shaping': short=t('maint_upload_'+short) if short in ('ifb','police','none') else short
     if key=='mode': short=t(short) if short in ('full','split') else short
     if key=='uplink': short=short.replace('default route:',t('maint_uplink_route')).replace('no default route',t('maint_uplink_noroute')).replace('interface not found',t('maint_uplink_missing'))
+    if key=='history': short=t('maint_history_waits')+' · '+raw.replace('need',t('maint_history_need')).replace('free',t('maint_history_free'))
     if key=='nat': short=t('maint_nat_ok' if ok else 'maint_nat_missing')
     if key=='secure_boot' and value.get('state') in ('enabled','disabled','none'):     # 1.0.2
         short=t('maint_sb_blocked' if value['state']=='enabled' and not ok else 'maint_sb_'+value['state'])
@@ -138,7 +140,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
             passed=sum(v.get('ok') is True for _,v in items)
             if tab=='diagnostics':
                 core_keys=('kernel','installed_module','loaded_module','dkms','secure_boot')
-                runtime_keys=('device','service','mode','uplink','nat','forwarding','panel','upload_shaping')
+                runtime_keys=('device','service','mode','uplink','nat','forwarding','panel','upload_shaping','history')
                 known_keys=set(core_keys+runtime_keys)
                 def diag_group(title,keys):
                     rows=''.join(diagnostic_card(lang,k,diag[k]) for k in keys if k in diag)

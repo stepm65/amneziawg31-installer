@@ -3,6 +3,17 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.16.1] — 2026-12-22
+
+- **Renaming a client no longer breaks anything.** Watched pairs, maintenance windows and the restore of network settings go on under the new name, and the network log records the rename. Pairs that stopped because of earlier renames are found and repaired automatically.
+- **The panel says why a pair is not watched:** the client is disabled, deleted or moved to another server, its VPN address changed, or the network is no longer behind it. After an address change one button updates the pair and keeps its history.
+- **Key changes while the database waits for its compact format.** When the conversion of the history was waiting for disk space, the measurements stayed under the old key. They now follow the new key, and go along when the client is moved.
+- **A warning about a waiting conversion** in Monitoring → Service, on the diagnostics page and in `sudo awg31 doctor`: how much space it needs and how much there is.
+- **One limit of checks for the machine** (64, or 32 with less than 1 GB of memory) for any number of servers: with 17 or more it was exceeded. Only servers with something to check share it.
+- **Daily monitoring totals** are kept for more than a year: checks and replies, round-trip time, jitter and loss of every day. Later versions will use them to compare periods; the panel does not show them yet.
+- The buttons under the monitoring forms are on the right.
+- Python packages updated: fastapi 0.168.4, starlette 1.11.2, uvicorn 0.58.0, python-multipart 0.0.37, qrcode 8.3.1.
+
 ## [1.16.0] — 2026-12-22
 
 - **Many more monitored addresses.** A server now runs up to 64 checks at the same time instead of eight (32 with less than 1 GB of memory), and all servers are checked together. With the default 20 packets a check that is about 500 addresses a minute instead of about 60; with several servers the gain is larger still.

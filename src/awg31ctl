@@ -359,6 +359,15 @@ def get_conn(create=False):
         con.execute('''CREATE VIEW IF NOT EXISTS link_view AS
             SELECT s.peer, s.target, p.at, p.interval, p.avg/100.0 AS avg, p.jitter/100.0 AS jitter, p.loss, p.packets
             FROM link_series s JOIN link_points p ON p.series=s.id''')
+        # 1.16.1: one row a day for each address, kept after the measurements themselves expire. avg, low, high,
+        # p95 and jitter are hundredths of a millisecond, loss hundredths of a percent; planned: no answer
+        # during maintenance. The trigger also works when an older version deletes a series.
+        con.execute('''CREATE TABLE IF NOT EXISTS link_days (
+            series INTEGER, day INTEGER, checks INTEGER, replies INTEGER, avg INTEGER, low INTEGER, high INTEGER,
+            p95 INTEGER, jitter INTEGER, loss INTEGER, planned INTEGER, PRIMARY KEY(series,day)) WITHOUT ROWID''')
+        con.execute('''CREATE TRIGGER IF NOT EXISTS link_days_gone AFTER DELETE ON link_series BEGIN
+            DELETE FROM link_days WHERE series=OLD.id;
+            END''')
         con.execute('CREATE TABLE IF NOT EXISTS monitor_cycles(at INTEGER PRIMARY KEY,data TEXT NOT NULL)')
         con.execute('CREATE TABLE IF NOT EXISTS nx_log(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER, body TEXT)')
         con.execute('CREATE TABLE IF NOT EXISTS nx_config(id INTEGER PRIMARY KEY, body TEXT)')
@@ -402,22 +411,41 @@ def get_conn(create=False):
     return con
 
 
+def former_tables(con):
+    """What is left of the format before 1.15.1. Usually nothing; both tables while the move waits for disk space."""
+    return {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' "
+                                      "AND name IN ('link_samples','monitor_counts')")}
+
+
+def compact_need():
+    return file_size(DB)//4+(50<<20)
+
+
+def compact_waiting(con):
+    """Why the history is still in its old format: a word for the panel and awg31 doctor, or None."""
+    if not former_tables(con):
+        return None
+    try:
+        free = shutil.disk_usage(DB.parent).free
+    except OSError:
+        free = 0
+    need = compact_need()
+    return dict(need=need,free=free,space=free<need)
+
+
 def compact_samples(con):
     """Once after the update to 1.15.1 (and again after a rollback and a new update): all samples move over."""
-    def old():
-        return {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table' "
-                                          "AND name IN ('link_samples','monitor_counts')")}
-    if not old():
+    if not former_tables(con):
         return
     # A full disk or a busy database must not stop the controller: the old tables wait for the next call.
     try:
-        if shutil.disk_usage(DB.parent).free < file_size(DB)//4+(50<<20):
+        if shutil.disk_usage(DB.parent).free < compact_need():
             return
         con.execute('BEGIN IMMEDIATE')
     except (OSError,sqlite3.OperationalError):
         return
     try:
-        tables = old()
+        tables = former_tables(con)
         if 'link_samples' in tables:
             counts = 'monitor_counts' in tables
             con.execute('INSERT OR IGNORE INTO link_series(peer,target) SELECT DISTINCT peer,target FROM link_samples')
@@ -447,7 +475,45 @@ def link_save(con,peer,target,at,interval,sample,packets):
 def link_expire(con,cutoff):
     for (series,) in con.execute('SELECT id FROM link_series').fetchall():
         con.execute('DELETE FROM link_points WHERE series=? AND at<?',(series,cutoff))
-    con.execute('DELETE FROM link_series WHERE NOT EXISTS (SELECT 1 FROM link_points WHERE series=id)')
+    con.execute('DELETE FROM link_days WHERE day<?',(cutoff//86400-LINK_DAYS,))
+    con.execute('DELETE FROM link_series WHERE NOT EXISTS (SELECT 1 FROM link_points WHERE series=id)'
+                ' AND NOT EXISTS (SELECT 1 FROM link_days WHERE series=id)')
+
+
+LINK_DAYS = 400                   # days of totals beyond the measurements
+
+
+def link_rollup(con,now):
+    """Totals of one finished UTC day a call: the first calls after the update catch up with the last month."""
+    if former_tables(con) or now%86400<600:          # the last checks of a day may still be on their way
+        return False
+    row = con.execute("SELECT value FROM maintenance WHERE key='link_days'").fetchone()
+    today = now//86400
+    day = int(row[0])+1 if row else None
+    if day is None:
+        first = con.execute('SELECT MIN((SELECT MIN(at) FROM link_points WHERE series=id)) FROM link_series').fetchone()[0]
+        day = today if first is None else first//86400
+    day = max(day,today-31)
+    if day>=today:
+        if not row:
+            con.execute("INSERT OR REPLACE INTO maintenance(key,value) VALUES('link_days',?)",(str(today-1),))
+        return False
+    start = day*86400
+    def mean(values):
+        return round(sum(values)/len(values)) if values else None
+    for number,peer,target in con.execute('SELECT id,peer,target FROM link_series').fetchall():
+        rows = con.execute('SELECT avg,jitter,loss FROM link_points WHERE series=? AND at>=? AND at<?',
+                           (number,start,start+86400)).fetchall()
+        if not rows:
+            continue
+        times = sorted(r[0] for r in rows if r[0] is not None)
+        planned = con.execute('SELECT COUNT(DISTINCT at) FROM monitor_planned WHERE peer=? AND target=? AND at>=? AND at<?',
+                              (peer,target,start,start+86400)).fetchone()[0]
+        con.execute('INSERT OR REPLACE INTO link_days VALUES(?,?,?,?,?,?,?,?,?,?,?)',
+                    (number,day,len(rows),len(times),mean(times),*((times[0],times[-1],times[(len(times)*95+99)//100-1]) if times else (None,)*3),
+                     mean([r[1] for r in rows if r[1] is not None]),mean([(r[2] or 0)*100 for r in rows]),planned))
+    con.execute("INSERT OR REPLACE INTO maintenance(key,value) VALUES('link_days',?)",(str(day),))
+    return True
 
 
 def get_settings(con):
@@ -2427,6 +2493,7 @@ def sample_usage(con, now=None, owners_blocked=None):
     con.execute('DELETE FROM traffic_samples WHERE measured_at<?',(instant-keep['traffic_days']*86400,))
     con.execute('DELETE FROM diagnostics WHERE at<?', (instant-DIAG_PERIOD,))
     cutoff = instant-min(30,keep['client_traffic_days'])*86400
+    link_rollup(con,instant)
     link_expire(con,cutoff)
     # Close retired peers after disable, rekey or network changes, even with no new probes.
     pending = {r[0] for r in con.execute('SELECT DISTINCT peer FROM monitor_incidents WHERE finish IS NULL')}
@@ -2716,6 +2783,11 @@ def clients_action(con, which):
         parse_routes(row['routed_subnets'], cfg, con, owner=name)
     if which == 'delete':
         clear_links(con,row)
+        moved_to = str(request.get('moved') or '')
+        if re.fullmatch(r'awg[0-9]{1,2}',moved_to):          # only awg31mgr client-move says it
+            for pid,pair in nx_pairs_of(con,name):
+                con.execute('UPDATE nx_pairs SET body=? WHERE id=?',
+                            (json.dumps(dict(pair,moved=dict(pair.get('moved') or {},**{name:moved_to}))),pid))
         con.execute('DELETE FROM clients WHERE name=?',(name,))
         con.execute('DELETE FROM sessions WHERE client=?',(name,))     # a later client of the same name starts clean
         con.execute('DELETE FROM client_traffic WHERE client=?',(name,))
@@ -2755,6 +2827,11 @@ def client_rename(con):
                 raise ValueError('Client settings changed. Reload the page before editing.')
             for table in ('sessions', 'client_traffic', 'endpoint_log', 'diagnostics'):
                 con.execute(f'UPDATE {table} SET client=? WHERE client=?', (new, name))
+            con.execute("UPDATE monitor_work SET label=? WHERE scope='client' AND label=?", (new, name))
+            for pid, pair in nx_pairs_of(con, name):
+                pair.update({side: new for side in ('a', 'b') if pair[side] == name})
+                con.execute('UPDATE nx_pairs SET body=? WHERE id=?', (json.dumps(pair), pid))
+            nx_record(con, new, {'name': name}, {'name': new}, [], diagnostic_key(row))
             if former != updated:
                 atomic_write(CONF, updated)
                 written = True
@@ -2876,9 +2953,7 @@ def replace_keys(con, name):
     along, in the same transaction. Measurements, incidents, connections, maintenance, site pairs, network log."""
     former = con.execute('SELECT * FROM clients WHERE name=?', (name,)).fetchone()
     pairs = []
-    for pid, body in con.execute('SELECT id,body FROM nx_pairs').fetchall():
-        pair = json.loads(body)
-        if name not in (pair['a'], pair['b']): continue
+    for pid, pair in nx_pairs_of(con, name):
         try: valid = nx_identity(nx_targets(con, pair, active=False)) == pair['identity']
         except ValueError: continue
         if valid: pairs.append((pid, pair))
@@ -2889,7 +2964,7 @@ def replace_keys(con, name):
     old, new = diagnostic_key(former), diagnostic_key(row)
     close_monitor(con, former, 'settings')             # until the device gets the new keys it is a new outage
     con.execute('DELETE FROM monitor_manual WHERE peer=?', (old,))                # tied to the old settings anyway
-    for table in ('link_series', 'link_events', 'monitor_incidents', 'monitor_planned'):
+    for table in ('link_series', 'link_events', 'monitor_incidents', 'monitor_planned', *former_tables(con)):
         con.execute(f'UPDATE {table} SET peer=? WHERE peer=?', (new, old))
     con.execute('UPDATE diagnostics SET identity=? WHERE identity=?', (new, old))
     con.execute('UPDATE monitor_work SET members=REPLACE(members,?,?)', (old, new))
@@ -3605,6 +3680,12 @@ def client_history_adopt(con):
                 number = con.execute('SELECT id FROM link_series WHERE peer=? AND target=?', (key, here(target))).fetchone()[0]
                 con.executemany(f'INSERT OR IGNORE INTO link_points VALUES({number},?,?,?,?,?,?)', old.execute(
                     'SELECT at,interval,avg,jitter,loss,packets FROM link_points WHERE series=? ORDER BY at', (series,)))
+                con.executemany(f'INSERT OR IGNORE INTO link_days VALUES({number},?,?,?,?,?,?,?,?,?,?)', old.execute(
+                    'SELECT day,checks,replies,avg,low,high,p95,jitter,loss,planned FROM link_days WHERE series=?', (series,)))
+            if 'link_samples' in former_tables(old):            # that database still waits for its new format
+                for at, target, interval, avg, jitter, loss in old.execute(
+                        'SELECT at,target,interval,avg,jitter,loss FROM link_samples WHERE peer=? ORDER BY at', (key,)):
+                    link_save(con, key, here(target), at, interval, dict(avg=avg, jitter=jitter, loss=loss), None)
             con.executemany('INSERT INTO monitor_incidents(peer,target,kind,start,confirmed,finish,closed,snapshot) VALUES(?,?,?,?,?,?,?,?)',
                             [(key, here(t), kind, start, confirmed, finish or now, closed if finish else 'settings', snapshot)
                              for t, kind, start, confirmed, finish, closed, snapshot in old.execute(
@@ -4351,7 +4432,7 @@ def record_mtu(name, peer, result):
 def clear_links(con, peer):
     key = diagnostic_key(peer)
     con.execute('DELETE FROM link_points WHERE series IN (SELECT id FROM link_series WHERE peer=?)',(key,))
-    for table in ('link_series','link_events','monitor_incidents','monitor_planned','monitor_manual'):
+    for table in ('link_series','link_events','monitor_incidents','monitor_planned','monitor_manual',*former_tables(con)):
         con.execute(f'DELETE FROM {table} WHERE peer=?',(key,))
 
 
@@ -4524,11 +4605,12 @@ def nx_restore(con,data,preview):
     if not record:
         raise ValueError('Client not found')
     entry = json.loads(record[0])
-    name = entry['name']
-    row = con.execute('SELECT * FROM clients WHERE name=?',(name,)).fetchone()
-    if (not row or diagnostic_key(row)!=entry['identity'] or nx_snapshot(row)!=entry['after']
+    # By the key, not by the name in the record: the client may have been renamed since (1.16.1).
+    row = next((r for r in con.execute('SELECT * FROM clients') if diagnostic_key(r)==entry['identity']),None)
+    if (not row or nx_snapshot(row)!=entry['after']
             or set(entry['before'])!=set(NX_ADDRESS)):
         raise ValueError('Client settings changed. Reload the page before editing.')
+    name = row['name']
     change = dict(entry['before'],name=name,revision=network_revision(row))
     if not preview:
         if data.get('confirm')!=name or data.get('accept') is not True:
@@ -4569,6 +4651,44 @@ def nx_targets(con,data,active=True):
 
 def nx_identity(targets):
     return config_fingerprint(json.dumps([[diagnostic_key(p),p['ip'],p['route'],p['scope']] for p in targets]))
+
+
+def nx_pairs_of(con,name):
+    pairs = [(pid,json.loads(body)) for pid,body in con.execute('SELECT id,body FROM nx_pairs').fetchall()]
+    return [(pid,pair) for pid,pair in pairs if name in (pair['a'],pair['b'])]
+
+
+def nx_halted(con,pair):
+    """Why a saved pair cannot be watched any more: the panel says it in words. None: it can."""
+    for side in ('a','b'):
+        name = pair[side]
+        row = con.execute('SELECT ip,enabled FROM clients WHERE name=?',(name,)).fetchone()
+        if not row:
+            target = (pair.get('moved') or {}).get(name)
+            return dict(why='moved' if target else 'gone',name=name,to=target or '')
+        if not row['enabled']:
+            return dict(why='disabled',name=name)
+    try:
+        if nx_identity(nx_targets(con,pair))==pair['identity']:
+            return None
+        return dict(why='address',name='')
+    except ValueError:
+        return dict(why='route',name='')
+
+
+def nx_relink(con,pair):
+    """A pair saved before 1.16.1 lost a client that was renamed. Its key and address tell which one it is."""
+    names = [r[0] for r in con.execute('SELECT name FROM clients ORDER BY name')]
+    missing = [side for side in ('a','b') if pair[side] not in names]
+    if len(missing)!=1 or pair.get('sought') or (pair.get('moved') or {}).get(pair[missing[0]]):
+        return None
+    for name in names:
+        try:
+            if nx_identity(nx_targets(con,dict(pair,**{missing[0]:name}),active=False))==pair['identity']:
+                return dict(pair,**{missing[0]:name})
+        except ValueError:
+            continue
+    return dict(pair,sought=True)                       # looked once, not every minute
 
 
 def nx_echo(p,count):
@@ -4798,9 +4918,10 @@ def nx_read(con,data,now):
     action = data['action']
     if action=='nx-log':
         logs = []
+        names = {diagnostic_key(r):r['name'] for r in con.execute('SELECT name,public_key FROM clients')}
         for i,at,raw in con.execute('SELECT * FROM nx_log ORDER BY id DESC'):
             item = json.loads(raw)
-            item.pop('identity',None)
+            item['current'] = names.get(item.pop('identity',None),'')
             if i==data.get('id') or not data.get('id'):
                 if not data.get('id'):
                     item['affected'] = bool(item['affected'])
@@ -4818,6 +4939,7 @@ def nx_read(con,data,now):
     pairs = []
     for i,body,state in con.execute('SELECT * FROM nx_pairs'):
         item = json.loads(body)
+        item['halted'] = None if item.get('removed') else nx_halted(con,item)
         item.pop('identity',None)
         pairs.append(dict(item,id=i,state=json.loads(state)))
     result = dict(pairs=pairs)
@@ -4888,6 +5010,11 @@ def nx_configure(con,data,now):
                 con.execute('DELETE FROM nx_pairs WHERE id=?',(pid,))
                 return dict(ok=True)
             item = dict(old,removed=now)
+        elif pid and action=='nx-renew':
+            # The same clients under their present addresses and keys; the history stays.
+            targets = nx_targets(con,old)
+            item = dict(old,left=targets[0]['scope'],right=targets[1]['scope'],identity=nx_identity(targets))
+            item.pop('moved',None)
         else:
             raise ValueError('Invalid monitor settings')
         item['rev'] = secrets.token_hex(12)
@@ -4967,6 +5094,11 @@ def nx_cycle():
                     if pair['removed']<cutoff:
                         con.execute('DELETE FROM nx_pairs WHERE id=?',(pid,))
                     continue
+                found = nx_relink(con,pair)
+                if found:
+                    pair,fresh = found,json.dumps(found)
+                    con.execute('UPDATE nx_pairs SET body=? WHERE id=? AND body=?',(fresh,pid,raw))
+                    raw = fresh
             paused = pair['until']>now
             muted = False
             try:
@@ -5175,7 +5307,7 @@ def monitor_health(con,now,full):
     prefs = monitor_thresholds(con)
     last = rows[0] if rows else {}
     result = dict(cycles=rows,prefs=prefs,stale=not last or now-last['at']>=prefs['stale'],
-                  overload=last.get('streak',0)>=prefs['cycles'])
+                  overload=last.get('streak',0)>=prefs['cycles'],waiting=compact_waiting(con))
     if full:
         timer = process = 'unknown'
         try:

@@ -2769,5 +2769,19 @@
  "nx_gateway": "Verify return traffic uses the VPN. Check gateway and ICMP permissions.",
  "nx_micro": "Check IP → Addresses and Routes. For containers check veth routing. Compare forward counters in IP → Firewall and Tools → Ping from LAN and VPN.",
  "nx_linuxhelp": "Check LAN address, return route, net.ipv4.ip_forward and FORWARD counters between LAN and VPN.",
- "nx_openwrt": "In LuCI check interfaces, routing tables and forwarding between LAN and VPN zones. Compare replies in Diagnostics."
+ "nx_openwrt": "In LuCI check interfaces, routing tables and forwarding between LAN and VPN zones. Compare replies in Diagnostics.",
+ "nx_halted": "Stopped",
+ "nx_name": "Client name",
+ "nx_renew": "Update the pair",
+ "nx_why_gone": "The client {name} is no longer on this server. Remove the pair or add a new one.",
+ "nx_why_moved": "The client {name} was moved to the server {to}. A pair works within one server only.",
+ "nx_why_disabled": "The client {name} is disabled. Watching goes on by itself once the client is enabled.",
+ "nx_why_address": "The VPN address of one of the clients changed, or the client was created again. Update the pair; its history stays.",
+ "nx_why_route": "The selected network or device is no longer behind the client. Put the network back in the client settings or add a new pair.",
+ "mb_waitspace": "The monitoring history waits for its compact format: not enough disk space. It needs {need} MB free, there are {free} MB. New measurements are stored; the older ones appear on the charts afterwards.",
+ "mb_waitturn": "The monitoring history waits for its compact format. There is enough space; it is done by itself once the database is free.",
+ "maint_history": "Monitoring history",
+ "maint_history_waits": "waits for disk space",
+ "maint_history_need": "need",
+ "maint_history_free": "free"
 }

@@ -151,6 +151,10 @@ def mb_service(view,data,servers):
                   'noruns' if health['stale'] else 'overload' if health['overload'] else 'running')
         title = mb_title(mt('health')+' · '+iface,'activity',view.tone(
                          {'running':'ok','noruns':'down','overload':'poor'}.get(status,'unknown'),mt(status)))
+        if health.get('waiting'):
+            w = health['waiting']
+            title += mb_div('cp-notice',h(mt('waitspace' if w['space'] else 'waitturn').format(
+                            need=f'{w["need"]/(1<<20):.0f}',free=f'{w["free"]/(1<<20):.0f}')))
         base = '/monitor?view=service&server='+iface
         mode = q.get('mode')
         if mode=='alerts':

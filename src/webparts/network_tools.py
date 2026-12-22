@@ -48,7 +48,7 @@ def nx_num(key,title,val,values,scale=1,zero='—'):
 
 def nx_dot(nt,status):
     tone = {'both':'ok','one':'poor','blocked':'down','quiet':'poor','ok':'ok','down':'down',
-            'poor':'poor','work':'work','lan':'lan','off':'off'}.get(status,'unknown')
+            'poor':'poor','work':'work','lan':'lan','off':'off','halted':'down'}.get(status,'unknown')
     return f'<span class="mb-dot mb-{tone}">{h(nt(status))}</span>'
 
 
@@ -241,11 +241,19 @@ def nx_pair_status(pair):
     state = pair['state']
     if pair.get('removed'):
         return 'archived'
+    if pair.get('halted'):
+        return 'halted'
     if pair['until']>time.time():
         return 'work'
     if time.time()-state.get('at',0)>pair['opts']['interval']+90:
         return 'unknown'
     return state.get('warning') or state.get('status','unknown')
+
+
+def nx_why(nt,pair):
+    halted = pair['halted']
+    text = nt('why_'+halted['why'])
+    return text.format(name=halted.get('name',''),to=halted.get('to',''))
 
 
 def nx_flows(sample):
@@ -275,7 +283,14 @@ def nx_pair_detail(view,nt,p):
     chart = ''.join(f'<a href="{h(view.url(page=i//48))}" title="{nx_date(s["at"])} · {h(nt(s["status"]))}" '
                     f'class="mb-{dict(both="ok",one="poor",work="work").get(s["status"],"unknown")}"></a>'
                     for i,s in reversed(list(enumerate(samples[:144]))))
-    body = mb_card(mb_title(p['label'],'route',nx_dot(nt,nx_pair_status(p))),h(title),nx_row(
+    notice = ''
+    if p.get('halted'):
+        why,who = p['halted']['why'],p['halted'].get('name','')
+        fix = (form('renew',nx_actions(mb_submit(nt('renew'),'restart'))) if why=='address' else
+               nx_actions(mb_link(nx_path(iface,who),who,'btn btn-secondary','users')) if why=='disabled' else
+               nx_actions(mb_link(nx_path(p['halted']['to'],who),p['halted']['to']+' · '+who,'btn btn-secondary','users')) if why=='moved' else '')
+        notice = mb_div('cp-notice',h(nx_why(nt,p)))+fix
+    body = mb_card(mb_title(p['label'],'route',nx_dot(nt,nx_pair_status(p))),h(title),notice,nx_row(
                *(mb_link(url+'&period='+k,k,'btn btn-primary' if k==view.period else 'btn btn-secondary') for k in MB_PERIODS),
                mb_link(view.url(csv=1),'CSV'),mb_link(nx_path(iface)+'?view=route&'+urlencode(params),nt('checkpath'))),
                mb_div('nx-chart',chart),nx_row(*(nx_dot(nt,k) for k in ('both','one','empty','work'))),
@@ -299,7 +314,7 @@ def nx_filters(nt,view,servers,groups=()):
             if view.view=='sites' else mb_field('search',nt('search'),view.q.get('search','')),
             mb_field('period',nt('period'),view.period,[(k,k) for k in MB_PERIODS]),
             mb_field('state',nt('status'),view.q.get('state'),[('',nt('all'))]+[(k,nt(k)) for k in
-                ('both','one','empty','unknown','blocked','quiet','work','archived')]) if view.view=='pairs' else
+                ('both','one','empty','unknown','halted','blocked','quiet','work','archived')]) if view.view=='pairs' else
             mb_check('keep',nt('keep'),'keep' in view.q))+nx_actions(mb_link('/monitor?view='+view.view,nt('reset')),mb_submit(nt('apply'),'search'))+'</form>')
 
 
@@ -330,7 +345,8 @@ def nx_pairs(view,servers,nt):
             continue
         if status!='archived':
             totals.append(status)
-        rows.append([mb_link(nx_pairs_url(p['iface'],p['id']),label),nx_dot(nt,status),
+        rows.append([mb_link(nx_pairs_url(p['iface'],p['id']),label),nx_dot(nt,status)+(
+                         f'<small>{h(nx_why(nt,p))}</small>' if status=='halted' else ''),
                      nx_flows(p['state']),nx_date(p['state'].get('last'))])
     return mb_card(mb_title(nt('watch'),'route',mb_link(nx_pairs_url(iface)+'&new=1',nt('add'),'btn btn-primary','plus')),
             nx_filters(nt,view,servers),mb_stats((nt('pairs'),len(totals)),*((nt(k),totals.count(k)) for k in ('both','one','empty'))),
@@ -385,6 +401,7 @@ def nx_log_detail(req,nt,iface,pid,stage):
         raise HTTPException(404)
     item = result[0]
     name = item['name']
+    current = item.get('current') or name
     url = '/maintenance?tab=audit&network=1&server='+iface+'&id='+str(pid)
     before,after = item['before'],item['after']
     rows = [[h(nt(k)),h(str(v) or '—'),h(str(after[k]) or '—')] for k,v in before.items()]
@@ -412,13 +429,13 @@ def nx_log_detail(req,nt,iface,pid,stage):
                 if req.query_params.get('review')!=impact['review']:
                     return nx_box(nt('changed'))
                 action = nx_form(req,iface,'restore',mb_field('reason',nt('reason'),attrs='required maxlength="120"')+
-                    mb_field('confirm',nt('confirm')+' · '+name,attrs='required')+mb_check('accept',nt('accept'))+
+                    mb_field('confirm',nt('confirm')+' · '+current,attrs='required')+mb_check('accept',nt('accept'))+
                     mb_submit(nt('restore'),'restart',False),id=pid,review=impact['review'])
-            return mb_card(mb_title(nt('preview')+' · '+name),nx_box(nt('safe')),
+            return mb_card(mb_title(nt('preview')+' · '+current),nx_box(nt('safe')),
                 mb_table([nt('what'),nt('before'),nt('after')],[[a,c,b] for a,b,c in rows[:3]],nt('none')),
                 nx_box(nt('affected')+' · '+(', '.join(a['name'] for a in impact['affected']) or '—')),
                 nx_actions(mb_link(url,nt('backto')),action) if stage=='preview' else action+mb_link(url,nt('backto')))
-    return mb_card(mb_title(nt('compare')+' · '+(name or iface),'clock'),h(' · '.join(filter(None,[nx_date(item['at']),item['actor'],item['reason']]))),
+    return mb_card(mb_title(nt('compare')+' · '+(name+(' → '+current if current!=name else '') or iface),'clock'),h(' · '.join(filter(None,[nx_date(item['at']),item['actor'],item['reason']]))),
         mb_table([nt('what'),nt('before'),nt('after')],rows,nt('none')),
         nx_detail(nt('affected')+' · '+str(len(affected)),mb_table([nt('client'),nt('what'),nt('issued'),nt('status')],affected,nt('none')),
             nx_box(nt('issuehint')),opened=True),nx_row(preview,mb_link('/maintenance?tab=audit&network=1',nt('backto'))))
@@ -435,7 +452,7 @@ def nx_audit(req,translate):
         return nx_view(nav)+audit_tab(req,translate)
     if q.get('id'):
         return nx_view(nav,nx_log_detail(req,nt,q.get('server',''),nx_number(q['id']),q.get('stage')))
-    fields = ('ip','address_mask','routed_subnets','allowed','mode','client_subnet','client_to_client','uplink','subnet','private_access','mss_clamp','mtu','restore')
+    fields = ('ip','address_mask','routed_subnets','allowed','mode','client_subnet','client_to_client','uplink','subnet','private_access','mss_clamp','mtu','name','restore')
     filters = ('<form class="mb-stack" method="get" action="/maintenance">'+mb_hidden(tab='audit',network=1)+
         mb_div('mb-cols',mb_field('server',nt('server'),q.get('server'),[('',nt('all'))]+[(s['interface'],s['interface']) for s in server_list()]),
         mb_field('field',nt('what'),q.get('field'),[('',nt('all'))]+[(k,nt(k)) for k in fields]),
@@ -577,7 +594,7 @@ async def nx_update(request: Request):
     form = await request.form()
     require_csrf(request,form.get('csrf',''))
     op,iface = form.get('op'),form.get('iface','')
-    if not SERVER_RE.fullmatch(iface) or op not in ('route','smart','scan','rules','restore','pause','delete','save'):
+    if not SERVER_RE.fullmatch(iface) or op not in ('route','smart','scan','rules','restore','pause','delete','save','renew'):
         raise HTTPException(400)
     nt = nx_t(request)
     try:

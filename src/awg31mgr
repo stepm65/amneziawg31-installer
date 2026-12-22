@@ -678,7 +678,7 @@ def main():
         except (OSError,RuntimeError,ValueError,subprocess.TimeoutExpired) as exc:
             print(f'{name}: monitoring history was not moved: {exc}',file=sys.stderr)      # the client itself matters more
         try:
-            child(iface,'delete',{'name':name})
+            child(iface,'delete',{'name':name,'moved':target})
         except (RuntimeError,ValueError):
             child(target,'delete',{'name':name})      # never leave the same key on two servers
             raise
@@ -831,6 +831,17 @@ def monitor_warnings():
     return out
 
 
+def monitored(iface):
+    try:
+        db = sqlite3.connect(db_path(iface).resolve().as_uri()+'?mode=ro',uri=True,timeout=2)
+        try:
+            return bool(db.execute("SELECT 1 FROM clients WHERE enabled=1 AND monitor!='{}' LIMIT 1").fetchone())
+        finally:
+            db.close()
+    except (OSError,sqlite3.Error):
+        return True
+
+
 def monitor_all():
     from concurrent.futures import ThreadPoolExecutor
     admin = load_source('awg31admin',Path(__file__).with_name('awg31admin.py'))
@@ -852,8 +863,12 @@ def monitor_all():
         small = os.sysconf('SC_PAGE_SIZE')*os.sysconf('SC_PHYS_PAGES') < 1<<30
     except (OSError,ValueError):
         small = True
-    os.environ['AWG31_CYCLE_WORKERS'] = str(max(4,(32 if small else 64)//len(names)))
-    with ThreadPoolExecutor(max_workers=len(names)) as pool:
+    # The limit is for the whole machine (1.16.1): only servers with something to check share it, and with more
+    # servers than checks some of them wait for a free place.
+    limit = 32 if small else 64
+    busy = max(1,sum(map(monitored,names)))
+    os.environ['AWG31_CYCLE_WORKERS'] = str(max(1,limit//busy))
+    with ThreadPoolExecutor(max_workers=min(limit,len(names))) as pool:
         list(pool.map(check,names))
 
 

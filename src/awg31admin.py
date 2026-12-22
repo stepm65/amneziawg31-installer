@@ -1936,6 +1936,7 @@ def diagnose(manager,iface):
             'secure_boot':secure_boot_state(command(['mokutil','--sb-state']),MODULE_LOADED.exists()),
             'panel':command(['systemctl','is-active','awg31-panel.service']),
             'upload_shaping':upload_shaping_state(iface),
+            **history_waiting(manager),
             **route_checks(manager,iface),
             'next_kernel':next_kernel_state()}
 
@@ -1963,6 +1964,22 @@ def route_checks(manager,iface):
         except (OSError,subprocess.TimeoutExpired) as exc:
             result['nat']={'ok':False,'output':str(exc)[:200]}
     return result
+
+
+def history_waiting(manager):
+    """1.16.1: databases whose monitoring history waits for its compact format. Nothing to say when there are none."""
+    waiting=[]
+    for iface in getattr(manager,'interfaces',list)():
+        try:
+            path=manager.db_path(iface)
+            db=sqlite3.connect(Path(path).resolve().as_uri()+'?mode=ro',uri=True,timeout=5)
+            try: old=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='link_samples'").fetchone()
+            finally: db.close()
+            if old:
+                need,free=(Path(path).stat().st_size//4+(50<<20))>>20,shutil.disk_usage(Path(path).parent).free>>20
+                waiting.append(f'{iface}: need {need} MiB, free {free} MiB')
+        except (OSError,AttributeError,sqlite3.Error): continue
+    return {'history':{'ok':False,'output':'; '.join(waiting)}} if waiting else {}
 
 
 def upload_shaping_state(iface):
