@@ -15,15 +15,16 @@ def mb_batch(view):
     <div class="cp-line"><b>{h(mt('selected'))} · <span data-mx-count></span></b>
     <button type="button" class="quiet-link" data-mx-clear>{h(mt('deselect'))}</button></div>
     {mb_options('scope','all',[('vpn',mt('onlyvpn')),('all',mt('alsolan'))])}
-    <small>{h(mt('checkhint'))}</small>
+    <small>{h(mt('checkhint'))} {h(mt('batchnote'))}</small>
     <div class="cp-row"><button type="button" class="btn btn-primary" data-mx-start>{h(mt('runchecks'))}</button>
     <span role="status"></span></div><progress hidden></progress><div data-mx-results class="mb-stack"></div></div></div>"""
 
 
-def mb_ratio(total,replies):
+def mb_ratio(total,replies,lang='en'):
     if not total:
         return '—'
-    return ('>99.99' if replies<total and replies*100/total>=99.995 else f'{100*replies/total:.2f}')+' %'
+    ratio = ('>99.99' if replies<total and replies*100/total>=99.995 else f'{100*replies/total:.2f}')+' %'
+    return ratio.replace('.',',') if lang=='ru' else ratio
 
 
 def mb_options(key,current,choices):
@@ -64,14 +65,14 @@ def mb_report(view,peers,servers,data):
         planned_s = sum(w['seconds'] for w in m['planned'])
         planned += planned_s
         covered = link_stamp(m['first'])+' – '+link_stamp(m['last']) if n else '—'
-        values = dict(inside=mb_ratio(n,ok),outside=mb_ratio(*m['outside']),interrupt=str(m['total']),
+        values = dict(inside=mb_ratio(n,ok,view.lang),outside=mb_ratio(*m['outside'],view.lang),interrupt=str(m['total']),
                       downtime=view.duration(m['downtime']),plannedtime=view.duration(planned_s),ping=view.metric(avg),
                       gaps=str(m['gaps']),p95=view.metric(m['p95']),measured=covered)
         selected = [values[k] if n else '—' for k in fields]
         base = [p['name'],p['iface']]+([p['ip']] if ip else [])
         url = view.url(server=p['iface'],name=p['name'],mode='detail')
         rows.append([h(v) for v in base+selected]+[mb_link(url,mt('details'))])
-        outages = [[link_stamp(a),link_stamp(b),view.duration((b or last)-a),mt('restored' if b else 'unknownend')]
+        outages = [[link_stamp(a),link_stamp(b),view.duration((b or last)-a),mt('cutshort' if b in m['cutshort'] else 'restored' if b else 'unknownend')]
                    for a,b,last in m['outages']]
         works = [[link_stamp(w['start']),link_stamp(w['finish']),view.duration(w['seconds']),w['reason']] for w in m['planned']]
         records.extend([base+selected] if kind=='summarycsv' else [base+r for r in (works if kind=='work' else outages)])
@@ -80,7 +81,8 @@ def mb_report(view,peers,servers,data):
             detail = mb_card(mb_title(p['name']+' · '+p['iface'],'activity',mb_link(view.url(mode='',name=''),mt('back'))),
                 h(period),mb_stats(*[(mt(k),values[k]) for k in ('inside','outside','interrupt','downtime')]),
                 mb_div('mb-box',h(mt('measured')+' · '+covered),h(mt('answers')+f' · {ok} / {n}'),
-                       h(mt('outside')+f" · {m['outside'][1]} / {m['outside'][0]}"),h(mt('formula'))),
+                       h(mt('outside')+f" · {m['outside'][1]} / {m['outside'][0]}"),
+                       h(mt('during')+f" · {ok-m['outside'][1]} / {n-m['outside'][0]}"),h(mt('formula'))),
                 f'<b>{h(mt("interrupt"))}</b>',mb_table(head,outages,mt('noresults')),f'<b>{h(mt("work"))}</b>',
                 mb_table(head[:2]+[mt('plannedtime'),mt('reason')],[[h(v) for v in w] for w in works],mt('noresults')),
                 mb_div('mb-foot',mb_link(view.url(mode='export'),mt('export'),'btn btn-secondary','download'),

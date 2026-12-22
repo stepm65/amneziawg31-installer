@@ -166,11 +166,15 @@ def link_plot(data,t):
             if idx<len(s.get('counts',[])):
                 sent,received,stamp = s['counts'][idx]
                 value += f' · {t("mb_answers")} {int(received)}/{sent}'
-            value = f'{link_stamp(stamp)} UTC · {value} · {t("mon_maxloss")} {loss:g} %'
+            value = f'{link_stamp(stamp)} UTC · {value} · {t("mb_peakloss")} {loss:g} %'
+            if miss:
+                value += ' · '+t('mon_missed').format(n=miss)
+            if any(w['start']<=stamp<w['finish'] for w in s.get('planned',[])):
+                value += ' · '+t('mb_during')
             plot.append(f'<line x1="{pos:.1f}" x2="{pos:.1f}" y1="16" y2="195" data-mx-value="{h(value)}"/>')
             if loss:
                 plot.append(f'<rect class="mx-loss" x="{pos:.1f}" y="{195-max(3,loss*.14):.1f}" width="3" height="{max(3,loss*.14):.1f}" fill="{color}"><title>{loss} %</title></rect>')
-            if miss:
+            if miss and s.get('unplanned',[True]*len(s['points']))[idx]:
                 plot.append(f'<rect class="mx-gaps" x="{pos-1.5:.1f}" y="16" width="3" height="179" fill="var(--crit)" opacity=".32"/>')
             if avg is None:
                 previous = None
@@ -247,7 +251,7 @@ def link_quality(data,peer,t,lang,lines,outages_only=False,period_pref='24h'):
             plot_stats.extend((title,quality_value('avg',d[key],t,lang)) for title,key in
                               [(t('mb_low'),'minimum'),(t('mb_high'),'maximum'),('P95','p95')])
         if 'outside' in d:
-            plot_stats.extend([(t('mb_outside'),mb_ratio(*d['outside'])),
+            plot_stats.extend([(t('mb_outside'),mb_ratio(*d['outside'],lang)),
                                (t('mb_plannedtime'),duration(sum(w['seconds'] for w in d['planned'])))])
         lines.append(label+' · '+samples+' · '+' · '.join(a+' '+b for a,b in stats+plot_stats))
         metrics.append('<div class="link-four mx-stats">'+''.join(f'<div><small>{h(a)}</small><b>{h(b)}</b></div>' for a,b in stats)+'</div>')
@@ -273,6 +277,8 @@ def link_quality(data,peer,t,lang,lines,outages_only=False,period_pref='24h'):
         for start,end,last in d['outages']:
             detail = link_stamp(start)+' – '+link_stamp(end or last)
             status = duration(end-start)+' · '+t('tg_e_mon_back') if end else t('mon_unconfirmed')
+            if end in d.get('cutshort',[]):
+                status = duration(end-start)+' · '+t('mb_cutshort')
             if end and end-start==longest:
                 status += ' · '+t('mon_longest')
             lines.append(label+' · '+detail+' UTC · '+status)

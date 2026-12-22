@@ -2551,5 +2551,10 @@
  "mb_datafile": "Measurement database",
  "mb_queueon": "Alert on queued checks",
  "mb_staleon": "Watch for missing cycles",
- "mb_dbready": "Available"
+ "mb_dbready": "Available",
+ "mb_peakloss": "Peak loss",
+ "mb_during": "During maintenance",
+ "mb_cutshort": "Maintenance started",
+ "mb_processfail": "Failed",
+ "mb_batchnote": "Keep this page open until all selected checks finish."
 }

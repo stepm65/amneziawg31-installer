@@ -66,6 +66,9 @@ def test_percentile_exclusion_and_gaps(diagnostic_db):
     assert m['p95']==24 and m['minimum']==1 and m['maximum']==100
     assert m['summary'][:2]==[25,23] and m['outside']==[24,23]
     assert m['gaps']==6 and m['total']==1 and m['downtime']==60 and m['planned'][0]['seconds']==60
+    edge = dict(window,start=start+20*60+30)
+    m = ctl.monitor_metrics(db,key,p['ip'],start,start+21*60,[edge])
+    assert m['downtime']==30 and m['restored'] is None and m['cutshort']==[edge['start']]
 
 
 def test_telegram_grouping_and_pause(monkeypatch):

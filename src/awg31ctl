@@ -4419,7 +4419,7 @@ def monitor_configure(con,data):
     return {'ok':True}
 
 
-def monitor_metrics(con,key,target,start,end,work,chart=False):
+def monitor_metrics(con,key,target,start,end,work,chart=False,bucket=None):
     """Split by maintenance windows. Never extrapolate across missing measurements."""
     windows = sorted((max(w['start'],start),min(w['finish'],end),w['reason']) for w in work
                      if key in w['members'] and w['start']<end and w['finish']>start)
@@ -4435,6 +4435,7 @@ def monitor_metrics(con,key,target,start,end,work,chart=False):
     planned = [dict(start=a,finish=b,reason=s,seconds=0,checks=0,replies=0) for a,b,s in windows]
     gaps = pos = 0
     missing_ranges = []
+    unplanned,cutshort = set(),set()
     outages = []
     prev = None
     for at,interval,avg in con.execute('SELECT at,interval,avg'+where+' ORDER BY at',args):
@@ -4452,6 +4453,7 @@ def monitor_metrics(con,key,target,start,end,work,chart=False):
                     planned[old]['seconds'] += min(at,windows[old][1])-before
                 elif old!=pos or inside:
                     outages[-1][1] = windows[old][0]
+                    cutshort.add(windows[old][0])
                 elif avg is not None:
                     outages[-1][1] = at
         if inside:
@@ -4460,14 +4462,16 @@ def monitor_metrics(con,key,target,start,end,work,chart=False):
             total-=1
             answered-=int(avg is not None)
         elif avg is None:
+            if bucket:
+                unplanned.add((at-start)//bucket)
             if not prev or not prev[2] or prev[3] or prev[4]!=pos or at-prev[0]>prev[1]*1.6:
                 outages.append([at,None,at])
             outages[-1][2] = at
         prev = (at,interval,avg is None,inside,pos)
-    closed = [finish for begin,finish,_ in outages if finish is not None]
+    closed = [finish for begin,finish,_ in outages if finish is not None and finish not in cutshort]
     durations = [max(0,(finish or last_bad)-begin) for begin,finish,last_bad in outages]
     return dict(summary=summary,minimum=minimum,maximum=maximum,p95=p95,first=first,last=last,
-                outside=[total,answered],gaps=gaps,missing_ranges=missing_ranges,planned=planned,downtime=sum(durations),
+                outside=[total,answered],gaps=gaps,missing_ranges=missing_ranges,cutshort=sorted(cutshort),unplanned=sorted(unplanned),planned=planned,downtime=sum(durations),
                 longest=max(durations,default=0),restored=closed[-1] if closed else None,
                 outages=outages[-20:][::-1] if chart else outages[::-1],total=len(outages))
 
@@ -4492,7 +4496,7 @@ def monitor_health(con,now,full):
             proc = subprocess.run(['systemctl','show','awg31-sampler.service','-p','Result','--value'],
                                   capture_output=True,text=True,timeout=2)
             if proc.returncode==0 and proc.stdout.strip():
-                process = 'completed' if proc.stdout.strip()=='success' and rows else 'unknown' if not rows else 'failed'
+                process = 'completed' if proc.stdout.strip()=='success' and rows else 'unknown' if not rows else 'processfail'
         except (OSError,subprocess.TimeoutExpired):
             pass
         result.update(timer=timer,process=process,interface=bool(interface_mtu()),
@@ -4775,12 +4779,14 @@ def monitor_read(con, peer, data):
             continue
         args = (key,target,start,now)
         where = ' FROM link_samples WHERE peer=? AND target=? AND at BETWEEN ? AND ?'
-        metrics = monitor_metrics(con,key,target,start,now,windows,True)
+        metrics = monitor_metrics(con,key,target,start,now,windows,True,bucket)
         points = list(con.execute('SELECT (at-?)/?,AVG(avg),MAX(loss),SUM(avg IS NULL),'
                                   'SUM(COALESCE(packets,10)),SUM(ROUND(COALESCE(packets,10)*(100-loss)/100.0)),MAX(at)'
                                   +where.replace('link_samples','link_samples LEFT JOIN monitor_counts USING(peer,target,at)')
                                   +' GROUP BY 1 ORDER BY 1',(start,bucket,*args)))
         metrics['points'] = [list(r[:4]) for r in points]
+        missed = set(metrics.pop('unplanned'))
+        metrics['unplanned'] = [r[0] in missed for r in points]
         metrics['counts'] = [list(r[4:]) for r in points]
         out[target] = metrics
     return dict(targets=out,start=start,end=now,bucket=bucket)

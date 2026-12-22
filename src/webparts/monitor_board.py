@@ -424,9 +424,13 @@ class MonitorView:
                 state = 'problem'
             changed = next((p['state'].get(ip,{}) for ip,st in p['statuses'].items() if st==p['worst']),{})
             since = changed.get('first',changed.get('at'))
+            if state in ('off','workstate'):
+                since = None
             if state=='unknown' and changed.get('status')!='unknown':
                 since = changed.get('at',0)+p['cfg'].get('interval',60)*2+30 if changed else None
             reason = mt({'problem':'lan_tip','unknown':'stale','off':'offhint','workstate':'jobhint'}.get(state,state+'_tip'))
+            if state=='workstate':
+                reason += ' · '+mt('until')+' '+link_stamp(p['until'])+' UTC'
             if state=='problem':
                 reason = ', '.join(v['label']+' · '+v['ip'] for v in p['hosts'] if p['statuses'][v['ip']]=='down')+' · '+reason
             name = mt({'down':'nolink','poor':'badlink'}.get(state,state))
@@ -764,6 +768,8 @@ def mb_work_request(form):
 def monitoring_page(request: Request):
     require_admin(request)
     view = MonitorView(request)
+    if view.view=='prefs' and 'period' not in view.q:
+        view.period = view.prefs.get('period','24h')
     if view.view=='overview':
         if view.prefs.get('keep',True):
             keys = ('server','search','sort','group','bad','showoff')
