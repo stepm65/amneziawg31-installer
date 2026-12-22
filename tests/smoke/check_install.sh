@@ -277,9 +277,23 @@ echo '{"interface":"awg0","names":["team-01","team-02"],"action":"enable"}' | pa
 echo '{"interface":"awg0","names":["team-03"],"action":"extend","days":30}' | panel_mgr client-batch | grep -q '"no_expiry"' \
   || fail 'a client without expiry was extended'
 old_key="$("$MGR" list <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; print({c["name"]:c["public_key"] for c in json.load(sys.stdin)["clients"]}["team-03"])')"
+# 1.16: the monitoring history follows the client to its new key.
+history_of(){ python3 - "$1" "${2:-}" <<'PY'
+import hashlib, sqlite3, sys
+db = sqlite3.connect('/var/lib/awg31-panel/state.sqlite3', timeout=15)
+key = hashlib.sha256(sys.argv[1].encode()).hexdigest()
+if sys.argv[2]:
+    with db:
+        db.execute("INSERT OR IGNORE INTO link_series(peer,target) VALUES(?,'192.0.2.77')", (key,))
+        db.execute("INSERT INTO link_points SELECT id,strftime('%s','now')-90,60,4321,0,0,10 FROM link_series WHERE peer=? AND target='192.0.2.77'", (key,))
+print(db.execute("SELECT COUNT(*) FROM link_view WHERE peer=? AND target='192.0.2.77'", (key,)).fetchone()[0])
+PY
+}
+[[ "$(history_of "$old_key" seed)" == 1 ]] || fail 'could not add a measurement'
 echo '{"interface":"awg0","name":"team-03"}' | panel_mgr client-rekey | grep -q 'PrivateKey = ' || fail 'key replacement returned no configuration'
 new_key="$("$MGR" list <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; print({c["name"]:c["public_key"] for c in json.load(sys.stdin)["clients"]}["team-03"])')"
 [[ "$new_key" != "$old_key" ]] || fail 'the public key did not change'
+[[ "$(history_of "$new_key") $(history_of "$old_key")" == '1 0' ]] || fail 'the monitoring history did not follow the new key'
 awg show awg0 peers | grep -qxF "$new_key" || fail 'the new key is not on the interface'
 if awg show awg0 peers | grep -qxF "$old_key"; then fail 'the old key still works'; fi
 INVITE="$(echo '{"interface":"awg0","name":"team-03","days":1,"export":true}' | panel_mgr client-invite | python3 -c 'import json,sys; print(json.load(sys.stdin)["code"])')"
@@ -559,8 +573,7 @@ grep -q '^H1 = ' /etc/amnezia/amneziawg/awg1.conf
 "$MGR" servers | grep -q '"awg1"' || fail 'awg1 is not listed'
 step 'Move a client between servers; a random subnet for a new server'
 moving_key="$("$MGR" list <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; print({c["name"]:c["public_key"] for c in json.load(sys.stdin)["clients"]}["team-03"])')"
-# 1.15.1: monitoring settings and history move with the client. The history belongs to the key, which
-# the rotation above has replaced: give the current key one measurement of its own.
+# 1.15.1: monitoring settings and history move with the client: add one measurement to follow.
 link_state(){ python3 - "$1" "$moving_key" "${2:-}" <<'PY'
 import hashlib, json, sqlite3, sys
 path = '/var/lib/awg31-panel/state.sqlite3' if sys.argv[1] == 'awg0' else f'/var/lib/awg31-panel/servers/{sys.argv[1]}.sqlite3'
@@ -569,8 +582,8 @@ key = hashlib.sha256(sys.argv[2].encode()).hexdigest()
 ip, active, saved = db.execute('SELECT ip,monitor,monitor_saved FROM clients WHERE public_key=?', (sys.argv[2],)).fetchone()
 if sys.argv[3]:
     with db:
-        db.execute('INSERT INTO link_series(peer,target) VALUES(?,?)', (key, ip))
-        db.execute("INSERT INTO link_points SELECT id,strftime('%s','now')-60,60,1234,56,0,10 FROM link_series WHERE peer=?", (key,))
+        db.execute('INSERT OR IGNORE INTO link_series(peer,target) VALUES(?,?)', (key, ip))
+        db.execute("INSERT INTO link_points SELECT id,strftime('%s','now')-60,60,1234,56,0,10 FROM link_series WHERE peer=? AND target=?", (key, ip))
 print((json.loads(active) or json.loads(saved)).get('interval', 0),
       db.execute('SELECT avg,packets FROM link_view WHERE peer=? AND target=?', (key, ip)).fetchall())
 PY

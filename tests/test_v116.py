@@ -1,4 +1,4 @@
-"""1.16: more monitored addresses a minute, monitoring in /metrics, the browser's time zone on the monitoring pages."""
+"""1.16: more monitored addresses a minute, monitoring in /metrics, history across key changes, the browser's time zone on the monitoring pages."""
 import json
 import re
 import time
@@ -131,3 +131,53 @@ def test_pages_follow_the_browser_and_forms_come_back_right(monitored):
     assert local[0].replace('T', ' ')[11:] in client.get('/monitor?view=work').text
     export = client.get('/monitor?view=reports&mode=export&download=1')
     assert 'UTC+7' in export.text or 'UTC' not in export.text
+
+
+# ------------------------------------------------------------------ a new key, the same client
+@pytest.mark.parametrize('way', ['client', 'rotation'])
+@pytest.mark.parametrize('enabled', [1, 0])
+def test_history_stays_with_the_client_when_the_key_changes(diagnostic_db, monkeypatch, way, enabled):
+    con = diagnostic_db
+    enable(con)
+    con.execute("""INSERT INTO clients(name,ip,public_key,private_key,psk,created_at,routed_subnets)
+                   VALUES ('beta','10.77.10.3','xyz','test','test','2026','192.0.2.16/29')""")
+    con.execute("UPDATE clients SET sub_hash='x' WHERE name='alpha'")
+    con.commit()
+    rows = {r['name']: r for r in ctl.peer_rows(con)}
+    old, other, now = ctl.diagnostic_key(rows['alpha']), ctl.diagnostic_key(rows['beta']), int(time.time())
+    for key in (old, other):
+        ctl.link_save(con, key, '10.77.10.2', now-60, 60, dict(avg=10, jitter=1, loss=0), 10)
+        con.execute("INSERT INTO monitor_incidents(peer,target,kind,start,confirmed,snapshot) VALUES(?,'10.77.10.2','down',?,?,'{}')",
+                    (key, now-300, now-240))
+        con.execute("INSERT INTO link_events(peer,at,hs,kind,mode,address,before) VALUES(?,?,?,'handshake','none','x','')", (key, now, now))
+        con.execute("INSERT INTO monitor_planned VALUES(1,?,'10.77.10.2',?,60)", (key, now))
+        con.execute("INSERT INTO diagnostics(client,identity,ip,at,kind,summary) VALUES('alpha',?,'10.77.10.2',?,'mtu','{}')", (key, now))
+    con.execute("INSERT INTO monitor_work(scope,label,members,start,finish,reason) VALUES('server','awg0',?,?,?,'x')",
+                (json.dumps([old, other]), now-60, now+600))
+    ctl.nx_record(con, 'alpha', {'a': 1}, {'a': 2}, [], old)
+    con.commit()
+    ctl.monitor_set(con, dict(action='nx-save', kind='vpn', a='alpha', b='beta', label='Pair', opts=ctl.NX_OPTIONS))
+    con.execute("UPDATE clients SET enabled=? WHERE name='alpha'", (enabled,)); con.commit()
+
+    serial = iter(range(9))
+    monkeypatch.setattr(ctl, 'keygen', lambda: f'private-{next(serial)}')
+    monkeypatch.setattr(ctl, 'pubkey', lambda private: 'public-of-'+private)
+    monkeypatch.setattr(ctl, 'pskgen', lambda: 'psk')
+    for name in ('peer_backup', 'settings_backup', 'apply'): monkeypatch.setattr(ctl, name, lambda *a, **k: None)
+    monkeypatch.setattr(ctl, 'client_config', lambda *a, **k: '')
+    monkeypatch.setattr(ctl, 'read_json', lambda: {'name': 'alpha'})
+    ctl.client_rekey(con) if way == 'client' else ctl.rotate(con, ['client_keys'])
+
+    peer = next(p for p in ctl.peer_rows(con) if p['name'] == 'alpha')
+    new = ctl.diagnostic_key(peer)
+    assert new != old
+    for table in ('link_view', 'monitor_incidents', 'link_events', 'monitor_planned'):
+        assert sorted(r[0] for r in con.execute(f'SELECT peer FROM {table}')) == sorted([new, other]), table
+    assert len(ctl.diagnostic_history(con, peer)) == 1
+    assert ctl.monitor_work(con, now)[0]['members'] == [new, other]
+    closed = dict(con.execute('SELECT peer,closed FROM monitor_incidents').fetchall())
+    assert closed == {new: 'settings', other: ''}
+    assert json.loads(con.execute('SELECT body FROM nx_log').fetchone()[0])['identity'] == new
+    pair = json.loads(con.execute('SELECT body FROM nx_pairs').fetchone()[0])
+    assert pair['identity'] == ctl.nx_identity(ctl.nx_targets(con, pair, active=False))
+    assert old not in '\n'.join(con.iterdump())

@@ -2867,10 +2867,36 @@ def read_names(data):
 def new_keys(con, name):
     """A new key pair and PSK in the database (apply() puts them in the running interface)."""
     peer_backup(con, 'rekey-' + name)
-    private = keygen(); public = pubkey(private); psk = pskgen()
     # The old key stops working at once: the peer is replaced in the running interface.
+    replace_keys(con, name)
+
+
+def replace_keys(con, name):
+    """Monitoring is stored under a hash of the public key (1.16): what the client had under the old key goes
+    along, in the same transaction. Measurements, incidents, connections, maintenance, site pairs, network log."""
+    former = con.execute('SELECT * FROM clients WHERE name=?', (name,)).fetchone()
+    pairs = []
+    for pid, body in con.execute('SELECT id,body FROM nx_pairs').fetchall():
+        pair = json.loads(body)
+        if name not in (pair['a'], pair['b']): continue
+        try: valid = nx_identity(nx_targets(con, pair, active=False)) == pair['identity']
+        except ValueError: continue
+        if valid: pairs.append((pid, pair))
+    private = keygen()
     con.execute('UPDATE clients SET private_key=?, public_key=?, psk=?, last_rx=0, last_tx=0 WHERE name=?',
-                (private, public, psk, name))
+                (private, pubkey(private), pskgen(), name))
+    row = con.execute('SELECT * FROM clients WHERE name=?', (name,)).fetchone()
+    old, new = diagnostic_key(former), diagnostic_key(row)
+    close_monitor(con, former, 'settings')             # until the device gets the new keys it is a new outage
+    con.execute('DELETE FROM monitor_manual WHERE peer=?', (old,))                # tied to the old settings anyway
+    for table in ('link_series', 'link_events', 'monitor_incidents', 'monitor_planned'):
+        con.execute(f'UPDATE {table} SET peer=? WHERE peer=?', (new, old))
+    con.execute('UPDATE diagnostics SET identity=? WHERE identity=?', (new, old))
+    con.execute('UPDATE monitor_work SET members=REPLACE(members,?,?)', (old, new))
+    con.execute('UPDATE nx_log SET body=REPLACE(body,?,?) WHERE INSTR(body,?)', (old, new, old))
+    for pid, pair in pairs:
+        pair['identity'] = nx_identity(nx_targets(con, pair, active=False))
+        con.execute('UPDATE nx_pairs SET body=? WHERE id=?', (json.dumps(pair), pid))
 
 
 def client_rekey(con):
@@ -3290,9 +3316,7 @@ def rotate(con, parts, reason='manual'):
     if 'client_keys' in parts:
         # Only routers with a subscription: they fetch the new keys by themselves.
         for (name,) in con.execute("SELECT name FROM clients WHERE sub_hash<>'' ORDER BY name").fetchall():
-            private = keygen()
-            con.execute('UPDATE clients SET private_key=?, public_key=?, psk=?, last_rx=0, last_tx=0 WHERE name=?',
-                        (private, pubkey(private), pskgen(), name))
+            replace_keys(con, name)
             rekeyed.append(name)
     cfg = get_settings(con)
     apply(cfg, con, restart=True)
@@ -4513,7 +4537,7 @@ def nx_restore(con,data,preview):
     return client_network_update(con,preview,change)
 
 
-def nx_targets(con,data):
+def nx_targets(con,data,active=True):
     mode = data.get('kind')
     if mode not in ('vpn','lan','hosts'):
         raise ValueError('Invalid monitor settings')
@@ -4524,7 +4548,7 @@ def nx_targets(con,data):
         if mode=='hosts' and not host:
             raise ValueError('Invalid MTU destination')
         p,_ = mtu_target(con,dict(name=name,host=host,mode='extended'))
-        if not p['enabled']:
+        if active and not p['enabled']:
             raise ValueError('Invalid monitor settings')
         p.update(name=name,scope=p['target']+'/32')
         if mode=='lan':
