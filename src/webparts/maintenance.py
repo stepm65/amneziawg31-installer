@@ -791,6 +791,8 @@ async def telegram_update(request: Request):
         if 'monitor_preferences' in form:
             opts = {k:'mb_'+k in form for k in ('addr','lan','hs','others','recovery','link')}
             opts['url'] = str(form.get('mb_url','')).strip().rstrip('/')
+            if 'mx_count' in form:
+                opts.update(mb_telegram_parse(form))
             payload['monitor_options'] = opts
         payload.update(
             digest=str(form.get('digest_custom','')).strip() if preset=='custom' else preset,

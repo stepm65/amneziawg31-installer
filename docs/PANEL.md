@@ -12,6 +12,11 @@
 6. In Monitoring → Maintenance select a client, group or server. Membership is captured when saving. Use UTC for windows of up to 30 days. Measurements continue while monitoring alerts pause. Planned downtime is counted separately. Windows can end early.
 7. Choose events in Telegram settings and expand the monitoring details. Addresses and links are hidden by default. To include diagnostic links, enter the administrator-facing HTTPS panel address, for example `https://vpn.example.org:8443`. Previews send no messages.
 
+8. Open a status in the overview for an explanation. Select clients to check VPN alone or VPN and LAN. The manual result stays until the next automatic check. The countdown shows when a check is due. A queue can delay it.
+9. Choose 10, 20 or 50 packets in Thresholds. One lost packet means 10%, 5% or 2%. Existing checks without a packet setting use 10. New checks default to 20. P95 uses successful sample averages. Each chart point reports the last check time, average latency, maximum loss and total replies in that bucket.
+10. Reports accept UTC dates within the past 30 days. Availability is the share of checks with a reply. Excluding maintenance removes all checks in planned windows. Downtime sums client durations. Export summaries, interruptions or maintenance separately as CSV.
+11. In Service, check timer status, skipped targets and alert thresholds per server. Telegram can group VPN alerts of the same kind on one server. The bot polls every minute. Pausing reminders preserves new alerts and recoveries.
+
 | Clients | Export |
 |---|---|
 | ![Clients](screenshots/en-clients.png) | ![Client export](screenshots/en-client-export.png) |

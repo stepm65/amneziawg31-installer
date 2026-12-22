@@ -148,7 +148,7 @@ def monitored(ui,diagnostic_db,monkeypatch):
             except ValueError as exc:
                 raise RuntimeError(str(exc)) from exc
         if op=='monitor-now':
-            return ctl.monitor_now(data['selection'])
+            return ctl.monitor_now(data['selection'],data.get('vpn_only',False))
         if op=='telegram-status':
             return dict(configured=True,enabled=True,active='active',username='AWG_Demo_Bot',admins=[100001],viewers=[],lang='ru')
         result = old(op,dict(data,interface=iface))

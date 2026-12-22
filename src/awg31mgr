@@ -470,7 +470,7 @@ def main():
     if op=='owner-delete': return admin.owner_delete(me,data)
     if op=='owner-device-add': return admin.owner_device_add(me,data)
     if op=='audit': return admin.audit(data)
-    if op=='audit-list': return admin.audit_recent()
+    if op=='audit-list': return dict(admin.audit_recent(),monitor_health=monitor_warnings())
     if op=='audit-search': return admin.audit_list(data)
     if op=='logging-status': return {'settings':admin.logging_settings(),'debug':admin.handshake_debug()}
     if op=='logging-set': return admin.logging_set(data)
@@ -802,6 +802,31 @@ def sync_firewall(op, result):
         result['firewall_warning'] = 'sudo awg31 firewall'
 
 
+def monitor_warnings():
+    """Only expose opted-in service status to the existing audit reader."""
+    out = {}
+    for iface in interfaces():
+        try:
+            db = sqlite3.connect(db_path(iface).resolve().as_uri()+'?mode=ro',uri=True,timeout=0.1)
+            try:
+                row = db.execute('SELECT rules FROM monitor_health WHERE id=1').fetchone()
+                if not row:
+                    continue
+                prefs = json.loads(row[0])
+                if not prefs['telegram']:
+                    continue
+                cycle = db.execute('SELECT data FROM monitor_cycles ORDER BY at DESC LIMIT 1').fetchone()
+                last = json.loads(cycle[0]) if cycle else {}
+                condition = ('stale' if time.time()-last.get('at',0)>=prefs['stale'] else
+                             'queue' if last['streak']>=prefs['cycles'] else 'ok')
+                out[iface] = dict(condition=condition,recovery=prefs['recovery'])
+            finally:
+                db.close()
+        except (ValueError,KeyError,sqlite3.Error,OSError):
+            continue
+    return out
+
+
 def monitor_all():
     from concurrent.futures import ThreadPoolExecutor
     admin = load_source('awg31admin',Path(__file__).with_name('awg31admin.py'))
@@ -815,7 +840,11 @@ def monitor_all():
         except (OSError,ValueError,RuntimeError,subprocess.TimeoutExpired) as exc:
             print(f'{iface} monitor: {exc}',file=sys.stderr)
     with ThreadPoolExecutor(max_workers=2) as pool:
-        list(pool.map(check,interfaces()))
+        names = interfaces()
+        if names:
+            offset = int(time.time()//60)%len(names)
+            os.environ['AWG31_CYCLE_BUDGET'] = str(max(2,36//((len(names)+1)//2)-6))
+            list(pool.map(check,names[offset:]+names[:offset]))
 
 
 def cli():

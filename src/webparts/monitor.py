@@ -134,6 +134,7 @@ def link_plot(data,t):
     start,end,bucket = (data[k] for k in ('start','end','bucket'))
     series = list(data['targets'].values())
     peak = max([20]+[p[1] or 0 for s in series for p in s['points']])
+    peak = max([peak]+[s.get('p95') or 0 for s in series])
     top = max(20,int(peak/16+1)*20)
     x = lambda i: 36+640*min(1,(i+0.5)*bucket/(end-start))
     plot = []
@@ -147,12 +148,26 @@ def link_plot(data,t):
     for addr,s in data['targets'].items():
         color = 'var(--info-ink,var(--info))' if addr!=data.get('vpn',addr) else 'var(--warn-ink,var(--warn))'
         previous = None
-        for i,avg,loss,miss in s['points']:
+        for window in s.get('planned',[]):
+            left = 36+640*(window['start']-start)/(end-start)
+            width = max(2,640*(window['finish']-window['start'])/(end-start))
+            plot.append(f'<rect class="mx-work" x="{left:.1f}" y="16" width="{width:.1f}" height="179" fill="var(--info)" opacity=".22"><title>{h(window["reason"])}</title></rect>')
+        if s.get('p95') is not None:
+            level = 168-152*s['p95']/top
+            plot.append(f'<path class="mx-p95" d="M36 {level:.1f}H676" stroke="var(--muted)" stroke-dasharray="6 4"/>')
+        for idx,(i,avg,loss,miss) in enumerate(s['points']):
             pos = x(i)
+            stamp = start+i*bucket
+            value = f'{avg:.1f} '+t('quality_ms') if avg is not None else '—'
+            if idx<len(s.get('counts',[])):
+                sent,received,stamp = s['counts'][idx]
+                value += f' · {t("mb_answers")} {int(received)}/{sent}'
+            value = f'{link_stamp(stamp)} UTC · {value} · {t("mon_maxloss")} {loss:g} %'
+            plot.append(f'<line x1="{pos:.1f}" x2="{pos:.1f}" y1="16" y2="195" data-mx-value="{h(value)}"/>')
             if loss:
-                plot.append(f'<rect x="{pos:.1f}" y="{195-max(3,loss*.14):.1f}" width="3" height="{max(3,loss*.14):.1f}" fill="{color}"><title>{loss} %</title></rect>')
+                plot.append(f'<rect class="mx-loss" x="{pos:.1f}" y="{195-max(3,loss*.14):.1f}" width="3" height="{max(3,loss*.14):.1f}" fill="{color}"><title>{loss} %</title></rect>')
             if miss:
-                plot.append(f'<rect x="{pos-1.5:.1f}" y="16" width="3" height="179" fill="var(--crit)" opacity=".32"/>')
+                plot.append(f'<rect class="mx-gaps" x="{pos-1.5:.1f}" y="16" width="3" height="179" fill="var(--crit)" opacity=".32"/>')
             if avg is None:
                 previous = None
                 continue
@@ -161,7 +176,7 @@ def link_plot(data,t):
                 plot.append(f'<path d="M{x(i-1):.1f} {previous[1]:.1f}L{pos:.1f} {y:.1f}" stroke="{color}" stroke-width="2"/>')
             plot.append(f'<circle cx="{pos:.1f}" cy="{y:.1f}" r="1.5" fill="{color}"><title>{link_stamp(start+i*bucket)} UTC · {avg:.1f} {h(t("quality_ms"))}</title></circle>')
             previous = (i,y) if not miss else None
-    return f'<svg class="link-plot" viewBox="0 0 710 226" role="img" aria-label="{h(t("mon_plot"))}">{"".join(plot)}</svg>'
+    return f'<svg class="link-plot" tabindex="0" viewBox="0 0 710 226" role="img" aria-label="{h(t("mon_plot"))}">{"".join(plot)}</svg>'
 
 
 def link_history(data,t,lines):
@@ -219,6 +234,12 @@ def link_quality(data,peer,t,lang,lines,outages_only=False):
         plot_stats = [(t('mon_average'),quality_value('avg',avg,t,lang)),
                       (t('mon_jitter'),quality_value('jitter',jitter,t,lang)),
                       (t('mon_losses'),quality_number(loss,lang)+' %')]
+        if d.get('p95') is not None:
+            plot_stats.extend((title,quality_value('avg',d[key],t,lang)) for title,key in
+                              [(t('mb_low'),'minimum'),(t('mb_high'),'maximum'),('P95','p95')])
+        if 'outside' in d:
+            plot_stats.extend([(t('mb_outside'),mb_ratio(*d['outside'])),
+                               (t('mb_plannedtime'),duration(sum(w['seconds'] for w in d['planned'])))])
         lines.append(label+' · '+samples+' · '+' · '.join(a+' '+b for a,b in stats+plot_stats))
         metrics.append('<div class="link-four">'+''.join(f'<div><small>{h(a)}</small><b>{h(b)}</b></div>' for a,b in stats)+'</div>')
         note = samples+' · ' if outages_only or missing else ''
@@ -232,6 +253,10 @@ def link_quality(data,peer,t,lang,lines,outages_only=False):
         if not outages_only:
             metrics.append('<div class="link-row">'+''.join(f'<span>{h(a)} · <b>{h(b)}</b></span>' for a,b in plot_stats)+'</div>')
         outages.append(f'<b>{h(label)} · {h(t("mon_outages"))} — {int(d["total"])}</b>')
+        for work in d.get('planned',[]):
+            detail = link_stamp(work['start'])+' – '+link_stamp(work['finish'])+' UTC · '+work['reason']
+            lines.append(t('mb_work')+' · '+detail)
+            outages.append(mb_div('link-row mb-work',h(t('mb_work')),h(detail),h(duration(work['seconds']))))
         if d['total']>len(d['outages']):
             outages.append(f'<small>{h(t("mon_recent"))}</small>')
         for start,end,last in d['outages']:
@@ -247,7 +272,12 @@ def link_quality(data,peer,t,lang,lines,outages_only=False):
     result = f'<small>{period}</small>'+''.join(metrics)
     if outages_only:
         return result+''.join(outages)
-    return (result+f'<b>{h(t("mon_plot"))}</b><div class="link-row">{"".join(legend)}</div>'+link_plot(data,t))
+    options = mb_div('cp-row',mb_check('p95','P95',True),mb_check('loss',t('mon_losses'),True),
+                     mb_check('gaps',t('mb_interrupt'),True),mb_check('work',t('mb_work'),True))
+    return result+mb_div('mx-chart',mb_div('link-row',f'<b>{h(t("mon_plot"))}</b>',
+        '<details class="mb-expand"><summary>'+h(t('mb_plotopts'))+'</summary>'+options+'</details>'),
+        mb_div('link-row',*legend),link_plot(data,t),'<output>'+h(t('mb_tooltip'))+'</output>',
+        '<small>P95 · '+h(t('mb_p95tip'))+'</small>')
 
 
 def monitor_dialog(request,path,peer,state,view,t,lang,report):

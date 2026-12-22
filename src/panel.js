@@ -3084,26 +3084,155 @@ const awgChart = {
 (() => {
   const panel = document.querySelector('[data-mb-refresh]');
   const seconds = Number(panel?.dataset.mbRefresh);
-  if (seconds > 0) {
-    const refresh = async () => {
+  const batch = document.querySelector('[data-mx-batch]');
+  if (panel && batch) {
+    const clock = document.querySelector('[data-mb-clock]');
+    const picks = () => [...panel.querySelectorAll('[data-mx-pick]:checked')];
+    const controls = state => {
+      for (const el of document.querySelectorAll('[data-mx-run],[data-mx-pick],[data-mx-batch] button,[data-mx-batch] input')) el.disabled = state;
+    };
+    const selection = () => {
+      const n = picks().length;
+      batch.hidden = !n;
+      batch.querySelector('[data-mx-count]').textContent = n;
+    };
+    let busy = false, loading = false, updated = Date.now(), generation = 0;
+    const countdown = () => {
+      const age = Math.floor((Date.now()-updated)/1000);
+      panel.querySelectorAll('[data-mx-due]').forEach(el => {
+        const left = Math.max(0,Number(el.dataset.mxDue)-age);
+        el.textContent = Math.floor(left/60)+':'+String(left%60).padStart(2,'0');
+      });
+    };
+    countdown();
+    setInterval(countdown,1000);
+    const paused = () => document.hidden || busy || panel.contains(document.activeElement) || panel.querySelector('details[open]');
+    const refresh = async (force=false) => {
+      if (!force && (loading || paused())) return;
+      const id = ++generation;
+      loading = true;
       try {
-        if (document.hidden || panel.contains(document.activeElement)) return;
         const response = await fetch(location.href,{cache:'no-store'});
         const doc = new DOMParser().parseFromString(await response.text(),'text/html');
         const next = doc.querySelector('[data-mb-refresh]');
         if (!response.ok || !next || doc.querySelector('#mb-root .cp-error')) throw new Error();
+        if (id!==generation || (!force && paused())) return;
+        const chosen = new Set(picks().map(p=>p.value));
         panel.replaceChildren(...next.childNodes);
+        for (const box of panel.querySelectorAll('[data-mx-pick]')) box.checked = chosen.has(box.value);
+        if (!force) selection();
+        updated = Date.now();
+        countdown();
         document.querySelector('#mb-root .mb-totals').replaceChildren(...doc.querySelector('#mb-root .mb-totals').childNodes);
-        const clock = document.querySelector('[data-mb-clock]');
         clock.textContent = doc.querySelector('[data-mb-clock]').textContent;
         clock.classList.remove('mb-down');
       } catch {
-        const clock = document.querySelector('[data-mb-clock]');
         clock.classList.add('mb-down');
         clock.textContent = clock.dataset.fail;
-      } finally {setTimeout(refresh,seconds*1000);}
+      } finally {if (id===generation) loading=false;}
     };
-    setTimeout(refresh,seconds*1000);
+    if (seconds>0) setInterval(()=>refresh(),seconds*1000);
+    const result = batch.querySelector('[data-mx-results]');
+    const status = batch.querySelector('[role=status]');
+    const progress = batch.querySelector('progress');
+    const changed = () => {
+      result.replaceChildren();
+      status.textContent = '';
+      progress.hidden = true;
+      selection();
+    };
+    panel.addEventListener('change',ev=>{if(ev.target.matches('[data-mx-pick]')) changed();});
+    batch.querySelector('[data-mx-clear]').onclick = () => {
+      picks().forEach(p=>p.checked=false);
+      changed();
+    };
+    const run = async (list,scope) => {
+      if (!list.length || busy) return;
+      busy = true;
+      controls(true);
+      batch.hidden = false;
+      batch.querySelector('[data-mx-count]').textContent = list.length;
+      progress.hidden = false;
+      progress.max = list.length;
+      progress.value = 0;
+      result.replaceChildren();
+      batch.scrollIntoView({block:'nearest'});
+      try {
+        for (const item of list) {
+          const [iface,name,revision] = JSON.parse(item.value);
+          status.textContent = batch.dataset.wait+' · '+name+' · '+(progress.value+1)+' / '+list.length;
+          const row = document.createElement('div');
+          let message = clock.dataset.fail;
+          try {
+            const body = new URLSearchParams({action:'probe',csrf:batch.querySelector('[name=csrf]').value,iface,name,revision,scope});
+            const response = await fetch('/monitor',{method:'POST',body,headers:{Accept:'application/json'}});
+            const data = await response.json();
+            if (response.ok && data.message) message = data.message;
+            if (!data.ok) row.className='mb-down';
+          } catch {row.className='mb-down';}
+          row.textContent = iface+' · '+name+' · '+message;
+          result.append(row);
+          progress.value++;
+        }
+        status.textContent = batch.dataset.done+' · '+progress.value+' / '+list.length;
+        await refresh(true);
+      } finally {busy=false;controls(false);}
+    };
+    panel.addEventListener('click',ev=>{
+      const button = ev.target.closest('[data-mx-run]');
+      if (!button || busy) return;
+      const pick = button.closest('tr').querySelector('[data-mx-pick]');
+      run([pick],'all').then(()=>{batch.querySelector('[data-mx-count]').textContent=picks().length;});
+    });
+    batch.querySelector('[data-mx-start]').onclick = ()=>run(picks(),batch.querySelector('[name=scope]:checked').value);
+    document.querySelector('[data-mx-filter]').onclick = ev=>ev.currentTarget.parentElement.classList.toggle('mx-open');
+    selection();
+  }
+  for (const rules of document.querySelectorAll('.mx-rules')) {
+    const hint = rules.querySelector('[data-mx-step]');
+    const update = () => {
+      const step = 100/Number(rules.querySelector('[name=packets]:checked')?.value || 10);
+      hint.textContent = hint.dataset.mxStep+' · '+step+' % · '+hint.dataset.threshold+' · '+Math.ceil(Number(rules.querySelector('[name=loss]').value)/step)*step+' %';
+    };
+    rules.addEventListener('input',update);
+    update();
+  }
+  for (const radio of document.querySelectorAll('#mb-root input[type=radio][name=period]')) {
+    radio.addEventListener('click',()=>radio.form.querySelectorAll('input[type=datetime-local]').forEach(field=>field.value=''));
+  }
+  for (const chart of document.querySelectorAll('.mx-chart')) {
+    const svg = chart.querySelector('svg.link-plot');
+    const out = chart.querySelector('output');
+    const points = [...svg.querySelectorAll('[data-mx-value]')];
+    let active = -1;
+    const show = i => {
+      if (!points.length) return;
+      points[active]?.classList.remove('mx-active');
+      active = Math.max(0,Math.min(points.length-1,i));
+      points[active].classList.add('mx-active');
+      out.textContent = points[active].dataset.mxValue;
+    };
+    svg.addEventListener('pointermove',ev=>{
+      const matrix = svg.getScreenCTM();
+      if (!matrix || !points.length) return;
+      const x = new DOMPoint(ev.clientX,ev.clientY).matrixTransform(matrix.inverse()).x;
+      const dist = p=>Math.abs(p.x1.baseVal.value-x);
+      show(points.indexOf(points.reduce((a,b)=>dist(a)<dist(b)?a:b)));
+    });
+    svg.addEventListener('pointerdown',ev=>svg.dispatchEvent(new PointerEvent('pointermove',{clientX:ev.clientX,clientY:ev.clientY})));
+    svg.addEventListener('keydown',ev=>{
+      if (ev.key==='ArrowRight' || ev.key==='ArrowLeft') {
+        ev.preventDefault();
+        show(active<0?points.length-1:active+(ev.key==='ArrowRight'?1:-1));
+      }
+    });
+    for (const field of chart.querySelectorAll('input[type=checkbox]')) {
+      const key = 'awg31.plot.'+field.name;
+      const update = () => chart.classList.toggle('mx-hide-'+field.name,!field.checked);
+      try {field.checked=localStorage.getItem(key)!=='0';} catch {}
+      update();
+      field.addEventListener('change',()=>{update();try{localStorage.setItem(key,field.checked?'1':'0');}catch{}});
+    }
   }
   const button = document.querySelector('[data-mb-test]');
   if (button) button.addEventListener('click',async () => {

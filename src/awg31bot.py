@@ -1730,8 +1730,101 @@ class Bot:
             lines.append(f'<a href="{url}/servers/{iface}/clients/{name}/diagnostics">'+('Открыть диагностику' if ru else 'Open diagnostics')+'</a>')
         return '\n'.join(lines)
 
+    def service_alerts(self,services):
+        ru = self.config['lang']=='ru'
+        prev = self.state.setdefault('monitor_health',{})
+        for iface,value in services.items():
+            state = value['condition']
+            old = prev.get(iface)
+            prev[iface] = state
+            if old==state or state=='ok' and (not old or not value.get('recovery')):
+                continue
+            title = {'ok':('Проверки возобновились','Checks resumed'),
+                     'queue':('Растёт очередь проверок','Checks are backlogged'),
+                     'stale':('Нет свежих циклов проверки','No recent monitoring cycles')}[state][not ru]
+            self.notify('<b>'+title+'</b> · '+html.escape(iface))
+
+    def grouped_message(self,iface,event,names):
+        ru = self.config['lang']=='ru'
+        title = {'mon_down':('Нет ответа VPN','No VPN reply'),'mon_poor':('Ухудшение связи','Link degraded'),
+                 'partial':('Частичное восстановление','Partial recovery'),
+                 'mon_back':('Связь восстановлена','Connection restored')}[event][not ru]
+        text = f'<b>{title}</b> · {html.escape(iface)} · {len(names)}\n'+', '.join(html.escape(n) for n in names[:50])
+        if len(names)>50:
+            text+=' …'
+        opts = self.config.get('monitor_options',{})
+        url = opts.get('url','')
+        if opts.get('link') and re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?',url):
+            text += f'\n<a href="{url}/monitor?server={iface}">'+('Открыть мониторинг' if ru else 'Open monitoring')+'</a>'
+        self.notify(text)
+
+    def flush_link_alerts(self,now,force_name=None):
+        g = self.config.get('monitor_options',{}).get('grouping',{})
+        pending = self.state.setdefault('link_pending',{})
+        groups = self.state.setdefault('link_groups',[])
+        for key,item in list(pending.items()):
+            iface,event = key.split('/')
+            rows = item['rows']
+            enabled = g.get('enabled') and g.get(event[4:])
+            if enabled and now<item['until'] and (not force_name or force_name[0]!=iface or force_name[1] not in rows):
+                continue
+            del pending[key]
+            if not self.on(event):
+                continue
+            if enabled and len(rows)>=g['count']:
+                self.grouped_message(iface,event,list(rows))
+                groups.append(dict(iface=iface,names=list(rows),remaining=list(rows)))
+            else:
+                for target,info in rows.values():
+                    self.notify(self.link_alert(event,target,info))
+
+    def monitor_event(self,event,target,info):
+        opts = self.config.get('monitor_options',{})
+        mute,g = opts.get('mute',{}),opts.get('grouping',{})
+        iface = target.split('/')[0]
+        name = (info or {}).get('name','')
+        if not info or event=='mon_ip' or not IFACE_RE.fullmatch(iface) or not NAME_RE.fullmatch(name):
+            if self.on(event):
+                self.notify(self.link_alert(event,target,info))
+            return
+        if info.get('reminder') and mute.get('until',0)>self.clock():
+            scope = mute['scope']
+            if scope=='all' or (mute['iface']==iface and (scope=='server' or
+                    mute['name']==(name if scope=='client' else info.get('group')))):
+                return
+        if info.get('label') or info.get('reminder'):
+            if self.on(event):
+                self.notify(self.link_alert(event,target,info))
+            return
+        # Compare actual sample times, even when a poll returned several cycles.
+        at = info.get('at',self.clock())
+        self.flush_link_alerts(at,(iface,name))
+        groups = self.state['link_groups']
+        grouped = False
+        for group in groups[:]:
+            if group['iface']!=iface or name not in group['remaining']:
+                continue
+            group['remaining'].remove(name)
+            if not group['remaining']:
+                groups.remove(group)
+            if event=='mon_back' and g.get('enabled') and self.on(event):
+                grouped = True
+                if not group['remaining'] and g.get('full'):
+                    self.grouped_message(iface,event,group['names'])
+                elif group['remaining'] and g.get('partial'):
+                    self.grouped_message(iface,'partial',[name])
+        if grouped or not self.on(event):
+            return
+        if g.get('enabled') and event in ('mon_down','mon_poor') and g.get(event[4:]):
+            bucket = self.state['link_pending'].setdefault(iface+'/'+event,dict(until=at+g['window'],rows={}))
+            bucket['rows'][name] = [target,info]
+        else:
+            self.notify(self.link_alert(event,target,info))
+
     def check_audit(self):
-        entries = self.ctl('audit-list').get('entries', [])
+        audit = self.ctl('audit-list')
+        self.service_alerts(audit.get('monitor_health',{}))
+        entries = audit.get('entries', [])
         seen = self.state.get('audit_seen')
         stamps = [str(e.get('timestamp', '')) for e in entries]
         if seen is None:
@@ -1740,6 +1833,7 @@ class Bot:
             return
         fresh = [e for e in entries if str(e.get('timestamp', '')) > seen]
         if not fresh:
+            self.flush_link_alerts(self.clock())
             return
         self.state['audit_seen'] = max(str(e.get('timestamp', '')) for e in fresh)
         failed = [e for e in fresh if e.get('event') == 'login_failed']
@@ -1761,8 +1855,8 @@ class Bot:
             who = str(entry.get('actor', ''))
             if event == 'login_success' and self.on('login'):
                 self.notify(self.t('n_login', target=target) + (self.t('n_by', who=html.escape(who)) if who else ''))
-            elif event in ('mon_down','mon_back','mon_poor','mon_ip') and self.on(event):
-                self.notify(self.link_alert(event,target,entry.get('monitor')))
+            elif event in ('mon_down','mon_back','mon_poor','mon_ip'):
+                self.monitor_event(event,target,entry.get('monitor'))
             elif event == 'firewall_reverted' and self.on('fw_undo'):
                 match = re.fullmatch(r'(awg[0-9]{1,2}) [\w-]+ ((?:UDP|TCP) \d+(?: (?:UDP|TCP) \d+)?) timeout', target)
                 if match:
@@ -1817,6 +1911,8 @@ class Bot:
                 self.notify(self.t('n_upload_failed', target=target))
             elif event == 'backup_verify_failed' and self.on('verify_failed'):
                 self.notify(self.t('n_verify_failed', target=target))
+
+        self.flush_link_alerts(self.clock())
 
     def config_shared(self, target):
         match = re.match(r'(awg[0-9]{1,2})/([A-Za-z0-9_-]{1,32}): ([0-9]+) networks, (notify|disable|rekey)$', target)
