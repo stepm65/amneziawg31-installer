@@ -429,7 +429,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
         elif tab=='update':
             body+=update_tab(request,t,lang,part)
         elif tab=='audit':
-            body+=audit_tab(request,t)
+            body+=nx_audit(request,t)
     except (RuntimeError,ValueError,KeyError,TypeError) as exc:
         return error_page(request,t('maintenance_error'),exc)
     if part and page_tab in ('backups','security','telegram'):

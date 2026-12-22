@@ -679,11 +679,13 @@ class MonitorView:
             raise HTTPException(404)
         if not self.ic and (view=='policy' or q.get('mode') and view=='work'):
             self.ic = next(iter(servers),'')
-        tabs = ('overview','incidents','policy','work','reports','service')
+        tabs = ('overview','incidents','policy','work','reports','service','pairs','sites')
         current = {'analysis':'incidents','prefs':'overview','guide':'overview'}.get(view,view)
         if current not in tabs:
             raise HTTPException(404)
-        nav = '<nav class="cp-tabs">'+''.join(f'<a href="/monitor?view={key}" {"aria-current=page" if key==current else ""}>{h(mt(key))}</a>' for key in tabs)+'</nav>'
+        nav = nx_tabs([(k,nx_t(self.req)(k) if k in ('pairs','sites') else mt(k),'/monitor?view='+k) for k in tabs],current)
+        if view in ('pairs','sites'):
+            return nx_monitor(self,servers,nav)
         failed,peers,events,works = [],[],[],[]
         data = {}
         more = False

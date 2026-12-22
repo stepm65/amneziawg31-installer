@@ -53,7 +53,7 @@ fi
 say 'Stopping services'
 # One unit per call: with several names systemctl gives up on the first unit
 # that does not exist (the backup timer is optional) and leaves the rest running.
-for unit in awg31-panel.service awg31-bot.service awg31-sampler.timer awg31-kernel-check.timer awg31-backup.timer awg31-helper.service; do
+for unit in awg31-panel.service awg31-bot.service awg31-network.service awg31-sampler.timer awg31-kernel-check.timer awg31-backup.timer awg31-helper.service; do
     systemctl disable --now "$unit" >/dev/null 2>&1 || :
 done
 for unit in awg31-panel.service awg31-sampler.service awg31-kernel-check.service awg31-backup.service; do
@@ -71,7 +71,7 @@ if [[ -f /etc/awg31-panel/firewall.json || -f /run/awg31-firewall-pending.json |
 fi
 rm -f /etc/systemd/system/awg31-firewall.service
 rm -f /run/awg31-port-health.json
-rm -f /etc/systemd/system/awg31-panel.service /etc/systemd/system/awg31-sampler.service \
+rm -f /etc/systemd/system/awg31-network.service /etc/systemd/system/awg31-panel.service /etc/systemd/system/awg31-sampler.service \
       /etc/systemd/system/awg31-sampler.timer /etc/systemd/system/awg31-kernel-check.service \
       /etc/systemd/system/awg31-kernel-check.timer /etc/systemd/system/awg31-backup.service \
       /etc/systemd/system/awg31-backup.timer /etc/systemd/system/awg31-bot.service /etc/systemd/system/awg31-helper.service

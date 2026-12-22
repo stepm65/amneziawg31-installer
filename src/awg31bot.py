@@ -1855,6 +1855,23 @@ class Bot:
             who = str(entry.get('actor', ''))
             if event == 'login_success' and self.on('login'):
                 self.notify(self.t('n_login', target=target) + (self.t('n_by', who=html.escape(who)) if who else ''))
+            elif event=='network_alert' and re.fullmatch(r'awg[0-9]{1,2}',target):
+                info = entry.get('monitor') or {}
+                ru = self.config.get('lang')=='ru'
+                titles = {'one':('Односторонний обмен','One-way traffic'),'quiet':('Нет ожидаемого трафика','Expected traffic absent'),
+                          'back':('Обмен восстановлен','Exchange restored'),'blocked':('Запрет FORWARD','FORWARD denied'),
+                          'conflict':('Новые замечания сети','New network issues'),'resolved':('Устранено замечаний','Network issues resolved')}
+                if info.get('kind') not in titles:
+                    continue
+                text = '<b>'+titles[info['kind']][not ru]+'</b> · '+target+'\n'+html.escape(info['label'])
+                if info.get('packets'):
+                    text+=' · '+html.escape(info['packets'])
+                url = self.config.get('monitor_options',{}).get('url','')
+                if info.get('link') and re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?',url):
+                    path = (f'/monitor?view=pairs&server={target}&id={int(info["pair"])}' if info.get('pair')
+                            else f'/servers/{target}/network?view=issues')
+                    text+=f'\n<a href="{html.escape(url+path)}">'+('Открыть' if ru else 'Open')+'</a>'
+                self.notify(text)
             elif event in ('mon_down','mon_back','mon_poor','mon_ip'):
                 self.monitor_event(event,target,entry.get('monitor'))
             elif event == 'firewall_reverted' and self.on('fw_undo'):

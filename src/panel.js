@@ -3303,3 +3303,318 @@ const awgChart = {
     finally {button.disabled = false;}
   });
 })();
+
+// Network tools. No polling, storage or event handlers outside these views.
+(() => {
+  const root=document.querySelector('.nx');
+  if (!root) return;
+  const one=(s,r=root)=>r.querySelector(s), all=(s,r=root)=>Array.from(r.querySelectorAll(s));
+  const read=(key,store=localStorage)=>{try{return JSON.parse(store.getItem('awg31.nx.'+key))||{};}catch{return {};}};
+  const save=(key,obj,store=localStorage)=>{try{store.setItem('awg31.nx.'+key,JSON.stringify(obj));}catch{}};
+  const pref=one('[data-nx-pref]'), pan=one('.nx-pan'), tree=one('.nx-tree');
+  if (pref) {
+    const field=pref.elements, scope=pref.dataset.nxPref, key=scope+location.pathname;
+    const restore=()=>{
+      const values=read(key);
+      for (const el of field) if (Object.hasOwn(values,el.name)) {
+        if (el.type==='checkbox') el.checked=values[el.name]; else el.value=values[el.name];
+      }
+    };
+    restore();
+    function prefs(){
+      for (const el of all('[data-nx-col]')) el.hidden=!field[el.dataset.nxCol]?.checked;
+      if (tree) {
+        tree.classList.toggle('nx-lr',field.layout.value==='lr'||(field.layout.value==='auto'&&innerWidth>700&&all('.nx-node').length>6));
+        for (const el of all('.nx-branch')) el.open=field.branches.checked;
+        for (const el of all('.nx-net')) el.open=field.hosts.checked;
+      }
+    }
+    prefs();
+    pref.addEventListener('submit',e=>{
+      e.preventDefault();
+      const obj={};
+      for (const el of field) if(el.name) obj[el.name]=el.type==='checkbox'?el.checked:el.value;
+      save(key,obj);location.reload();
+    });
+    pref.addEventListener('reset',()=>{save(key,{});save('position'+key,{});setTimeout(()=>location.reload(),0);});
+    const interval=Number(field.refresh.value);
+    let dirty=false;
+    root.addEventListener('input',()=>{dirty=true;});
+    if (interval>=15) setInterval(async()=>{
+      if (document.hidden||dirty||one('dialog[open]',document)||one('input:focus,select:focus')||document.fullscreenElement) return;
+      if (!tree) {
+        if (!one('details[open] form')) location.reload();
+        return;
+      }
+      try {
+        const res=await fetch(location.href,{cache:'no-store'});
+        if(!res.ok)return;
+        const page=new DOMParser().parseFromString(await res.text(),'text/html');
+        if(!one('.nx-tree',page)) return;
+        const fresh=all('.nx-node',page);
+        if(fresh.map(n=>n.dataset.name).join('|')!==all('.nx-node').map(n=>n.dataset.name).join('|'))return location.reload();
+        all('.nx-node').forEach((node,i)=>{
+          const expanded=all('details',node).map(d=>d.open);
+          const hit=node.classList.contains('nx-hit'),hidden=node.hidden;
+          const next=fresh[i];
+          node.replaceWith(next);next.hidden=hidden;next.classList.toggle('nx-hit',hit);
+          all('details',next).forEach((d,j)=>{if(j<expanded.length)d.open=expanded[j];});
+          all('[data-nx-col]',next).forEach(el=>{el.hidden=!field[el.dataset.nxCol].checked;});
+        });
+        rates();filter();
+        const stamp=one('[data-nx-time]');
+        if(stamp)stamp.textContent=new Date().toISOString().slice(0,19).replace('T',' ')+' UTC';
+      } catch {}
+    },interval*1000);
+    const previous=new Map();
+    function rates(){
+      const now=performance.now();
+      for(const node of all('.nx-node')){
+        const {name,rx,tx}=node.dataset, old=previous.get(name);
+        if(old&&rx>=old.rx&&tx>=old.tx){
+          const speed=(n,key)=>((n-old[key])*8/(now-old.at)/1000).toFixed(2);
+          one('[data-nx-col=speed] b',node).textContent='↓ '+speed(rx,'rx')+' ↑ '+speed(tx,'tx')+' Mbps';
+        }
+        previous.set(name,{rx:Number(rx),tx:Number(tx),at:now});
+      }
+    }
+    const form=one('[data-nx-filter]'), find=one('[data-nx-find]');
+    const matches=(ip,net)=>{
+      const number=s=>s.split('.').reduce((n,v)=>n*256+Number(v),0);
+      if(!/^\d{1,3}(\.\d{1,3}){3}$/.test(ip)||ip.split('.').some(v=>Number(v)>255))return false;
+      const [address,prefix]=net.trim().split('/');
+      return address && Math.floor(number(address)/2**(32-Number(prefix)))===Math.floor(number(ip)/2**(32-Number(prefix)));
+    };
+    const owns=(n,ip)=>n.dataset.ip===ip||n.dataset.net.split(',').some(net=>matches(ip,net));
+    function filter(){
+      const f=new FormData(form),states=f.getAll('state'),term=f.get('search').trim().toLowerCase();
+      for(const n of all('.nx-node')){
+        const d=n.dataset;
+        n.hidden=!!((!field.showoff.checked&&d.state==='off'&&!states.includes('off'))||(f.get('group')&&f.get('group')!==d.group)||
+          (states.length&&!states.includes(d.state))||(f.has('only')&&!d.net)||(term&&!(d.name+' '+d.ip+' '+d.net).toLowerCase().includes(term)&&!owns(n,term)));
+      }
+      one('[data-nx-total]').textContent=all('.nx-node:not([hidden])').length+' / '+all('.nx-node').length;
+    }
+    if (tree){
+      rates();
+      const position=read('position'+key),stored=read('filters'+key,sessionStorage);
+      if(!location.search.includes('client='))for(const e of form.elements)if(stored[e.name]){
+        if(e.type==='checkbox')e.checked=stored[e.name].includes(e.value);else e.value=stored[e.name][0];
+      }
+      filter();
+      const zoom=n=>{
+        const scale=Math.min(2,Math.max(.35,n));
+        tree.style.zoom=String(scale);one('[data-nx-scale]').textContent=Math.round(100*scale)+' %';
+      };
+      const fit=()=>{tree.style.zoom='1';zoom(Math.min(1,pan.clientWidth/tree.scrollWidth));};
+      field.zoom.value==='fit'?fit():zoom(field.zoom.value==='last'?position.zoom||1:1);
+      if(field.remember.checked)pan.scrollTo(position.x||0,position.y||0);
+      const remember=()=>save('position'+key,{x:pan.scrollLeft,y:pan.scrollTop,zoom:Number(tree.style.zoom)});
+      pan.addEventListener('scroll',remember);
+      form.onsubmit=e=>{
+        e.preventDefault();filter();dirty=false;
+        const fd=new FormData(form);
+        save('filters'+key,fd.has('keep')?Object.fromEntries(Array.from(fd.keys(),k=>[k,fd.getAll(k)])):{},sessionStorage);
+        form.closest('details').open=false;fit();
+      };
+      form.onreset=()=>{save('filters'+key,{},sessionStorage);setTimeout(()=>{form.elements.search.value='';filter();dirty=false;fit();},0);};
+      find.onsubmit=e=>{
+        e.preventDefault();
+        const ip=find.elements.host.value.trim(),out=one('output',find);
+        const found=all('.nx-node').filter(n=>owns(n,ip)&&(!find.elements.visible.checked||!n.hidden));
+        all('.nx-node').forEach(n=>n.classList.toggle('nx-hit',found.includes(n)));
+        out.replaceChildren();
+        if(!found.length)out.textContent=ip+' → —';
+        for(const n of found){
+          n.hidden=false;
+          const link=document.createElement('a');
+          link.className='quiet-link';link.textContent=n.dataset.name+' → '+ip+' › ';
+          link.href=one('.nx-head a',n).getAttribute('href')+'/diagnostics?host='+encodeURIComponent(ip===n.dataset.ip?'':ip)+'#nx-smart';
+          out.append(link);n.scrollIntoView({block:'nearest',inline:'center'});
+        }
+        dirty=false;
+      };
+      for(const button of all('[data-nx-tool]'))button.onclick=()=>{
+        const action=button.dataset.nxTool;
+        if(action==='full'){
+          if(document.fullscreenElement)document.exitFullscreen();else pan.closest('.mb-card').requestFullscreen?.();
+        }else if(action==='fit')fit();else zoom(Number(tree.style.zoom)+(action==='plus'?.1:-.1));
+        remember();
+      };
+      let drag;
+      pan.addEventListener('pointerdown',e=>{
+        if(e.pointerType!=='mouse'||e.target.closest('a,button,summary'))return;
+        drag=[e.clientX+pan.scrollLeft,e.clientY+pan.scrollTop];pan.setPointerCapture(e.pointerId);e.preventDefault();
+      });
+      pan.onpointermove=e=>{if(drag)pan.scrollTo(drag[0]-e.clientX,drag[1]-e.clientY);};
+      pan.onlostpointercapture=()=>{drag=null;};
+    }
+  }
+  const ends=one('[data-nx-nets]');
+  if(ends){
+    const nets=JSON.parse(ends.dataset.nxNets), form=ends.closest('form'), f=form.elements;
+    function refresh(values={}){
+      for(const k of ['a','b']){
+        const select=f[k+'net'],old=values[k]||select.value;
+        select.replaceChildren(...(nets[f[k].value]||[]).map(s=>new Option(s,s,false,s===old)));
+        select.closest('label').hidden=f.kind.value!=='lan';
+        f[k+'ip'].closest('label').hidden=f.kind.value!=='hosts';
+        f[k+'ip'].required=f.kind.value==='hosts';
+      }
+      if(f.ping)f.ping.closest('label').hidden=f.kind.value==='lan';
+    }
+    ends.onchange=()=>refresh();
+    one('[data-nx-swap]').onclick=()=>{
+      const values={a:f.bnet.value,b:f.anet.value};
+      for(const suffix of ['','ip']){
+        const a=f['a'+suffix],b=f['b'+suffix];[a.value,b.value]=[b.value,a.value];
+      }
+      refresh(values);
+    };
+    refresh();
+    const savePair=one('[data-nx-savepair]');
+    if(savePair)savePair.onclick=()=>{
+      const query=new URLSearchParams({view:'pairs',new:'1',server:f.iface.value});
+      for(const k of ['a','b','aip','bip','anet','bnet','kind'])query.set(k,f[k].value);
+      location.href='/monitor?'+query;
+    };
+  }
+  const form=one('[data-nx-op=route],[data-nx-op=smart]');
+  if(!form)return;
+  const smart=form.dataset.nxOp==='smart', f=form.elements;
+  const output=one('[data-nx-result]'),t=JSON.parse(output.dataset.nxResult);
+  const progress=one('progress',output),box=one('[role=status]',output);
+  const stop=one('[data-nx-do=stop]'),extend=one('[data-nx-do=extend]'),download=one('[data-nx-do=report]');
+  const info=smart?JSON.parse(root.dataset.info):{};
+  const date=v=>v?new Date(v*1000).toISOString().slice(0,19).replace('T',' ')+' UTC':'—';
+  const platformKey='platform.'+f.iface.value+'.'+f.a.value;
+  const flag=name=>one('input[name="'+name+'"]',root)?.checked;
+  let data,first,flows,elapsed,report,stopping=false,running=false;
+  function platform(){
+    all('[data-nx-os]').forEach(p=>{p.hidden=p.dataset.nxOs!==f.platform.value;});
+    save(platformKey,{name:f.remember.checked?f.platform.value:''});
+  }
+  if(smart){
+    const os=read(platformKey).name;
+    if(os){f.platform.value=os;f.remember.checked=true;}
+    platform();
+    f.platform.onchange=platform;f.remember.onchange=platform;
+  }
+  function preview(){
+    if(!report)return '';
+    const selected={};
+    for(const [key,value] of Object.entries(report)){
+      if(!smart||key==='time'||(key==='client'?!flag('redact'):flag(key)))selected[key]=value;
+    }
+    const text=smart&&one('[name=format]').value==='txt'?
+      Object.entries(selected).map(([k,v])=>k+' · '+(Array.isArray(v)?v.join('\n'):v)).join('\n'):JSON.stringify(selected,null,2);
+    if(smart)one('[data-nx-preview]').textContent=text;
+    return text;
+  }
+  function render(){
+    const smartRoute=first.routes||[],echo=first.echoes||[],fw=first.firewall||[];
+    const bool=v=>v===true?t.yes:v===false?t.no:t.unknown;
+    const directions=data.get('direction')==='out'?[0]:data.get('direction')==='in'?[1]:[0,1];
+    let verdict=t.partial;
+    const lines=[],checks=[];
+    const row=(s,cls='')=>{const el=document.createElement('div');el.className=cls;el.textContent=s;box.append(el);};
+    box.replaceChildren();
+    if(smart&&data.has('hs'))checks.push('VPN · '+info.hs);
+    if(smart&&data.has('config'))checks.push('Config · '+info.config);
+    const names=smart?[t.vpn,t.host]:[data.get('a'),data.get('b')];
+    for(const [i,r] of smartRoute.entries())checks.push(names[i]+' · '+t.routes+' · '+bool(r));
+    if('forward' in first)checks.push(t.forward+' · '+bool(first.forward));
+    if(data.has('firewall')&&!fw.length)checks.push(t.noactive);
+    for(const i of directions){
+      if(!fw[i])continue;
+      const trace=first.details?.[i];
+      checks.push(names[i]+' → '+names[1-i]+' · FORWARD · '+(fw[i]==='unknown'?t.unknown:fw[i].toUpperCase())+
+        (trace?.length&&trace[2]===fw[i]?' · '+trace[0]+' № '+trace[1]:''));
+    }
+    echo.forEach((v,i)=>{
+      if(!(data.has(smart&&i===1?'hosts':'ping'))||data.get('kind')==='lan')return;
+      lines.push(names[i]+' · ICMP · '+(v?v.received+'/'+first.count+' · '+(v.avg??'—')+' ms · '+t.loss+' '+v.loss+' %':t.none));
+    });
+    if(!smart&&flows){
+      const seen=directions.filter(i=>flows[i][0]>0);
+      verdict=seen.length===2?t.both:seen.length?t.one:t.empty;
+      if(directions.length===1&&seen.length)verdict=directions[0]===0?t.out:t.in;
+      for(const i of directions){
+        const [n,bytes,last]=flows[i];
+        lines.push(names[i]+' → '+names[1-i]+' · '+n+' '+t.packets+' · '+bytes+' '+t.bytes+' · '+date(last));
+      }
+    }else if(smart){
+      if(echo[0]?.received===0)verdict=t.vpnfail;
+      else if(echo[0]?.received&&echo[1]?.received===0)verdict=t.lanfail;
+      else if(echo[0]?.received&&(!data.get('aip')||!data.has('hosts')||echo[1]?.received))verdict=t.smartok;
+      if(smartRoute.includes(false))verdict=t.noroute;
+    }
+    if(!smart&&directions.some(i=>['drop','reject'].includes(fw[i])))checks.push(t.blocked);
+    row(verdict,'mb-box');
+    for(const s of [...lines,...checks])row(s);
+    if(verdict===t.one)row(t.onehint);
+    if(verdict===t.empty)row(t.emptyhint);
+    report={time:date(first.at),client:smart?[data.get('a'),info.vpn,data.get('aip')]:[...names,data.get('aip'),data.get('bip'),data.get('anet'),data.get('bnet')],
+      conclusion:verdict,measure:lines,routes:checks};
+    if(smart){
+      report.version=info.version;
+      report.advice=one('[data-nx-os]:not([hidden])')?.textContent||'';
+      report.events=(first.events||[]).map(e=>date(e.start)+' · '+e.kind);
+    }else report.seconds=elapsed;
+    preview();
+  }
+  async function run(more){
+    if(running)return;
+    if(!more){
+      data=new FormData(form);elapsed=0;first=null;report=null;
+      flows=[[0,0,0],[0,0,0]];
+      if(smart)data.set('events','1');
+    }
+    const duration=smart?10:more?60:Number(data.get('seconds'));
+    const offset=elapsed;
+    running=true;stopping=false;
+    const controls=all('input,button,select',form).filter(el=>!el.disabled);
+    controls.forEach(el=>{el.disabled=true;});
+    output.hidden=false;stop.hidden=smart;extend.hidden=true;download.hidden=true;
+    progress.hidden=false;progress.max=duration;progress.value=0;
+    box.textContent=t.running;
+    const start=Date.now();
+    const timer=setInterval(()=>{
+      const now=Math.min(duration,Math.floor((Date.now()-start)/1000));
+      progress.value=now;
+      stop.textContent=t.stop+' · '+now+' / '+duration+' s';
+    },300);
+    try{
+      do{
+        const res=await fetch(form.action,{method:'POST',body:data});
+        const result=await res.json();
+        if(!res.ok||result.status!=='done')throw Error(result.error||t[result.status]||t.error);
+        if(!first){first=result;data.set('token',result.token);}
+        if(!smart){
+          elapsed+=15;
+          if(!result.flows)flows=null;
+          else if(flows)result.flows.forEach(([n,b,last],i)=>{
+            flows[i][0]+=n;flows[i][1]+=b;flows[i][2]=Math.max(last,flows[i][2]);
+          });
+        }
+        render();
+      }while(!smart&&!stopping&&elapsed-offset<duration);
+      extend.hidden=smart;download.hidden=false;
+    } catch(err){box.textContent=err.message||t.error;}
+    finally{
+      clearInterval(timer);progress.hidden=true;stop.hidden=true;stop.disabled=false;
+      controls.forEach(el=>{el.disabled=false;});running=false;
+    }
+  }
+  form.addEventListener('submit',e=>{e.preventDefault();run(false);});
+  form.addEventListener('change',()=>{if(!running){output.hidden=true;report=null;if(smart)one('[data-nx-preview]').textContent='';}});
+  root.addEventListener('change',preview);
+  stop.onclick=()=>{stopping=true;stop.disabled=true;};
+  extend.onclick=()=>run(true);
+  download.onclick=()=>{
+    const blob=new Blob([preview()],{type:'text/plain;charset=utf-8'});
+    const a=document.createElement('a');a.href=URL.createObjectURL(blob);
+    a.download='awg31-network.'+(smart?one('[name=format]').value:'json');a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  };
+})();

@@ -238,7 +238,7 @@ def network_page(request, state, t):
         first = next((p['name'] for p in peers if p['name']==only), peers[0]['name'] if peers else '')
         path = prefix+'/clients/'+quote(first,safe='')+'/diagnostics'
         content += path_dialog(request,path,state,first,'',t,on_map=True)
-    return page(t('map_network'), content, request)
+    return page(t('map_network'), nx_network(request,state,content), request)
 
 
 def peer_checks(state, peer, t, lang):
@@ -675,6 +675,7 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
     content = f'''<div class="nm-stack" id="cp-diagnostics">
       <section class="card nm-card"><div class="nm-bar" data-cp="summary"><h2>{icon('activity')} {h(t('map_diag'))}</h2><span id="cp-summary" data-warnings="{warnings}">{h(summary)}</span></div>
       <p class="nm-sub" data-cp="summary">{ts}</p>
+      {nx_smart(request,state,peer) if is_admin(request) else ''}
       <div id="cp-attention" data-cp="summary">{attention}</div>
       {suite if mtu else ''}{rows}<div class="nm-row nm-actions">
       {'' if mtu else suite}

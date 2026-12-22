@@ -2613,6 +2613,50 @@ css="""
 #fw-flow .changes{margin:16px 0}
 }
 
+/* Site tools only. Use the existing surface and status tokens in both themes. */
+.nx{min-width:0;margin-block:0 16px}
+.nx [hidden]{display:none!important}
+.nx .nx-detail{min-width:0;border:1px solid var(--line);border-radius:14px;padding:12px 15px}
+.nx summary{font-weight:600;cursor:pointer}
+.nx summary:hover{color:var(--warn)}
+.nx summary+.mb-stack,.nx details[open]>form{margin-top:16px}
+.nx .mb-card,.nx .mb-stack{min-width:0}
+.nx .nx-detail form,.nx .nx-detail .mb-stack{min-width:0;max-width:100%}
+.nx progress{width:100%;accent-color:var(--warn)}
+.nx pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:360px;overflow:auto}
+.nx .nx-pan{overflow:auto;max-height:70vh;min-height:290px;scrollbar-width:thin;cursor:grab;overscroll-behavior:contain}
+.nx .nx-pan:active{cursor:grabbing}
+.nx .nx-tree{display:flex;flex-direction:column;align-items:center;width:max-content;min-width:100%;padding:14px;gap:40px}
+.nx .nx-root,.nx .nx-head,.nx .nx-net,.nx .nx-host{border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--panel-2)}
+.nx .nx-root,.nx .nx-head,.nx .nx-host{display:grid;gap:9px;justify-items:stretch}
+.nx .nx-root{background:var(--warn-soft);border-color:var(--warn);min-width:208px;justify-items:center;position:relative}
+.nx .nx-node{width:220px;position:relative;display:grid;gap:10px;align-content:start}
+.nx .nx-node[data-state=down] .nx-head{border-color:var(--crit)}
+.nx .nx-node[data-state=poor] .nx-head,.nx .nx-node[data-state=lan] .nx-head{border-color:var(--warn)}
+.nx .nx-node.nx-hit .nx-head{outline:3px solid var(--warn);outline-offset:3px}
+.nx .nx-net,.nx .nx-host{font-size:13px;margin-top:8px;padding:10px}
+.nx .nx-branch{font-size:13px}
+.nx .nx-branches{display:flex;gap:20px;align-items:start;position:relative}
+.nx .nx-branches:before,.nx .nx-root:after,.nx .nx-node:before{content:"";position:absolute;background:var(--muted);opacity:.55}
+.nx .nx-root:after,.nx .nx-node:before{left:50%;width:1px;height:20px;top:-20px}
+.nx .nx-root:after{top:100%}
+.nx .nx-branches:before{height:1px;left:110px;right:110px;top:-20px}
+.nx .nx-tree.nx-lr{flex-direction:row}
+.nx .nx-lr .nx-branches{flex-direction:column}
+.nx .nx-lr .nx-branches:before{width:1px;left:-20px;top:0;bottom:0;height:auto}
+.nx .nx-lr .nx-node:before,.nx .nx-lr .nx-root:after{height:1px;width:20px;top:50%;left:-20px}
+.nx .nx-lr .nx-root:after{left:100%}
+.nx .nx-chart{display:flex;gap:2px;min-height:32px}
+.nx .nx-chart a{flex:1;background:currentColor;border-radius:4px;opacity:.8}
+.nx .nx-chart a:hover{opacity:1}
+.nx .mb-card:fullscreen{overflow:auto;border-radius:0;background:var(--panel)}
+.nx .mb-table td{overflow-wrap:anywhere;white-space:normal;max-width:450px}
+@media(max-width:680px){
+.nx .nx-tree:not(.nx-lr) .nx-branches{flex-direction:column;align-items:stretch}
+.nx .nx-tree:not(.nx-lr) .nx-branches:before{display:none}
+.nx .nx-detail{padding:10px}
+.nx .mb-table td{max-width:none}
+}
 .mb-stack,.cp .mb-card{display:grid;grid-template-columns:minmax(0,1fr);gap:17px;min-width:0;align-content:start;overflow-wrap:anywhere}
 .mb-stack[hidden],.mb-stack [hidden],#mb-root [hidden]{display:none}
 .mb-stack .field,.mb-stack .check-field,.mb-card .field,.mb-card .check-field{margin:0;min-width:0}
@@ -4028,6 +4072,17 @@ css="""
 #fw-flow .face .mono{color:var(--a)}
 #fw-flow .pending .ip:has(+form){border-bottom:1px solid var(--line)}
 #fw-flow .pending .ip strong{color:var(--g)}
+.nx .nx-detail{border:1px solid var(--line)}
+.nx summary:hover{color:var(--warn-ink,var(--warn))}
+.nx progress{accent-color:var(--warn)}
+.nx .nx-root,.nx .nx-head,.nx .nx-net,.nx .nx-host{border:1px solid var(--line);background:var(--panel-2)}
+.nx .nx-root{background:var(--warn-soft);border-color:var(--warn)}
+.nx .nx-node[data-state=down] .nx-head{border-color:var(--crit)}
+.nx .nx-node[data-state=poor] .nx-head,.nx .nx-node[data-state=lan] .nx-head{border-color:var(--warn)}
+.nx .nx-node.nx-hit .nx-head{outline:3px solid var(--warn-ink,var(--warn))}
+.nx .nx-branches:before,.nx .nx-root:after,.nx .nx-node:before{background:var(--muted)}
+.nx .nx-chart a{background:currentColor}
+.nx .mb-card:fullscreen{background:var(--panel)}
 .mb-stack small,.mb-card small{color:var(--muted)}
 .mb-stats>div{border-left:1px solid var(--stroke)}
 .mb-stats>div:nth-child(4n+1){border:0}

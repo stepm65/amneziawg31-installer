@@ -847,10 +847,49 @@ def monitor_all():
             list(pool.map(check,names[offset:]+names[:offset]))
 
 
+def nx_watch():
+    """Only start scoped workers for servers with an explicit schedule or a saved pair."""
+    import threading
+    admin = load_source('awg31admin',Path(__file__).with_name('awg31admin.py'))
+    threads = {}
+    def worker(iface):
+        while exists(iface):
+            try:
+                db = sqlite3.connect(db_path(iface).resolve().as_uri()+'?mode=ro',uri=True,timeout=2)
+                try:
+                    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='nx_pairs'").fetchone():
+                        return
+                    active = db.execute('SELECT 1 FROM nx_pairs LIMIT 1').fetchone()
+                    cfg = db.execute('SELECT body FROM nx_config WHERE id=1').fetchone()
+                    rules = json.loads(cfg[0])['rules'] if cfg else {}
+                    queued = db.execute('SELECT 1 FROM nx_config WHERE id=2').fetchone()
+                    if not (active or queued or rules.get('period') or rules.get('changed')):
+                        return
+                finally:
+                    db.close()
+                start = time.monotonic()
+                for alert in child(iface,'nx-cycle',{}):
+                    admin.audit({'event':'network_alert','target':iface},monitor=alert)
+                time.sleep(max(0,60-(time.monotonic()-start)))
+            except (OSError,ValueError,RuntimeError,sqlite3.Error,subprocess.TimeoutExpired) as exc:
+                print(f'{iface} site monitor: {exc}',file=sys.stderr)
+                return
+    while True:
+        for iface in interfaces():
+            if iface not in threads or not threads[iface].is_alive():
+                threads[iface] = threading.Thread(target=worker,args=(iface,),daemon=True)
+                threads[iface].start()
+        time.sleep(20)
+
+
 def cli():
     """The command line: one operation, JSON on stdout, {"error": ...} on stderr. awg31helper calls this too."""
     try:
         BASE.mkdir(parents=True,exist_ok=True)
+        if sys.argv[1:]==['network-watch']:
+            if os.geteuid()!=0: raise PermissionError('Root required')
+            nx_watch()
+            return
         if sys.argv[1:]==['monitor-all']:
             if os.geteuid()!=0: raise PermissionError('Root required')
             monitor_all()

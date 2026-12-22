@@ -1,0 +1,16 @@
+[Unit]
+Description=AmneziaWG site-to-site monitoring
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/awg31mgr network-watch
+Restart=on-failure
+RestartSec=10
+PrivateTmp=true
+ProtectHome=true
+NoNewPrivileges=true
+Nice=10
+
+[Install]
+WantedBy=multi-user.target

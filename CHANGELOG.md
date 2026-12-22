@@ -3,6 +3,10 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.15.0] — 2026-12-22
+
+- The network map keeps its list and adds a diagram, a path check for VPN and LAN, and routing conflict checks. Monitoring adds Sites and Network health. Client diagnostics include platform hints and redacted reports. Network changes in the audit log can be compared and client addressing restored after review.
+
 ## [1.14.1] — 2026-12-22
 
 - Monitoring now explains each status and shows an hourly trend, last reply and next check. Run VPN-only or VPN and LAN checks on selected clients.
