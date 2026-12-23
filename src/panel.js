@@ -7,11 +7,28 @@
   if(/^[A-Za-z0-9_+\-/]{1,60}$/.test(zone)&&!document.cookie.split('; ').includes('awg31_tz='+zone))
     document.cookie='awg31_tz='+zone+'; Path=/; Max-Age=31536000; SameSite=Lax';
 })();
+// 1.22: dates and times as the server writes them (nice_moment in panelkit.py): 23 дек 22:00, Dec 23, 10:00 PM.
+const awgWhen = (date, form = 'dt') => {
+  const english = document.documentElement.lang === 'en', two = (n) => String(n).padStart(2, '0');
+  const months = english ? ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+    : ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
+  let day = '', clock = '';
+  if (form[0] === 'd') {
+    const month = months[date.getMonth()], year = date.getFullYear() !== new Date().getFullYear() ? date.getFullYear() : '';
+    day = english ? `${month} ${date.getDate()}${year && `, ${year}`}` : `${date.getDate()} ${month}${year && ` ${year}`}`;
+    if (form !== 'd' && (english || year)) day += ',';
+  }
+  if (form.includes('t')) {
+    const hour = date.getHours(), rest = `:${two(date.getMinutes())}${form.endsWith('s') ? `:${two(date.getSeconds())}` : ''}`;
+    clock = english ? `${hour % 12 || 12}${rest} ${hour > 11 ? 'PM' : 'AM'}` : two(hour) + rest;
+  }
+  return [day, clock].filter(Boolean).join(' ').replaceAll(' ', '\u00a0');
+};
+
 function localStamp(date){
-  const offset=-date.getTimezoneOffset(),part=n=>String(n).padStart(2,'0');
+  const offset=-date.getTimezoneOffset();
   const rest=Math.abs(offset)%60,hours=Math.floor(Math.abs(offset)/60);
-  return date.getFullYear()+'-'+part(date.getMonth()+1)+'-'+part(date.getDate())+' '+part(date.getHours())+':'+part(date.getMinutes())+':'+
-    part(date.getSeconds())+' UTC'+(offset?(offset>0?'+':'−')+hours+(rest?':'+part(rest):''):'');
+  return awgWhen(date)+' UTC'+(offset?(offset>0?'+':'−')+hours+(rest?':'+String(rest).padStart(2,'0'):''):'');
 }
 
 // Server-rendered forms work without JS. Only the server can commit or revert a trial.
@@ -412,17 +429,74 @@ const awgChart = {
   const byId = (id) => document.getElementById(id);
   let redirectedForLogin = false;
   const nativeFetch = window.fetch.bind(window);
-  window.fetch = async (...args) => {
-    const response = await nativeFetch(...args);
+  // 1.22: a request that the page makes by itself is marked, and the server does not take it for somebody working.
+  const reloaded = document.cookie.includes('awg31_auto=1');
+  document.cookie = 'awg31_auto=; Path=/; Max-Age=0; SameSite=Strict';
+  let touched = reloaded ? 0 : Date.now(), counted = Date.now(), leaving = '';
+  const [every, idleLeft, limitLeft] = (document.body.dataset.session || '').split('|').map((x) => x === '' ? null : Number(x));
+  let idleEnd = idleLeft === null || idleLeft === undefined ? 0 : Date.now() + idleLeft * 1000;
+  let limitEnd = limitLeft === null || limitLeft === undefined ? 0 : Date.now() + limitLeft * 1000;
+  window.fetch = async (input, init = {}) => {
+    const automatic = init.automatic ?? Date.now() - touched > 15000;
+    const headers = new Headers(init.headers);
+    if (automatic) headers.set('X-AWG31-Auto', '1');
+    const response = await nativeFetch(input, {...init, headers});
     if (response.status === 401 && !redirectedForLogin) {
       redirectedForLogin = true;
       const next = window.location.pathname + window.location.search;
-      window.location.assign('/login?next=' + encodeURIComponent(next));
-    }
+      window.location.assign('/login?next=' + encodeURIComponent(next) + (leaving && '&why=' + leaving));
+    } else if (!automatic && every) { counted = Date.now(); idleEnd = counted + every * 1000; }
     return response;
   };
+  if (document.body.dataset.session) {
+    const russian = document.documentElement.lang === 'ru';
+    const ask = async (automatic) => {
+      try {
+        const reply = await window.fetch('/api/session', {cache: 'no-store', credentials: 'same-origin', automatic});
+        if (!reply.ok) return;
+        const left = await reply.json();
+        idleEnd = left.idle === null ? 0 : Date.now() + left.idle * 1000;
+        limitEnd = left.limit === null ? 0 : Date.now() + left.limit * 1000;
+        tick();
+      } catch { /* no connection: the next second tries again */ }
+    };
+    let bar = null, asked = 0, dismissed = false;
+    const make = (kind) => {
+      bar?.remove();
+      bar = document.createElement('div');
+      bar.className = 'session-bar'; bar.dataset.kind = kind;
+      bar.setAttribute('role', 'alertdialog');
+      bar.innerHTML = '<div><strong></strong><small></small></div><div><button type="button" class="btn btn-secondary" data-leave></button><button type="button" class="btn btn-primary" data-stay></button></div>';
+      bar.querySelector('small').textContent = kind === 'idle' ? (russian ? 'Вы давно ничего не делали.' : 'You have not done anything for a while.')
+        : (russian ? 'Срок сессии подходит к концу. Сохраните то, что набрали.' : 'The session is reaching its limit. Save what you have typed.');
+      bar.querySelector('[data-leave]').textContent = russian ? 'Выйти' : 'Sign out';
+      bar.querySelector('[data-stay]').textContent = kind === 'idle' ? (russian ? 'Остаться' : 'Stay') : (russian ? 'Понятно' : 'Got it');
+      bar.querySelector('[data-leave]').addEventListener('click', () => location.assign('/logout'));
+      bar.querySelector('[data-stay]').addEventListener('click', () => { if (kind === 'idle') ask(false); else dismissed = true; bar.remove(); bar = null; });
+      document.body.append(bar);
+    };
+    const tick = () => {
+      const now = Date.now(), idle = idleEnd ? idleEnd - now : Infinity, limit = limitEnd ? limitEnd - now : Infinity;
+      const kind = limit < 300000 && limit <= idle ? 'limit' : idle < 60000 ? 'idle' : '', left = Math.min(idle, limit);
+      // Another tab may have been used since: before the warning and at the end the server is asked.
+      if (kind && now - asked > (left > 0 ? 20000 : 3000)) { asked = now; leaving = left <= 0 ? kind : ''; ask(true); return; }
+      if (!kind || !('sessionWarn' in document.body.dataset) || (kind === 'limit' && dismissed)) { bar?.remove(); bar = null; return; }
+      if (bar?.dataset.kind !== kind) make(kind);
+      const seconds = Math.max(0, Math.ceil(left / 1000)), clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+      bar.querySelector('strong').textContent = (kind === 'idle' ? (russian ? 'Выход через ' : 'Signing out in ') : (russian ? 'Войти заново нужно через ' : 'Sign in again in ')) + clock;
+    };
+    // Work on a page that sends nothing: the server hears of it once a minute, and more often when the time is short.
+    const worked = (event) => {
+      touched = Date.now();
+      if (event.target.closest?.('.session-bar') || !every) return;
+      if (touched - counted > Math.min(60000, every * 200) || bar?.dataset.kind === 'idle') { counted = touched; ask(false); }
+    };
+    for (const kind of ['pointerdown', 'keydown', 'wheel', 'touchmove']) document.addEventListener(kind, worked, {passive: true, capture: true});
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) tick(); });
+    setInterval(tick, 1000);
+  }
   byId('refresh-page')?.addEventListener('click', () => window.location.reload());
-  for (const button of document.querySelectorAll('[data-expiry-open]')) {
+  const attachCalendar = (button) => {
     const field = byId(button.dataset.expiryOpen);
     const calendar = byId(button.getAttribute('aria-controls'));
     const russian = calendar.lang === 'ru';
@@ -467,7 +541,7 @@ const awgChart = {
       field.focus();
     }
     function renderCalendar() {
-      calendar.querySelector('strong').textContent = month.toLocaleDateString(locale, {month:'long', year:'numeric'});
+      calendar.querySelector('strong').textContent = month.toLocaleDateString(locale, {month:'long', year:'numeric'}).replace(/\s*г\.$/, '');
       previous.disabled = month.getFullYear() === 1 && month.getMonth() === 0;
       next.disabled = month.getFullYear() === 9999 && month.getMonth() === 11;
       days.replaceChildren();
@@ -552,7 +626,98 @@ const awgChart = {
       if (event.relatedTarget && !field.parentElement.contains(event.relatedTarget)) closeCalendar();
     });
     button.hidden = false;
+  };
+  for (const button of document.querySelectorAll('[data-expiry-open]')) attachCalendar(button);
+
+  // 1.22: a browser draws its own time field in its own language, so a Russian page could show AM and PM.
+  // The field stays in the form and carries the value; beside it stand a date and lists of hours and minutes
+  // in the language of the page. Without scripts the browser's own field works as before.
+  const russianPage = document.documentElement.lang === 'ru';
+  let clockFields = 0;
+  function clockField(source) {
+    source.dataset.clock = '1';
+    const two = (n) => String(n).padStart(2, '0');
+    const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    const dated = source.type !== 'time', timed = source.type !== 'date', needed = source.required;
+    const name = source.closest('label')?.querySelector('span')?.textContent || source.getAttribute('aria-label') || '';
+    const box = document.createElement('span');
+    box.className = 'clock-field';
+    let date, hour, minute, half;
+    const list = (items, title) => {
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', name + ', ' + title);
+      if (!needed && !dated) select.append(new Option('—', ''));
+      for (const [value, text] of items) select.append(new Option(text, value));
+      return select;
+    };
+    if (dated) {
+      const holder = document.createElement('span'), id = 'clock-date-' + (++clockFields);
+      holder.className = 'expiry-input clock-date';
+      holder.innerHTML = `<input id="${id}" autocomplete="off" inputmode="numeric" maxlength="10">` +
+        `<button type="button" class="expiry-calendar-button" data-expiry-open="${id}" aria-expanded="false" aria-controls="${id}-calendar" ` +
+        `aria-haspopup="dialog" hidden><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" ` +
+        `stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg></button>` +
+        `<span id="${id}-calendar" class="expiry-calendar" role="dialog" hidden></span>`;
+      date = holder.querySelector('input');
+      date.placeholder = russianPage ? 'ДД.ММ.ГГГГ' : 'YYYY-MM-DD';
+      date.required = needed;
+      const word = russianPage ? 'Календарь' : 'Calendar';
+      holder.querySelector('button').setAttribute('aria-label', word);
+      holder.lastElementChild.setAttribute('aria-label', word);
+      holder.lastElementChild.lang = document.documentElement.lang;
+      box.append(holder);
+    }
+    if (timed) {
+      hour = list(russianPage ? Array.from({length: 24}, (_, n) => [n, two(n)]) : [12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((n) => [n % 12, String(n)]), russianPage ? 'часы' : 'hours');
+      minute = list(Array.from({length: 60}, (_, n) => [n, two(n)]), russianPage ? 'минуты' : 'minutes');
+      const colon = document.createElement('b');
+      colon.textContent = ':';
+      box.append(hour, colon, minute);
+      if (!russianPage) { half = list([[0, 'AM'], [12, 'PM']], 'AM or PM'); if (half.options.length > 2) half.options[0].remove(); box.append(half); }
+    }
+    const show = () => {                                   // the form's value -> what is seen
+      const found = /^(?:(\d{4})-(\d\d)-(\d\d))?T?(?:(\d\d):(\d\d))?/.exec(native.get.call(source)) || [];
+      if (date) { date.value = found[1] ? (russianPage ? `${found[3]}.${found[2]}.${found[1]}` : `${found[1]}-${found[2]}-${found[3]}`) : ''; date.setCustomValidity(''); }
+      if (!timed) return;
+      const blank = dated ? 0 : '';
+      minute.value = found[5] ? Number(found[5]) : blank;
+      hour.value = found[4] ? (russianPage ? Number(found[4]) : Number(found[4]) % 12) : blank;
+      if (half) half.value = Number(found[4] || 0) > 11 ? 12 : 0;
+    };
+    const take = () => {                                   // what is chosen -> the form's value
+      let day = '', clock = '', wrong = false;
+      if (date && date.value.trim()) {
+        const local = /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(date.value.trim()), iso = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(date.value.trim());
+        const [y, m, d] = local ? [local[3], local[2], local[1]] : iso ? iso.slice(1) : [];
+        const real = y && new Date(Number(y), Number(m) - 1, Number(d));
+        wrong = !real || real.getMonth() !== Number(m) - 1 || real.getDate() !== Number(d);
+        if (!wrong) day = `${y}-${two(m)}-${two(d)}`;
+      }
+      if (timed && hour.value !== '' && minute.value !== '') clock = `${two(Number(hour.value) + Number(half?.value || 0))}:${two(minute.value)}`;
+      date?.setCustomValidity(wrong ? (russianPage ? 'Введите дату в виде ДД.ММ.ГГГГ' : 'Enter the date as YYYY-MM-DD') : '');
+      native.set.call(source, dated && !day ? '' : !timed ? day : dated ? `${day}T${clock || '00:00'}` : clock);
+    };
+    // A page that sets the field itself (clears a filter, resets a form) changes what is seen too.
+    Object.defineProperty(source, 'value', {configurable: true, get: () => native.get.call(source), set: (value) => { native.set.call(source, value); show(); }});
+    source.form?.addEventListener('reset', () => setTimeout(show));
+    source.required = false;
+    source.classList.add('clock-source');
+    source.tabIndex = -1;
+    source.setAttribute('aria-hidden', 'true');
+    source.after(box);
+    for (const kind of ['input', 'change']) box.addEventListener(kind, (event) => {
+      event.stopPropagation();
+      take();
+      source.dispatchEvent(new Event(kind, {bubbles: true}));
+    });
+    show();
+    if (date) attachCalendar(box.querySelector('[data-expiry-open]'));
   }
+  const clockAll = () => { for (const field of document.querySelectorAll('input[type=time]:not([data-clock]),input[type=date]:not([data-clock]),input[type=datetime-local]:not([data-clock])')) clockField(field); };
+  clockAll();
+  // Parts of the monitoring pages are fetched again while they are open.
+  let clockFrame = 0;
+  new MutationObserver(() => { clockFrame ||= requestAnimationFrame(() => { clockFrame = 0; clockAll(); }); }).observe(document.body, {childList: true, subtree: true});
   // Each navigation item is a separate route; never simulate pages with anchors.
   const navLinks = [...document.querySelectorAll('.side-link')];
   const current = window.location.pathname;
@@ -611,6 +776,7 @@ const awgChart = {
   modal.addEventListener('close', () => { confirmedForm = null; confirmedSubmitter = null; });
   // A single button that needs confirmation (for example "Clear" next to the Telegram token).
   for (const button of document.querySelectorAll('button[data-confirm-submit]')) {
+    if (button.dataset.confirmOp) continue;                    // asked together with the password, see 1.22 below
     button.addEventListener('click', (event) => {
       const form = button.form;
       if (!form) return;
@@ -930,8 +1096,7 @@ const awgChart = {
   let shown=[];
   const when=(ts,win)=>{
     const date=new Date(ts*1000);
-    return win==='24h' ? date.toLocaleTimeString(lang,{hour:'2-digit',minute:'2-digit'})
-      : date.toLocaleDateString(lang,{day:'2-digit',month:'2-digit'})+(win==='7d' ? ' '+date.toLocaleTimeString(lang,{hour:'2-digit',minute:'2-digit'}) : '');
+    return awgWhen(date, win==='24h' ? 't' : win==='7d' ? 'dt' : 'd');
   };
   const span=(seconds)=>{
     const ru=lang==='ru-RU';
@@ -984,7 +1149,7 @@ const awgChart = {
     const date=new Date(point.ts*1000);
     tip.replaceChildren();
     const head=document.createElement('strong');
-    head.textContent=date.toLocaleString(lang,{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+    head.textContent=awgWhen(date,'dt');
     const up=document.createElement('span'); up.className='tip-rx'; up.textContent='↑ '+awgChart.rate(point.rx,frame);
     const down=document.createElement('span'); down.className='tip-tx'; down.textContent='↓ '+awgChart.rate(point.tx,frame);
     tip.append(head,up,down);
@@ -1165,7 +1330,7 @@ const awgChart = {
       const target=Number(plot.dataset.minTime)+frac*(Number(plot.dataset.maxTime)-Number(plot.dataset.minTime));
       const sample=plot._values.reduce((best,point)=>!best||Math.abs(point.ts-target)<Math.abs(best.ts-target)?point:best,null);
       if(!sample)return;
-      const stamp=new Date(sample.ts*1000).toLocaleTimeString(translate?'en-GB':'ru-RU',{hour:'2-digit',minute:'2-digit',second:'2-digit'});
+      const stamp=awgWhen(new Date(sample.ts*1000),'ts');
       tooltip.textContent=`${stamp} · ↓ ${formatRate(sample.rx)} · ↑ ${formatRate(sample.tx)}`;
       tooltip.hidden=false;tooltip.style.left=(frac*100).toFixed(1)+'%';
       const cursor=plot.querySelector('[data-cursor]');
@@ -2113,6 +2278,86 @@ const awgChart = {
         window.location.assign(done.next || '/');
       } catch (error) { say(login, failed(error)); }
     });
+  }
+
+  // 1.22: an action that needs the administrator's password asks for it in a dialog, where a passkey will do as well.
+  // The passkey signs a question that the root helper made for this very action; the answer travels in the password's place.
+  // Without scripts the field stays in the form.
+  const guarded = [...document.querySelectorAll('form[data-confirm-op]')].filter((form) => form.querySelector('input[type=password][name=password]'));
+  if (guarded.length) {
+    const ru = document.documentElement.lang === 'ru', state = document.body.dataset.passkey || '';
+    const glyph = (inner, size) => `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+    const dialog = document.createElement('dialog');
+    dialog.className = 'confirm-dialog';
+    dialog.setAttribute('aria-labelledby', 'confirm-dialog-title');
+    dialog.innerHTML = `<form method="dialog"><h2 id="confirm-dialog-title">${glyph('<path d="M12 3 5 6v5c0 4.6 2.9 8.2 7 10 4.1-1.8 7-5.4 7-10V6l-7-3Z"/><path d="m9 12 2 2 4-4"/>', 20)}<span></span></h2><p data-text></p>` +
+      `<button type="button" class="btn btn-primary" data-key>${glyph('<circle cx="8" cy="15" r="4"/><path d="m11 12 10-10m-5 5 3 3"/>', 16)}<span></span></button><div class="confirm-or"></div>` +
+      '<label class="field"><span></span><input type="password" autocomplete="current-password"></label><p class="error-message" role="alert" data-error hidden></p><p data-hint></p>' +
+      '<div class="confirm-buttons"><button type="button" class="btn btn-secondary" data-cancel></button><button type="submit" class="btn" data-password></button></div></form>';
+    document.body.append(dialog);
+    const part = (name) => dialog.querySelector(name), field = part('input'), keyed = state === 'ready' && supported;
+    part('[data-key] span').textContent = ru ? 'Подтвердить ключом доступа' : 'Confirm with a passkey';
+    part('.confirm-or').textContent = ru ? 'или' : 'or';
+    part('.field span').textContent = ru ? 'Пароль администратора' : 'Administrator password';
+    part('[data-cancel]').textContent = ru ? 'Отмена' : 'Cancel';
+    part('[data-password]').textContent = keyed ? (ru ? 'Подтвердить паролем' : 'Confirm with the password') : (ru ? 'Подтвердить' : 'Confirm');
+    part('[data-password]').classList.add(keyed ? 'btn-secondary' : 'btn-primary');
+    part('[data-key]').hidden = part('.confirm-or').hidden = !keyed;
+    part('[data-key]').classList.toggle('confirm-away', !keyed); part('.confirm-or').classList.toggle('confirm-away', !keyed);
+    part('[data-hint]').hidden = state !== 'none' || !supported;
+    part('[data-hint]').textContent = ru ? 'Добавьте ключ доступа в разделе «Доступ → Мой вход», и пароль вводить не придётся.' : 'Add a passkey in "Access → My sign-in" and you will not have to type the password.';
+    let form = null, submitter = null, op = '';
+    const complain = (text) => { part('[data-error]').textContent = text; part('[data-error]').hidden = !text; };
+    const go = (secret) => {
+      const target = form, button = submitter, input = target.querySelector('input[type=password][name=password]');
+      dialog.close();
+      input.value = secret;
+      target.dataset.proven = '1';
+      if (target.dataset.confirm) target.dataset.confirmed = '1';       // its text has been shown in this dialog
+      button ? target.requestSubmit(button) : target.requestSubmit();
+      setTimeout(() => { input.value = ''; delete target.dataset.proven; delete target.dataset.confirmed; });
+    };
+    part('form').addEventListener('submit', (event) => { event.preventDefault(); if (field.value) go(field.value); else field.focus(); });
+    part('[data-cancel]').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('close', () => { field.value = ''; });
+    part('[data-key]').addEventListener('click', async () => {
+      complain(''); part('[data-key]').disabled = true;
+      try {
+        const o = await post('/api/confirm', {csrf: document.body.dataset.csrf, op});
+        const credential = await navigator.credentials.get({publicKey: {challenge: fromB64(o.challenge), rpId: o.rpId, timeout: o.timeout,
+          userVerification: 'required', allowCredentials: o.keys.map((id) => ({type: 'public-key', id: fromB64(id)}))}});
+        const answer = credential.response;
+        if (dialog.open) go('awg31-passkey:' + JSON.stringify({id: credential.id, authenticatorData: toB64(answer.authenticatorData),
+          clientDataJSON: toB64(answer.clientDataJSON), signature: toB64(answer.signature)}));
+      } catch (error) {
+        complain(failed(error) || (ru ? 'Ключ не подтвердил действие. Попробуйте ещё раз или введите пароль.' : 'The passkey did not confirm. Try again or type the password.'));
+      }
+      part('[data-key]').disabled = false;
+    });
+    for (const item of guarded) {
+      const input = item.querySelector('input[type=password][name=password]');
+      input.required = false;
+      let box = input.closest('.field,.tg-password,.tg-row') || input;
+      box.classList.add('confirm-away');
+      if (box.parentElement !== item && [...box.parentElement.children].every((child) => child.classList.contains('confirm-away'))) box.parentElement.classList.add('confirm-away');
+    }
+    document.addEventListener('submit', (event) => {
+      const target = event.target, button = event.submitter;
+      if (!guarded.includes(target)) return;
+      if (target.dataset.proven === '1') { delete target.dataset.proven; return; }
+      const wanted = button?.dataset.confirmOp || (button?.hasAttribute('formaction') ? '' : target.dataset.confirmOp);
+      const only = target.dataset.confirmWhen?.split(' ');
+      if (!wanted || (!button?.dataset.confirmOp && only && !only.some((name) => target.elements[name] && target.elements[name].value !== target.elements[name].defaultValue))) return;
+      event.preventDefault(); event.stopImmediatePropagation();
+      form = target; submitter = button; op = wanted;
+      // "Save" alone does not say what: the name of the section does.
+      const said = button?.textContent.trim() || '', heading = target.closest('dialog,section')?.querySelector('h2,h3')?.textContent.trim();
+      part('h2 span').textContent = (/^(Сохранить|Save)$/.test(said) || !said) && heading ? heading : said || (ru ? 'Подтверждение действия' : 'Confirm the action');
+      part('[data-text]').textContent = button?.dataset.confirmSubmit || target.dataset.confirm || (ru ? 'Подтвердите, что это вы.' : 'Confirm that it is you.');
+      complain('');
+      dialog.showModal();
+      (keyed ? part('[data-key]') : field).focus();
+    }, true);
   }
 
   const register = document.querySelector('[data-passkey-register]');
@@ -3362,6 +3607,7 @@ const awgChart = {
       if (!one('details[open] form')) {
         const sections=all('[data-nx-col] details');
         save('sections'+key,sections.map(d=>d.open),sessionStorage);
+        document.cookie='awg31_auto=1; Path=/; Max-Age=20; SameSite=Strict';
         location.reload();
       }
     },interval*1000);

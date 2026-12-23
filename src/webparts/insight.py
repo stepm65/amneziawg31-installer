@@ -12,12 +12,12 @@ def in_tabs(view):
     return nx_tabs([(k, it('tab_' + k), '/monitor?view=' + k) for k in ('incidents', 'worse', 'mass')], 'incidents' if view.view == 'analysis' else view.view)
 
 
-def in_stamp(at): return link_stamp(at, '%d.%m %H:%M')
+def in_stamp(at): return link_stamp(at, 'dt')
 
 
 def in_span(start, finish, now, lang):
     end = finish or now
-    last = link_stamp(end, '%H:%M') if link_stamp(start, '%d.%m') == link_stamp(end, '%d.%m') else in_stamp(end)
+    last = link_stamp(end, 't') if link_stamp(start, 'd') == link_stamp(end, 'd') else in_stamp(end)
     return f'{in_stamp(start)}–{last if finish else "…"} · {duration_text(end - start, lang)}'
 
 
@@ -38,7 +38,7 @@ def in_facts(rows):
 def in_clock(hour):
     """An hour of the UTC day in the time zone of the panel."""
     day = int(time.time()) // 86400 * 86400
-    return link_stamp(day + hour % 24 * 3600, '%H:%M')
+    return link_stamp(day + hour % 24 * 3600, 't')
 
 
 def in_value(kind, value, lang):
@@ -61,7 +61,7 @@ def in_chart(case, lang, label):
     x, y = (lambda at: 50 + 1002 * (at - left) / (right - left)), (lambda v: 170 - 154 * min(v, top) / top)
     svg = ''.join(f'<rect class="in-span" x="{x(max(a, left)):.1f}" y="16" width="{max(2, x(min(b, right)) - x(max(a, left))):.1f}" height="154"/>' for a, b in spans if b > left)
     svg += ''.join(f'<path class="an-axis" d="M50 {y(i * size):.1f}H1052"/><text x="42" y="{y(i * size) + 4:.1f}" text-anchor="end">{i * size}</text>' for i in range(int(top / size) + 1))
-    form = '%H:%M' if right - left <= 86400 else '%d.%m'
+    form = 't' if right - left <= 86400 else 'd'
     svg += ''.join(f'<text x="{x(at):.1f}" y="190" text-anchor="{"start" if i == 0 else "end" if i == 6 else "middle"}">{link_stamp(at, form)}</text>'
                    for i, at in enumerate(left + (right - left) * n // 6 for n in range(7)))
     if limit: svg += f'<path class="in-limit" d="M50 {y(limit):.1f}H1052"/><text class="in-limit-text" x="54" y="{y(limit) - 5:.1f}">{h(label("limit"))} {h(in_value(kind, limit, lang))}</text>'
@@ -232,12 +232,12 @@ def in_timeline(m, now, it):
     start, end = m['start'] - 120, (m['finish'] or now) + 120
     span, rows = end - start, [(c['name'], c['start'], c['finish'] or now) for c in m['clients']][:40] + [(n, None, None) for n in m['early'][:5]]
     def x(at): return 170 + 880 * (at - start) / span
-    svg = ''.join(f'<text x="{x(start + span * i / 6):.1f}" y="12" text-anchor="{"start" if i == 0 else "end" if i == 6 else "middle"}">{link_stamp(start + span * i // 6, "%H:%M")}</text>' for i in range(7))
+    svg = ''.join(f'<text x="{x(start + span * i / 6):.1f}" y="12" text-anchor="{"start" if i == 0 else "end" if i == 6 else "middle"}">{link_stamp(start + span * i // 6, "t")}</text>' for i in range(7))
     for i, (name, a, b) in enumerate(rows):
         y = 24 + i * 30
         short = name if len(name) < 21 else name[:19] + '…'
         svg += f'<text class="an-day" x="0" y="{y + 15}">{h(short)}</text><rect class="{"in-on" if a else "in-away"}" x="170" y="{y}" width="880" height="20" rx="5"/>'
-        if a: svg += f'<rect class="in-off" x="{x(a):.1f}" y="{y}" width="{max(3, x(b) - x(a)):.1f}" height="20" rx="5"><title>{h(name)} · {link_stamp(a, "%H:%M:%S")}–{link_stamp(b, "%H:%M:%S")}</title></rect>'
+        if a: svg += f'<rect class="in-off" x="{x(a):.1f}" y="{y}" width="{max(3, x(b) - x(a)):.1f}" height="20" rx="5"><title>{h(name)} · {link_stamp(a, "ts")}–{link_stamp(b, "ts")}</title></rect>'
     return mb_div('an-scroll', f'<svg class="an-map" viewBox="0 0 1062 {24 + 30 * len(rows)}" role="img" aria-label="{h(it("timeline"))}">{svg}</svg>')
 
 
@@ -332,7 +332,7 @@ def in_sites(view, servers):
     def x(at): return 170 + 885 * (min(max(at, left), right) - left) / (right - left)
     first = left + (86400 - (left + offset) % 86400) % 86400
     ticks = range(first, right, 86400 * (1 if days == 7 else 5))
-    strips = ''.join(f'<text x="{x(at):.1f}" y="12">{link_stamp(at, "%d.%m")}</text>' for at in ticks if x(at) < 1030)
+    strips = ''.join(f'<text x="{x(at):.1f}" y="12">{link_stamp(at, "d")}</text>' for at in ticks if x(at) < 1030)
     shown = pairs[:40]
     for i, p in enumerate(shown):
         y, name = 24 + i * 32, p['label'] if len(p['label']) < 23 else p['label'][:21] + '…'

@@ -34,7 +34,7 @@ import awg31webauthn as webauthn
 # they use none of the module state that tests replace, so they stay importable from here.
 from panelkit import (  # noqa: F401
     ICONS, icon, h, _version_tuple, human_size, gib_format, nice_bytes_max, CT_UNITS, CT_STEPS,
-    traffic_scale, traffic_label, duration_text, ago, nice_time, age_text, uptime_text, csv_cell, prom_label,
+    traffic_scale, traffic_label, duration_text, ago, nice_moment, age_text, uptime_text, csv_cell, prom_label,
     ua_short, totp_step, dtls_client_hello, certificate_pin, watchdog_script, error_translator,
     quality_figure, quality_dates, quality_total, quality_change, quality_report, quality_rows, quality_csv,
     log_hint, log_source_name, log_alert, mass_verdict, mass_message, mass_back, worse_message,
@@ -138,7 +138,7 @@ async def lifespan(_):
 
 app = FastAPI(title='AWG 3.1 Panel', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(SessionMiddleware, secret_key=AUTH['session_key'],
-                   session_cookie='awg31_session', max_age=3600,
+                   session_cookie='awg31_session', max_age=46800,   # how long a sign-in lives is decided in webparts/access.py
                    same_site='strict', https_only=COOKIE_SECURE)
 login_attempts = {}
 
@@ -350,7 +350,7 @@ def read_auth():
 # ---- 0.24: panel accounts and the list of signed-in sessions
 ACCOUNT_RE = re.compile(r'^[a-z][a-z0-9_.-]{1,31}$')
 SESSIONS_FILE = AUTH_FILE.with_name('sessions.json')
-SESSION_IDLE = 3600            # the cookie lives an hour after the last request
+SESSION_KEEP = 43200           # nothing is remembered longer than this without a request; the setting is in access.py
 SESSION_TOUCH = 300            # how often "last activity" is written down
 MAX_SESSIONS = 100
 PANEL_SESSIONS = {}            # sha256 of the cookie's session number -> entry; the number itself is only in the cookie
@@ -400,7 +400,7 @@ def _load_sessions():
             entry = {'hash': str(item['hash']), 'account': str(item['account']), 'addr': str(item.get('addr', ''))[:64],
                      'agent': str(item.get('agent', ''))[:160], 'created': int(item.get('created', 0)), 'seen': int(item.get('seen', 0))}
         except (KeyError, TypeError, ValueError, AttributeError): continue
-        if re.fullmatch(r'[0-9a-f]{64}', entry['hash']) and ACCOUNT_RE.fullmatch(entry['account']) and now - entry['seen'] < SESSION_IDLE:
+        if re.fullmatch(r'[0-9a-f]{64}', entry['hash']) and ACCOUNT_RE.fullmatch(entry['account']) and now - entry['seen'] < SESSION_KEEP:
             PANEL_SESSIONS[entry['hash']] = entry
 
 
@@ -411,7 +411,7 @@ def save_sessions(ended=''):
     """Hand the list to the root helper, so a panel restart signs nobody out. Best effort."""
     now = time.time()
     for key, entry in list(PANEL_SESSIONS.items()):
-        if now - entry['seen'] >= SESSION_IDLE: PANEL_SESSIONS.pop(key, None)
+        if now - entry['seen'] >= SESSION_KEEP: PANEL_SESSIONS.pop(key, None)
     payload = {'sessions': sorted(PANEL_SESSIONS.values(), key=lambda e: -e['seen'])[:MAX_SESSIONS]}
     if ended: payload['ended'] = ended[:120]
     try: ctl('session-save', payload)
@@ -440,15 +440,10 @@ def current(request):
             sid = str(session.get('sid', ''))
             key = sid_hash(sid) if sid else ''
             entry = PANEL_SESSIONS.get(key) if key else None
-            now = time.time()
-            if entry and now - entry['seen'] < SESSION_IDLE:
-                record = account_record(auth, entry['account'])
+            record = account_record(auth, entry['account']) if entry else None
+            if entry and session_use(request, entry, account_role(auth, entry['account']), key):
                 result = {'name': entry['account'], 'role': account_role(auth, entry['account']), 'hash': key,
                           'primary': record is auth}
-                if now - entry['seen'] > SESSION_TOUCH:
-                    entry['seen'] = int(now)
-                    entry['addr'] = client_address(request)[:64]
-                    save_sessions()
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         result = {}
     if state is not None:
@@ -687,7 +682,7 @@ def page(title, content, request, *, heading_action=''):
     <link rel="stylesheet" href="/assets/panel.css?v={asset_version('panel.css')}">
     <link rel="stylesheet" href="/assets/md3.css?v={asset_version('md3.css')}">{light_link(theme)}
     <script defer src="/assets/panel.js?v={asset_version('panel.js')}"></script>
-    </head><body data-server-scope="{h(scoped)}"{' class="role-viewer"' if viewer else ''}>
+    </head><body data-server-scope="{h(scoped)}"{' class="role-viewer"' if viewer else ''}{access_attributes(request) if authenticated else ''}>
     <header class="topbar"><div class="topbar-left">{nav_toggle}<a href="/" class="brand"><span class="brand-emblem">{icon('shield',18)}</span><span>AmneziaWG <b>3.1</b></span></a></div>
     <div class="topbar-right">{language_picker(request)}{theme_button(request)}{refresh_button}{status_link}</div></header>
     {nav_overlay}<div class="shell {'shell-auth' if not authenticated else ''}">{sidebar}<main class="main {'main-login' if not authenticated else ''}">
@@ -753,7 +748,7 @@ def javascript():
 
 # 1.0.3: the pages and routes live in webparts/*.py. They run here, in this module's namespace and in
 # this order (routes are matched in the order they are added), exactly as if they were written below.
-PARTS = ('zone', 'telemetry', 'signin', 'servers', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs')
+PARTS = ('zone', 'telemetry', 'signin', 'access', 'servers', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('webparts') / f'{_part}.py'
     exec(compile(_path.read_text(encoding='utf-8'), str(_path), 'exec'), globals())

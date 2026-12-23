@@ -281,7 +281,7 @@ def test_owner_sees_the_shared_balance_and_adds_a_device(obot):
     bot, api, controller, now = obot
     bot.handle_update(message('/start', user=KID))
     screen = kid_texts(api)[-1]
-    assert 'Общий трафик: 5.0 GiB из 20.0 GiB (в месяц)' in screen and 'устройств 1 / 3' in screen and '2027-01-31' in screen
+    assert 'Общий трафик: 5.0 GiB из 20.0 GiB (в месяц)' in screen and 'устройств 1 / 3' in screen and seen('2027-01-31') in screen
     assert 'ma' in api.buttons()
     now[0] += 5
     bot.handle_update(press('ma', user=KID))
@@ -339,6 +339,7 @@ def test_owner_limit_events_reach_admins_and_the_owner(obot):
 
 # ------------------------------------------------------------------ panel
 from test_workflows import ui, token  # noqa: E402,F401  (pytest fixture)
+from dates import seen
 
 ANNA = {'id': 'oabcdef0123', 'name': 'Анна', 'telegram_id': '700000001', 'comment': 'семья', 'traffic_limit_bytes': 100 * GIB,
         'quota_period': 'monthly', 'quota_month': '2026-11', 'used_bytes': 38 * GIB, 'expires_at': '2027-01-31T23:59:59+00:00',
@@ -378,7 +379,7 @@ def test_owners_page_lists_and_creates(ui):
     app, client, calls = owners_ui(ui)
     page = client.get('/owners')
     assert page.status_code == 200 and 'href="/owners"' in page.text and 'data-nav-key="owners"' in page.text
-    assert 'Анна' in page.text and '2 / 3' in page.text and '38.0 GiB / 100.0 GiB в месяц' in page.text and '2027-01-31' in page.text
+    assert 'Анна' in page.text and '2 / 3' in page.text and '38.0 GiB / 100.0 GiB в месяц' in page.text and seen('2027-01-31') in page.text
     reply = client.post('/owners', data={'csrf': token(page), 'name': 'Борис', 'telegram_id': '700000009', 'quota_gib': '50',
                                          'quota_monthly': '1', 'expires_at': '31.12.2027', 'max_devices': '2', 'self_add': '1',
                                          'home_server': 'awg0'}, follow_redirects=False)

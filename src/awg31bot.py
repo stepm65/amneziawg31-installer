@@ -125,6 +125,17 @@ def _controller_errors():
 
 CONTROLLER_ERRORS = _controller_errors()
 
+
+def bot_when(moment, lang, form='dt'):
+    """A moment (a number, or ISO text from the root side) as the panel shows it, in UTC."""
+    from panelkit import nice_moment
+    try:
+        at = (datetime.fromtimestamp(moment, timezone.utc) if isinstance(moment, (int, float))
+              else datetime.fromisoformat(str(moment).replace('Z', '+00:00')))
+    except (TypeError, ValueError, OverflowError, OSError): return str(moment or '')
+    return nice_moment(at, lang, form) + ('' if form == 'd' else ' UTC')
+
+
 TEXT = {
     'ru': {
         'menu': '<b>AmneziaWG 3.1 Console</b>\nВыберите раздел.',
@@ -789,14 +800,14 @@ class Bot:
         if not enabled and reason in ('expired', 'quota', 'shared'):
             state += self.plain('reason_' + reason)
         handshake = int(stats.get('handshake') or 0)
-        seen = datetime.fromtimestamp(handshake, timezone.utc).strftime('%Y-%m-%d %H:%M UTC') if handshake else self.plain('never')
+        seen = bot_when(handshake, self.config.get('lang', 'ru')) if handshake else self.plain('never')
         limit = int(c.get('traffic_limit_bytes') or 0)
         text = self.t('client', name=name, iface=iface, state=state, ip=c.get('ip', ''),
                       rx=human_size(stats.get('received', 0)), tx=human_size(stats.get('sent', 0)),
                       used=human_size(c.get('used_bytes', 0)),
                       quota=(self.plain('of_quota', quota=human_size(limit))
                              + (self.plain('monthly') if c.get('quota_period') == 'monthly' else '')) if limit else '', seen=seen,
-                      expiry=(c.get('expires_at') or '')[:10] or self.plain('no_expiry'),
+                      expiry=bot_when(c.get('expires_at'), self.config.get('lang', 'ru'), 'd') or self.plain('no_expiry'),
                       speed=self.speed_text(c),
                       comment=self.plain('comment', text=c['comment']) if c.get('comment') else '',
                       owner=(self.plain('owner', id=c['telegram_id']) + (self.plain('owner_export') if c.get('owner_export') else ''))
@@ -926,7 +937,7 @@ class Bot:
                  + (self.plain('my_owner_month') if owner.get('quota_period') == 'monthly' else '')) if limit else ''
         state = self.plain('my_owner_blocked_' + owner['blocked']) if owner.get('blocked') in ('quota', 'expired') else ''
         return self.t('my_owner', name=owner.get('name', ''), devices=devices, used=human_size(owner.get('used_bytes') or 0),
-                      quota=quota, expiry=(owner.get('expires_at') or '')[:10] or self.plain('no_expiry'), state=state)
+                      quota=quota, expiry=bot_when(owner.get('expires_at'), self.config.get('lang', 'ru'), 'd') or self.plain('no_expiry'), state=state)
 
     def can_self_add(self, owner):
         return bool(owner and owner.get('self_add') and owner.get('max_devices') and not owner.get('blocked')
@@ -1170,8 +1181,8 @@ class Bot:
                 limit = int(c.get('traffic_limit_bytes') or 0)
                 parts.append(self.t('my_client', name=c['name'], state=state, used=human_size(c.get('used_bytes', 0)),
                                     quota=self.plain('of_quota', quota=human_size(limit)) if limit else '',
-                                    seen=datetime.fromtimestamp(handshake, timezone.utc).strftime('%Y-%m-%d %H:%M UTC') if handshake else self.plain('never'),
-                                    expiry=(c.get('expires_at') or '')[:10] or self.plain('no_expiry')))
+                                    seen=bot_when(handshake, self.config.get('lang', 'ru')) if handshake else self.plain('never'),
+                                    expiry=bot_when(c.get('expires_at'), self.config.get('lang', 'ru'), 'd') or self.plain('no_expiry')))
                 if c.get('owner_export') and enabled:
                     rows.append([(f"{self.t('b_conf')} {c['name']}", f"mc:{iface}:{c['name']}"),
                                  (f"{self.t('b_qr')} {c['name']}", f"mq:{iface}:{c['name']}")])
@@ -1192,7 +1203,7 @@ class Bot:
             self.show(chat, self.t('renew_wait', name=c['name']))
             return
         asked[key] = self.clock()
-        text = self.t('renew_ask', name=c['name'], iface=iface, owner=owner, expiry=(c.get('expires_at') or '')[:10])
+        text = self.t('renew_ask', name=c['name'], iface=iface, owner=owner, expiry=bot_when(c.get('expires_at'), self.config.get('lang', 'ru'), 'd'))
         buttons = self.keyboard([[(self.t('b_days', n=n), f"rn:{iface}:{c['name']}:{n}") for n in (7, 30, 90)],
                                  [(self.t('b_refuse'), f"rn:{iface}:{c['name']}:0")]])
         for admin in sorted(self.config['admins']):             # viewers cannot grant it
@@ -1357,7 +1368,7 @@ class Bot:
         result = self.ctl('client-invite', {'interface': iface, 'name': name, 'days': days, 'export': True})
         self.audit('client_invite_created', f'{iface}/{name}', admin)
         username = self.bot_username()
-        when = str(result.get('expires_at', ''))[:16].replace('T', ' ')
+        when = bot_when(result.get('expires_at', ''), self.config.get('lang', 'ru')).removesuffix(' UTC')
         if username:
             text = self.t('invite_link', name=name, iface=iface, when=when, link=f"https://t.me/{username}?start={result['code']}")
         else:
@@ -1719,7 +1730,7 @@ class Bot:
         if info.get('label'):
             lines.append('LAN'+(' · '+html.escape(info['label']+' · '+info['address']) if prefs.get('lan') else ''))
         since = int(info['since'])
-        lines.append(('Начало' if ru else 'Started')+' · '+datetime.fromtimestamp(since,timezone.utc).strftime('%d.%m %H:%M UTC'))
+        lines.append(('Начало' if ru else 'Started')+' · '+bot_when(since,'ru' if ru else 'en'))
         lines.append(('Проверок подряд' if ru else 'Consecutive checks')+' · '+str(info['count']))
         if recovery:
             lines.append(('Длительность' if ru else 'Duration')+' · '+str(timedelta(seconds=max(0,info['first']-since))))
@@ -1732,7 +1743,7 @@ class Bot:
                 metric = {'loss':('Потери','Loss'),'rtt':('Ping','Ping'),'jitter':('Джиттер','Jitter')}[info['cause']][not ru]
                 lines.append(('Порог' if ru else 'Threshold')+' · '+metric+' '+str(info['threshold'])+(' %' if info['cause']=='loss' else ms))
         if prefs.get('hs',True) and info.get('handshake'):
-            lines.append(('Рукопожатие' if ru else 'Handshake')+' · '+datetime.fromtimestamp(info['handshake'],timezone.utc).strftime('%d.%m %H:%M UTC'))
+            lines.append(('Рукопожатие' if ru else 'Handshake')+' · '+bot_when(info['handshake'],'ru' if ru else 'en'))
         if prefs.get('others',True) and info.get('others') is not None:
             lines.append(('Другие VPN отвечают' if ru else 'Other VPN peers replying')+f" · {info['others']}/{info['total']}")
         url = prefs.get('url','')
@@ -1871,7 +1882,7 @@ class Bot:
                 told[f"{iface}/{item['id']}"] = dict(names=sorted(members), left=sorted(members), at=self.clock())
                 done |= {names[n] for n in members & set(names)}
                 if self.on('mon_down'):
-                    started = datetime.fromtimestamp(item['start'], timezone.utc).strftime('%d.%m %H:%M UTC')
+                    started = bot_when(item['start'], lang)
                     self.notify(mass_message(item, iface, lang, started)
                                 + self.insight_link(f"/monitor?view=mass&server={iface}&id={item['id']}", MASS_TEXT[lang]['open']))
         for iface, name, index in returned:
@@ -2202,8 +2213,8 @@ class Bot:
                 if now < moment <= now + EXPIRY_WARNING and key not in warned:
                     warned[key] = True
                     if self.on('client_expiring'):
-                        self.notify(self.t('n_expiring', name=c['name'], iface=s['interface'], when=expiry[:10]))
-                    self.tell_owner(c, self.t('n_user_expiring', name=c['name'], when=expiry[:10]))
+                        self.notify(self.t('n_expiring', name=c['name'], iface=s['interface'], when=bot_when(expiry, self.config.get('lang', 'ru'), 'd')))
+                    self.tell_owner(c, self.t('n_user_expiring', name=c['name'], when=bot_when(expiry, self.config.get('lang', 'ru'), 'd')))
         for key in [k for k in warned if k not in current]:
             warned.pop(key)
         self.maybe_digest(servers, snapshot)

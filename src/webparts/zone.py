@@ -1,6 +1,7 @@
 # 1.16: monitoring, diagnostics and the network log show the time zone of the browser. panel.js keeps its
 # name in a cookie; without one (or without time zone data on the server) the pages stay in UTC.
 _PAGE_ZONE = contextvars.ContextVar('awg31_zone', default=timezone.utc)
+_PAGE_LANG = contextvars.ContextVar('awg31_page_lang', default='ru')
 ZONE_RE = re.compile(r'[A-Za-z][A-Za-z0-9_+-]{0,31}(?:/[A-Za-z0-9_+-]{1,31}){0,2}')
 
 
@@ -18,10 +19,13 @@ class PageZone:
     async def __call__(self, scope, receive, send):
         if scope['type'] != 'http':
             return await self.app(scope, receive, send)
-        token = _PAGE_ZONE.set(zone_of(Request(scope).cookies.get('awg31_tz', '')))
+        request = Request(scope)
+        token = _PAGE_ZONE.set(zone_of(request.cookies.get('awg31_tz', '')))
+        language = _PAGE_LANG.set(lang_of(request))
         try:
             await self.app(scope, receive, send)
         finally:
+            _PAGE_LANG.reset(language)
             _PAGE_ZONE.reset(token)
 
 
@@ -30,6 +34,20 @@ app.add_middleware(PageZone)
 
 def page_time(ts):
     return datetime.fromtimestamp(ts, _PAGE_ZONE.get())
+
+
+def page_when(ts, form='dt'):
+    """A moment as the page shows it: in the browser's zone and in the words of the chosen language."""
+    return nice_moment(page_time(ts), _PAGE_LANG.get(), form)
+
+
+def utc_when(stamp, form='dt'):
+    """The same for a moment that the page names in UTC: a number, or 2026-12-23T22:00:03Z as the root side writes it."""
+    try:
+        moment = (datetime.fromtimestamp(stamp, timezone.utc) if isinstance(stamp, (int, float))
+                  else datetime.fromisoformat(str(stamp).strip().replace('Z', '+00:00').replace(' UTC', '+00:00')))
+    except (TypeError, ValueError, OverflowError, OSError): return str(stamp or '')
+    return nice_moment(moment if moment.tzinfo is None else moment.astimezone(timezone.utc), _PAGE_LANG.get(), form)
 
 
 def zone_mark(ts=None):

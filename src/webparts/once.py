@@ -20,7 +20,7 @@ def client_traffic_svg(points, bucket, lang, t):
     for i, p in enumerate(points):
         start = datetime.fromtimestamp(p['t'], timezone.utc)
         finish = datetime.fromtimestamp(p['t'] + bucket, timezone.utc)
-        when = (f'{start.strftime("%d.%m %H:%M")}–{finish.strftime("%H:%M")}' if bucket < 86400 else start.strftime('%d.%m'))
+        when = (f'{nice_moment(start, lang, "dt")}–{nice_moment(finish, lang, "t")}' if bucket < 86400 else nice_moment(start, lang, 'd'))
         tip = f'{when} UTC · ↓ {human_size(p["tx"])} · ↑ {human_size(p["rx"])}'
         down, up = 100 * p['tx'] / top, 100 * p['rx'] / top
         x = i * 10 + 1.5
@@ -32,16 +32,16 @@ def client_traffic_svg(points, bucket, lang, t):
         if skip:
             skip -= 1
         elif bucket < 21600:
-            xs += f'<span>{h(start.strftime("%H:%M") if start.hour % 3 == 0 else "")}</span>'
+            xs += f'<span>{h(nice_moment(start, lang, "t") if start.hour % 3 == 0 else "")}</span>'
         elif bucket < 86400 and start.hour == 0:
             # A day's label sits under the middle of its four bars.
             width = min(86400 // bucket, len(points) - i)
-            xs += f'<span class="ct-span-{width}">{h(days[start.weekday()] + " " + start.strftime("%d.%m"))}</span>'
+            xs += f'<span class="ct-span-{width}">{h(days[start.weekday()] + " " + nice_moment(start, lang, "d"))}</span>'
             skip = width - 1
         elif bucket < 86400:
             xs += '<span></span>'
         else:
-            xs += f'<span>{h(start.strftime("%d.%m") if (n - 1 - i) % 5 == 0 else "")}</span>'
+            xs += f'<span>{h(nice_moment(start, lang, "d") if (n - 1 - i) % 5 == 0 else "")}</span>'
     ys = ''.join(f'<span>{h(traffic_label(round(step * k, 2), unit))}</span>' for k in range(rows, -1, -1))
     return (f'<div class="ct-chart ct-cols-{n}" data-ct>'
             f'<div class="ct-yaxis" aria-hidden="true">{ys}</div>'
@@ -67,7 +67,7 @@ def client_traffic_section(request, name, t, lang):
     if busiest and busiest['rx'] + busiest['tx'] and len(points) > 1:
         bucket = int(data.get('bucket') or 3600)
         moment = datetime.fromtimestamp(busiest['t'], timezone.utc)
-        when = (moment.strftime('%d.%m %H:%M') if bucket < 86400 else moment.strftime('%d.%m'))
+        when = nice_moment(moment, lang, 'dt' if bucket < 86400 else 'd')
         peak = f'<span class="ct-peak">{h(t("client_traffic_peak"))}: <strong>{h(human_size(busiest["rx"] + busiest["tx"]))}</strong> · {h(when)}</span>'
     per = t('client_traffic_per_hour' if int(data.get('bucket') or 3600) == 3600 else
             'client_traffic_per_6h' if int(data.get('bucket') or 0) == 21600 else 'client_traffic_per_day')
@@ -93,7 +93,7 @@ def once_block(request, name, obj, t):
         warn = '' if site.get('sub_location') else f'<p class="info-line">{icon("alert",14)}<span>{h(t("sub_no_location"))}</span></p>'
         state = ''
         if active:
-            when = str(active.get("expires", ""))[:16].replace("T", " ")
+            when = utc_when(active.get("expires", ""))
             text = t('once_active_multi').format(when=when) if active.get('multi') else t('once_active').format(when=when, n=active.get('uses', 0))
             show = (f'<a class="btn btn-primary btn-small" href="{h(base)}/once/show">{icon("eye",15)}{h(t("once_show_link"))}</a>'
                     if active.get('showable') else '')
@@ -152,7 +152,7 @@ def once_show(request: Request, name: str, interface: str = ''):
 
 def once_link_page(request, name, url, result, lang, shown=False):
     t = lambda key: tr(lang, key)
-    when = str(result.get('expires', ''))[:16].replace('T', ' ')
+    when = utc_when(result.get('expires', ''))
     hint = t('once_ready_multi').format(when=when) if result.get('multi') else t('once_ready_hint').format(when=when, n=result.get('uses') or 1)
     title = t('once_shown') if shown else t('once_ready')
     body = f"""<section class="card detail-card invite-card">
@@ -241,7 +241,7 @@ def once_open(request: Request, interface: str, token: str):
         return once_page(lang, t('once_gone_title'), f'<h1>{h(t("once_gone_title"))}</h1><p>{h(t("once_gone"))}</p>', 404)
     if not result.get('enabled'):
         return once_page(lang, t('once_off_title'), f'<h1>{h(t("once_off_title"))}</h1><p>{h(t("once_off"))}</p>', 403)
-    about = (t('once_public_multi').format(when=str(result.get('expires', ''))[:16].replace('T', ' ')) if result.get('multi')
+    about = (t('once_public_multi').format(when=utc_when(result.get('expires', ''))) if result.get('multi')
              else t('once_public_hint').format(n=result.get('uses', 1)))
     content = (f'<h1>{h(t("once_public_title"))}</h1><p>{h(about)}</p>'
                f'<form method="post" class="box"><p><strong>{h(result["name"])}</strong></p>'

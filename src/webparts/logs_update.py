@@ -6,7 +6,7 @@
 
 # ------------------------------------------------------------------ 0.14: logs, connection history, masking
 def utc_minute(stamp):
-    try: return datetime.fromtimestamp(int(stamp), timezone.utc).strftime('%Y-%m-%d %H:%M')
+    try: return utc_when(int(stamp))
     except (TypeError, ValueError, OverflowError, OSError): return '—'
 
 
@@ -67,7 +67,7 @@ def audit_tab(request, t):
         merged = {**{k: v for k, v in query.items() if v and k != 'page'}, **changes}
         return '/maintenance?tab=audit&' + '&'.join(f'{quote(str(k))}={quote(str(v))}' for k, v in merged.items() if v)
     events = ''.join(f'<option value="{h(e)}"{" selected" if e == query["event"] else ""}>{h(e)}</option>' for e in result.get('events', []))
-    rows = ''.join(f'''<li class="audit-entry"><span class="audit-time">{h(item.get('timestamp', '')[:19].replace('T', ' '))}</span>
+    rows = ''.join(f'''<li class="audit-entry"><span class="audit-time" title="{h(utc_when(item.get('timestamp', ''), 'dts'))}">{h(utc_when(item.get('timestamp', '')))}</span>
         <span class="audit-event">{h(item.get('event', ''))}</span><span class="audit-target">{h(item.get('target', ''))}</span>{f'<span class="audit-actor">{icon("users",13)}{h(item["actor"])}</span>' if item.get('actor') else ''}</li>'''
         for item in result.get('entries', []))
     page_no, pages = int(result.get('page', 1)), int(result.get('pages', 1))
@@ -207,7 +207,7 @@ def update_tab(request, t, lang, part='version'):
         head += (f'<div class="update-new"><h3>{icon("arrow-up",18)}{h(t("update_available").format(version=newer))}</h3>'
                  + release_range(version, newer, t, lang)
                  + f'<p><a href="{h(url)}" target="_blank" rel="noopener noreferrer">{h(t("update_notes_link"))}</a></p>'
-                 f'<form method="post" action="/maintenance/update" class="update-form" data-confirm="{h(t("update_confirm").format(version=newer))}">{csrf(request)}'
+                 f'<form method="post" action="/maintenance/update" class="update-form" data-confirm-op="update-start" data-confirm="{h(t("update_confirm").format(version=newer))}">{csrf(request)}'
                  f'<input type="hidden" name="action" value="update"><input type="hidden" name="target" value="{h(newer)}">'
                  f'<label class="field"><span>{h(t("password"))}</span><input type="password" name="password" required autocomplete="current-password"></label>'
                  f'<button class="btn btn-primary" type="submit"{" disabled" if running else ""}>{icon("arrow-up",16)}{h(t("update_button").format(version=newer))}</button></form>'
@@ -226,7 +226,7 @@ def update_tab(request, t, lang, part='version'):
                     f' data-text-restarting="{h(t("update_restarting"))}" data-text-ok="{h(t("update_ok"))}"'
                     f' data-text-failed="{h(t("update_failed"))}" data-text-running="{h(t("update_running"))}">'
                     f'<header><h3>{icon("activity",18)}{h(what)}</h3><span class="update-state is-{h(state.get("status",""))}" data-update-label>{h(t(label))}</span></header>'
-                    f'<p class="info-line" data-update-times>{h(nice_time(state.get("started","")))}{" → " + h(nice_time(state.get("finished",""))) if state.get("finished") else ""}</p>'
+                    f'<p class="info-line" data-update-times>{h(utc_when(state.get("started","")))}{" → " + h(utc_when(state.get("finished",""))) if state.get("finished") else ""}</p>'
                     f'<pre class="update-log" id="update-log" tabindex="0">{h(status.get("log",""))}</pre>'
                     f'<p class="update-reload" hidden data-update-reload><a class="btn btn-primary" href="/maintenance?tab=update">{h(t("update_reload"))}</a></p>'
                     f'</section>')
@@ -252,7 +252,7 @@ def update_tab(request, t, lang, part='version'):
         ticks = ''.join(
             f'<label class="snap-pick"><input type="checkbox" name="name" value="{h(item["name"])}" data-snap-pick>'
             f'<strong class="mono">{h("v" + item["version"] if item.get("usable") and item.get("version") else t("update_snap_partial"))}</strong>'
-            f'<small class="mono">{h(str(item.get("created",""))[:16].replace("T", " "))} UTC</small></label>' for item in snaps)
+            f'<small class="mono">{h(utc_when(item.get("created","")))} UTC</small></label>' for item in snaps)
         many = (f'<button class="btn btn-secondary snap-many" type="button" data-modal-open="snap-delete-many"{" disabled" if running else ""}>'
                 f'{icon("trash",15)}{h(t("update_snap_many"))}</button>'
                 f'<dialog id="snap-delete-many" class="awg-modal awg-modal-small">'
@@ -273,17 +273,17 @@ def update_tab(request, t, lang, part='version'):
                    else t('update_snap_rollback') if str(item.get('reason', '')).startswith('before rollback') else item.get('reason', ''))
             rows += (f'<div class="update-snapshot-row"><label class="update-snapshot"><input type="radio" name="target" value="{h(item["name"])}"{" checked" if index == 0 else ""}>'
                      f'<strong class="mono">v{h(item.get("version",""))}</strong><span>{h(why)}</span>'
-                     f'<small class="mono">{h(str(item.get("created",""))[:16].replace("T", " "))} UTC</small></label>'
+                     f'<small class="mono">{h(utc_when(item.get("created","")))} UTC</small></label>'
                      f'<button class="icon-btn snapshot-delete" type="submit" form="snapdel-{n}" title="{h(t("update_snap_delete"))}" '
                      f'aria-label="{h(t("update_snap_delete"))}: v{h(item.get("version",""))}"{" disabled" if running else ""}>{icon("trash",16)}</button></div>')
         rows += ''.join(f'<div class="update-snapshot-row is-partial"><span class="update-snapshot"><span>{h(t("update_snap_partial"))}</span>'
-                        f'<small class="mono">{h(str(item.get("created",""))[:16].replace("T", " "))} UTC</small></span>'
+                        f'<small class="mono">{h(utc_when(item.get("created","")))} UTC</small></span>'
                         f'<button class="icon-btn snapshot-delete" type="submit" form="snapdel-{n}" title="{h(t("update_snap_delete"))}" '
                         f'aria-label="{h(t("update_snap_delete"))}"{" disabled" if running else ""}>{icon("trash",16)}</button></div>'
                         for n, item in partial)
         rollback = (f'<section class="maint-form-panel update-rollback"><h3>{icon("restart",18)}{h(t("update_rollback_title"))}</h3>'
                     f'<p class="info-line">{h(t("update_rollback_hint").format(n=keep))}</p>'
-                    f'<form method="post" action="/maintenance/update" data-confirm="{h(t("update_rollback_confirm"))}">{csrf(request)}'
+                    f'<form method="post" action="/maintenance/update" data-confirm-op="update-start" data-confirm="{h(t("update_rollback_confirm"))}">{csrf(request)}'
                     f'<input type="hidden" name="action" value="rollback"><div class="update-snapshots">{rows}</div>'
                     f'<label class="field"><span>{h(t("password"))}</span><input type="password" name="password" required autocomplete="current-password"></label>'
                     f'<button class="btn btn-secondary" type="submit"{" disabled" if running else ""}>{icon("restart",16)}{h(t("update_rollback_button"))}</button>'
@@ -291,7 +291,7 @@ def update_tab(request, t, lang, part='version'):
                     f'{many}</div>{keep_form}</section>')
     else:
         leftovers = ''.join(f'<div class="update-snapshot-row is-partial"><span class="update-snapshot"><span>{h(t("update_snap_partial"))}</span>'
-                            f'<small class="mono">{h(str(item.get("created",""))[:16].replace("T", " "))} UTC</small></span>'
+                            f'<small class="mono">{h(utc_when(item.get("created","")))} UTC</small></span>'
                             f'<button class="icon-btn snapshot-delete" type="submit" form="snapdel-{n}" title="{h(t("update_snap_delete"))}" '
                             f'aria-label="{h(t("update_snap_delete"))}">{icon("trash",16)}</button></div>' for n, item in partial)
         rollback = (f'<section class="maint-form-panel update-rollback"><h3>{icon("restart",18)}{h(t("update_rollback_title"))}</h3>'
@@ -352,7 +352,7 @@ def module_card(request, t):
     if due and not running:
         card += (f'<div class="update-new module-new"><h4>{icon("arrow-up",16)}{h(t("module_available").format(version=pinned))}</h4>'
                  f'<p class="info-line">{h(t("module_what"))}</p>'
-                 f'<form method="post" action="/maintenance/module-update" class="update-form" data-confirm="{h(t("module_confirm"))}">{csrf(request)}'
+                 f'<form method="post" action="/maintenance/module-update" class="update-form" data-confirm-op="module-update-start" data-confirm="{h(t("module_confirm"))}">{csrf(request)}'
                  f'<label class="field"><span>{h(t("password"))}</span><input type="password" name="password" required autocomplete="current-password"></label>'
                  f'<button class="btn btn-primary" type="submit">{icon("arrow-up",16)}{h(t("module_button"))}</button></form>'
                  f'<p class="info-line">{h(t("module_how"))}</p></div>')

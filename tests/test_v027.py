@@ -10,6 +10,7 @@ from test_password_guards import admin, as_panel, PASSWORD  # noqa: F401  (pytes
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
 from test_telegram_bot import sudo_list
 from test_v015 import ctl, db, row  # noqa: F401  (pytest fixture)
+from dates import seen
 
 ROOT = Path(__file__).resolve().parents[1]
 NAME = 'awg31-20261128T030000Z-0123456789.tar.gz.gpg'
@@ -93,7 +94,7 @@ def test_backups_tab_shows_the_last_check_and_runs_one(ui):
         return original(op, data)
     app.ctl = fake
     page = client.get('/maintenance?tab=backup-schedule')
-    assert 'Проверка резервных копий' in page.text and 'Не пройдена 2026-11-28' in page.text and 'Контрольные суммы копии не совпадают: файл повреждён' in page.text
+    assert 'Проверка резервных копий' in page.text and 'Не пройдена ' + seen('2026-11-28T00:00')[:6] in page.text and 'Контрольные суммы копии не совпадают: файл повреждён' in page.text
     assert '<option value="each" selected>Каждую новую</option>' in page.text
     done = client.post('/maintenance/backup/verify', data={'csrf': token(page)}, follow_redirects=False)
     assert done.status_code == 303 and ('backup-verify', {}) in calls
@@ -168,7 +169,7 @@ def test_logs_tab_has_retention_and_a_compact_button(ui):
     app.ctl = fake
     page = client.get('/maintenance?tab=connections')
     assert 'name="traffic_days"' in page.text and 'name="client_traffic_days"' in page.text and 'id="databases"' in page.text
-    assert '<td class="mono">awg0</td><td>2.0 MiB</td><td>2026-11-28 03:20</td>' in page.text
+    assert f'<td class="mono">awg0</td><td>2.0 MiB</td><td>{seen("2026-11-28T03:20")}</td>' in page.text
     done = client.post('/maintenance/databases/vacuum', data={'csrf': token(page)}, follow_redirects=False)
     assert done.headers['location'] == '/maintenance?tab=connections&compacted=1048576#databases' and ('db-vacuum', {}) in calls
     assert 'Базы сжаты, освобождено' in client.get('/maintenance?tab=connections&compacted=1048576').text

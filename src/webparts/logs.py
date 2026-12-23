@@ -20,7 +20,7 @@ def lg_choice(params):
 
 
 def lg_time(stamp):
-    return page_time(stamp).strftime('%d.%m %H:%M:%S')
+    return page_when(stamp)
 
 
 def lg_link(place, source):
@@ -39,7 +39,7 @@ def lg_entry(entry, lt, lang):
     if entry['detail'] or len(text) > 400 or entry['count'] > 1:
         first = lt('since', t=lg_time(entry['first'])) if entry['count'] > 1 else ''
         extra += f'<details><summary>{h(lt("detail"))}{" · " + h(first) if first else ""}</summary><pre>{h(entry["detail"] or text)}</pre></details>'
-    return (f'<li class="lg-row"><time>{h(lg_time(entry["at"]))}</time><b class="lg-{entry["level"]}">{h(lt(entry["level"]))}</b><span>{h(log_source_name(entry["source"], lang))}</span>'
+    return (f'<li class="lg-row"><time title="{h(page_when(entry["at"], "dts"))}">{h(lg_time(entry["at"]))}</time><b class="lg-{entry["level"]}">{h(lt(entry["level"]))}</b><span>{h(log_source_name(entry["source"], lang))}</span>'
             f'<div class="lg-text">{h(text[:400] + ("…" if len(text) > 400 else ""))}{extra}</div>'
             + (f'<span class="lg-times">{h(lt("times", n=entry["count"]))}</span>' if entry['count'] > 1 else '<span></span>') + '</li>')
 
@@ -81,7 +81,7 @@ def lg_password(lt):
 def lg_storage(request, lt):
     data = ctl('logs-storage', {})
     journal, audit, keep = data['journal'], data['audit'], data['settings']
-    def day(stamp): return page_time(stamp).strftime('%d.%m.%Y') if stamp else '—'
+    def day(stamp): return page_when(stamp, 'd') if stamp else '—'
     def rows_of(n): return lt('s_rows', n=f'{n:,}'.replace(',', ' '))
     limit = ', '.join(x for x in (lt('size', n=journal['mb']) if journal['mb'] else '', lt('days', n=journal['days']) if journal['days'] else '') if x) or lt('by_system')
     oldest = datetime.fromisoformat(audit['oldest']).timestamp() if audit['oldest'] else 0
@@ -99,12 +99,12 @@ def lg_storage(request, lt):
         copy = {'journal': '/maintenance/logs/download?hours=720', 'audit': '/maintenance/audit.csv'}.get(key, '')
         dialogs += (f'<dialog id="lg-{key}" class="awg-modal awg-modal-small" aria-labelledby="lg-{key}-title"><div class="modal-header"><h2 id="lg-{key}-title">{icon("trash", 18)}{h(lt(key))}</h2>'
                     f'<button type="button" class="icon-btn modal-close" aria-label="{h(lt("cancel"))}">{icon("x", 20)}</button></div><div class="modal-body">'
-                    f'<form method="post" action="/maintenance/logs/clean" class="mb-stack">{csrf(request)}{mb_hidden(what=key)}<b>{h(lt("remove"))}</b><div>{choices}</div>'
+                    f'<form method="post" action="/maintenance/logs/clean" class="mb-stack"{" data-confirm-op=logs-clean" if key in ("journal", "audit") else ""}>{csrf(request)}{mb_hidden(what=key)}<b>{h(lt("remove"))}</b><div>{choices}</div>'
                     f'<div class="mb-box"><span>{h(note)}</span><span>{h(lt("noted"))}</span></div>'
                     + (f'<div class="cp-line"><small>{h(lt("copy_vpn") if key == "journal" else "")}</small>{mb_link(copy, lt("copy"), "btn btn-secondary", "download")}</div>' if copy else '')
                     + (lg_password(lt) if key in ('journal', 'audit') else '')
                     + f'<div class="modal-footer"><button type="button" class="btn btn-secondary modal-close">{h(lt("cancel"))}</button><button type="submit" class="btn btn-danger">{icon("trash", 16)}{h(lt("clean"))}</button></div></form></div></dialog>')
-    limits = (f'<form method="post" action="/maintenance/logs/limits" class="mb-stack lg-part">{csrf(request)}<h3>{h(lt("limits"))}</h3><small>{h(lt("limits_h"))}</small>'
+    limits = (f'<form method="post" action="/maintenance/logs/limits" class="mb-stack lg-part" data-confirm-op="logs-limits">{csrf(request)}<h3>{h(lt("limits"))}</h3><small>{h(lt("limits_h"))}</small>'
               + mb_div('mb-cols', mb_field('mb', lt('mb'), journal['mb'], kind='number', attrs='min="0" max="10000" required'), mb_field('days', lt('maxdays'), journal['days'], kind='number', attrs='min="0" max="365" required'), lg_password(lt))
               + mb_div('nx-actions', mb_submit(lt('save'))) + '</form>')
     return (mb_div('mb-stack', mb_table([lt('s_what'), lt('s_size'), lt('s_from'), lt('s_limit'), ''], rows, ''),
@@ -123,7 +123,7 @@ def lg_forward(request, lt):
     ca_note = f'<small>{h(lt("f_has_ca"))}</small>' if now.get('has_ca') else ''
     def button(value, title, glyph, primary=False):
         return f'<button class="btn btn-{"primary" if primary else "secondary"}" type="submit" name="do" value="{value}">{icon(glyph, 16)}{h(title)}</button>'
-    syslog = (f'<form method="post" action="/maintenance/logs/forward" class="mb-stack lg-part">{csrf(request)}<h3>{h(lt("f_title"))}</h3>{status}'
+    syslog = (f'<form method="post" action="/maintenance/logs/forward" class="mb-stack lg-part" data-confirm-op="logs-forward-set">{csrf(request)}<h3>{h(lt("f_title"))}</h3>{status}'
               + mb_div('mb-cols', mb_field('host', lt('f_host'), now.get('host', ''), attrs='maxlength="253" placeholder="logs.example.com" spellcheck="false" autocomplete="off"'),
                        mb_field('port', lt('f_port'), now.get('port', 6514), kind='number', attrs='min="1" max="65535"'),
                        mb_field('proto', lt('f_proto'), now.get('proto', 'tls'), [(k, lt('p_' + k)) for k in ('tls', 'tcp', 'udp')]),

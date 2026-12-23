@@ -3,6 +3,7 @@
 import re
 
 from test_workflows import ui  # noqa: F401  (pytest fixture)
+from dates import seen
 
 
 def groups(page):
@@ -104,7 +105,7 @@ def test_restore_is_a_list_with_the_check_beside_it(ui):
     page = client.get('/maintenance?tab=restore').text
     form = page.split('data-restore-form')[1].split('</form>')[0]
     assert form.count('type="radio" name="name"') == 2 and form.count(' checked') == 1
-    assert 'value="awg31-20261112T030000Z-0123456789.tar.gz"' in form and '2026-11-12 03:00 UTC' in form
+    assert 'value="awg31-20261112T030000Z-0123456789.tar.gz"' in form and seen('2026-11-12T03:00') + ' UTC' in form
     assert 'formaction="/maintenance/backup/check" formnovalidate' in form and 'data-confirm-submit=' in form
     assert 'data-restore-word="ВОССТАНОВИТЬ"' in form and '<select' not in form
     done = client.post('/maintenance/backup/check', data={'csrf': re.search(r'name="csrf" value="([^"]+)"', page).group(1),

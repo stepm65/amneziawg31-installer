@@ -3218,6 +3218,45 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .release-save{display:flex;justify-content:flex-end}
 @media(max-width:700px){.release-fields{grid-template-columns:1fr}}
 
+/* 1.22: own fields for a time and a date with a time, in the language of the page. */
+.clock-source.clock-source {display:none !important}
+.clock-field {display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.clock-field.clock-field.clock-field select {width:84px;min-width:0;flex:0 0 auto;padding-right:30px}
+.backup-policy-card > .info-line,.backup-verify-card > .info-line {margin-bottom:16px}
+.backup-policy-card h3,.backup-verify-card h3 {display:flex;align-items:center;gap:9px}
+.clock-field b {font-size:18px;line-height:1}
+.clock-field .clock-date {display:block;flex:1 1 170px;min-width:150px;width:auto}
+.clock-field .clock-date > input {width:100%;padding-right:52px}
+.clock-field .expiry-calendar {width:290px;max-width:min(290px,86vw);right:auto;left:0}
+
+/* 1.22: the time of a session, the warning before its end, and confirming with a password or a passkey. */
+.access-panel form {display:grid;gap:14px}
+.access-panel .field,.access-panel .check-field,.access-panel form .info-line {margin:0}
+.access-panel > h3 {margin:0 0 14px}
+.access-panel > .info-line,.access-panel > .bulk-notice {margin:0 0 16px}
+.panel-sessions > .info-line,.passkeys > .info-line {margin-bottom:16px}
+.access-panel .check-field {align-items:flex-start}
+.access-panel .check-field small {display:block;margin-top:3px;color:var(--muted)}
+.access-fields {display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;align-items:start}
+.access-save {display:flex;justify-content:flex-end}
+.panel-sessions + .access-panel,.passkeys + .access-panel {margin-top:18px}
+.confirm-away {display:none !important}
+.confirm-dialog {width:min(460px,calc(100vw - 32px));border:1px solid var(--stroke);border-radius:18px;padding:0;background:var(--panel);color:inherit;box-shadow:0 18px 50px #0009}
+.confirm-dialog::backdrop {background:#0009}
+.confirm-dialog form {display:grid;gap:16px;padding:24px}
+.confirm-dialog h2 {display:flex;align-items:center;gap:10px;margin:0;font-size:19px;line-height:1.3}
+.confirm-dialog h2 svg {flex:none;color:var(--amber)}
+.confirm-dialog p {margin:0;color:var(--muted);line-height:1.5}
+.confirm-dialog .field {margin:0}
+.confirm-dialog .error-message {color:var(--md-sys-color-error)}
+.confirm-or {display:flex;align-items:center;gap:12px;color:var(--muted);font-size:12.5px}
+.confirm-or::before,.confirm-or::after {content:"";flex:1;height:1px;background:var(--stroke)}
+.confirm-buttons {display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.session-bar {position:fixed;z-index:90;right:22px;bottom:22px;width:min(560px,calc(100vw - 32px));display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:14px 18px;border:1px solid var(--stroke);border-left:4px solid var(--amber);border-radius:14px;background:var(--panel);box-shadow:0 18px 50px #0009}
+.session-bar small {display:block;margin-top:3px;color:var(--muted)}
+.session-bar div:last-child {display:flex;gap:10px;margin-left:auto}
+@media(max-width:700px){.access-fields{grid-template-columns:1fr}.session-bar{right:16px;bottom:16px}}
+
 /* 1.19: the logs. */
 .lg .an-bar input:not([type=checkbox]){height:42px;width:200px;border-radius:10px;border:1px solid var(--stroke);background:var(--panel-2);color:var(--text);font:inherit;font-size:13px;padding:0 14px}
 .lg .an-bar .check-field{margin:0}
@@ -4539,6 +4578,16 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .tm.an .an-bar input[type=search]{border:1px solid var(--stroke);background:var(--panel-2);color:var(--text)}
 .in-verdict.in-ok{border-left-color:var(--ok)}
 .release-check small{color:var(--muted)}
+.access-panel .check-field small{color:var(--muted)}
+.confirm-dialog{border:1px solid var(--stroke);background:var(--panel);color:inherit;box-shadow:0 18px 50px rgba(20,24,30,0.18)}
+.confirm-dialog::backdrop{background:rgba(20,24,30,0.3)}
+.confirm-dialog h2 svg{color:var(--amber-ink,var(--amber))}
+.confirm-dialog p{color:var(--muted)}
+.confirm-dialog .error-message{color:var(--md-sys-color-error-ink,var(--md-sys-color-error))}
+.confirm-or{color:var(--muted)}
+.confirm-or::before,.confirm-or::after{background:var(--stroke)}
+.session-bar{border:1px solid var(--stroke);border-left:4px solid var(--amber);background:var(--panel);box-shadow:0 18px 50px rgba(20,24,30,0.18)}
+.session-bar small{color:var(--muted)}
 .lg .an-bar input:not([type=checkbox]){border:1px solid var(--stroke);background:var(--panel-2);color:var(--text)}
 .lg-list{border-top:1px solid var(--stroke)}
 .lg-row{border-bottom:1px solid var(--stroke)}

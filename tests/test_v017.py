@@ -18,6 +18,7 @@ from test_peer_routes_i import profile
 from test_telegram_bot import FakeController, bot_module, press, sudo_list, FakeApi, ADMIN, TOKEN
 from test_v015 import ctl, db, row  # noqa: F401  (pytest fixture)
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
+from dates import seen
 from websource import web_source
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -338,7 +339,7 @@ def test_client_page_offers_the_subscription_and_creation_shows_the_script(ui, t
     assert 'href="/servers/awg0/clients/alpha/subscription/show"' in page.text
     shown = client.get('/servers/awg0/clients/alpha/subscription/show')
     assert shown.status_code == 200 and f'value="{url}"' in shown.text and f"URL=&#x27;{url}&#x27;" in shown.text
-    assert ('sub-token', {'interface': 'awg0', 'name': 'alpha', 'action': 'show'}) in calls and '2026-11-20 10:00' in shown.text
+    assert ('sub-token', {'interface': 'awg0', 'name': 'alpha', 'action': 'show'}) in calls and seen('2026-11-20T10:00') in shown.text
     assert any(op == 'audit' and d.get('event') == 'subscription_viewed' for op, d in calls)
     state['showable'] = False                                                     # made before 1.2: the digest only
     page = client.get('/servers/awg0/clients/alpha')

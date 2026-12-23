@@ -64,7 +64,7 @@ def panel_allow_tab(request, t, lang):
            f'<label class="check-line allow-ack"><input type="checkbox" name="ack" value="1">'
            f'<span>{h(t("allow_ack"))}<small>{h(t("allow_ack_hint"))}</small></span></label>')
     body += f'''<section class="maint-form-panel allow-card"><h3>{icon("shield",19)}{h(t("allow_title"))}</h3>
-      <form method="post" action="/maintenance/panel-allow" class="allow-form" data-allow-form>{csrf(request)}
+      <form method="post" action="/maintenance/panel-allow" class="allow-form" data-allow-form data-confirm-op="panel-allow-set">{csrf(request)}
       <fieldset class="allow-modes"><legend class="sr-only">{h(t("allow_title"))}</legend>
         <label class="allow-mode"><input type="radio" name="mode" value="all"{checked(mode != "list")} data-allow-mode>
           <span><strong>{h(t("allow_mode_all"))}</strong><small>{h(t("allow_mode_all_hint"))}</small></span></label>

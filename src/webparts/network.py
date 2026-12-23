@@ -289,7 +289,7 @@ def trial_result(test, trial, state, peer, t, facts, advice):
     message = t('trial_restored' if restored else 'trial_failed').format(iface=iface, size=size)
     advice.append(t('trial_reset').format(name=peer['name']) + ' ' + message)
     test.update(count=10, ok=False, restore_message=message, failed=not restored,
-                stamp=(page_time(trial['ts']).strftime('%Y-%m-%d %H:%M:%S')+' '+zone_mark(trial['ts'])))
+                stamp=(page_when(trial['ts'])+' '+zone_mark(trial['ts'])))
     measured = sorted(zip(trial['samples'], trial['latency']), key=lambda pair: pair[0][0])
     test.update(samples=[s for s, _ in measured], latency=[ms for _, ms in measured])
     if status == 'complete' and restored and size == state['mtu'] and test['ready']:
@@ -374,7 +374,7 @@ def mtu_diagnostic(request, state, peer, t):
     else:
         facts.append(t('mtu_'+status))
     samples = test.get('samples', []) if ready else []
-    stamp = (page_time(test['ts']).strftime('%Y-%m-%d %H:%M:%S')+' '+zone_mark(test['ts'])) if test and ready else ''
+    stamp = (page_when(test['ts'])+' '+zone_mark(test['ts'])) if test and ready else ''
     if stamp:
         facts.append(stamp+' · '+ago_text(lang_of(request),time.time()-test['ts']))
     return dict(options, detail=' · '.join(facts), ok=ok, advice=advice, ready=ready, stamp=stamp, samples=samples,
@@ -510,7 +510,7 @@ def peer_diagnostics(request: Request, name: str, interface: str = '', report: b
         checks.append(('quality_title', quality_text, quality[2], 'cp_issue_hint'))
         udp_text,udp_ok = last_udp(request,state,peer,t,lang)
         checks.append(('mon_udp',udp_text,udp_ok,None))
-    ts = (page_time(time.time()).strftime('%Y-%m-%d %H:%M:%S')+' '+zone_mark())
+    ts = (page_when(time.time())+' '+zone_mark())
     title = f'{t("map_diag")} · {name}'
     notes = [fix for _, _, ok, fix in checks if ok is False and fix]
     warnings = sum(ok is False for _,_,ok,_ in checks)
@@ -635,5 +635,5 @@ def matrix_request(request: Request,interface: str,csrf: str=Form(...)):
         key = {'few':'mx_few','offline':'mx_offline','changed':'path_changed','busy':'mon_busy'}
         result = dict(error=tr(lang_of(request),key.get(result['status'],'mon_error')))
     else:
-        result['stamp'] = link_stamp(result['at'],'%H:%M:%S')+(' '+zone_mark())
+        result['stamp'] = link_stamp(result['at'],'ts')+(' '+zone_mark())
     return JSONResponse(result,headers={'Cache-Control':'no-store'})

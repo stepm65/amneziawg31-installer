@@ -148,7 +148,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                 checks=(diag_group('Платформа и модуль' if lang=='ru' else 'Platform and module',core_keys)+
                         diag_group('Сеть и службы' if lang=='ru' else 'Network and services',runtime_keys)+
                         diag_group('Прочее' if lang=='ru' else 'Other',tuple(k for k,_ in items if k not in known_keys)))
-                checked=datetime.now(timezone.utc).strftime('%H:%M UTC')
+                checked=nice_moment(datetime.now(timezone.utc),lang,'t')+' UTC'
                 upcoming=diag.get('next_kernel') or {}
                 kernel_warning=(f'<p class="error-message" role="alert">{h(t("next_kernel_bad").format(version=upcoming.get("output") or "?"))}</p>'
                                 if upcoming.get('ok') is False else '')
@@ -199,7 +199,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                 enc_text = t('enc_on') if enc_enabled else t('enc_off')
                 enc_change_form = '' if not enc_enabled else f'''<details class="cps-details"><summary>{h(t('enc_change'))}</summary>
                      <p class="info-line">{h(t('enc_change_hint'))}</p>
-                     <form method="post" action="/maintenance/backup/encryption/change">{csrf(request)}
+                     <form method="post" action="/maintenance/backup/encryption/change" data-confirm-op="backup-encryption-change">{csrf(request)}
                      <div class="fields-grid"><label class="field"><span>{h(t('enc_passphrase_new'))}</span><input type="password" name="passphrase" required minlength="16" maxlength="200" autocomplete="new-password"></label>
                      <label class="field"><span>{h(t('enc_passphrase_repeat'))}</span><input type="password" name="confirm" required minlength="16" maxlength="200" autocomplete="new-password"></label>
                      <label class="field"><span>{h(t('panel_password'))}</span><input type="password" name="password" required autocomplete="current-password"></label></div>
@@ -213,7 +213,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                   <!--part:encryption--><section class="backup-encryption-panel">
                     <h3>{icon('lock',18)}{'Шифрование резервных копий' if lang=='ru' else 'Backup Encryption'}</h3>
                     <div class="encryption-status {enc_class}">{icon(enc_icon,14)}{h(enc_text)}</div>
-                    <form method="post" action="/maintenance/backup/encryption/{'disable' if enc_enabled else 'enable'}">{csrf(request)}
+                    <form method="post" action="/maintenance/backup/encryption/{'disable' if enc_enabled else 'enable'}" data-confirm-op="backup-encryption-set">{csrf(request)}
                      {enc_fields}
                      <div class="fields-grid"><label class="field"><span>{h(t('panel_password'))}</span><input type="password" name="password" required autocomplete="current-password"></label></div>
                      <button class="btn {'btn-danger' if enc_enabled else 'btn-primary'}" type="submit"
@@ -232,8 +232,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                    <form method="post" action="/maintenance/backup/policy">{csrf(request)}
                      <div class="backup-policy-grid">
                        <label class="field"><span>{h(t('backup_frequency'))}</span><select name="frequency" id="backup-frequency">{freq_options}</select></label>
-                       <label class="field"><span>{h(t('backup_hour'))}</span><input type="number" name="hour" min="0" max="23" value="{h(policy['hour'])}" required></label>
-                       <label class="field"><span>{h(t('backup_minute'))}</span><input type="number" name="minute" min="0" max="59" value="{h(policy['minute'])}" required></label>
+                       <label class="field"><span>{h(t('backup_time'))}</span><input type="time" name="time" value="{int(policy['hour']):02}:{int(policy['minute']):02}" required></label>
                        <label class="field"><span>{h(t('backup_weekday'))}</span><select name="weekday">{weekday_opts}</select></label>
                        <label class="field"><span>{h(t('backup_keep_days'))}</span><input type="number" name="retention_days" min="1" max="365" value="{h(policy['retention_days'])}" required></label>
                        <label class="field"><span>{h(t('backup_keep_count'))}</span><input type="number" name="max_copies" min="1" max="30" value="{h(policy['max_copies'])}" required></label>
@@ -307,7 +306,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                 <label class="field"><span>{h(t('totp_code'))}</span>
                 <input name="code" inputmode="numeric" maxlength="7" required autocomplete="one-time-code"></label></div>
                 <button class="btn btn-primary" type="submit">{icon('shield',18)}{h(t('totp_enable'))}</button></form></section>'''
-            body+=passkeys_section(request,t,lang)+'<!--part:sessions-->'+panel_sessions_section(request,t,lang)
+            body+=passkeys_section(request,t,lang)+confirm_settings_section(request,t)+'<!--part:sessions-->'+panel_sessions_section(request,t,lang)+session_settings_section(request,t)
         elif tab=='panel-allow':
             body+=panel_allow_tab(request,t,lang)
         elif tab=='accounts':
@@ -353,7 +352,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                 ))
                 tabs=tabs.replace('@@STATE@@',f'<span class="tg-state">{h(t("tg_not_connected"))}</span>')
                 body+=(f'<section class="tg-block">'
-                       f'<form method="post" action="/maintenance/telegram/connect">{csrf(request)}{tabs}'
+                       f'<form method="post" action="/maintenance/telegram/connect" data-confirm-op="telegram-connect">{csrf(request)}{tabs}'
                        f'<div class="tg-tab-panel" id="tg-panel-panel" role="tabpanel" aria-labelledby="tg-tab-panel">{rows}</div>'
                        f'<div class="tg-footer"><div class="tg-actions"><button class="btn btn-primary" type="submit">{icon("radio",16)}{h(t("tg_connect"))}</button></div></div>'
                        f'</form></section>')
@@ -366,7 +365,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                 panel_rows=''.join((
                     tg_row(t('tg_enable'),t('tg_enable_hint'),tg_switch('enabled',bot.get('enabled'),t('tg_enable'))),
                     tg_row(t('tg_token'),t('tg_token_set'),tg_token(t('tg_token_placeholder'),False)
-                           +f'<button class="btn btn-secondary" type="submit" formaction="/maintenance/telegram/disconnect" formnovalidate '
+                           +f'<button class="btn btn-secondary" type="submit" formaction="/maintenance/telegram/disconnect" formnovalidate data-confirm-op="telegram-disconnect" '
                             f'data-confirm-submit="{h(t("tg_clear_confirm"))}">{h(t("tg_clear"))}</button></div>'),
                     tg_row(t('tg_admins'),t('tg_admins_hint'),f'<input name="admins" required value="{h(ids("admins"))}" placeholder="123456789" spellcheck="false">'),
                     tg_row(t('tg_viewers'),t('tg_viewers_hint'),f'<input name="viewers" value="{h(ids("viewers"))}" spellcheck="false">'),
@@ -413,7 +412,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                 ))
                 tabs=tabs.replace('@@STATE@@',state)
                 body+=(f'<section class="tg-block">{notice_html}'
-                       f'<form method="post" action="/maintenance/telegram" id="tg-form">{csrf(request)}'
+                       f'<form method="post" action="/maintenance/telegram" id="tg-form" data-confirm-op="telegram-set" data-confirm-when="admins viewers api_base token">{csrf(request)}'
                        f'<input type="hidden" name="sub" value="{sub}" data-tab-memory>'
                        f'<input type="hidden" name="events_form" value="1">{tabs}'
                        f'<div class="tg-tab-panel" id="tg-panel-panel" role="tabpanel" aria-labelledby="tg-tab-panel"{" hidden" if sub!="panel" else ""}>{panel_rows}</div>'
@@ -511,13 +510,13 @@ def remote_storage_panel(request, t, remote, encrypted):
     kinds = ''.join(f'<label class="mode-card"><input type="radio" name="type" value="{k}"{" checked" if kind == k else ""} data-remote-type>'
                     f'<span class="mode-card-body"><strong>{icon("archive" if k == "s3" else "terminal",17)}<span>{h(t("remote_" + k))}</span></strong>'
                     f'<small>{h(t("remote_" + k + "_hint"))}</small></span></label>' for k in ('s3', 'sftp'))
-    buttons = (f'<button class="btn btn-secondary" type="submit" formaction="/maintenance/backup/remote/off" formnovalidate '
+    buttons = (f'<button class="btn btn-secondary" type="submit" formaction="/maintenance/backup/remote/off" formnovalidate data-confirm-op="backup-remote-set" '
                f'data-confirm-submit="{h(t("remote_off_confirm"))}">{icon("x",15)}{h(t("remote_turn_off"))}</button>'
                f'<button class="btn btn-secondary" type="submit" formaction="/maintenance/backup/remote/test" formnovalidate>'
                f'{icon("activity",15)}{h(t("remote_test"))}</button>' if configured else '')
     return (f'<section class="backup-encryption-panel remote-panel" id="remote-storage"><h3>{icon("upload",18)}{h(t("remote_title"))}</h3>'
             f'{notice}{status}<p class="info-line">{h(t("remote_intro"))}</p>{key}'
-            f'<form method="post" action="/maintenance/backup/remote/save" class="remote-form" data-remote-form>{csrf(request)}'
+            f'<form method="post" action="/maintenance/backup/remote/save" class="remote-form" data-remote-form data-confirm-op="backup-remote-set">{csrf(request)}'
             f'<fieldset class="mode-choice"><legend>{h(t("remote_type"))}</legend>{kinds}</fieldset>{s3}{sftp}'
             f'<div class="fields-grid"><label class="field"><span>{h(t("panel_password"))}</span>'
             f'<input type="password" name="password" required autocomplete="current-password"></label></div>'
@@ -569,6 +568,10 @@ async def backup_schedule_update(request: Request):
     form=await request.form();require_csrf(request,form.get('csrf',''))
     fields=('frequency','hour','minute','weekday','retention_days','max_copies','verify')
     data={key: str(form.get(key,'')) for key in fields}
+    if form.get('time'):                          # 1.22: one field instead of hours and minutes apart
+        clock=re.fullmatch(r'([01][0-9]|2[0-3]):([0-5][0-9])',str(form.get('time')))
+        if not clock: raise HTTPException(422)
+        data.update(hour=str(int(clock[1])),minute=str(int(clock[2])))
     try: ctl('backup-policy-set',data)
     except RuntimeError as exc: return error_page(request,tr(lang_of(request),'maintenance_error'),exc)
     return RedirectResponse('/maintenance?tab=backup-schedule',status_code=303)
@@ -605,10 +608,10 @@ async def backup_encryption_change(request: Request, action: str):
 
 
 def backup_when(item):
-    """The time of a backup as 2026-11-13 11:51 UTC (the archive keeps it as 20261113T115105Z)."""
+    """The time of a backup in words (the archive keeps it as 20261113T115105Z)."""
     stamp = str(item.get('created_at') or item.get('name', '')[6:22])
     found = re.fullmatch(r'([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})[0-9]{2}Z?', stamp[:16])
-    return f'{found[1]}-{found[2]}-{found[3]} {found[4]}:{found[5]} UTC' if found else (stamp + ' UTC' if stamp else '')
+    return utc_when(f'{found[1]}-{found[2]}-{found[3]}T{found[4]}:{found[5]}Z') + ' UTC' if found else (stamp + ' UTC' if stamp else '')
 
 
 def backup_upload_panel(request, t):

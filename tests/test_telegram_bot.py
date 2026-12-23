@@ -14,6 +14,7 @@ from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
 import pytest
+from dates import seen
 
 ROOT = Path(__file__).resolve().parents[1]
 bot_module = SourceFileLoader('awg31bot_test', str(ROOT / 'src/awg31bot.py')).load_module()
@@ -354,7 +355,7 @@ def test_expiry_warning_is_sent_once(env):
     bot.tick()
     bot.tick()
     sent = notifications(api, 0)
-    assert len(sent) == 1 and 'alice' in sent[0] and soon[:10] in sent[0]
+    assert len(sent) == 1 and 'alice' in sent[0] and seen(soon[:10], "en") in sent[0]
 
 
 def test_disabled_notification_groups_stay_silent(env):
@@ -494,7 +495,7 @@ def test_owner_sees_only_their_own_clients_and_nothing_else(env):
     controller.clients['awg0']['secret-boss'] = controller.new_client('10.8.0.7')
     bot.handle_update(message('/start', user=OWNER))
     text = api.texts()[-1]
-    assert 'Your VPN' in text and 'alice' in text and '3.0 GiB of 10.0 GiB' in text and '2030-05-01' in text
+    assert 'Your VPN' in text and 'alice' in text and '3.0 GiB of 10.0 GiB' in text and seen('2030-05-01', 'en') in text
     assert 'secret-boss' not in text and '10.8.0' not in text and 'awg0' not in text
     assert api.buttons() == ['mr:awg0:alice', 'me'] and api.files == []
     # Nothing an administrator can do is reachable for an owner, whatever they send.

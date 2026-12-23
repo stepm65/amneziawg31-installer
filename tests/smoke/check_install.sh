@@ -891,6 +891,8 @@ panel_call passkey-add '{"password": "wrong-password-0", "credential": {"id": "'
   | grep -q 'Incorrect password' || fail 'a passkey was stored without the password'
 panel_call passkey-used '{"id": "'"$passkey_id"'", "count": 3}' | grep -q '^0 ' || fail 'the passkey counter was not stored'
 panel_call passkey-delete '{"id": "'"$passkey_id"'"}' | grep -q '^0 ' || fail 'the panel cannot delete a passkey'
+# 1.22: the same passkey instead of the password for one action, checked on the root side.
+PW="$panel_password" python3 "$ROOT/tests/smoke/passkey_confirm.py" || fail 'a passkey does not confirm an action'
 [[ -f /opt/awg31-panel/awg31webauthn.py ]] || fail 'the passkey module is not installed'
 for lang in ru en controller-errors; do
     runuser -u awgpanel -- python3 -c 'import json,sys; assert json.load(open(sys.argv[1], encoding="utf-8"))' "/opt/awg31-panel/locales/$lang.json" \

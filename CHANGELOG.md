@@ -3,6 +3,17 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.22.0] — 2026-12-23
+
+- **Dates and times look the same across the panel and in the bot's messages:** “Dec 23, 10:00 PM” in English and «23 дек 22:00» in Russian. The year is shown only when it is not the current one. The exact time with seconds is in the tip in monitoring and in the logs. In CSV files dates stay in numbers.
+- **Fixed: time fields could show AM and PM in the Russian panel.** Their look was chosen by the browser from its own language. The panel now has its own fields: 24 hours in Russian, 12 hours in English. The time of backups is one field.
+- **Session time** in Maintenance → Access → Sessions: sign-out when idle (5 minutes to 12 hours), how often to sign in again, a separate time for viewers, ending a session when the address changes. By default: one idle hour and a new sign-in once a day.
+- **Pages that refresh by themselves no longer keep a session alive.** A warning with a “Stay” button appears a minute before the sign-out.
+- **Fixed: a session could end an hour after the sign-in even while somebody was working.**
+- **A passkey instead of the administrator password** for updates and rollbacks, the kernel module, the addresses of the panel, accounts, Telegram settings, logs, metrics, backup encryption and remote storage. The signature is checked by the service with root rights and is good for one action. The password still works. This can be switched off in My sign-in.
+- The password for such actions is now asked in a dialog. Updates, the kernel module and the panel's addresses are confirmed with the administrator's own password; before, only the password of the main account would do.
+- **After the update** sessions older than a day end, and you sign in again.
+
 ## [1.21.1] — 2026-12-23
 
 - **Fixed: a new version was shown only after “Check now”.** The panel asked GitHub at most twice a day and only when somebody opened a page, and after a failed attempt it was silent for as long.

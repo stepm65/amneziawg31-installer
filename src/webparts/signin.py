@@ -87,6 +87,8 @@ def change_theme(request: Request, name: str, next: str = '/'):
 def login_form(request, error='', next_path='/'):
     lang = lang_of(request)
     msg = f'<p class="error-message" role="alert">{h(error)}</p>' if error else ''
+    why = request.query_params.get('why')
+    if why in ('idle', 'limit') and not error: msg = f'<p class="info-line login-why" role="status">{h(tr(lang, "login_why_" + why))}</p>'
     try:
         auth = read_auth()
         names = accounts_of(auth)

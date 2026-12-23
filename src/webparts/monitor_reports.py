@@ -47,7 +47,9 @@ def mb_report(view,peers,servers,data):
     csv_head = labels+(metrics if kind=='summarycsv' else [mt('start')+(' '+zone_mark()),mt('end')+(' '+zone_mark()),mt('duration'),mt('reason')])
     rows,records = [],[]
     first = next(iter(data.values()))
-    period = link_stamp(first['start'],'%Y-%m-%d %H:%M')+' – '+link_stamp(first['end'],'%Y-%m-%d %H:%M')+(' '+zone_mark())
+    period = link_stamp(first['start'],'dt')+' – '+link_stamp(first['end'],'dt')+(' '+zone_mark())
+    # A file is sorted and read by programs: there the dates stay in numbers.
+    form = '%Y-%m-%d %H:%M:%S' if q.get('mode')=='export' else 'dt'
     total = down = planned = 0
     partial = False
     detail = ''
@@ -64,7 +66,7 @@ def mb_report(view,peers,servers,data):
         down += m['downtime']
         planned_s = sum(w['seconds'] for w in m['planned'])
         planned += planned_s
-        covered = link_stamp(m['first'])+' – '+link_stamp(m['last']) if n else '—'
+        covered = link_stamp(m['first'],form)+' – '+link_stamp(m['last'],form) if n else '—'
         values = dict(inside=mb_ratio(n,ok,view.lang),outside=mb_ratio(*m['outside'],view.lang),interrupt=str(m['total']),
                       downtime=view.duration(m['downtime']),plannedtime=view.duration(planned_s),ping=view.metric(avg),
                       gaps=str(m['gaps']),p95=view.metric(m['p95']),measured=covered)
@@ -72,9 +74,9 @@ def mb_report(view,peers,servers,data):
         base = [p['name'],p['iface']]+([p['ip']] if ip else [])
         url = view.url(server=p['iface'],name=p['name'],mode='detail')
         rows.append([h(v) for v in base+selected]+[mb_link(url,mt('details'))])
-        outages = [[link_stamp(a),link_stamp(b),view.duration((b or last)-a),mt('cutshort' if b in m['cutshort'] else 'restored' if b else 'unknownend')]
+        outages = [[link_stamp(a,form),link_stamp(b,form),view.duration((b or last)-a),mt('cutshort' if b in m['cutshort'] else 'restored' if b else 'unknownend')]
                    for a,b,last in m['outages']]
-        works = [[link_stamp(w['start']),link_stamp(w['finish']),view.duration(w['seconds']),w['reason']] for w in m['planned']]
+        works = [[link_stamp(w['start'],form),link_stamp(w['finish'],form),view.duration(w['seconds']),w['reason']] for w in m['planned']]
         records.extend([base+selected] if kind=='summarycsv' else [base+r for r in (works if kind=='work' else outages)])
         if q.get('mode')=='detail':
             head = [mt('since')+(' '+zone_mark()),mt('until')+(' '+zone_mark()),mt('downtime'),mt('reason')]

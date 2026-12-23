@@ -44,5 +44,5 @@ def test_traffic_scale_is_round_and_tight(ui):
     points = [{'t': 1_779_840_000 + n * 21600, 'rx': M, 'tx': (n + 1) * 10 * M} for n in range(28)]
     html = app.client_traffic_svg(points, 21600, 'ru', lambda key: app.tr('ru', key))
     assert 'ct-cols-28' in html and 'preserveAspectRatio="none"' in html and 'style=' not in html
-    assert re.search(r'class="ct-span-4">(пн|вт|ср|чт|пт|сб|вс) \d\d\.\d\d<', html)
+    assert re.search(r'class="ct-span-4">(пн|вт|ср|чт|пт|сб|вс) \d\d?\s[а-я]{3}[^<]*<', html)
     assert html.count('class="ct-bar') == 28 and 'is-current' in html

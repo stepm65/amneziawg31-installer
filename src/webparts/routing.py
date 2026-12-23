@@ -657,9 +657,9 @@ def routing_lists_panel(request, t, lang):
         elif x.get('error'): chip, chip_text = 'is-bad', t('route_lists_error')
         elif x.get('stale'): chip, chip_text = 'is-warn', t('route_lists_stale')
         else: chip, chip_text = 'is-ok', t('route_lists_fresh')
-        when = '—' if x.get('missing') else f'{nice_time(x.get("at", ""))[:16]} UTC'
+        when = '—' if x.get('missing') else f'{utc_when(x.get("at", ""))} UTC'
         ago = '' if x.get('missing') else age_text(x.get('age'), t)
-        error = (f'<small class="geo-error">{icon("alert",12)}<span>{h(t("route_lists_error_at").format(at=nice_time(x.get("error_at", ""))[:16]))}: '
+        error = (f'<small class="geo-error">{icon("alert",12)}<span>{h(t("route_lists_error_at").format(at=utc_when(x.get("error_at", ""))))}: '
                  f'{h(x["error"][:140])}</span></small>' if x.get('error') else '')
         used = []
         if x.get('clients'): used.append(t('route_lists_used_clients').format(n=x['clients']))
@@ -676,7 +676,7 @@ def routing_lists_panel(request, t, lang):
                  f'aria-label="{h(t("route_lists_download" if x.get("missing") else "route_lists_refresh_one"))}: {h(name)}">'
                  f'{icon("download" if x.get("missing") else "restart",16)}</button></form></td></tr>')
     checked = status.get('checked') or ''
-    foot = t('route_lists_auto').format(when=(nice_time(checked)[:16] + ' UTC') if checked else t('route_lists_never'))
+    foot = t('route_lists_auto').format(when=(utc_when(checked) + ' UTC') if checked else t('route_lists_never'))
     return (f'{notice}<section class="maint-form-panel lists-panel" id="routing-lists"><div class="lists-head">'
             f'<p class="info-line">{icon("info",14)}<span>{h(foot)}</span></p>'
             f'<form method="post" action="/maintenance/lists/refresh" class="inline" data-busy-form data-confirm="{h(t("route_lists_refresh_confirm"))}">{csrf(request)}'

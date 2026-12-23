@@ -12,6 +12,7 @@ import math
 import re
 import subprocess
 import time
+from datetime import datetime
 
 
 def _version_tuple(text):
@@ -269,8 +270,25 @@ def duration_text(seconds, lang):
     return f'{max(1, minutes)} {"мин" if lang == "ru" else "min"}'
 
 
-def nice_time(stamp):
-    return str(stamp or '').replace('T', ' ').replace('Z', ' UTC')
+MONTHS = {'ru': ('янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'),
+          'en': ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')}
+
+
+def nice_moment(moment, lang, form='dt', now=None):
+    """1.22: one look of dates everywhere: 23 дек 22:00 in Russian, Dec 23, 10:00 PM in English.
+    `form` lists the parts: d a date, t a time, ts a time with seconds, dt and dts both. The year is shown
+    only when it is not the current one. The spaces do not break, so a date stays on one line."""
+    english, day, clock = lang == 'en', '', ''
+    if form[0] == 'd':
+        month, year = MONTHS['en' if english else 'ru'][moment.month - 1], moment.year != (now or datetime.now(moment.tzinfo)).year
+        day = f'{month} {moment.day}' if english else f'{moment.day} {month}'
+        if year: day += f', {moment.year}' if english else f' {moment.year}'
+        if form != 'd' and (english or year): day += ','
+    if 't' in form:
+        seconds = f':{moment.second:02}' if form.endswith('s') else ''
+        clock = (f'{moment.hour % 12 or 12}:{moment.minute:02}{seconds} {"PM" if moment.hour > 11 else "AM"}' if english
+                 else f'{moment.hour:02}:{moment.minute:02}{seconds}')
+    return ' '.join(x for x in (day, clock) if x).replace(' ', '\u00a0')
 
 
 def nice_bytes_max(value):

@@ -92,7 +92,7 @@ def release_form(request, t):
     settings, now, allowed = release_settings(), time.time(), release_allowed()
     def options(values, chosen): return ''.join(f'<option value="{h(v)}"{" selected" if v == chosen else ""}>{h(text)}</option>' for v, text in values)
     def box(key): return f'<label class="check-field"><input type="checkbox" name="{key}" value="1"{" checked" if settings[key] else ""}><span>{h(t("rc_" + key))}<small>{h(t("rc_" + key + "_hint"))}</small></span></label>'
-    def stamp(at): return f'{page_time(at).strftime("%d.%m %H:%M")} {zone_mark(at)}'
+    def stamp(at): return f'{page_when(at, "dt")} {zone_mark(at)}'
     due = release_next(settings, now) if allowed else None
     failed = _latest['tried'] > _latest['checked'] and not _latest['busy']
     facts = [t('rc_last').format(at=stamp(_latest['checked'])) if _latest['checked'] else t('rc_never')]
@@ -105,7 +105,7 @@ def release_form(request, t):
             f'<div class="release-fields"><label class="field"><span>{h(t("rc_schedule"))}</span><select name="schedule">{options([(m, t("rc_m_" + m)) for m in RELEASE_MODES], settings["schedule"])}</select></label>'
             f'<label class="field release-day"><span>{h(t("backup_weekday"))}</span><select name="weekday">{options(days, settings["weekday"])}</select></label>'
             f'<label class="field release-time"><span>{h(t("rc_time"))}</span><input type="time" name="time" value="{settings["hour"]:02}:{settings["minute"]:02}" required>'
-            f'<small>{h(t("rc_clock").format(now=datetime.fromtimestamp(now).strftime("%H:%M")))}</small></label></div>'
+            f'<small>{h(t("rc_clock").format(now=nice_moment(datetime.fromtimestamp(now), lang_of(request), "t")))}</small></label></div>'
             f'{box("telegram")}<div class="release-save"><button class="btn btn-primary" type="submit">{icon("check",16)}{h(t("save"))}</button></div></form></section>')
 
 

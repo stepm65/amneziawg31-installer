@@ -139,7 +139,7 @@ def render_metrics(data):
     if backups.get('verify_ok') is not None:
         metric('awg31_backup_verify_ok', 'gauge', 'The latest backup check passed.', [({}, int(bool(backups['verify_ok'])))])
     metric('awg31_panel_sessions', 'gauge', 'Signed-in panel sessions.',
-           [({}, sum(1 for e in PANEL_SESSIONS.values() if now - e['seen'] < SESSION_IDLE))])
+           [({}, sum(1 for e in PANEL_SESSIONS.values() if session_alive(e)))])
     return '\n'.join(out) + '\n'
 
 
@@ -176,7 +176,7 @@ def metrics_tab(request, t, lang):
     checked = lambda flag: ' checked' if flag else ''
     return (f'<section class="maint-form-panel"><div class="logs-card-head"><h3>{icon("activity",19)}{h(t("maint_metrics"))}</h3>{state}</div>'
             f'<p class="info-line">{h(t("metrics_hint"))}</p>'
-            f'<form method="post" action="/maintenance/metrics">{csrf(request)}'
+            f'<form method="post" action="/maintenance/metrics" data-confirm-op="metrics-set">{csrf(request)}'
             f'<div class="tg-row"><div class="tg-row-text"><strong>{h(t("metrics_enable"))}</strong><small>{h(t("metrics_enable_hint"))}</small></div>'
             f'<div class="tg-row-control"><label class="tg-switch"><input type="checkbox" role="switch" name="enabled" value="1"{checked(settings["enabled"])} aria-label="{h(t("metrics_enable"))}"><span aria-hidden="true"></span></label></div></div>'
             f'<div class="tg-row"><div class="tg-row-text"><strong>{h(t("metrics_per_client"))}</strong><small>{h(t("metrics_per_client_hint"))}</small></div>'

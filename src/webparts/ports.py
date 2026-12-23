@@ -136,7 +136,7 @@ def firewall_history(t, iface):
         ports = match[2]
         try: at = datetime.fromisoformat(str(entry.get('timestamp', ''))[:19]+'+00:00').timestamp()
         except ValueError: continue
-        stamp = page_time(at).strftime('%Y-%m-%d %H:%M:%S')
+        stamp = page_when(at)
         style = 'ports-warn' if event == 'firewall_reverted' else ''
         rows.append(f'<div><dt>{h(stamp)} {zone_mark(at)} · {h(ports)}</dt><dd class="{style}">{h(t("fw_history_"+key))}</dd></div>')
     body = ('<dl class="ports-list">'+''.join(rows)+'</dl>' if rows else
@@ -212,7 +212,7 @@ def ports_page(request):
                + row(t('nf_access').format(tool=manager_name(report)) if managed else t('ports_rule').format(port=number),
                      labels[verdict], 'ports-' + tone))
     stamp = report.get('checked_at')
-    checked = (page_time(stamp).strftime('%Y-%m-%d %H:%M:%S')+' '+zone_mark(stamp)) if stamp else ''
+    checked = (page_when(stamp)+' '+zone_mark(stamp)) if stamp else ''
     vpn = f'''<section class="card nm-card nm-stack">
         <div class="nm-bar"><h2>{icon('activity')}VPN · {h(iface)}</h2>
         <span class="nm-sub">{h(t('server_uplink'))} · {h(device or '—')}

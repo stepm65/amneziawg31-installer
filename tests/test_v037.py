@@ -13,6 +13,7 @@ from test_password_guards import admin  # noqa: F401  (pytest fixture)
 from test_v015 import ctl, db  # noqa: F401  (pytest fixture)
 from test_v030 import Reply  # noqa: F401
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
+from dates import seen
 
 ROOT = Path(__file__).resolve().parents[1]
 mgr = SourceFileLoader('awg31mgr_v037', str(ROOT / 'src/awg31mgr')).load_module()
@@ -211,7 +212,7 @@ def test_the_lists_card_and_its_buttons(ui):
     assert 'id="routing-lists"' not in client.get('/servers/awg0/settings').text
     assert 'сети Telegram' in card and 'клиентов: 2' in card and '2 ч назад' in card and 'geo-chip is-ok' in card
     assert 'не скачан' in card and 'Страна: Россия' in card and 'geo-chip is-bad' in card and 'stat.ripe.net: timed out' in card
-    assert '8 690' in card and 'последняя проверка: 2026-12-07 08:00 UTC' in card and card.count('data-busy-form') == 4
+    assert '8 690' in card and 'последняя проверка: ' + seen('2026-12-07T08:00') + ' UTC' in card and card.count('data-busy-form') == 4
     done = client.post('/maintenance/lists/refresh', data={'csrf': token(page), 'code': 'list-telegram'}, follow_redirects=False)
     assert ('geo-refresh', {'codes': ['list-telegram']}) in calls
     assert done.headers['location'] == '/maintenance?tab=lists&lists=1&done=1&failed=1&changed=3'
@@ -366,7 +367,7 @@ def test_the_profiles_tab_import_preview_apply_and_undo(ui):
     app.ctl = fake
     tab = client.get('/maintenance?tab=profiles').text
     assert tab.count('class="server-row profile-row"') == 2 and 'href="/servers/awg1/profile/import"' in tab
-    assert 'Точка возврата от 2026-12-07 08:57 UTC' in tab and 'импорт с awg0' in tab and 'action="/servers/awg1/profile/undo"' in tab
+    assert 'Точка возврата от ' + seen('2026-12-07T08:57') + ' UTC' in tab and 'импорт с awg0' in tab and 'action="/servers/awg1/profile/undo"' in tab
     assert tab.count('class="profile-undo"') == 1
     page = client.get('/servers/awg1/profile/import')
     assert 'enctype="multipart/form-data"' in page.text and '<option value="awg0">awg0</option>' in page.text
@@ -387,7 +388,7 @@ def test_the_profiles_tab_import_preview_apply_and_undo(ui):
     by_file = client.post('/servers/awg1/profile/preview', data={'csrf': token(page), 'source': 'file'},
                           files={'profile_file': ('awg0-profile.json', body.encode(), 'application/json')})
     assert by_file.status_code == 200 and last('profile-preview')[1]['profile']['settings'] == {'Jc': 8}
-    assert 'Профиль awg0 · 2026-12-07 08:00 · v0.37.0' in by_file.text
+    assert 'Профиль awg0 · ' + seen('2026-12-07T08:00') + ' · v0.37.0' in by_file.text
     by_text = client.post('/servers/awg1/profile/preview', data={'csrf': token(page), 'source': 'text', 'profile': body})
     assert by_text.status_code == 200
     assert client.post('/servers/awg1/profile/preview', data={'csrf': token(page), 'source': 'text', 'profile': '{x'}).status_code == 400

@@ -46,6 +46,8 @@ def mb_title(title,glyph='activity',right=''):
 
 
 def mb_div(css,*items):
+    if css=='mb-box' and len(items)>1:                    # plain texts one under another, not glued together
+        items = [x if not x or x.startswith('<') else f'<span>{x}</span>' for x in items]
     return f'<div class="{css}">'+''.join(items)+'</div>'
 
 
@@ -449,9 +451,9 @@ class MonitorView:
                    mb_link(detail,mt('details')))+'</details>')
             due = p['scheduled'].get(p['ip'],{}).get('at',0)+p['cfg'].get('interval',60)
             countdown = f'<span data-mx-due="{max(0,due-self.now)}">—</span>' if p['enabled'] else '—'
-            values = dict(server=h(p['iface']),vpn=self.tone(p['vpn']),lan=lan,status=pop,reply=link_stamp(p.get('reply')),
+            values = dict(server=h(p['iface']),vpn=self.tone(p['vpn']),lan=lan,status=pop,reply=link_exact(p.get('reply')),
                           spark=mb_spark(p,self.now),due=countdown,ping=self.metric(sample.get('avg')),loss=self.metric(sample.get('loss'),'%'),
-                          jitter=self.metric(sample.get('jitter')),up=self.metric(p['up'],'%'),latest=link_stamp(sample.get('at')))
+                          jitter=self.metric(sample.get('jitter')),up=self.metric(p['up'],'%'),latest=link_exact(sample.get('at')))
             label = f'<b>{h(p["name"])}</b><small>{h(p["ip"])}</small>'
             actions = mb_link(detail,mt('details'))
             if p['enabled']:
@@ -461,7 +463,7 @@ class MonitorView:
             data.append([label]+[values[k] for k in columns]+[actions])
         table = mb_table([mt('name')]+[labels[k] for k in columns]+[mt('actions')],data,mt('noresults' if watched else 'noclients'))
         refresh = self.prefs.get('auto',30)
-        clock = mt('auto')+' '+link_stamp(self.now,'%H:%M:%S')+f' {zone_mark()} · '+(str(refresh)+' '+mt('sec') if refresh else mt('manual'))
+        clock = mt('auto')+' '+link_stamp(self.now,'ts')+f' {zone_mark()} · '+(str(refresh)+' '+mt('sec') if refresh else mt('manual'))
         batch = mb_batch(self)
         content = f'<div data-mb-refresh="{refresh}" class="mb-stack">'+table+'</div>'
         return mb_card(mb_title(mt('title'),'activity',mb_link(self.url(),mt('refresh'),'btn btn-secondary','restart')),
@@ -543,7 +545,7 @@ class MonitorView:
             detail = self.url(view='analysis',server=p['iface'],name=p['name'],id=e.get('id'))
             record = [link_stamp(e['start'],'%Y-%m-%d %H:%M:%S'),p['iface'],p['name'],e['target'],mt(e['kind']),mt(status),self.duration(age)]
             records.append(record+[link_stamp(e['finish'],'%Y-%m-%d %H:%M:%S')])
-            rows.append([link_stamp(e['start']),f'<b>{h(p["name"])}</b><small>{h(e["iface"]+" · "+e["target"])}</small>',
+            rows.append([link_exact(e['start']),f'<b>{h(p["name"])}</b><small>{h(e["iface"]+" · "+e["target"])}</small>',
                          h(mt(e['kind'])),self.tone(status),self.duration(age),mb_link(detail,mt('detailslog'))])
         if q.get('report'):
             return mb_csv([mt('since')+(' '+zone_mark()),mt('server'),mt('name'),mt('target'),mt('type'),mt('status'),mt('duration'),mt('until')+(' '+zone_mark())],records)
@@ -639,7 +641,7 @@ class MonitorView:
         previous = [w for w in items if self.now-MB_SECONDS[self.period]<w['finish']<=self.now]
         if q.get('report'):
             return mb_csv([mt('server'),mt('scope'),mt('reason'),mt('since')+(' '+zone_mark()),mt('until')+(' '+zone_mark()),mt('plannedtime')],
-                          [[w['iface'],w['label'],w['reason'],mb_clock(w['start']),mb_clock(w['finish']),self.duration(w['planned'])] for w in previous])
+                          [[w['iface'],w['label'],w['reason'],link_stamp(w['start'],'dt'),link_stamp(w['finish'],'dt'),self.duration(w['planned'])] for w in previous])
         sections = []
         for title,subset in [('currentjobs',[w for w in items if w['start']<=self.now<w['finish']]),
                              ('upcoming',[w for w in items if w['start']>self.now]),('past',previous)]:

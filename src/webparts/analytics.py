@@ -147,7 +147,7 @@ def an_heat(view, clients, answers, at, bar):
                     + ''.join(f'<rect x="{i * 28}" width="26" height="16" rx="3" class="an-h{i}"/>' for i in range(6))
                     + f'</svg><span>{h(at("bad"))}</span><span>{h(at("steps", v=steps + " " + unit))}</span><span>{h(at("nodata"))}</span>')
     step = 900 / days
-    svg = ''.join(f'<text x="{170 + i * step:.1f}" y="14">{time.strftime("%d.%m", time.gmtime((first + i) * 86400))}</text>' for i in range(0, days, days // 6))
+    svg = ''.join(f'<text x="{170 + i * step:.1f}" y="14">{utc_when((first + i) * 86400, "d")}</text>' for i in range(0, days, days // 6))
     for row, c in enumerate(shown):
         y, by_day = 24 + row * 32, {d[0]: d for d in c['days']}
         link = view.url(name=c['name'], at=c['iface'])
@@ -155,7 +155,7 @@ def an_heat(view, clients, answers, at, bar):
         svg += f'<a href="{h(link)}#an-hours" class="an-row{" is-on" if c["name"] == view.q.get("name") else ""}"><title>{h(c["name"] + " · " + c["iface"])}</title><text x="0" y="{y + 19}">{h(short)}</text></a>'
         for i in range(days):
             d = by_day.get(first + i)
-            when = time.strftime('%d.%m.%Y', time.gmtime((first + i) * 86400))
+            when = utc_when((first + i) * 86400, 'd')
             title = at('cell', n=c['name'], d=when, v=an_value(metric, *d[1:4], lang), r=d[5], c=d[4]) if d else f'{c["name"]} · {when}: —'
             svg += an_cell(f'{170 + i * step:.1f}', y, f'{step - 2:.1f}', 28, an_level(metric, *d[1:4]) if d else None, title)
     parts = [mb_div('an-scroll', f'<svg class="an-map" viewBox="0 0 1070 {26 + 32 * len(shown)}" role="img" aria-label="{h(at("heat"))}">{svg}</svg>')]

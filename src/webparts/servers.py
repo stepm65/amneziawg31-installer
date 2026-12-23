@@ -193,7 +193,7 @@ def status_card(request, state, t, lang, clients, connected, total, friendly_siz
     now = int(time.time())
     started = (overview or {}).get('started')
     if running and started:
-        stamp = page_time(int(started)).strftime('%d.%m %H:%M ') + zone_mark(int(started))
+        stamp = page_when(int(started), 'dt') + ' ' + zone_mark(int(started))
         uptime = (f'<p class="status-uptime">{icon("clock",14)}<span>{h(t("status_up").format(d=uptime_text(now - int(started), t)))}'
                   f' · <span class="muted">{h(t("status_since").format(when=stamp))}</span></span></p>')
     else:
@@ -263,7 +263,7 @@ def overview_second_row(request, state, t, overview, friendly_size):
     try: found = ctl('audit-search', {'query': iface, 'page': '1'}).get('entries') or []
     except (RuntimeError, AttributeError): found = []
     mine = [e for e in found if re.match(rf'{re.escape(iface)}(?:[:/ ]|$)', str(e.get('target', '')))][:3]
-    events = ''.join(f'<li><span class="audit-time">{h(str(e.get("timestamp", ""))[5:16].replace("T", " "))}</span>'
+    events = ''.join(f'<li><span class="audit-time">{h(utc_when(e.get("timestamp", "")))}</span>'
                      f'<span class="audit-event">{h(e.get("event", ""))}</span><span class="audit-target">{h(e.get("target", ""))}</span></li>'
                      for e in mine)
     events_html = (f'<ul class="status-events">{events}</ul>' if events else f'<p class="muted micro">{h(t("status_events_empty"))}</p>')
@@ -409,7 +409,7 @@ def server_content(request: Request, section: str = 'overview'):
         flags = ' '.join(flag for flag, on in flag_on.items() if on)
         # Presence (is the tunnel up right now?) and access (is the client allowed?) are different questions.
         if hs:
-            stamp = page_time(hs).strftime('%Y-%m-%d %H:%M ') + zone_mark(hs)
+            stamp = page_when(hs, 'dt') + ' ' + zone_mark(hs)
             last = (f'<small class="handshake" data-since="{hs}" title="{h(t("last_seen"))}: {h(stamp)}">'
                     f'{h(ago_text(lang, now_ts - hs))}</small>')
         else:

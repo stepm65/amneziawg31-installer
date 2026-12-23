@@ -126,8 +126,15 @@ def link_tabs(path,view,choices,current,target=""):
         for k,v in choices.items())+'</div>'
 
 
-def link_stamp(ts,fmt='%d.%m %H:%M:%S'):
-    return page_time(ts).strftime(fmt) if ts else '—'
+def link_exact(ts):
+    """In a table without seconds, which stay in the tip."""
+    return f'<span title="{page_when(ts,"dts")} {zone_mark(ts)}">{page_when(ts)}</span>' if ts else '—'
+
+
+def link_stamp(ts,form='dt'):
+    """The date for people; a form with % is for files and stays as it is written."""
+    if not ts: return '—'
+    return page_time(ts).strftime(form) if '%' in form else page_when(ts,form)
 
 
 def link_plot(data,t):
@@ -142,7 +149,7 @@ def link_plot(data,t):
         y = 16+i*38
         plot.append(f'<path d="M36 {y}H676" stroke="var(--stroke)"/><text x="31" y="{y+4}" text-anchor="end">{top*(4-i)//4}</text>')
     for i in range(5):
-        stamp = link_stamp(start+(end-start)*i//4,'%H:%M' if end-start<=86400 else '%d.%m')
+        stamp = link_stamp(start+(end-start)*i//4,'t' if end-start<=86400 else 'd')
         plot.append(f'<text x="{36+160*i}" y="218" text-anchor="middle">{stamp}</text>')
     plot.append('<rect x="36" y="181" width="640" height="14" rx="4" fill="var(--panel-2)"/><text x="17" y="193">%</text>')
     for addr,s in data['targets'].items():
@@ -477,7 +484,7 @@ def monitor_summary(request,clients,now,t,lang):
         <div class="mon-totals">{stats}
         <div><span>{h(t('mon_average'))}</span><b>{h(average('avg',t('quality_ms')))}</b></div>
         <div><span>{h(t('mon_mean_loss'))}</span><b>{h(average('loss','%'))}</b></div></div>
-        <small>{h(t('mon_caption'))} {link_stamp(now,'%H:%M:%S')} {zone_mark()}</small></section>'''
+        <small>{h(t('mon_caption'))} {link_stamp(now,'ts')} {zone_mark()}</small></section>'''
 
 
 def monitor_options(request,t):

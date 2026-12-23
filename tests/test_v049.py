@@ -49,7 +49,7 @@ def test_panelkit_holds_only_pure_helpers():
                 for alias in node.names} | {node.module.split('.')[0] for node in ast.walk(tree)
                                             if isinstance(node, ast.ImportFrom) and node.module}
     # Standard library only: no web framework, no controller client, nothing from web.py.
-    assert imported <= {'base64', 'hashlib', 'hmac', 'html', 'math', 're', 'subprocess', 'time', 'os', 'secrets'}, imported
+    assert imported <= {'base64', 'datetime', 'hashlib', 'hmac', 'html', 'math', 're', 'subprocess', 'time', 'os', 'secrets'}, imported
     defined = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
     web = web_source()
     block = re.search(r'from panelkit import \((.*?)\)', web, re.S).group(1)

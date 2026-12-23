@@ -42,8 +42,8 @@ def conf_text(key, value, t):
     return value + ('…' if key == 'server_key' else '')
 
 
-def conf_time(ts, form='%d.%m %H:%M'):
-    return page_time(ts).strftime(form)
+def conf_time(ts, form='dt'):
+    return link_stamp(ts, form)
 
 
 def conf_sync(request, state):
@@ -64,7 +64,7 @@ def conf_trial_note(request):
     def button(action, label, style):
         return (f'<form method="post" action="/servers/{h(trial["iface"])}/settings/{action}">{csrf(request)}'
                 f'<button type="submit" class="btn btn-{style} btn-small">{h(t(label))}</button></form>')
-    text = t('set_trial_note').format(server=trial['iface'], time=conf_time(trial['until'], '%H:%M:%S') + ' ' + zone_mark())
+    text = t('set_trial_note').format(server=trial['iface'], time=conf_time(trial['until'], 'ts') + ' ' + zone_mark())
     return (f'<div class="bulk-notice is-warn conf-trial" role="alert">{icon("clock",17)}<span>{h(text)}</span>'
             f'<div class="conf-trial-buttons">{button("revert", "set_trial_back", "secondary")}{button("confirm", "set_trial_keep", "primary")}</div></div>')
 

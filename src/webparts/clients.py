@@ -124,7 +124,7 @@ def client_overview(request, peer, t, lang):
     networks = ''.join(f'<span class="mono">{h(x.strip())}</span>' for x in (peer.get('routed_subnets') or '').split(',') if x.strip())
     limits = []
     if peer.get('expires_at'):
-        limits.append(str(peer['expires_at'])[:16].replace('T',' ')+' UTC')
+        limits.append(utc_when(peer['expires_at'])+' UTC')
     if peer.get('traffic_limit_bytes'):
         limits.append(human_size(peer.get('used_bytes',0))+' / '+human_size(peer['traffic_limit_bytes']))
     if peer.get('schedule'):
@@ -537,7 +537,7 @@ def access_card(request, name, obj, t):
                   f'<a href="/maintenance?tab=telegram">{h(t("invite_no_bot_link"))}</a></span></p>')
     else:
         active = obj.get('invite_expires') or ''
-        state = (f'<p class="access-state is-on">{icon("send",15)}{h(t("invite_active").format(when=active[:16].replace("T", " ")))}</p>'
+        state = (f'<p class="access-state is-on">{icon("send",15)}{h(t("invite_active").format(when=utc_when(active)))}</p>'
                  f'<form method="post" action="/client/{name_url}/invite/revoke" class="inline">{csrf(request)}'
                  f'<button class="btn btn-secondary btn-small" type="submit">{h(t("invite_revoke"))}</button></form>'
                  if active else '')
@@ -663,7 +663,7 @@ async def client_invite_create(request: Request, name: str, interface: str = '')
     link = f'https://t.me/{username}?start={result["code"]}'
     picture = io.BytesIO()
     qrcode.make(link, error_correction=qrcode.constants.ERROR_CORRECT_M).save(picture, format='PNG')
-    when = str(result.get('expires_at', ''))[:16].replace('T', ' ')
+    when = utc_when(result.get('expires_at', ''))
     body = f'''<section class="card detail-card invite-card">
       <div class="section-title"><h2>{icon('send',20)}{h(t('invite_ready'))}: <span class="mono">{h(name)}</span></h2></div>
       <p class="info-line">{icon('info',14)}<span>{h(t('invite_ready_hint').format(when=when))}</span></p>

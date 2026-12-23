@@ -16,7 +16,7 @@ def panel_sessions_section(request, t, lang):
     me = current(request)
     admin = me['role'] == 'admin'
     items = sorted((e for e in PANEL_SESSIONS.values() if admin or e['account'] == me['name']
-                    if time.time() - e['seen'] < SESSION_IDLE), key=lambda e: (e['hash'] != me['hash'], -e['seen']))
+                    if session_alive(e)), key=lambda e: (e['hash'] != me['hash'], -e['seen']))
     rows = ''
     for entry in items:
         mine = entry['hash'] == me['hash']
@@ -85,7 +85,7 @@ def accounts_tab(request, t, lang):
     me = current(request)
     counts = {}
     for entry in PANEL_SESSIONS.values():
-        if time.time() - entry['seen'] < SESSION_IDLE: counts[entry['account']] = counts.get(entry['account'], 0) + 1
+        if session_alive(entry, auth): counts[entry['account']] = counts.get(entry['account'], 0) + 1
     own_password = (f'<label class="field"><span>{h(t("account_your_password"))}</span>'
                     '<input type="password" name="password" required autocomplete="current-password"></label>')
     rows = ''
@@ -101,7 +101,7 @@ def accounts_tab(request, t, lang):
                        + '</select></label>')
         name_url = quote(name, safe='')
         edit = (f'<details class="account-edit"><summary class="btn btn-secondary btn-small">{icon("settings",14)}{h(t("account_edit"))}</summary>'
-                f'<form method="post" action="/maintenance/accounts/{name_url}" class="account-form">{csrf(request)}<div class="fields-grid">'
+                f'<form method="post" action="/maintenance/accounts/{name_url}" class="account-form" data-confirm-op="account-set">{csrf(request)}<div class="fields-grid">'
                 f'<label class="field"><span>{h(t("account_name"))}</span><input name="new_name" value="{h(name)}" required pattern="[a-z][a-z0-9_.\\-]{{1,31}}"'
                 f' maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false"></label>{role_select}'
                 f'<label class="field"><span>{h(t("password_new"))}</span><input type="password" name="new" minlength="12" autocomplete="new-password"'
@@ -109,19 +109,19 @@ def accounts_tab(request, t, lang):
                 f'<label class="field"><span>{h(t("password_confirm"))}</span><input type="password" name="confirm" minlength="12" autocomplete="new-password"></label>'
                 f'{own_password}</div><button class="btn btn-primary" type="submit">{icon("check",16)}{h(t("save"))}</button></form>'
                 + ('' if primary or name == me['name'] else
-                   f'<form method="post" action="/maintenance/accounts/{name_url}/delete" class="account-form account-delete"'
+                   f'<form method="post" action="/maintenance/accounts/{name_url}/delete" class="account-form account-delete" data-confirm-op="account-delete"'
                    f' data-confirm="{h(t("account_delete_confirm").format(name=name))}">{csrf(request)}<div class="fields-grid">{own_password}</div>'
                    f'<button class="btn btn-danger" type="submit">{icon("trash",16)}{h(t("account_delete"))}</button></form>')
                 + '</details>')
         rows += (f'<tr><td><strong>{h(name)}</strong> {badges}</td><td>{h(t("role_" + role))}</td>'
                  f'<td>{h(t("account_2fa_on") if record.get("totp_secret") else t("account_2fa_off"))}</td>'
-                 f'<td>{counts.get(name, 0)}</td><td>{h(str(record.get("created", ""))[:10] or "—")}</td><td>{edit}</td></tr>')
+                 f'<td>{counts.get(name, 0)}</td><td>{h(utc_when(record.get("created", ""), "d") or "—")}</td><td>{edit}</td></tr>')
     done = request.query_params.get('account')
     notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("account_done_" + done))}</span></p>'
               if done in ('created', 'changed', 'deleted') else '')
     add = (f'<section class="maint-form-panel"><h3>{icon("plus",19)}{h(t("account_add"))}</h3>'
            f'<p class="info-line">{h(t("account_roles_hint"))}</p>'
-           f'<form method="post" action="/maintenance/accounts" class="account-form">{csrf(request)}<div class="fields-grid">'
+           f'<form method="post" action="/maintenance/accounts" class="account-form" data-confirm-op="account-set">{csrf(request)}<div class="fields-grid">'
            f'<label class="field"><span>{h(t("account_name"))}</span><input name="name" required pattern="[a-z][a-z0-9_.\\-]{{1,31}}" maxlength="32"'
            f' autocomplete="off" autocapitalize="none" spellcheck="false"><small>{h(t("account_name_hint"))}</small></label>'
            f'<label class="field"><span>{h(t("account_role"))}</span><select name="role"><option value="viewer" selected>{h(t("role_viewer"))}</option>'
@@ -326,8 +326,8 @@ async def passkey_remove(request: Request):
 def passkeys_section(request, t, lang):
     keys = [k for k in my_record(request).get('passkeys') or [] if isinstance(k, dict)]
     rows = ''.join(
-        f'<tr><td><strong>{h(k.get("name", ""))}</strong></td><td>{h(str(k.get("created", ""))[:16].replace("T", " "))}</td>'
-        f'<td>{h(str(k.get("used") or "")[:16].replace("T", " ") or t("passkey_never"))}</td>'
+        f'<tr><td><strong>{h(k.get("name", ""))}</strong></td><td>{h(utc_when(k.get("created", "")))}</td>'
+        f'<td>{h(utc_when(k.get("used")) or t("passkey_never"))}</td>'
         f'<td><form method="post" action="/maintenance/passkeys/delete" class="inline viewer-ok" data-confirm="{h(t("passkey_delete_confirm"))}">'
         f'{csrf(request)}<input type="hidden" name="id" value="{h(k.get("id", ""))}">'
         f'<button class="btn btn-secondary btn-small" type="submit">{icon("trash",14)}{h(t("passkey_delete"))}</button></form></td></tr>'

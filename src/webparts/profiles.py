@@ -38,12 +38,12 @@ def profile_tab(request, t, lang):
                     f'<button class="btn btn-secondary btn-small" type="submit">{h(label)}</button></form>')
         if points:
             newest = points[0]
-            back = (f'<div class="profile-undo">{icon("restart",14)}<span>{h(t("prof_undo_point").format(at=nice_time(newest.get("at",""))[:16]))}'
+            back = (f'<div class="profile-undo">{icon("restart",14)}<span>{h(t("prof_undo_point").format(at=utc_when(newest.get("at",""))))}'
                     f' · {h(describe(newest))}</span>{undo_form(newest, t("prof_undo"), t("prof_undo_confirm").format(server=iface))}</div>')
             if len(points) > 1:
                 # 0.38: older points too; going back to one also takes back every import after it.
                 older = ''.join(
-                    f'<li><span><span class="mono">{h(nice_time(p.get("at",""))[:16])} UTC</span> · {h(describe(p))}</span>'
+                    f'<li><span><span class="mono">{h(utc_when(p.get("at","")))} UTC</span> · {h(describe(p))}</span>'
                     f'{undo_form(p, t("prof_undo_to"), t("prof_undo_to_confirm").format(server=iface, n=n + 2))}</li>'
                     for n, p in enumerate(points[1:]))
                 back += (f'<details class="profile-history"><summary>{icon("clock",14)}{h(t("prof_history").format(n=len(points) - 1))}</summary>'
@@ -183,7 +183,7 @@ async def profile_preview_route(request: Request, interface: str):
                      f'<span class="profile-count{" is-zero" if not count else ""}">{h(t("prof_changes").format(n=count) if count else t("prof_no_changes"))}</span></label>'
                      f'{warn}{table}</section>')
     origin = (t('prof_origin_server').format(server=other) if other else
-              t('prof_origin_file').format(server=result.get('source') or '?', at=nice_time(result.get('exported', ''))[:16] or '—',
+              t('prof_origin_file').format(server=result.get('source') or '?', at=utc_when(result.get('exported', '')) or '—',
                                            version=('v' + result['version']) if result.get('version') else t('prof_old_format')))
     head = (f'<div class="profile-route"><div><small>{h(t("prof_from"))}</small><strong>{h(origin)}</strong></div>{icon("arrow",20)}'
             f'<div><small>{h(t("prof_to"))}</small><strong class="mono">{h(interface)}</strong></div></div>')

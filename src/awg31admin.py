@@ -38,6 +38,7 @@ VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_adde
                'client_moved', 'server_silent', 'server_back',
                'monitor_changed', 'network_alert', 'mon_down', 'mon_back', 'mon_poor', 'mon_ip',
                'owner_created', 'owner_changed', 'owner_deleted', 'owner_blocked', 'owner_unblocked', 'clients_imported',
+               'access_policy_changed', 'action_confirmed',
                'snapshot_deleted', 'account_created', 'account_changed', 'account_deleted', 'session_ended',
                'passkey_added', 'passkey_deleted', 'backup_verified', 'backup_verify_failed', 'databases_compacted',
                'metrics_changed', 'access_request_granted', 'access_request_refused', 'owners_broadcast', 'quality_report', 'logs_cleaned', 'logs_sent',
@@ -470,7 +471,8 @@ def _require_admin_password(auth, data):
     who=str(data.get('actor',''))
     try: record=account_record(auth,who)
     except ValueError: raise ValueError('Incorrect password') from None
-    if account_role(auth,who)!='admin' or not _password_ok(record,data.get('password','')): raise ValueError('Incorrect password')
+    if account_role(auth,who)!='admin': raise ValueError('Incorrect password')
+    confirm_with(auth,record,data)
     return primary_name(auth) if record is auth else who
 
 
@@ -709,7 +711,148 @@ def require_panel_password(data):
     try: record=account_record(auth,str(os.environ.get('AWG31_ACTOR','') or ''))
     except ValueError: raise ValueError('Incorrect panel password') from None
     if record is not auth and record.get('role')!='admin': raise ValueError('Incorrect panel password')
-    if not _password_ok(record,data.get('password','')): raise ValueError('Incorrect panel password')
+    confirm_with(auth,record,data,'Incorrect panel password')
+
+
+# ---- 1.22: how long a sign-in lives, and a passkey instead of the password for one action
+ACCESS_DEFAULTS={'idle':60,'limit':24,'viewer_idle':-1,'warn':True,'bind':False,'passkey':True}
+IDLE_MINUTES=(5,15,30,60,240,720)
+LIMIT_HOURS=(0,8,24,168,720)                       # 0: no limit
+CONFIRM_OPS=('account-set','account-delete','telegram-connect','telegram-disconnect','telegram-set','backup-encryption-set',
+             'backup-encryption-change','backup-remote-set','metrics-set','logs-limits','logs-clean','logs-forward-set',
+             'update-start','module-update-start','panel-allow-set','access-policy-set')
+CONFIRM_TTL=180
+PASSKEY_PROOF='awg31-passkey:'                     # what the panel sends in place of the password
+_PROVEN=set()
+
+
+def access_policy_file():
+    return Path(os.environ.get('AWG31_ACCESS_POLICY') or auth_file().with_name('access-policy.json'))
+
+
+def access_policy():
+    """What is not written, or written wrong, is the default."""
+    try: kept=json.loads(access_policy_file().read_text())
+    except (OSError,ValueError): kept={}
+    kept=kept if isinstance(kept,dict) else {}
+    return {key:kept[key] if key in kept and _access_value(key,kept[key]) else value for key,value in ACCESS_DEFAULTS.items()}
+
+
+def _access_value(key, value):
+    if key in ('warn','bind','passkey'): return type(value) is bool
+    if type(value) is not int: return False
+    return value in {'idle':IDLE_MINUTES,'limit':LIMIT_HOURS,'viewer_idle':(-1,0)+IDLE_MINUTES}[key]    # -1: as administrators, 0: no limit
+
+
+def access_policy_set(data):
+    """The panel's user reads this file and cannot write it: a stolen session does not get longer by itself."""
+    require_panel_password(data)
+    settings=access_policy()
+    given={key:data[key] for key in ACCESS_DEFAULTS if key in data}
+    if not given or not all(_access_value(key,value) for key,value in given.items()): raise ValueError('Invalid access settings')
+    changed=[key for key,value in given.items() if settings[key]!=value]
+    settings.update(given)
+    _atomic_private_file(access_policy_file(),json.dumps(settings,indent=1)+'\n',mode=0o644)
+    if changed: audit({'event':'access_policy_changed','target':', '.join(f'{key} {str(settings[key]).lower()}' for key in changed)})
+    return {'ok':True}
+
+
+def _confirm_file():
+    return Path(os.environ.get('AWG31_CONFIRM_STATE','/run/awg31-confirm.json'))
+
+
+def _confirm_items(change):
+    """The questions a passkey is still to answer, kept where only root reads and writes them."""
+    path=_confirm_file()
+    with open(path.with_suffix('.lock'),'a') as lock:
+        os.fchmod(lock.fileno(),0o600)
+        fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
+        try: items=json.loads(path.read_text())
+        except (OSError,ValueError): items=[]
+        now=time.time()
+        items=[x for x in items if isinstance(x,dict) and now<x.get('until',0)<=now+CONFIRM_TTL] if isinstance(items,list) else []
+        items,result=change(items)
+        _atomic_private_file(path,json.dumps(items[-50:]))
+    return result
+
+
+def _acting_account(auth):
+    """(record, name) of the administrator who is signed in to the panel; the main one when nobody is named."""
+    name=str(os.environ.get('AWG31_ACTOR','') or '')
+    record=account_record(auth,name)
+    return record,primary_name(auth) if record is auth else name
+
+
+def confirm_begin(data):
+    """A question for one action of one administrator. The passkey signs it, and confirm_with checks the answer here,
+    on the root side: the panel only carries the messages and cannot say "confirmed" by itself."""
+    op=str(data.get('op',''))
+    if op not in CONFIRM_OPS: raise ValueError('Unsupported operation')
+    if not access_policy()['passkey']: raise ValueError('Confirming with a passkey is switched off')
+    auth=json.loads(auth_file().read_text())
+    record,who=_acting_account(auth)
+    if record is not auth and record.get('role')!='admin': raise ValueError('Incorrect password')
+    keys=[k['id'] for k in record.get('passkeys') or [] if isinstance(k,dict) and k.get('id')]
+    if not keys: raise ValueError('This account has no passkeys')
+    challenge=base64.urlsafe_b64encode(secrets.token_bytes(32)).decode().rstrip('=')
+    item={'hash':hashlib.sha256(challenge.encode()).hexdigest(),'op':op,'who':who,'until':time.time()+CONFIRM_TTL}
+    _confirm_items(lambda items:(items+[item],None))
+    return {'challenge':challenge,'keys':keys,'ttl':CONFIRM_TTL}
+
+
+def _webauthn():
+    import importlib.util
+    for path in (Path(__file__).with_name('awg31webauthn.py'),Path('/opt/awg31-panel/awg31webauthn.py')):
+        if path.is_file():
+            spec=importlib.util.spec_from_file_location('awg31webauthn',path)
+            module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+            return module
+    raise ValueError('Confirming with a passkey is switched off')
+
+
+def _passkey_confirms(auth, record, who, proof):
+    from urllib.parse import urlsplit
+    op=os.environ.get('AWG31_OP','')
+    if (op,proof) in _PROVEN: return                # one request may ask twice (telegram-set)
+    if not access_policy()['passkey']: raise ValueError('Confirming with a passkey is switched off')
+    wa=_webauthn()
+    try:
+        answer=json.loads(proof[len(PASSKEY_PROOF):])
+        client=wa.unb64u(str(answer['clientDataJSON']))
+        said=json.loads(client.decode())
+        challenge,origin=str(said['challenge']),str(said['origin'])
+        wanted=hashlib.sha256(challenge.encode()).hexdigest()
+        # Whatever comes of it, a question is answered once.
+        found=_confirm_items(lambda items:([x for x in items if x.get('hash')!=wanted],next((x for x in items if x.get('hash')==wanted),None)))
+        site=urlsplit(origin)
+        key=next((k for k in record.get('passkeys') or [] if isinstance(k,dict) and k.get('id')==str(answer['id'])),None)
+        fits=bool(found) and found.get('op')==op and found.get('who')==who                   # made for this action and account
+        safe=bool(site.hostname) and (site.scheme=='https' or site.scheme=='http' and site.hostname=='localhost')
+        if not (fits and safe and key): raise KeyError
+        key['count']=wa.verify_assertion(key,wa.unb64u(str(answer['authenticatorData'])),client,wa.unb64u(str(answer['signature'])),
+                                         wa.unb64u(challenge),origin,site.hostname)
+    except (ValueError,KeyError,TypeError,AttributeError,wa.WebAuthnError):
+        raise ValueError('The passkey was not accepted. Try again or enter the password') from None
+    key['used']=datetime.now(timezone.utc).isoformat(timespec='seconds')
+    _save_auth(auth,auth_file(),rotate=False)
+    _PROVEN.add((op,proof))
+    audit({'event':'action_confirmed','target':f"{op}: {key.get('name','')}"[:120]})
+
+
+def confirm_with(auth, record, data, wrong='Incorrect password'):
+    """The password of the account, or its passkey's answer to the question made for this very action."""
+    given=str(data.get('password',''))
+    if given.startswith(PASSKEY_PROOF): return _passkey_confirms(auth,record,primary_name(auth) if record is auth else str(next(n for n,r in auth['users'].items() if r is record)),given)
+    if not _password_ok(record,given): raise ValueError(wrong)
+
+
+def require_admin(data):
+    """The administrator who is signed in confirms with the own password or passkey, whoever the caller is."""
+    auth=json.loads(auth_file().read_text())
+    try: record,_=_acting_account(auth)
+    except ValueError: raise ValueError('Incorrect password') from None
+    if record is not auth and record.get('role')!='admin': raise ValueError('Incorrect password')
+    confirm_with(auth,record,data)
 
 
 RECOVERY_ALPHABET='abcdefghjkmnpqrstuvwxyz23456789'      # no 0/o, 1/l/i: read from paper without doubt
@@ -2955,8 +3098,7 @@ def update_found(data):
 def update_start(data):
     """Start an update to a newer release, or a rollback to a snapshot, in a transient unit.
     Releases come only from this project's GitHub page and are checked against their SHA256 by the installer."""
-    file=auth_file(); auth=json.loads(file.read_text())
-    if not _password_ok(auth,data.get('password','')): raise ValueError('Incorrect password')
+    require_admin(data)
     action=str(data.get('action','')); target=str(data.get('target',''))
     if action=='update':
         wanted,current=_version_key(target),_version_key(_installed_version())
@@ -3028,8 +3170,7 @@ def module_status(data=None):
 
 def module_update_start(data):
     """sudo awg31 module-update --yes, in a transient unit: the panel keeps working, the VPN pauses a few seconds."""
-    file=auth_file(); auth=json.loads(file.read_text())
-    if not _password_ok(auth,data.get('password','')): raise ValueError('Incorrect password')
+    require_admin(data)
     if not MODULE_SCRIPT.exists(): raise ValueError('The module updater is not installed; run sudo awg31 update once')
     status=module_status()
     if not status['due']: raise ValueError('The pinned AmneziaWG module is already loaded')
@@ -3183,8 +3324,7 @@ def _allow_summary(mode,entries,vpn):
 
 def panel_allow_set(mgr,data):
     """A new list from the panel: the password, a guard against shutting oneself out, and a way back."""
-    file=auth_file(); auth=json.loads(file.read_text())
-    if not _password_ok(auth,data.get('password','')): raise ValueError('Incorrect password')
+    require_admin(data)
     if not PANEL_ALLOW_SITE.is_file(): raise ValueError('Nginx is not set up for the panel (sudo awg31 nginx)')
     mode,entries,vpn=_allow_parse(data)
     addr=str(data.get('addr',''))[:45]

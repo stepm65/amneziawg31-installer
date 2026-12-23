@@ -112,4 +112,4 @@ def test_scoped_history(ui, monkeypatch):
     page = client.get('/servers/awg0/ports').text
     assert 'Автооткат без подтверждения' in page and 'Отменено вручную' in page
     assert 'Откат при синхронизации' not in page and 'Откат после ошибки' not in page
-    assert 'Событий: 2' in page and '12:05:16 UTC' in page
+    assert 'Событий: 2' in page and '12:05 UTC' in page

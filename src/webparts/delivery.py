@@ -145,7 +145,7 @@ def subscription_block(request, name, obj, t):
     else:
         warn = '' if site.get('sub_location') else f'<p class="info-line">{icon("alert",14)}<span>{h(t("sub_no_location"))}</span></p>'
         if sub.get('active'):
-            last = (t('sub_last').format(when=str(sub.get('last_fetch', ''))[:16].replace('T', ' '), addr=sub.get('last_addr') or '—',
+            last = (t('sub_last').format(when=utc_when(sub.get('last_fetch', '')), addr=sub.get('last_addr') or '—',
                                           n=sub.get('fetches', 0)) if sub.get('last_fetch') else t('sub_never'))
             if sub.get('bound'):
                 bound = f'<p class="info-line">{icon("lock",14)}<span>{h(t("sub_bound"))}</span></p>'
@@ -156,14 +156,14 @@ def subscription_block(request, name, obj, t):
             other = ''
             if sub.get('other_at'):
                 other = (f'<p class="access-state is-warn">{icon("alert",15)}<span>'
-                         f'{h(t("sub_other").format(when=str(sub["other_at"])[:16].replace("T", " "), addr=sub.get("other_addr") or "—"))}</span></p>')
+                         f'{h(t("sub_other").format(when=utc_when(sub["other_at"]), addr=sub.get("other_addr") or "—"))}</span></p>')
             unbind = (f'<form method="post" action="/client/{name_url}/subscription/unbind" class="inline" data-confirm="{h(t("sub_unbind_confirm"))}">{csrf(request)}'
                       f'<button class="btn btn-secondary btn-small" type="submit">{h(t("sub_unbind"))}</button></form>' if sub.get('bound') else '')
             # 1.2: the current link can be shown again; one made before 1.2 has its digest only.
             show = (f'<a class="btn btn-primary btn-small" href="{h(scoped_client(request, name))}/subscription/show">{icon("eye",15)}{h(t("sub_show"))}</a>'
                     if sub.get('showable') else '')
             old = '' if sub.get('showable') else f'<p class="info-line">{icon("info",14)}<span>{h(t("sub_show_old"))}</span></p>'
-            body = (f'{warn}<p class="access-state is-on">{icon("check",15)}{h(t("sub_active").format(when=str(sub.get("created",""))[:10]))}</p>'
+            body = (f'{warn}<p class="access-state is-on">{icon("check",15)}{h(t("sub_active").format(when=utc_when(sub.get("created",""), "d")))}</p>'
                     f'<p class="access-hint">{h(last)}</p>{bound}{other}{old}<div class="access-row">{show}'
                     f'<form method="post" action="/client/{name_url}/subscription" class="inline" data-confirm="{h(t("sub_renew_confirm"))}">{csrf(request)}'
                     f'<button class="btn btn-secondary btn-small" type="submit">{h(t("sub_renew"))}</button></form>{unbind}'
@@ -210,7 +210,7 @@ def subscription_show(request: Request, name: str, interface: str = ''):
     server = selected_server(request)
     audit_event('subscription_viewed', f'{server}/{name}')
     return sub_link_page(request, name, f'{site["base"]}/sub/{server}/{result["token"]}', site, lang,
-                         created=str(result.get('created', ''))[:16].replace('T', ' '))
+                         created=utc_when(result.get('created', '')))
 
 
 def sub_link_page(request, name, url, site, lang, created=''):
@@ -384,7 +384,7 @@ def rotation_card(request, state, t, part='rotate'):
                    for d in (0, 1, 3, 7, 14, 30))
     upcoming = conf_next_rotation(state)
     last = str(rotation.get('rotated_at') or '')
-    try: last = last and page_time(datetime.fromisoformat(last).timestamp()).strftime('%d.%m.%Y %H:%M') + ' ' + zone_mark()
+    try: last = last and page_when(datetime.fromisoformat(last).timestamp(), 'dt') + ' ' + zone_mark()
     except ValueError: last = ''
     return f'''{notice}<section class="card settings-card rotation-card" id="rotation">
       <div class="config-group-header"><div><h2>{h(t('rot_title'))}</h2><p>{h(t('rot_intro'))}</p></div></div>
@@ -473,7 +473,7 @@ def share_block(request, name, obj, t):
                 f'<div class="access-row">{button("check", "share_check")}</div>')
     elif shared.get('at'):
         note = shared.get('note') or {}
-        when = time.strftime('%Y-%m-%d %H:%M', time.gmtime(int(shared['at'])))
+        when = utc_when(int(shared['at']))
         seen = ', '.join(str(x) for x in note.get('shown') or []) or '—'
         body = (f'<p class="access-state is-warn">{icon("users",15)}{h(t("share_seen").format(when=when, n=note.get("networks", 2)))}</p>'
                 f'<p class="access-hint">{h(t("share_seen_where").format(addr=seen))} {h(t("share_done_" + str(note.get("action") or "notify")))}</p>'

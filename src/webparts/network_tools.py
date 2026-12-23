@@ -38,7 +38,7 @@ def nx_box(msg):
 
 
 def nx_date(at):
-    return mb_clock(at).replace('T',' ')+' '+zone_mark(at) if at else '—'
+    return page_when(at,'dt')+' '+zone_mark(at) if at else '—'
 
 
 def nx_num(key,title,val,values,scale=1,zero='—'):

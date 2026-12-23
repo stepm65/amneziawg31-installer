@@ -58,7 +58,7 @@ def quality_data(request, state, peer, t, lang):
         return None, t('quality_intro').format(ip=peer['ip']), None, []
     who = (peer['name']+' · '+target if target == peer['ip'] else
            t('quality_via').format(ip=target, name=peer['name']))
-    stamp = (page_time(measurement['ts']).strftime('%H:%M:%S')+' '+zone_mark(measurement['ts']))
+    stamp = (page_when(measurement['ts'],'ts')+' '+zone_mark(measurement['ts']))
     ref = measurement['reference']
     if ref is not None:
         notes.append(t('quality_reference').format(client=ref, host=measurement['received']))
@@ -365,7 +365,7 @@ def history_dialog(path, peer, entries, index, t, lang, pinned=None,kind=""):
     if pinned and all(item['id'] != pinned['id'] for item in shown):
         shown.insert(0,pinned)
     for m in shown:
-        stamp = page_time(m['ts']).strftime('%d.%m · %H:%M:%S')
+        stamp = page_when(m['ts'])
         label = t('quality_quality') if m['kind']=='quality' else 'MTU'
         if m['target'] != peer['ip']:
             label += ' · ' + m['target']
@@ -397,7 +397,7 @@ def compare_dialog(path, peer, entries, t, lang, report):
     title = t('quality_comparison')
     labels = dict(best=t('trial_best'),candidate=t('trial_candidate'),limit=t('quality_active'))
     keys = QUALITY_KEYS if quality else ('limit','best','candidate')
-    stamps = [page_time(m['ts']).strftime('%d.%m %H:%M:%S') for m in (old,new)]
+    stamps = [page_when(m['ts']) for m in (old,new)]
     heading = [t('quality_quality') if quality else 'MTU', *stamps, t('quality_change')]
     lines = [title, peer['name']+' · '+new['target']+f' · {zone_mark()}', ' | '.join(heading)]
     rows = []

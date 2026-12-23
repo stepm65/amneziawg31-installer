@@ -466,7 +466,7 @@ def test_pages_in_a_browser(pages):
         page.route('http://panel.test/**', serve_from(client))
         page.goto('http://panel.test/maintenance?tab=log-storage')
         page.click('[data-modal-open=lg-audit]')
-        assert page.locator('#lg-audit [name=password]').is_visible() and page.locator('#lg-audit [name=keep]').count() == 4
+        assert not page.locator('#lg-audit [name=password]').is_visible() and page.locator('#lg-audit [name=keep]').count() == 4
         page.locator('#lg-audit .modal-close').first.click()
         page.clock.install()
         page.goto('http://panel.test/maintenance?tab=logs')

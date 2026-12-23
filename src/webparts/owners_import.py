@@ -113,7 +113,7 @@ def owners_page(request: Request):
           <td>{('<code>' + h(o['telegram_id']) + '</code>') if o.get('telegram_id') else '<span class="muted">—</span>'}</td>
           <td class="mono">{h(owner_devices_text(o, lang))}</td>
           <td class="mono">{h(owner_traffic(o, lang))}</td>
-          <td class="mono">{h((o.get('expires_at') or '')[:10] or '—')}</td>
+          <td class="mono">{h(utc_when(o.get('expires_at'), 'd') or '—')}</td>
           <td>{owner_state(o, lang)}</td>
           <td class="actions-cell"><a class="btn btn-secondary btn-small" href="/owners/{h(o['id'])}">{h(t('owner_open'))}</a></td></tr>'''
         for o in owners)
@@ -194,7 +194,7 @@ def owner_page(request: Request, owner_id: str):
         <div><strong>{h(owner_devices_text(o, lang))}</strong><span>{h(t('owner_devices'))}</span></div>
         <div><strong>{h(owner_traffic(o, lang, False))}</strong><span>{h(t('owner_traffic_month' if o.get('quota_period') == 'monthly' else 'owner_traffic_all'))}</span>
           {('<progress class="owner-meter" max="100" value="' + str(share) + '" aria-label="' + h(t('owner_quota')) + '">' + str(share) + '%</progress>') if limit else ''}</div>
-        <div><strong>{h((o.get('expires_at') or '')[:10] or t('owner_no_term'))}</strong><span>{h(t('expires'))}</span></div>
+        <div><strong>{h(utc_when(o.get('expires_at'), 'd') or t('owner_no_term'))}</strong><span>{h(t('expires'))}</span></div>
         <div><strong>{h(o.get('telegram_id') or '—')}</strong><span>Telegram{(' · ' + h(t('owner_self_add_on'))) if o.get('self_add') else ''}</span></div>
       </div></section>
     <section class="card owner-devices"><div class="section-title"><h2>{icon('server', 20)}{h(t('owner_devices'))}</h2></div>
@@ -325,12 +325,12 @@ async def import_clients(request: Request):
           <td class="mono">{h(c['address'] or '—')}</td>
           <td>{h(t('import_key_kept' if c['private_key'] and keep_keys else 'import_key_new'))}</td>
           <td><span class="access-pill {'is-on' if c['enabled'] else 'is-off'}">{h(t('access_on' if c['enabled'] else 'access_off'))}</span></td>
-          <td class="mono">{h((c['expires_at'] or '')[:10] or '—')}</td>
+          <td class="mono">{h(utc_when(c['expires_at'], 'd') or '—')}</td>
           <td class="mono">{h(human_size(c['traffic_limit_bytes']) if c['traffic_limit_bytes'] else '—')}</td>
           <td>{h(c['owner'] or (('Telegram ' + c['telegram_id']) if c['telegram_id'] else '—'))}</td></tr>"""
         for n, c in enumerate(found['clients']))
     owners = ''.join(f'<li><strong>{h(o["name"])}</strong> · {h(t("owner_quota"))}: {h(human_size(o["traffic_limit_bytes"]) if o["traffic_limit_bytes"] else "—")}'
-                     f' · {h(t("expires"))}: {h((o["expires_at"] or "")[:10] or "—")}</li>' for o in found['owners'])
+                     f' · {h(t("expires"))}: {h(utc_when(o["expires_at"], "d") or "—")}</li>' for o in found['owners'])
     warnings = ''.join(f'<p class="bulk-notice is-warn" role="alert">{icon("alert", 16)}<span>{h(t("import_warn_" + w))}</span></p>'
                        for w in found['warnings'])
     payload = json.dumps({'source': found['source'], 'clients': found['clients'], 'owners': found['owners']}, ensure_ascii=False)

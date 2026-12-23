@@ -71,6 +71,7 @@ def test_snapshot_delete_wiring():
 
 # ------------------------------------------------------------------ traffic of one client
 from test_v015 import ctl, db, row  # noqa: E402,F401  (pytest fixture)
+from dates import seen
 
 
 def test_hourly_traffic_is_kept_and_bucketed(db, monkeypatch):
@@ -242,7 +243,7 @@ def test_client_page_creates_and_revokes_a_one_time_link(ui, tmp_path):
     assert '<option value="72"' not in page.text and '<option value="multi">Сколько угодно до конца срока</option>' in page.text
     made = client.post('/servers/awg0/clients/alpha/once', data={'csrf': token(page), 'hours': '8', 'uses': 'multi'})
     assert made.status_code == 200 and ('once-link', {'interface': 'awg0', 'name': 'alpha', 'hours': 8, 'uses': 'multi'}) in calls
-    assert 'value="https://vpn.example.test:8443/sub/once/awg0/' + 'O' * 43 + '"' in made.text and '2026-11-29 10:00' in made.text
+    assert 'value="https://vpn.example.test:8443/sub/once/awg0/' + 'O' * 43 + '"' in made.text and seen('2026-11-29T10:00') in made.text
     assert 'сколько угодно раз' in made.text
     page = client.get('/servers/awg0/clients/alpha')
     assert 'открывается сколько угодно раз' in page.text and 'data-confirm="Создать новую ссылку?' in page.text
