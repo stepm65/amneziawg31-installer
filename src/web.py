@@ -9,6 +9,7 @@ import io
 import ipaddress
 import base64
 import json
+import math
 import os
 from pathlib import Path
 import secrets
@@ -35,7 +36,7 @@ from panelkit import (  # noqa: F401
     traffic_scale, traffic_label, duration_text, ago, nice_time, age_text, uptime_text, csv_cell, prom_label,
     ua_short, totp_step, dtls_client_hello, certificate_pin, watchdog_script, error_translator,
     quality_figure, quality_dates, quality_total, quality_change, quality_report, quality_rows, quality_csv,
-    log_hint, log_source_name, log_alert,
+    log_hint, log_source_name, log_alert, mass_verdict, mass_message, mass_back, worse_message,
 )
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -218,7 +219,7 @@ TG_SCHEDULES = (('0 * * * *', 'tg_s_hourly'), ('0 */6 * * *', 'tg_s_6h'), ('0 */
 READ_ONLY_OPS = frozenset({'servers', 'list', 'owners', 'status', 'diagnostics', 'history', 'host-history', 'backup-list',
                            'backup-policy', 'backup-encryption', 'backup-remote', 'telegram-status', 'audit-list',
                            'audit-search', 'logging-status', 'logs-read', 'sessions', 'db-status', 'metrics',
-                           'geo-status', 'profile-undo-info', 'client-check', 'client-network-preview', 'port-status', 'analytics',
+                           'geo-status', 'profile-undo-info', 'client-check', 'client-network-preview', 'port-status', 'analytics', 'access-live', 'insight',
                            'logs-view', 'logs-text', 'logs-storage', 'logs-forward-status'})
 _REQUEST_CACHE = contextvars.ContextVar('awg31_ctl_cache', default=None)
 
@@ -757,7 +758,7 @@ def javascript():
 
 # 1.0.3: the pages and routes live in webparts/*.py. They run here, in this module's namespace and in
 # this order (routes are matched in the order they are added), exactly as if they were written below.
-PARTS = ('zone', 'telemetry', 'signin', 'servers', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'analytics', 'logs')
+PARTS = ('zone', 'telemetry', 'signin', 'servers', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'analytics', 'insight', 'logs')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('webparts') / f'{_part}.py'
     exec(compile(_path.read_text(encoding='utf-8'), str(_path), 'exec'), globals())

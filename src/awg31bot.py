@@ -1829,6 +1829,88 @@ class Bot:
         else:
             self.notify(self.link_alert(event,target,info))
 
+    def insight_link(self, path, title):
+        """The address of a page of the panel, when links are allowed in the messages."""
+        opts = self.config.get('monitor_options') or {}
+        url = opts.get('url', '')
+        if not opts.get('link') or not re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?', url):
+            return ''
+        return f'\n<a href="{html.escape(url + path)}">{html.escape(title)}</a>'
+
+    def mass_alerts(self, fresh):
+        """1.20: many clients of one server gone at once are one message with the likely reason. Returns the entries it has dealt with."""
+        from panelkit import MASS_TEXT, mass_back, mass_message
+        told = self.state.setdefault('mass', {})                   # server/id: names, those still away, when, who are back since
+        if (self.config.get('monitor_options') or {}).get('insight', {}).get('mass', True) is not True:
+            told.clear()
+            return set()
+        lang, done, gone, returned = self.config['lang'], set(), {}, []
+        for index, entry in enumerate(fresh):
+            info = entry.get('monitor') or {}
+            iface, name = str(entry.get('target', '')).split('/')[0], info.get('name', '')
+            if info.get('label') or info.get('reminder') or not IFACE_RE.fullmatch(iface) or not NAME_RE.fullmatch(name):
+                continue
+            if entry.get('event') == 'mon_down':
+                gone.setdefault(iface, {})[name] = index
+            elif entry.get('event') == 'mon_back':
+                returned.append((iface, name, index))
+        for iface, names in gone.items():
+            if len(names) < 2:
+                continue
+            try:
+                items = self.ctl('insight', {'interface': iface, 'view': 'mass'}).get('items', [])
+            except BotError as exc:
+                log(f'cannot look at the outage of {iface}: {exc}')      # the usual messages are sent instead
+                continue
+            for item in items:
+                members = {c['name'] for c in item['clients']}
+                if len(members & set(names)) < 2 or f"{iface}/{item['id']}" in told:
+                    continue
+                told[f"{iface}/{item['id']}"] = dict(names=sorted(members), left=sorted(members), at=self.clock())
+                done |= {names[n] for n in members & set(names)}
+                if self.on('mon_down'):
+                    started = datetime.fromtimestamp(item['start'], timezone.utc).strftime('%d.%m %H:%M UTC')
+                    self.notify(mass_message(item, iface, lang, started)
+                                + self.insight_link(f"/monitor?view=mass&server={iface}&id={item['id']}", MASS_TEXT[lang]['open']))
+        for iface, name, index in returned:
+            for key, mass in told.items():
+                if key.split('/')[0] == iface and name in mass['left']:
+                    mass['left'].remove(name)
+                    mass.setdefault('back', self.clock())
+                    done.add(index)
+        for key, mass in list(told.items()):
+            # One message when all are back; ten minutes after the first return those still away are named, and come one by one.
+            if mass['left'] and (self.clock() - mass.get('back', self.clock()) < 600) and self.clock() - mass['at'] < 30 * 86400:
+                continue
+            del told[key]
+            if mass.get('back') and self.on('mon_back'):
+                self.notify(mass_back(mass['names'], mass['left'], key.split('/')[0], lang))
+        return done
+
+    def check_worse(self, servers):
+        """1.20: links that became worse than usual. Off until switched on; once an hour, and once a day for one client."""
+        if (self.config.get('monitor_options') or {}).get('insight', {}).get('worse') is not True:
+            self.state.pop('worse', None)
+            return
+        now = self.clock()
+        state = self.state.setdefault('worse', {'at': 0, 'told': {}})
+        if now - state['at'] < 3600:
+            return
+        from panelkit import MASS_TEXT, worse_message
+        state['at'] = now
+        state['told'] = {k: v for k, v in state['told'].items() if now - v < 86400}
+        found = []
+        for server in servers:
+            try:
+                answer = self.ctl('insight', {'interface': server['interface'], 'view': 'worse'})
+            except BotError as exc:
+                log(f"cannot compare the links of {server['interface']}: {exc}")
+                continue
+            found += [dict(c, iface=server['interface']) for c in answer.get('clients', []) if f"{server['interface']}/{c['name']}" not in state['told']]
+        if found:
+            state['told'].update({f"{c['iface']}/{c['name']}": now for c in found})
+            self.notify(worse_message(found, self.config['lang']) + self.insight_link('/monitor?view=worse', MASS_TEXT[self.config['lang']]['open']))
+
     def check_audit(self):
         audit = self.ctl('audit-list')
         self.service_alerts(audit.get('monitor_health',{}))
@@ -1841,13 +1923,17 @@ class Bot:
             return
         fresh = [e for e in entries if str(e.get('timestamp', '')) > seen]
         if not fresh:
+            self.mass_alerts([])
             self.flush_link_alerts(self.clock())
             return
         self.state['audit_seen'] = max(str(e.get('timestamp', '')) for e in fresh)
         failed = [e for e in fresh if e.get('event') == 'login_failed']
         if failed and self.on('login_failed'):
             self.notify(self.t('n_login_failed', count=len(failed), target=failed[-1].get('target', '')))
-        for entry in fresh:
+        dealt = self.mass_alerts(fresh)
+        for index, entry in enumerate(fresh):
+            if index in dealt:
+                continue
             event, target = entry.get('event'), str(entry.get('target', ''))
             if event in ('server_rotated', 'mask_profile_applied', 'client_moved', 'server_settings_changed', 'client_routes_updated'):
                 # Owners get their new configuration whoever made the change, the bot included.
@@ -2117,6 +2203,7 @@ class Bot:
             warned.pop(key)
         self.maybe_digest(servers, snapshot)
         self.maybe_quality(servers)
+        self.check_worse(servers)
         self.queued_logs()
         self.check_logs()
 

@@ -67,14 +67,14 @@ def mask_field(state, t, server=False):
             f'<small>{h(hint)}</small></label>')
 
 
-def switch_field(field_id, name, text_prefix, state, lang, order=('on', 'off')):
+def switch_field(field_id, name, text_prefix, state, lang, order=('on', 'off'), live=''):
     """An on/off server switch as a labelled select with a one-line explanation."""
     current = state.get(name, order[0])
     options = ''.join(f'<option value="{value}"{" selected" if current == value else ""}>'
                       f'{h(tr(lang, text_prefix + "_" + value))}</option>' for value in order)
     return (f'<label class="field" for="{field_id}"><span>{h(tr(lang, text_prefix + "_label"))}</span>'
             f'<select id="{field_id}" name="{name}">{options}</select>'
-            f'<small>{h(tr(lang, text_prefix + "_hint"))}</small></label>')
+            f'{live}<small>{h(tr(lang, text_prefix + "_hint"))}</small></label>')
 
 
 def split_notice(state, t, link=True):

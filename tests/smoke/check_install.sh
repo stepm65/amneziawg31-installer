@@ -210,6 +210,11 @@ if forward | grep -q -- '-i awg0 -o awg0 -j ACCEPT'; then fail 'allow rule survi
 echo '{"interface":"awg0","client_to_client":"on","private_access":"on"}' | "$MGR" settings
 if forward | grep -q -- '-o awg+ -j DROP'; then fail 'isolation rule survived'; fi
 
+if [[ "${CI:-}" == true && -z "${AWG31_SMOKE_FROM:-}" ]]; then
+    step 'The access switches with real packets'
+    python3 "$ROOT/tests/smoke/check_access.py" /usr/local/sbin/awg31ctl
+fi
+
 step 'Server services closed to clients; client IPv6 blocked'
 echo '{"interface":"awg0","host_access":"off","ipv6_block":"on"}' | "$MGR" settings >/dev/null
 iptables -w -S INPUT | grep awg0
@@ -221,6 +226,16 @@ echo '{"interface":"awg0","name":"ci-client"}' | "$MGR" download | grep -q 'Allo
 awg show awg0 >/dev/null || fail 'awg0 went down after the switches'
 echo '{"interface":"awg0","host_access":"on","ipv6_block":"off"}' | "$MGR" settings >/dev/null
 if iptables -w -S INPUT | grep -q -- '-i awg0'; then fail 'INPUT rules survived host_access=on'; fi
+echo '{"interface":"awg0"}' | "$MGR" access-live | python3 -c '
+import json,sys
+s=json.load(sys.stdin); assert s["running"] and set(s["switches"].values()) <= {"on","off"} and len(s["switches"])==4, s'
+for view in worse mass sites; do
+    echo "{\"interface\":\"awg0\",\"view\":\"$view\",\"days\":7}" | runuser -u awgpanel -- sudo -n "$MGR" insight >/dev/null || fail "insight $view does not work"
+done
+iptables -w -I INPUT 1 -i awg0 -j DROP
+echo '{"interface":"awg0"}' | "$MGR" access-live | grep -q '"host_access": "differs"' || fail 'a foreign rule was not noticed'
+echo '{"interface":"awg0"}' | "$MGR" access-apply >/dev/null
+echo '{"interface":"awg0"}' | "$MGR" access-live | grep -q '"host_access": "on"' || fail 'the rules were not put back'
 
 step 'Speed limit of one client'
 echo '{"interface":"awg0","name":"ci-client","speed_limit_mbit":10}' | "$MGR" client-policy >/dev/null
@@ -388,6 +403,14 @@ for line in json.load(sys.stdin)["config"].splitlines():
         ip -n mtu-client route add default dev mtupeer
         gateway="$(ip -4 -o addr show dev awg0 | awk 'NR==1 {split($4,a,"/");print a[1]}')"
         ip netns exec mtu-client ping -4 -n -c 5 -W 2 "$gateway" >/dev/null
+        # 1.20: with "IPv6: block" the client's configuration has ::/0, so IPv6 enters the tunnel and ends at the server.
+        ip netns exec mtu-client awg set mtupeer peer "$(awg show awg0 public-key)" allowed-ips 0.0.0.0/0,::/0
+        ip -n mtu-client -6 addr add 2001:db8:5::5/128 dev lo
+        ip -n mtu-client -6 route add default dev mtupeer
+        sent="$(ip netns exec mtu-client awg show mtupeer transfer | awk '{print $3}')"
+        if ip netns exec mtu-client ping -6 -n -c 3 -W 1 2001:db8:1::1 >/dev/null 2>&1; then fail 'IPv6 got an answer through an IPv4 server'; fi
+        now="$(ip netns exec mtu-client awg show mtupeer transfer | awk '{print $3}')"
+        ((now > sent)) || fail "IPv6 did not enter the tunnel ($sent, $now)"
         echo "$peer" | panel_mgr client-mtu | python3 -c 'import json,sys
 s=json.load(sys.stdin)
 assert s["status"]=="pass" and s["samples"][-1]==[s["live"],3], (s["status"],s.get("samples"))'
@@ -1084,6 +1107,7 @@ systemctl is-active --quiet awg31-bot.service || fail 'bot service is not active
 if runuser -u awgpanel -- cat /etc/awg31-bot/telegram.json >/dev/null 2>&1; then fail 'the panel user can read the bot token'; fi
 if runuser -u awgbot -- cat /etc/awg31-panel/auth.json >/dev/null 2>&1; then fail 'the bot user can read the panel secrets'; fi
 runuser -u awgbot -- sudo -n "$MGR" servers </dev/null >/dev/null || fail 'bot cannot run a permitted command'
+echo '{"interface":"awg0","view":"mass"}' | runuser -u awgbot -- sudo -n "$MGR" insight >/dev/null || fail 'the bot cannot look at mass outages'
 if echo "{\"interface\":\"awg0\",\"token\":\"$SUB\"}" | runuser -u awgbot -- sudo -n "$MGR" sub-fetch >/dev/null 2>&1; then
     fail 'the bot user may read router subscriptions'
 fi

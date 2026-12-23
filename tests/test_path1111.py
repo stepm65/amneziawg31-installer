@@ -33,7 +33,7 @@ def sample_path(counts=(12,10)):
     ('-m comment --comment "custom rule" -j DROP','drop'),
     ('-m conntrack --ctstate ESTABLISHED -j ACCEPT','accept'),
     ('-i awg0 -j CUSTOM','unknown'),
-    ('! -i awg0 -j DROP','unknown'),
+    ('! -i awg0 -j DROP','accept'),
     ('-p tcp -j ACCEPT','accept'),  # all remaining protocols also reach ACCEPT
     ('-p tcp -j DROP','unknown'),
 ])

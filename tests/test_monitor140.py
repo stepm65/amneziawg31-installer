@@ -147,6 +147,10 @@ def monitored(ui,diagnostic_db,monkeypatch):
                     return ctl.monitor_set(db,data)
             except ValueError as exc:
                 raise RuntimeError(str(exc)) from exc
+        if op=='insight':
+            with monkeypatch.context() as mp, closing(ctl.get_conn()) as db:
+                mp.setattr(ctl,'read_json',lambda:data)
+                return ctl.insight(db,data)
         if op=='monitor-now':
             return ctl.monitor_now(data['selection'],data.get('vpn_only',False))
         if op=='telegram-status':

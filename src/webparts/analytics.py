@@ -39,11 +39,11 @@ def an_filters(view, servers, groups, at, choices, *right, **keep):
     fields = (mb_hidden(view=view.view, days=view.q.get('days', '30'), **keep)
               + f'<select name="server" aria-label="{h(view.mt("server"))}">'
               + ''.join(f'<option value="{h(v)}"{" selected" if v == view.ic else ""}>{h(s)}</option>' for v, s in [('', at('servers'))] + [(i, i) for i in servers])
-              + f'</select><select name="group" aria-label="{h(view.mt("group"))}">'
-              + ''.join(f'<option value="{h(v)}"{" selected" if v == view.q.get("group", "") else ""}>{h(s)}</option>' for v, s in [('', at('groups'))] + [(g, g) for g in groups])
-              + f'</select><button class="btn btn-secondary an-apply" type="submit">{h(at("apply"))}</button>')
+              + '</select>' + ('' if groups is None else f'<select name="group" aria-label="{h(view.mt("group"))}">'
+              + ''.join(f'<option value="{h(v)}"{" selected" if v == view.q.get("group", "") else ""}>{h(s)}</option>' for v, s in [('', at('groups'))] + [(g, g) for g in groups]) + '</select>')
+              + f'<button class="btn btn-secondary an-apply" type="submit">{h(at("apply"))}</button>')
     days = view.q.get('days', '30')
-    pills = mb_div('mb-pills', *(mb_link(view.url(days=d, name=''), at('days' + d), 'selected' if d == days else 'item') for d in choices))
+    pills = mb_div('mb-pills', *(mb_link(view.url(days=d, name=''), at('days' + d), 'selected' if d == days else 'item') for d in choices)) if choices else ''
     return mb_div('an-bar', f'<form method="get" action="/monitor" data-auto>{fields}</form>', pills, mb_div('nx-actions', *right) if right else '')
 
 

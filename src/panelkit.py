@@ -517,3 +517,58 @@ def log_alert(entries, more, lang):
         blocks.append(f"<b>{mark[lang != 'ru']} · {h(log_source_name(e['source'], lang))}</b>{times}\n{h(text)}" + (f'\n{h(hint)}' if hint else ''))
     if more > 0: blocks.append(f'и ещё {more}' if lang == 'ru' else f'and {more} more')
     return '\n\n'.join(blocks)
+
+
+# ---- 1.20: what an incident of many clients at once was, for the panel and the bot
+MASS_TEXT = {
+    'ru': dict(server=('Сервер или провайдер', 'Скорее всего, причина на стороне сервера или его провайдера',
+                       'Перестали отвечать почти все клиенты сервера сразу. Так бывает, когда пропала связь у самого сервера.'),
+               group=('Общая сеть группы {group}', 'Скорее всего, пропала общая сеть группы {group}',
+                      'Не отвечали все клиенты этой группы, а остальные клиенты сервера оставались на связи.'),
+               restart=('Смена настроек сервера', 'Совпало со сменой настроек сервера',
+                        'В эту минуту менялись настройки сервера, при этом его туннель перезапускается.'),
+               some=('Причина не ясна', 'Общая причина не ясна',
+                     'Несколько клиентов пропали одновременно, но остальные работали. Возможно, у пропавших один провайдер.'),
+               title='Массовый сбой', count='Не отвечают {n} из {total}', back='Массовый сбой закончился', all='Снова отвечают все: {n}',
+               part='Снова отвечают {n} из {total}', left='Ещё не отвечают', open='Открыть разбор', since='Начало',
+               worse='Связь стала хуже обычного', delay='задержка', loss='потери', jitter='джиттер', ms='мс', more='и ещё {n}'),
+    'en': dict(server=('Server or its provider', 'Most likely the server or its provider',
+                       'Almost all clients of the server stopped replying at once. This happens when the server itself loses its connection.'),
+               group=('Shared network of {group}', 'Most likely the shared network of {group} went down',
+                      'All clients of this group stopped replying while the other clients of the server stayed online.'),
+               restart=('Server settings change', 'Coincided with a change of the server settings',
+                        'The server settings were being changed at that minute; its tunnel restarts then.'),
+               some=('Cause unclear', 'The common cause is unclear',
+                     'Several clients went away at once while the others kept working. They may share a provider.'),
+               title='Mass outage', count='Not replying: {n} of {total}', back='The mass outage is over', all='All reply again: {n}',
+               part='Reply again: {n} of {total}', left='Still not replying', open='Open the analysis', since='Started',
+               worse='The link is worse than usual', delay='delay', loss='loss', jitter='jitter', ms='ms', more='and {n} more')}
+
+
+def mass_verdict(item, lang):
+    """(short name, headline, explanation) of a mass incident."""
+    return tuple(x.format(group=item.get('group') or '') for x in MASS_TEXT[lang][item['verdict']])
+
+
+def mass_message(item, iface, lang, started):
+    """The Telegram message that replaces one message a client."""
+    w, names = MASS_TEXT[lang], [c['name'] for c in item['clients']]
+    _, title, text = mass_verdict(item, lang)
+    return (f"<b>⚠️ {w['title']} · {h(iface)}</b>\n{w['count'].format(n=len(names), total=item['total'])}\n{w['since']} · {h(started)}\n\n<b>{h(title)}</b>\n{h(text)}\n\n"
+            + ', '.join(h(n) for n in names[:30]) + (' ' + w['more'].format(n=len(names) - 30) if len(names) > 30 else ''))
+
+
+def mass_back(names, left, iface, lang):
+    w, total = MASS_TEXT[lang], len(names)
+    if not left: return f"<b>✅ {w['back']} · {h(iface)}</b>\n{w['all'].format(n=total)}"
+    return f"<b>{w['title']} · {h(iface)}</b>\n{w['part'].format(n=total - len(left), total=total)}\n{w['left']}: " + ', '.join(h(n) for n in left[:30])
+
+
+def worse_message(clients, lang):
+    """Clients whose link became worse than usual, once a day each. clients carry 'iface'."""
+    w, rows = MASS_TEXT[lang], []
+    for c in clients[:15]:
+        unit = '%' if c['metric'] == 'loss' else w['ms']
+        digits = 1 if c['metric'] == 'loss' or c['now'] < 20 else 0
+        rows.append(f"🟡 {h(c['name'])} · {h(c['iface'])}: {w[c['metric']]} {quality_figure(c['was'], lang, digits)} → {quality_figure(c['now'], lang, digits, unit)}")
+    return f"<b>{w['worse']}</b>\n" + '\n'.join(rows) + ('\n' + w['more'].format(n=len(clients) - 15) if len(clients) > 15 else '')

@@ -100,6 +100,8 @@ def mb_telegram_extra(opts,t):
                  mb_field('mx_window',mt('window'),settings.get('window',60),[(n,str(n)+' '+mt('sec')) for n in (30,60,120,300)]))
     groups += mb_div('mb-cols',*(mb_check('mx_'+k,mt(msg),settings.get(k,k in ('down','full'))) for k,msg in
                      [('down','nolink'),('poor','badlink'),('full','fullback'),('partial','partialback')]))
+    extra = opts.get('insight',{})
+    groups += mb_check('mx_mass',mt('tgmass'),extra.get('mass',True))+mb_check('mx_worse',mt('tgworse'),extra.get('worse',False))
     pause = opts.get('mute',{})
     active = pause.get('until',0)>time.time()
     status = ''
@@ -134,7 +136,7 @@ def mb_telegram_parse(form):
             scope = form['mx_scope']
             pause = dict(scope=scope,until=until,iface=form['mx_iface'].strip() if scope!='all' else '',
                          name=form['mx_name'].strip() if scope in ('client','group') else '')
-        return dict(grouping=g,mute=pause)
+        return dict(grouping=g,mute=pause,insight={k:'mx_'+k in form for k in ('mass','worse')})
     except (ValueError,TypeError,KeyError,OverflowError):
         raise HTTPException(400) from None
 
@@ -156,6 +158,9 @@ def monitor_telegram(bot,t):
         {mb_link('/monitor?view=policy',t('mb_rules'))}</div></details>"""
 
 
+MB_PARENT = {'analysis':'incidents','worse':'incidents','mass':'incidents','exchange':'pairs','prefs':'overview','guide':'overview'}
+
+
 class MonitorView:
     def __init__(self,request):
         self.req = request
@@ -172,7 +177,7 @@ class MonitorView:
 
     def title(self):
         """The heading names the section, as on the pages of a server (1.19)."""
-        key = {'analysis':'incidents','prefs':'overview','guide':'overview',**dict.fromkeys(AN_VIEWS,'reports')}.get(self.view,self.view)
+        key = dict(MB_PARENT,**dict.fromkeys(AN_VIEWS,'reports')).get(self.view,self.view)
         return nx_t(self.req)(key) if key in ('pairs','sites') else self.mt(key)
 
     def url(self,**changes):
@@ -464,7 +469,7 @@ class MonitorView:
                        mb_div('cp-row',mb_link('/monitor?view=guide',mt('allstates')),mb_link(self.url(view='prefs'),mt('view')))),
                        batch,content,f'<small>{h(mt("livehint"))}</small>')
 
-    def analysis(self,peers,event):
+    def analysis(self,peers):
         mt = self.mt
         p = next((p for p in peers if p['name']==self.q.get('name') and p['iface']==self.ic),None)
         if not p:
@@ -492,31 +497,16 @@ class MonitorView:
                          self.metric(sample.get('avg')),self.metric(sample.get('loss'),'%'),link_stamp(sample.get('at'))])
         head = mb_title(p['name']+' · '+self.ic,'search',self.tone(vpn,'VPN · '+mt(vpn)))
         checks = mb_table([mt('target'),mt('current'),'Ping',mt('loss'),mt('latest')+(' '+zone_mark())],rows,'')
-        actions = mb_div('mb-foot','<form method="post" action="/monitor">'+csrf(self.req)+mb_hidden(action='now',iface=self.ic,
-                            name=p['name'],revision=p['revision'])+mb_submit(mt('now'),'play')+'</form>',
-                         mb_link(p['path']+'/diagnostics',mt('diag')),mb_link(p['path']+'?tab=settings&folder=hosts',mt('hosts')),
-                         mb_link('/monitor?view=incidents&server='+self.ic+'&name='+quote(p['name']),mt('log')))
+        actions = mb_div('nx-actions',*(mb_link(u,mt(k),'btn btn-secondary',g) for u,k,g in (
+                         (p['path']+'/diagnostics','diag','activity'),(p['path']+'?tab=settings&folder=hosts','hosts','server'),
+                         ('/monitor?view=incidents&server='+self.ic+'&name='+quote(p['name']),'log','logs'))),
+                         '<form method="post" action="/monitor">'+csrf(self.req)+mb_hidden(action='now',iface=self.ic,
+                            name=p['name'],revision=p['revision'])+mb_submit(mt('now'),'play')+'</form>')
         if manual:
             previous = p['scheduled'].get(p['ip'],{})
             note += '<details class="mb-expand"><summary>'+h(mt('autoresult'))+'</summary>'+h(
                 link_stamp(previous.get('at'))+' · '+mt(previous.get('status','unknown'))+' · '+self.metric(previous.get('avg')))+'</details>'
-        return (self.event(event) if event else '')+mb_card(head,note,f'<small>{h(mt("hs"))} · {link_stamp(hs)+(" "+zone_mark()) if hs else "—"}</small>',checks,actions)
-
-    def event(self,e):
-        mt = self.mt
-        s = e['snapshot']
-        header = mb_title(e['name']+' · '+e['target'],'clock',self.tone('restored' if e['closed']=='restored' else 'ended' if e['finish'] else 'active'))
-        stats = mb_stats((mt('start'),link_stamp(e['start'])),(mt('trigger'),link_stamp(e['confirmed'])),
-                         (mt('end'),link_stamp(e['finish'])),(mt('duration'),self.duration((e['finish'] or self.now)-e['start'])))
-        points = e.get('points',[])
-        graph = ''
-        if points:
-            graph = link_plot(dict(e['plot'],targets={e['target']:dict(points=points)}),lambda k:tr(self.lang,k))
-        facts = mb_stats((mt('type'),mt(e['kind'])),(mt('limit'),self.rule_value(e['kind'],s['threshold']) if s.get('threshold') else '—'),(mt('hs'),link_stamp(s.get('handshake'))),
-                         (mt('times'),s['count']))
-        closed = h(mt('pausedstate')) if e['closed'] not in ('','restored') else ''
-        return mb_card(header,stats,facts,closed,f'<small>{h(mt("graph"))} · {zone_mark()}</small>',graph,
-                       mb_link(self.url(view='incidents',report=1),mt('report')))
+        return mb_card(head,note,f'<small>{h(mt("hs"))} · {link_stamp(hs)+(" "+zone_mark()) if hs else "—"}</small>',checks,actions)
 
     def journal(self,peers,servers,events,works):
         mt,q = self.mt,self.q
@@ -685,10 +675,16 @@ class MonitorView:
         if not self.ic and (view=='policy' or q.get('mode') and view=='work'):
             self.ic = next(iter(servers),'')
         tabs = ('overview','incidents','policy','work','reports','service','pairs','sites')
-        current = {'analysis':'incidents','prefs':'overview','guide':'overview',**dict.fromkeys(AN_VIEWS,'reports')}.get(view,view)
+        current = dict(MB_PARENT,**dict.fromkeys(AN_VIEWS,'reports')).get(view,view)
         if current not in tabs:
             raise HTTPException(404)
         nav = nx_tabs([(k,nx_t(self.req)(k) if k in ('pairs','sites') else mt(k),'/monitor?view='+('rating' if k=='reports' else k)) for k in tabs],current)
+        if current=='pairs' and not q.get('id') and not q.get('new'):
+            nav += nx_tabs([(k,in_t(self.req)('tab_'+k),'/monitor?view='+k) for k in ('pairs','exchange')],view)
+        if current=='incidents':
+            nav += in_tabs(self)
+        if view in ('worse','mass','exchange'):
+            return in_page(self,servers,nav)
         if view in ('pairs','sites'):
             return nx_monitor(self,servers,nav)
         if current=='reports':
@@ -732,8 +728,10 @@ class MonitorView:
         elif not data:
             body = mb_card(h(mt('noresults')))
         elif view=='analysis':
-            event = next((v for v in events if str(v['id'])==q.get('id') and v['name']==q.get('name')),None)
-            body = self.analysis(peers,event)
+            try:
+                body = (in_event(self,int(event_id)) if event_id else '')+self.analysis(peers)
+            except RuntimeError as exc:
+                return error_page(self.req,tr(self.lang,'error'),exc,back='/monitor?view=incidents')
         elif view=='overview':
             body = self.overview(peers,servers)
             for iface,srv in data.items():

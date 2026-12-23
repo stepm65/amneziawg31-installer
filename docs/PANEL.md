@@ -39,6 +39,11 @@ The audit stores up to 2,000 network changes per server, starting at upgrade. On
     - **Comparison.** The chosen period and the same time before it. The page says so when some days have no measurements.
     - **Heat map.** Clients by day. Press a name to see the client by hour and day of the week over the last 30 days.
     - **Telegram.** A report on link quality for the bot's administrators: schedule, period, group and contents. "Send now" sends the report with the settings in the form and does not save them.
+15. **Analysis** (since 1.20) is in Incidents:
+    - **An incident** opens with the likely reason and the facts. The reason comes only from the data of the server, so it is a guess: for example, a client that is off and a client without internet look the same from the server.
+    - **Getting worse.** The last 24 hours are compared with the same hours of 14 days. A client is listed when at least three hours are worse: the delay by 30 % and 15 ms, loss twofold and by 1.5 pp, or jitter twofold and by 8 ms.
+    - **Mass outages.** Three clients of one server, or a whole group of two or more, gone within two minutes. For clients checked less often the tolerance is the interval between the checks.
+16. **Sites → Analytics** counts the exchange from one-minute samples, so volumes and speeds are approximate. “Link lost” is time without packets while one of the ends did not reply. Time with simply no traffic cannot be checked and is not counted.
 
     Daily totals are kept for up to 400 days, the measurements for up to 30. Days in the analytics are UTC days, hours are in the browser's time zone.
 

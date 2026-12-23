@@ -3,6 +3,19 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.20.0] — 2026-12-23
+
+- **Why it happened.** An incident opens with the likely reason, a graph and the facts it stands on: the time of day, the client's traffic, the other clients, the address, loss, the handshake, settings changes, planned work. What is not known is said to be unknown. Below is what you can do.
+- **Getting worse** in Monitoring → Incidents: clients still within the thresholds but clearly worse than usual at the same hours of the last 14 days. At least 7 days of measurements are needed.
+- **Mass outages:** three or more clients of a server, or a whole group, gone at about the same time are one record with a timeline and the likely reason: the server or its provider, the shared network of a group, a settings change. The list covers 30 days.
+- **Analytics of the sites** in Monitoring → Sites: the share of time with exchange both ways, one-way periods, lost link, by day and by the hour, what got in the way most often, CSV. Without traffic a pair counts as unverified, not as broken.
+- **Telegram:** a mass outage is one message with the likely reason instead of one for each client, and one more when all are back. Alerts about links that got worse can be switched on; they come at most once a day for a client.
+- **Settings → Access and network** shows under each switch whether its rules are on the server right now. If they are not, one button puts them back.
+- **Fixed: with access to the server's own services denied, clients could still reach ports published by Docker.** They are closed now, except DNS when the server is the clients' DNS.
+- **Fixed: with access to private networks denied, networks behind a second network card of the server stayed open.**
+- **After the update:** if either of these two is denied on a server, the page offers to put the rules back. This restarts the VPN of that server for a few seconds; until then the former rules stay.
+- The hints of the access settings are more exact. The installation test now checks every switch with real packets.
+
 ## [1.19.0] — 2026-12-23
 
 - **Rating of clients** in Monitoring → Reports: 0 to 100 points, the worst first, with the reasons points were lost for and the change from the period before. The limit for the round-trip time is the one set in Thresholds. Planned maintenance does not lower the rating.

@@ -1115,76 +1115,102 @@ def switch(cfg, name):
     return value if value in ('on', 'off') else default
 
 
-def firewall_lines(cfg, net, peers):
-    """FORWARD rules owned by this interface, as awg-quick PostUp/PostDown lines.
+def firewall_rules(cfg, net, peers):
+    """Every rule of this interface as (setting, wanted, chain, table, rule), the one evaluated first at the end."""
+    rules = []
 
-    Every rule is deleted and re-inserted at position 1, so the order below is
-    the order in the chain no matter what was left behind: the last rule here
+    def add(key, wanted, rule, chain='FORWARD', table=''):
+        rules.append((key, wanted, chain, table, rule))
+
+    # TCP sessions of clients are fitted to the tunnel MTU here, on the server:
+    # sites that hang half-loaded on a phone are the usual symptom without it.
+    for direction in ('-o', '-i'):
+        add('mss_clamp', switch(cfg, 'mss_clamp') == 'on', f'{direction} {IFACE} -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu',
+            'FORWARD', 'mangle')
+
+    # Services of the server itself (SSH, the panel behind Nginx, ...) as seen from
+    # VPN clients. Off: replies, ping and - when the server is the clients' DNS -
+    # DNS still pass; everything else a client sends to the server is dropped.
+    closed = switch(cfg, 'host_access') == 'off'
+    dns_here = closed and str(cfg['server_ip']) in dns_list(cfg)
+    add('host_access', closed, f'-i {IFACE} -j DROP', 'INPUT')
+    for proto in ('tcp', 'udp'):
+        add('host_access', dns_here, f'-i {IFACE} -d {cfg["server_ip"]} -p {proto} --dport 53 -j ACCEPT', 'INPUT')
+    add('host_access', closed, f'-i {IFACE} -p icmp --icmp-type echo-request -j ACCEPT', 'INPUT')
+    add('host_access', closed, f'-i {IFACE} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT', 'INPUT')
+    # 1.20: a port published by Docker is a service of the server too, but its packets are forwarded, not received.
+    add('host_access', closed, f'-i {IFACE} -m conntrack --ctstate DNAT -j DROP')
+    for proto in ('tcp', 'udp'):
+        add('host_access', dns_here, f'-i {IFACE} -p {proto} -m conntrack --ctstate DNAT --ctorigdst {cfg["server_ip"]} --ctorigdstport 53 -j ACCEPT')
+
+    routed_networks = sorted(routed_from_rows(peers))
+    add('', False, f'-i {IFACE} -o {IFACE} -s {net} -d {net} -j DROP')          # rule shape used by 0.9.7
+    # Isolation covers clients of this server and of every other awgN server.
+    together = switch(cfg, 'client_to_client') == 'on'
+    add('client_to_client', together, f'-i {IFACE} -o {IFACE} -s {net} -d {net} -j ACCEPT')
+    add('client_to_client', not together, f'-i {IFACE} -o awg+ -s {net} -j DROP')
+    add('client_to_client', not together, f'-i awg+ -o {IFACE} -d {net} -j DROP')
+    if cfg['mode'] == 'full':
+        # Optional: keep VPN clients out of the private networks the server itself sits in.
+        apart = switch(cfg, 'private_access') == 'off'
+        for private in PRIVATE_NETWORKS:
+            add('private_access', apart, f'-i {IFACE} -o {cfg["uplink"]} -s {net} -d {private} -j DROP')
+            # 1.20: also behind any other network card. What Docker publishes belongs to the setting above.
+            add('private_access', apart, f'-d {private} -i {IFACE} ! -o awg+ -m conntrack ! --ctstate DNAT -j DROP')
+    # Link-local is never a legitimate destination behind NAT. On cloud hosts
+    # 169.254.169.254 is the instance metadata service (credentials, user-data).
+    add('', True, f'-i {IFACE} -s {net} -d 169.254.0.0/16 -j DROP')
+    # Networks behind a client stay reachable in every switch state: top of the chain.
+    for network in routed_networks:
+        for rule in routing_firewall(network):
+            add('', True, rule)
+    return rules
+
+
+def firewall_lines(cfg, net, peers):
+    """Rules owned by this interface, as awg-quick PostUp/PostDown lines.
+
+    Every rule is deleted and re-inserted at position 1, so the order of firewall_rules is
+    the order in the chain no matter what was left behind: the last rule there
     is evaluated first. Rules of the opposite switch state are removed in
     PostUp and all variants in PostDown, which keeps the chain clean when a
     switch changes between restarts.
     """
     lines = []
-
-    def top(rule, chain='FORWARD', table=''):
+    for _, wanted, chain, table, rule in firewall_rules(cfg, net, peers):
         t = f'-t {table} ' if table else ''
         lines.append(f'PostUp = iptables -w {t}-D {chain} {rule} 2>/dev/null || true')
-        lines.append(f'PostUp = iptables -w {t}-I {chain} 1 {rule}')
+        if wanted: lines.append(f'PostUp = iptables -w {t}-I {chain} 1 {rule}')
         lines.append(f'PostDown = iptables -w {t}-D {chain} {rule} 2>/dev/null || true')
-
-    def gone(rule, chain='FORWARD', table=''):
-        t = f'-t {table} ' if table else ''
-        lines.append(f'PostUp = iptables -w {t}-D {chain} {rule} 2>/dev/null || true')
-        lines.append(f'PostDown = iptables -w {t}-D {chain} {rule} 2>/dev/null || true')
-
-    # TCP sessions of clients are fitted to the tunnel MTU here, on the server:
-    # sites that hang half-loaded on a phone are the usual symptom without it.
-    for rule in (f'-o {IFACE} -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu',
-                 f'-i {IFACE} -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu'):
-        (top if switch(cfg, 'mss_clamp') == 'on' else gone)(rule, 'FORWARD', 'mangle')
-
-    # Services of the server itself (SSH, the panel behind Nginx, ...) as seen from
-    # VPN clients. Off: replies, ping and - when the server is the clients' DNS -
-    # DNS still pass; everything else a client sends to the server is dropped.
-    host_rules = [f'-i {IFACE} -j DROP']
-    dns_rules = [f'-i {IFACE} -d {cfg["server_ip"]} -p {proto} --dport 53 -j ACCEPT' for proto in ('tcp', 'udp')]
-    host_allow = [f'-i {IFACE} -p icmp --icmp-type echo-request -j ACCEPT',
-                  f'-i {IFACE} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT']
-    dns_here = str(cfg['server_ip']) in dns_list(cfg)
-    if switch(cfg, 'host_access') == 'on':
-        for rule in host_rules + dns_rules + host_allow: gone(rule, 'INPUT')
-    else:
-        for rule in host_rules: top(rule, 'INPUT')
-        for rule in dns_rules: (top if dns_here else gone)(rule, 'INPUT')
-        for rule in host_allow: top(rule, 'INPUT')
-
-    routed_networks = sorted(routed_from_rows(peers))
-    between = f'-i {IFACE} -o {IFACE} -s {net} -d {net} -j ACCEPT'
-    # Isolation covers clients of this server and of every other awgN server.
-    isolate = (f'-i {IFACE} -o awg+ -s {net} -j DROP', f'-i awg+ -o {IFACE} -d {net} -j DROP')
-    gone(f'-i {IFACE} -o {IFACE} -s {net} -d {net} -j DROP')          # rule shape used by 0.9.7
-    if switch(cfg, 'client_to_client') == 'on':
-        for rule in isolate: gone(rule)
-        top(between)
-    else:
-        gone(between)
-        for rule in isolate: top(rule)
-    if cfg['mode'] != 'full' and (switch(cfg, 'client_to_client') == 'on' or routed_networks):
+    if cfg['mode'] != 'full' and (switch(cfg, 'client_to_client') == 'on' or routed_from_rows(peers)):
         # Without a full tunnel nothing else turns forwarding on.
         lines.append('PostUp = sysctl -q -w net.ipv4.ip_forward=1')
-    if cfg['mode'] == 'full':
-        # Optional: keep VPN clients out of the private networks the server itself sits in.
-        for private in PRIVATE_NETWORKS:
-            rule = f'-i {IFACE} -o {cfg["uplink"]} -s {net} -d {private} -j DROP'
-            (gone if switch(cfg, 'private_access') == 'on' else top)(rule)
-    # Link-local is never a legitimate destination behind NAT. On cloud hosts
-    # 169.254.169.254 is the instance metadata service (credentials, user-data).
-    top(f'-i {IFACE} -s {net} -d 169.254.0.0/16 -j DROP')
-    # Networks behind a client stay reachable in every switch state: top of the chain.
-    for network in routed_networks:
-        for rule in routing_firewall(network):
-            top(rule)
     return lines
+
+
+def access_live(con):
+    """1.20: do the access switches work right now? The rules on the server are compared with the saved settings.
+    on/off: the rules are as the setting wants. differs: they are not. stopped, unknown: cannot tell."""
+    cfg = get_settings(con)
+    peers = peer_rows(con)
+    result = {}
+    if subprocess.run(['ip', 'link', 'show', IFACE], capture_output=True).returncode:
+        return {'running': False, 'switches': {}, 'reissue': 0, 'policy': ''}
+    for key, wanted, chain, table, rule in firewall_rules(cfg, parse_network(cfg['subnet']), peers):
+        if not key or result.get(key) == 'unknown': continue
+        try:
+            code = subprocess.run(['iptables', '-w', '2', *(['-t', table] if table else []), '-C', chain, *rule.split()], capture_output=True, timeout=5).returncode
+        except (OSError, subprocess.TimeoutExpired): code = 9
+        if code not in (0, 1): result[key] = 'unknown'
+        elif (code == 0) != wanted: result[key] = 'differs'
+        else: result.setdefault(key, switch(cfg, key))
+    try:
+        listing = subprocess.run(['iptables', '-w', '2', '-S', 'FORWARD'], capture_output=True, text=True, timeout=5).stdout
+        policy = 'drop' if '-P FORWARD DROP' in listing else 'accept'
+    except (OSError, subprocess.TimeoutExpired): policy = ''
+    # What only the clients' files hold (IPv6) works for those who have the present file.
+    stale = sum(bool(p['enabled'] and p.get('exported_hash')) and p['exported_hash'] != config_fingerprint(client_config(cfg, p, peers)) for p in peers)
+    return {'running': True, 'switches': result, 'reissue': stale, 'policy': policy}
 
 
 def ifb_name():
@@ -3856,6 +3882,337 @@ def client_import_row(con):
     return {'ok': True, 'name': name, 'ip': address, 'interface': IFACE}
 
 
+# ---- 1.20: what got worse, why an incident happened, incidents of many clients at once, exchange of the sites.
+WORSE_DAYS = 14                      # the days "usual" is learned from
+MASS_WINDOW = 120                    # seconds between the first and the last client of one mass incident
+
+
+def hour_rows(con, key, target, since, until):
+    """{hour: (avg, loss of the answered checks, jitter, checks, replies)}, hours since 1970."""
+    result = {}
+    for hour, avg, loss, jitter, checks, replies in con.execute(
+            'SELECT at/3600,AVG(avg),AVG(loss),AVG(jitter),COUNT(*),COUNT(avg) FROM link_view WHERE peer=? AND target=? AND at>=? AND at<? GROUP BY 1',
+            (key, target, since, until)):
+        lost = max(0, (loss*checks-100*(checks-replies))/replies) if replies else None
+        result[hour] = (avg, lost, jitter, checks, replies)
+    return result
+
+
+def middle(values):
+    values = sorted(v for v in values if v is not None)
+    return values[len(values)//2] if values else None
+
+
+WORSE_RULES = {                      # is the hour worse than usual? now, usual
+    'delay': (0, lambda now, was: now >= was*1.3 and now-was >= 15),
+    'loss': (1, lambda now, was: now >= was*2 and now-was >= 1.5),
+    'jitter': (2, lambda now, was: now >= was*2 and now-was >= 8)}
+
+
+def worse_client(hours, now):
+    """The metric that got worse most, compared with the same hours of the last two weeks; None if nothing did."""
+    this = now//3600
+    days = {h//24 for h in hours if h < this-24}
+    if len(days) < 7:
+        return 'young', None
+    best = None
+    for metric, (column, worse) in WORSE_RULES.items():
+        usual = {}
+        for clock in range(24):
+            usual[clock] = middle([v[column] for h, v in hours.items() if h%24 == clock and h < this-24])
+        def bad(h):
+            value, was = hours[h][column], usual[h%24]
+            return value is not None and was is not None and worse(value, was)
+        recent = [h for h in hours if h > this-24 and hours[h][4]]
+        found = [h for h in recent if bad(h)]
+        if len(recent) < 6 or len(found) < 3:
+            continue
+        was = sum(usual[h%24] for h in found)/len(found)
+        value = sum(hours[h][column] for h in found)/len(found)
+        # Since when: the days in a row before today that look the same.
+        since, day = min(found), 1
+        while day < WORSE_DAYS:
+            before = [h for h in hours if this-24*(day+1) < h <= this-24*day and hours[h][4] and bad(h)]
+            if len(before) < 3:
+                break
+            since, day = min(before), day+1
+        size = (value-was)/max(was, {'delay': 20, 'loss': 1, 'jitter': 4}[metric])
+        if best is None or size > best['size']:
+            best = dict(metric=metric, size=size, was=was, now=value, since=since*3600, clock=sorted({h%24 for h in found}),
+                        share=len(found)/len(recent), found=found, column=column)
+    return ('worse', best) if best else ('same', None)
+
+
+def usual_traffic(con, name, hours, now):
+    """(bytes an hour now, bytes an hour usually) for these hours of the day, or None without records."""
+    if not hours:
+        return None
+    rows = {h: rx+tx for h, rx, tx in con.execute('SELECT hour,rx,tx FROM client_traffic WHERE client=? AND hour>=?', (name, min(hours)*3600-WORSE_DAYS*86400))}
+    if not rows:
+        return None
+    chosen, clocks = {h*3600 for h in hours}, {h%24 for h in hours}
+    before = [v for h, v in rows.items() if h < min(chosen) and h//3600%24 in clocks]
+    if len(before) < 3:
+        return None
+    present = [rows.get(h, 0) for h in chosen]
+    return sum(present)/len(present), middle(before)
+
+
+def insight_worse(con, now, name=''):
+    """Clients whose link is within the thresholds and still clearly worse than it usually is. With a name: this one, taken apart."""
+    clients, checked, young = [], 0, 0
+    for p in peer_rows(con):
+        if not p['enabled'] or not json.loads(p['monitor']) or name and p['name'] != name:
+            continue
+        key = diagnostic_key(p)
+        hours = hour_rows(con, key, p['ip'], now-(WORSE_DAYS+1)*86400, now)
+        state, found = worse_client(hours, now)
+        checked += state != 'young'
+        young += state == 'young'
+        # An open incident is told about on its own page.
+        if state != 'worse' or con.execute('SELECT 1 FROM monitor_incidents WHERE peer=? AND target=? AND finish IS NULL', (key, p['ip'])).fetchone():
+            continue
+        inside, column = found.pop('found'), found.pop('column')
+        busy = usual_traffic(con, p['name'], inside, now)
+        if name:
+            this = now//3600
+            usual = {clock: middle([v[column] for h, v in hours.items() if h%24 == clock and h < this-24]) for clock in range(24)}
+            worse = WORSE_RULES[found['metric']][1]
+            def bad(h, v): return v[column] is not None and usual[h%24] is not None and worse(v[column], usual[h%24])
+            kind = {'delay': 'rtt'}.get(found['metric'], found['metric'])
+            case = insight_case(con, p, p['ip'], kind, min(inside)*3600, now, dict(handshake=0), now, inside, hours, bad)
+            step = [[h*3600, hours[h][column] if h in hours else None, usual[h%24]] for h in range(this-167, this+1)]
+            return dict(case, was=found['was'], now=found['now'], since=found['since'], clock=found['clock'], share=found['share'],
+                        series=step, step=3600, spans=[[h*3600, h*3600+3600] for h in hours if h >= this-167 and hours[h][4] and h*3600 >= found['since'] and bad(h, hours[h])])
+        spark = [middle([v[column] for h, v in hours.items() if start <= h < start+6]) for start in range(now//3600-167, now//3600+1, 6)]
+        clients.append(dict(found, name=p['name'], group=p['group_name'], ip=p['ip'], spark=spark,
+                            busy=bool(busy and busy[0] >= 3e8 and busy[0] >= 2*busy[1])))
+    clients.sort(key=lambda c: -c['size'])
+    return dict(clients=clients, checked=checked, young=young)
+
+
+FILE_ONLY = {'dns', 'endpoint', 'endpoint_domain', 'use_domain', 'ipv6_block'}      # only in the clients' files: no restart
+
+
+def settings_near(con, at, before=180, after=60):
+    """A change of the server settings that restarted it about then."""
+    for row in con.execute('SELECT at,source,before,after FROM settings_log WHERE at BETWEEN ? AND ? ORDER BY ABS(at-?)', (at-before, at+after, at)):
+        was, now = json.loads(row['before']), json.loads(row['after'])
+        if {k for k in {**was, **now} if was.get(k) != now.get(k)}-FILE_ONLY:
+            return dict(at=row['at'], source=row['source'])
+    return None
+
+
+def window_state(con, key, target, start, end, limits):
+    """How one client did in a stretch of time: ok, poor, down or None without checks."""
+    checks, replies, avg, loss = con.execute('SELECT COUNT(*),COUNT(avg),AVG(avg),AVG(CASE WHEN avg IS NOT NULL THEN loss END) FROM link_view '
+                                             'WHERE peer=? AND target=? AND at BETWEEN ? AND ?', (key, target, start, end)).fetchone()
+    if not checks:
+        return None
+    return 'down' if replies*2 < checks else 'poor' if avg >= limits.get('rtt', 200) or (loss or 0) >= limits.get('loss', 5) else 'ok'
+
+
+def mass_incidents(con, now, days=30):
+    """Clients of this server that stopped answering together: three or more, or a whole group of at least two."""
+    peers = {diagnostic_key(p): p for p in peer_rows(con)}
+    active = {k: p for k, p in peers.items() if p['enabled'] and json.loads(p['monitor'])}
+    rows = [dict(r) for r in con.execute("SELECT id,peer,target,start,finish,snapshot FROM monitor_incidents WHERE kind='down' AND start>=? ORDER BY start,id",
+                                         (now-days*86400,)) if r['peer'] in active and r['target'] == active[r['peer']]['ip']]
+    result, taken = [], set()
+    for i, first in enumerate(rows):
+        if first['id'] in taken:
+            continue
+        # A client checked every five minutes notices the same failure up to five minutes later.
+        together = {}
+        for row in rows[i:]:
+            slack = max(MASS_WINDOW, json.loads(row['snapshot']).get('interval', 60), json.loads(first['snapshot']).get('interval', 60))
+            if row['start']-first['start'] > max(MASS_WINDOW, 900):
+                break
+            if row['id'] not in taken and row['start']-first['start'] <= slack:
+                together.setdefault(row['peer'], row)
+        groups = {active[k]['group_name'] for k in together}
+        group = next(iter(groups)) if len(groups) == 1 else ''
+        whole = bool(group) and len(together) >= 2 and len(together) == sum(p['group_name'] == group for p in active.values())
+        if len(together) < 3 and not whole:
+            continue
+        taken |= {r['id'] for r in together.values()}
+        start, open_now = min(r['start'] for r in together.values()), any(r['finish'] is None for r in together.values())
+        finish = None if open_now else max(r['finish'] for r in together.values())
+        early = [active[k]['name'] for k in active if k not in together and con.execute(
+            "SELECT 1 FROM monitor_incidents WHERE peer=? AND target=? AND kind='down' AND start<? AND (finish IS NULL OR finish>?)",
+            (k, active[k]['ip'], start, start)).fetchone()]
+        change = settings_near(con, start)
+        able = len(active)-len(early)
+        verdict = ('restart' if change else 'group' if whole and len(together) < able else
+                   'server' if len(together) >= able or len(together)/max(1, able) >= .6 and len(groups) > 1 else 'some')
+        result.append(dict(id=first['id'], start=start, finish=finish, total=len(active), early=early, group=group if whole else '', groups=len(groups), verdict=verdict, change=change,
+                           spread=max(r['start'] for r in together.values())-start,
+                           clients=[dict(name=active[k]['name'], group=active[k]['group_name'], start=r['start'], finish=r['finish'], id=r['id']) for k, r in together.items()],
+                           rest=[p['name'] for k, p in active.items() if k not in together and p['name'] not in early]))
+    return result[::-1]
+
+
+def insight_limits(con, p):
+    limits = json.loads(p['monitor']) or json.loads(p['monitor_saved']) or MON_DEFAULT
+    return dict(MON_DEFAULT, **(dict(limits, **monitor_policy(con)) if limits.get('inherit') else limits))
+
+
+def insight_case(con, p, target, kind, start, end, snapshot, now, inside, hours, worse=None, number=None):
+    """What is known around a bad stretch of one link, and the likeliest reason. Facts first: the page shows them all."""
+    peers = {diagnostic_key(q): q for q in peer_rows(con)}
+    key, vpn, facts, limits = diagnostic_key(p), target == p['ip'], {}, insight_limits(con, p)
+    clocks = {h%24 for h in inside}
+    # The same hours of the days before: does it come back every day?
+    days = {}
+    for h, (avg, loss, jitter, checks, replies) in hours.items():
+        if h < start//3600-12 and h%24 in clocks:
+            bad = worse(h, hours[h]) if worse else {'down': checks and replies <= checks*.8, 'rtt': avg is not None and avg >= limits.get('rtt', 200), 'loss': loss is not None and loss >= limits.get('loss', 5),
+                   'jitter': jitter is not None and bool(limits.get('jitter')) and jitter >= limits['jitter']}.get(kind, False)
+            days[h//24] = days.get(h//24, False) or bool(bad)
+    last = sorted(days)[-7:]
+    if len(last) >= 3:
+        facts['habit'] = dict(days=len(last), same=sum(days[d] for d in last), clock=[min(inside)%24, (max(inside)+1)%24])
+    others = [window_state(con, k, q['ip'], start, max(end, start+600), limits) for k, q in peers.items()
+              if k != key and q['enabled'] and json.loads(q['monitor'])]
+    known = [v for v in others if v]
+    if known:
+        facts['others'] = dict(total=len(known), ok=known.count('ok'), poor=known.count('poor'), down=known.count('down'))
+    traffic = usual_traffic(con, p['name'], inside, now)
+    if traffic:
+        facts['traffic'] = dict(now=traffic[0], usual=traffic[1])
+    if logging_settings()['history']:
+        moved = con.execute("SELECT at FROM link_events WHERE peer=? AND kind='address' AND at BETWEEN ? AND ? ORDER BY ABS(at-?) LIMIT 1", (key, start-900, end+900, start)).fetchone()
+        facts['address'] = dict(at=moved[0] if moved else 0)
+    during = [v for h, v in hours.items() if h in inside and v[4]]
+    usual = [v[1] for h, v in hours.items() if h < start//3600-1]
+    if during and len(usual) >= 24:
+        facts['loss'] = dict(now=sum(v[1] for v in during)/len(during), usual=middle(usual))
+    works = [w for w in monitor_work(con, now, True) if key in w['members'] and w['start'] < end and w['finish'] > start]
+    facts['work'] = dict(count=len(works))
+    change = settings_near(con, start)
+    if change:
+        facts['settings'] = change
+    shake = snapshot.get('handshake') or 0
+    if kind == 'down' and vpn:
+        facts['handshake'] = dict(at=shake, alive=bool(shake and shake >= start+120))
+    if not vpn:
+        side = con.execute("SELECT 1 FROM monitor_incidents WHERE peer=? AND target=? AND kind='down' AND start<=? AND (finish IS NULL OR finish>=?)",
+                           (key, p['ip'], start+300, start)).fetchone()
+        near = [v['ip'] for v in monitor_hosts(limits) if v['ip'] != target]
+        states = [window_state(con, key, ip, start, end, limits) for ip in near]
+        facts['tunnel'] = dict(down=bool(side))
+        if any(states):
+            facts['neighbours'] = dict(total=sum(bool(v) for v in states), down=states.count('down'))
+    mass = next((m for m in mass_incidents(con, now) if any(c['id'] == number for c in m['clients'])), None) if number else None
+    if mass:
+        facts['mass'] = dict(id=mass['id'], count=len(mass['clients']), verdict=mass['verdict'])
+    habit = facts.get('habit') and facts['habit']['same']*2 >= facts['habit']['days'] and facts['habit']['same'] >= 3
+    busy = traffic and traffic[0] >= 3e8 and traffic[0] >= 2*traffic[1]
+    if works: verdict = 'work'
+    elif change and (kind == 'down' or mass): verdict = 'settings'
+    elif mass: verdict = 'mass'
+    elif not vpn: verdict = ('tunnel' if facts['tunnel']['down'] else 'lan' if facts.get('neighbours') and facts['neighbours']['down'] == facts['neighbours']['total'] else 'device')
+    elif kind == 'down': verdict = ('icmp' if facts['handshake']['alive'] else 'moved' if facts.get('address', {}).get('at') else 'schedule' if habit else 'offline')
+    elif facts.get('others') and (facts['others']['poor']+facts['others']['down'])*2 >= facts['others']['total'] and facts['others']['total'] >= 2: verdict = 'common'
+    elif busy: verdict = 'busy'
+    elif habit: verdict = 'evening'
+    elif kind in ('loss', 'jitter'): verdict = 'radio'
+    else: verdict = 'path'
+    limit = limits.get({'rtt': 'rtt', 'loss': 'loss', 'jitter': 'jitter'}.get(kind, ''), 0)
+    return dict(id=number, name=p['name'], group=p['group_name'], ip=p['ip'], target=target, kind=kind, start=start, end=end, limit=snapshot.get('threshold') or limit,
+                speed=p['speed_limit_mbit'], facts=facts, verdict=verdict, habit=bool(habit), busy=bool(busy))
+
+
+def insight_event(con, number, now):
+    row = con.execute('SELECT * FROM monitor_incidents WHERE id=?', (number,)).fetchone()
+    peers = {diagnostic_key(p): p for p in peer_rows(con)}
+    if not row or row['peer'] not in peers:
+        raise ValueError('Client settings changed. Reload the page before editing.')
+    p, target, kind = peers[row['peer']], row['target'], row['kind']
+    start, end, snapshot = row['start'], row['finish'] or now, json.loads(row['snapshot'])
+    hours = hour_rows(con, row['peer'], target, start-WORSE_DAYS*86400, end+1)
+    case = insight_case(con, p, target, kind, start, end, snapshot, now, list(range(start//3600, end//3600+1))[-48:], hours, number=number)
+    around = min(43200, max(3600, end-start))
+    left, right = start-around, min(now, end+around)
+    step = max(snapshot.get('interval', 60), (right-left)//240+1)
+    column = {'loss': 'AVG(loss)', 'jitter': 'AVG(jitter)'}.get(kind, 'AVG(avg)')
+    # A client may be checked less often than now: the graph joins neighbouring checks, whatever the step was then.
+    marks = [r[0] for r in con.execute('SELECT at FROM link_view WHERE peer=? AND target=? AND at BETWEEN ? AND ? ORDER BY at', (row['peer'], target, left, right))]
+    step = max(step, middle([b-a for a, b in zip(marks, marks[1:])]) or 0)
+    series = [[left+i*step, value, None] for i, value in con.execute(
+        f'SELECT (at-?)/?,{column} FROM link_view WHERE peer=? AND target=? AND at BETWEEN ? AND ? GROUP BY 1 ORDER BY 1', (left, step, row['peer'], target, left, right))]
+    return dict(case, series=series, step=step, spans=[[start, end]], finish=row['finish'], confirmed=row['confirmed'], closed=row['closed'], snapshot=snapshot)
+
+
+
+
+def insight_sites(con, days, now, offset):
+    """How the watched pairs of networks exchanged packets: shares, stretches one way or lost, bytes by the hour."""
+    start = now-days*86400
+    peers, ips = {}, {}
+    for r in peer_rows(con):
+        peers[r['name']], ips[r['name']] = diagnostic_key(r), r['ip']
+    pairs = []
+    for row in con.execute('SELECT id,body FROM nx_pairs ORDER BY id').fetchall():
+        body = json.loads(row['body'])
+        if body.get('removed'):
+            continue
+        ends = [body['a'], body['b']]
+        outages = []
+        for name in ends:
+            if name in peers:
+                outages += [(r[0], r[1] or now, name, r[2]) for r in con.execute(
+                    "SELECT start,finish,target FROM monitor_incidents WHERE peer=? AND kind='down' AND (finish IS NULL OR finish>?)", (peers[name], start))]
+        step = max(60, body.get('opts', {}).get('interval', 300))
+        parts, counts, hours, causes = [], {}, [[0, 0, 0] for _ in range(24)], {}
+        for at, raw in con.execute('SELECT at,body FROM nx_samples WHERE pair=? AND at>=? ORDER BY at', (row['id'], start)):
+            sample = json.loads(raw)
+            state = sample.get('status', 'unknown')
+            if state in ('empty', 'one'):
+                # Without packets nothing is proved, unless an end is known to have been away at the time.
+                away = next((('client' if target == ips[name] else 'host', name, target) for a, b, name, target in outages if a-step <= at <= b+step), None)
+                if away:
+                    state = 'lost' if state == 'empty' else state
+                    causes[away] = causes.get(away, 0)+1
+                elif state == 'one' and len(sample.get('flows') or []) == 2:
+                    silent = body['b' if sample['flows'][0][0] else 'a']
+                    causes['silent', silent, ''] = causes.get(('silent', silent, ''), 0)+1
+            counts[state] = counts.get(state, 0)+1
+            if parts and parts[-1][2] == state and at-parts[-1][1] <= step*2.5: parts[-1][1] = at
+            else: parts.append([at-step, at, state])
+            flows = sample.get('flows') or []
+            if len(flows) == 2:
+                cell = hours[(at+offset)%86400//3600]
+                cell[0] += flows[0][1]; cell[1] += flows[1][1]; cell[2] += step
+        if not counts.get('both') and not counts.get('one') and counts.get('lost'):
+            # There was never any exchange to lose.
+            counts['empty'] = counts.get('empty', 0)+counts.pop('lost')
+            parts, causes = [[a, b, 'empty' if s == 'lost' else s] for a, b, s in parts], {}
+        def stretch(state):
+            found = [b-a for a, b, s in parts if s == state]
+            return dict(count=len(found), total=sum(found), longest=max(found, default=0))
+        cause = max(causes, key=causes.get) if causes else None
+        pairs.append(dict(id=row['id'], label=body['label'], a=body['a'], b=body['b'], left=body['left'], right=body['right'], counts=counts, parts=parts[-2000:],
+                          one=stretch('one'), lost=stretch('lost'), hours=[[a*8/t if t else 0, b*8/t if t else 0] for a, b, t in hours],
+                          sent=[sum(c[0] for c in hours), sum(c[1] for c in hours)], cause=list(cause) if cause else None))
+    return dict(pairs=pairs, start=start, end=now)
+
+
+def insight(con, data):
+    view, now = data.get('view'), int(_time.time())
+    if view == 'worse':
+        if data.get('name') and not (isinstance(data['name'], str) and NAME_RE.fullmatch(data['name'])):
+            raise ValueError('Invalid monitor window')
+        return insight_worse(con, now, data.get('name', ''))
+    if view == 'mass':
+        return dict(items=mass_incidents(con, now))
+    if view == 'event' and type(data.get('id')) is int:
+        return insight_event(con, data['id'], now)
+    if view == 'sites' and data.get('days') in (7, 30) and type(data.get('offset', 0)) is int and abs(data.get('offset', 0)) <= 86400:
+        return insight_sites(con, data['days'], now, data.get('offset', 0))
+    raise ValueError('Invalid monitor window')
+
+
 def history_clean(con):
     """1.19: records of connections or of traffic older than some days; with "dry" only how many there are.
     The limits of the clients count from their own totals, so removed samples change only the charts."""
@@ -6289,15 +6646,19 @@ def forward_decision(rules, source, destination, trace=None):
 
     def parse(words):
         match, op, target = True, 'continue', None
-        if len(words) % 2:
+        plain, negated = [w for w in words if w != '!'], set()
+        for i, word in enumerate(words[:-1]):
+            if word == '!':
+                negated.add(words[i+1])
+        if len(plain) % 2 or not negated <= {'-i','-o','-s','-d','--ctstate'}:
             return None, 'unknown', None
-        for opt, val in zip(words[::2], words[1::2]):
+        for opt, val in zip(plain[::2], plain[1::2]):
             if opt in ('-i','-o'):
-                if not (IFACE.startswith(val[:-1]) if val.endswith('+') else IFACE == val):
+                if (IFACE.startswith(val[:-1]) if val.endswith('+') else IFACE == val) == (opt in negated):
                     return False, op, target
             elif opt in ('-s','-d'):
                 ip = source if opt == '-s' else destination
-                if ipaddress.IPv4Address(ip) not in ipaddress.IPv4Network(val, strict=False):
+                if (ipaddress.IPv4Address(ip) in ipaddress.IPv4Network(val, strict=False)) == (opt in negated):
                     return False, op, target
             elif opt in ('-j','-g'):
                 target = val
@@ -6313,9 +6674,10 @@ def forward_decision(rules, source, destination, trace=None):
                 continue
             elif opt in ('--ctstate','--state'):
                 states = set(val.split(','))
-                if not states <= {'NEW','ESTABLISHED','RELATED','INVALID','UNTRACKED'}:
+                # Between two clients nothing is translated: DNAT never applies to a flow this function is asked about.
+                if not states <= {'NEW','ESTABLISHED','RELATED','INVALID','UNTRACKED','DNAT'}:
                     return None, 'unknown', None
-                if 'NEW' not in states:
+                if ('NEW' in states) == (opt in negated):
                     return False, op, target
             elif opt in ('-p','--icmp-type','--sport','--dport','--limit','--limit-burst'):
                 # Different protocols may take different paths. Only report a common verdict.
@@ -6897,7 +7259,7 @@ def main():
     if len(sys.argv) != 2 or sys.argv[1] not in ('init','status','list','add','download','enable','disable','delete','delete-batch','client-network','client-extra','client-policy','settings','sample','history','add-batch','sessions',
                                                     'client-rename','client-rekey','client-batch','client-invite','invite-redeem',
                                                     'sub-token','sub-fetch','rotate','rotate-schedule','mask-apply','probe',
-                                                    'client-export','client-import','client-adopt','watch-set','owner-sync','import-batch','client-history','analytics','history-clean',
+                                                    'client-export','client-import','client-adopt','watch-set','owner-sync','import-batch','client-history','analytics','history-clean','access-live','access-apply','insight',
                                                     'once-link','once-fetch','db-maintain','metrics',
                                                     'client-routing','routing-refresh','share-set','routing-check',
                                                     'routing-templates','routing-batch','routing-services','overview','reserve-ips','monitor-set','client-check','client-mtu','client-network-preview'):
@@ -6968,6 +7330,11 @@ def main():
                 if op == 'status': result = get_status(con)
                 elif op == 'list': result = get_status(con, True)
                 elif op == 'reserve-ips': result = reserve_ips(con)
+                elif op == 'access-live': result = access_live(con)
+                elif op == 'access-apply':
+                    if settings_trial(con): raise ValueError('Сначала подтвердите или отмените новые настройки сервера')
+                    apply(get_settings(con), con, restart=True)
+                    result = {'ok': True}
                 elif op == 'client-check': result = client_check(con)
                 elif op == 'monitor-set': result = monitor_set(con,read_json())
                 elif op == 'add': result = clients_add(con)
@@ -7002,6 +7369,7 @@ def main():
                 elif op == 'sessions': result = client_sessions(con)
                 elif op == 'client-history': result = client_history(con)
                 elif op == 'history-clean': result = history_clean(con)
+                elif op == 'insight': result = insight(con, read_json())
                 elif op == 'analytics': result = analytics(con, read_json())
                 elif op == 'once-link': result = once_link(con)
                 elif op == 'once-fetch': result = once_fetch(con)

@@ -89,7 +89,24 @@ def conf_form(request, state, t, part, body, values):
             + mb_div('mb-foot', mb_link(conf_url(state['interface'], part), t('set_discard'), 'btn btn-secondary', 'restart'), mb_submit(t('set_review'))) + '</form>')
 
 
-def conf_edit(request, state, t, lang, part, values):
+def conf_access(state, t):
+    """1.20: under each access switch, whether its rules are on the server right now."""
+    try: now = ctl('access-live', {'interface': state['interface']})
+    except RuntimeError: return {}
+    if not now.get('running'): return {'notice': mb_div('mb-box', h(t('live_stopped')))}
+    def mark(tone, text): return f'<span class="mb-dot mb-{tone} conf-live">{h(text)}</span>'
+    shown = {key: mark(*{'on': ('ok', t('live_ok')), 'off': ('ok', t('live_ok')), 'differs': ('down', t('live_differs'))}.get(value, ('unknown', t('live_unknown'))))
+             for key, value in now['switches'].items()}
+    if now.get('policy') == 'drop' and state.get('client_to_client') == 'on' and now['switches'].get('client_to_client') == 'on':
+        shown['client_to_client'] += f'<small>{h(t("live_others"))}</small>'
+    shown['ipv6_block'] = mark('poor', t('live_reissue').format(n=now['reissue'])) if now.get('reissue') else mark('ok', t('live_files'))
+    if 'differs' in now['switches'].values():
+        shown['notice'] = (f'<form method="post" action="/servers/{h(state["interface"])}/settings/rules" class="cp-notice cp-error conf-rules" data-confirm="{h(t("live_confirm"))}">'
+                           f'<span>{h(t("live_notice"))}</span><span class="conf-rules-button">@@CSRF@@{mb_submit(t("live_apply"), "restart")}</span></form>')
+    return shown
+
+
+def conf_edit(request, state, t, lang, part, values, saved=True):
     """connect, access and obf: the fields with the values given (what is stored, or what comes back from the review)."""
     now = {**state, **{k: values[k] for k in CONF_KEYS if k not in OBF_EDIT_FIELDS and (values[k] or k not in CONF_SWITCH)}}
     obf = {k: values[k] for k in OBF_EDIT_FIELDS}
@@ -102,14 +119,15 @@ def conf_edit(request, state, t, lang, part, values):
         return mb_card(mb_title(t('set_part_connect'), 'globe', right), conf_form(request, state, t, part, body, values))
     if part == 'access':
         full = state.get('mode') == 'full'
-        fields = [switch_field('client-to-client', 'client_to_client', 'c2c', now, lang), mask_field(now, t, server=True),
-                  switch_field('host-access', 'host_access', 'host', now, lang), switch_field('mss-clamp', 'mss_clamp', 'mss', now, lang, order=('off', 'on')),
-                  *([switch_field('private-access', 'private_access', 'private', now, lang),
-                     switch_field('ipv6-block', 'ipv6_block', 'ipv6', now, lang, order=('off', 'on'))] if full else [])]
+        live = conf_access(state, t) if saved else {}
+        fields = [switch_field('client-to-client', 'client_to_client', 'c2c', now, lang, live=live.get('client_to_client', '')), mask_field(now, t, server=True),
+                  switch_field('host-access', 'host_access', 'host', now, lang, live=live.get('host_access', '')), switch_field('mss-clamp', 'mss_clamp', 'mss', now, lang, order=('off', 'on'), live=live.get('mss_clamp', '')),
+                  *([switch_field('private-access', 'private_access', 'private', now, lang, live=live.get('private_access', '')),
+                     switch_field('ipv6-block', 'ipv6_block', 'ipv6', now, lang, order=('off', 'on'), live=live.get('ipv6_block', ''))] if full else [])]
         body = (f'<div id="server-mode" class="conf-mode" data-mode-box data-mode="{h(state.get("mode", "full"))}" data-uplink="{h(state.get("uplink", ""))}">'
                 f'{mode_choice(now.get("mode", "full"), t, "settings")}{mb_div("mb-cols", uplink_field(now.get("uplink", ""), t, "settings-uplink"))}'
                 f'<p class="info-line">{icon("info",14)}<span>{h(t("mode_change_note"))}</span></p></div>' + mb_div('mb-cols', *fields))
-        return split_notice(state, t, link=False) + mb_card(mb_title(t('set_part_access'), 'network'), conf_form(request, state, t, part, body, values))
+        return split_notice(state, t, link=False) + live.get('notice', '').replace('@@CSRF@@', csrf(request)) + mb_card(mb_title(t('set_part_access'), 'network'), conf_form(request, state, t, part, body, values))
     static = [obf[f'H{n}'] for n in range(1, 5)] == ['1', '2', '3', '4']
     timers = [k for k in OBF_EDIT_FIELDS[-5:] if obf[k]]
     optional = OBF_EDIT_FIELDS[-5:]
@@ -196,7 +214,7 @@ def conf_page(request, state, t, lang, part='', values=None):
     allowed = [k for k, _ in CONF_PARTS if is_admin(request) or k in ('connect', 'access')]
     if part not in allowed: raise HTTPException(404)
     if part in CONF_FORM:
-        body = conf_edit(request, state, t, lang, part, values or conf_values(state))
+        body = conf_edit(request, state, t, lang, part, values or conf_values(state), saved=not values)
     elif part in ('rotate', 'guard'):
         body = rotation_card(request, state, t, part)
     elif part == 'new':
@@ -304,6 +322,18 @@ def conf_change_review(request, state, t, part, sent, source, extra=''):
     form = (f'<form method="post" action="/servers/{h(iface)}/settings" class="mb-stack">{csrf(request)}{mb_hidden(part=part, token=plan["token"], source=source, reviewed=1, **sent)}'
             + trial + mb_div('mb-foot', back, mb_submit(t('set_apply_restart' if plan['restart'] else 'set_apply'))) + '</form>')
     return conf_review(request, state, t, part, changes, plan['restart'], plan['manual'], plan['auto'], form, extra, plan['connected'], plan['total'])
+
+
+@app.post('/servers/{interface}/settings/rules')
+async def settings_rules(request: Request, interface: str):
+    """Put the rules of the saved settings back: a restart of the server with a fresh file."""
+    form = await request.form()
+    require_csrf(request, form.get('csrf', ''))
+    if not SERVER_RE.fullmatch(interface): raise HTTPException(404)
+    try: ctl('access-apply', {'interface': interface})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'settings_error'), exc, back=conf_url(interface, 'access'))
+    audit_event('server_restarted', interface)
+    return RedirectResponse(conf_url(interface, 'access'), status_code=303)
 
 
 @app.post('/servers/{interface}/settings/copy')

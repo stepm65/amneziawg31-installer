@@ -1197,7 +1197,7 @@ def telegram_disconnect(data=None):
 def validate_link_preferences(opts):
     if not isinstance(opts,dict):
         raise ValueError('Invalid notification settings')
-    base = {k:v for k,v in opts.items() if k not in ('grouping','mute')}
+    base = {k:v for k,v in opts.items() if k not in ('grouping','mute','insight')}
     if (set(base)!={'addr','lan','hs','others','recovery','link','url'}
             or any(type(v) is not bool for k,v in base.items() if k!='url')
             or not isinstance(base['url'],str) or len(base['url'])>200
@@ -1211,6 +1211,10 @@ def validate_link_preferences(opts):
                 or type(g['count']) is not int or not 2<=g['count']<=100 or type(g['window']) is not int
                 or g['window'] not in (30,60,120,300) or g['enabled'] and not (g['down'] or g['poor'])):
             raise ValueError('Invalid notification grouping')
+    if 'insight' in opts:
+        extra = opts['insight']
+        if not isinstance(extra,dict) or set(extra)!={'mass','worse'} or any(type(v) is not bool for v in extra.values()):
+            raise ValueError('Invalid notification settings')
     mute = opts.get('mute',{})
     if mute!={}:
         if (not isinstance(mute,dict) or set(mute)!={'scope','until','iface','name'}
