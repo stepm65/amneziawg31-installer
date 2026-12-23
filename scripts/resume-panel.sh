@@ -69,6 +69,7 @@ EOF
 chmod 644 /etc/systemd/system/awg31-panel.service
 source "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/os-support.sh"
 awg31_unit_compat /etc/systemd/system/awg31-panel.service
+awg31_panel_limits /etc/systemd/system/awg31-panel.service
 systemctl daemon-reload
 systemctl enable awg31-panel.service
 systemctl restart awg31-panel.service

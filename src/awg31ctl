@@ -1133,15 +1133,24 @@ def firewall_rules(cfg, net, peers):
     # DNS still pass; everything else a client sends to the server is dropped.
     closed = switch(cfg, 'host_access') == 'off'
     dns_here = closed and str(cfg['server_ip']) in dns_list(cfg)
-    add('host_access', closed, f'-i {IFACE} -j DROP', 'INPUT')
-    for proto in ('tcp', 'udp'):
-        add('host_access', dns_here, f'-i {IFACE} -d {cfg["server_ip"]} -p {proto} --dport 53 -j ACCEPT', 'INPUT')
-    add('host_access', closed, f'-i {IFACE} -p icmp --icmp-type echo-request -j ACCEPT', 'INPUT')
-    add('host_access', closed, f'-i {IFACE} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT', 'INPUT')
+    # 1.20.1: twice. The filter table lets replies and ping past the firewall of the server; the mangle table is
+    # passed before it, so a rule put on top of the filter chain later (a firewall, by hand) opens nothing.
+    for table in ('mangle', ''):
+        add('host_access', closed, f'-i {IFACE} -j DROP', 'INPUT', table)
+        for proto in ('tcp', 'udp'):
+            add('host_access', dns_here, f'-i {IFACE} -d {cfg["server_ip"]} -p {proto} --dport 53 -j ACCEPT', 'INPUT', table)
+        add('host_access', closed, f'-i {IFACE} -p icmp --icmp-type echo-request -j ACCEPT', 'INPUT', table)
+        add('host_access', closed, f'-i {IFACE} -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT', 'INPUT', table)
     # 1.20: a port published by Docker is a service of the server too, but its packets are forwarded, not received.
-    add('host_access', closed, f'-i {IFACE} -m conntrack --ctstate DNAT -j DROP')
+    # 1.20.1: in the mangle table, because Docker puts its own rules on top of the filter table each time it starts;
+    # and only what a client begins, so that a port forwarded from the internet to a client goes on working.
+    begun = '-m conntrack --ctstate DNAT --ctdir ORIGINAL'
+    add('host_access', closed, f'-i {IFACE} {begun} -j DROP', 'FORWARD', 'mangle')
+    add('', False, f'-i {IFACE} -m conntrack --ctstate DNAT -j DROP')               # rule shape used by 1.20.0
     for proto in ('tcp', 'udp'):
-        add('host_access', dns_here, f'-i {IFACE} -p {proto} -m conntrack --ctstate DNAT --ctorigdst {cfg["server_ip"]} --ctorigdstport 53 -j ACCEPT')
+        dns = f'--ctorigdst {cfg["server_ip"]} --ctorigdstport 53 -j ACCEPT'
+        add('host_access', dns_here, f'-i {IFACE} -p {proto} {begun} {dns}', 'FORWARD', 'mangle')
+        add('', False, f'-i {IFACE} -p {proto} -m conntrack --ctstate DNAT {dns}')
 
     routed_networks = sorted(routed_from_rows(peers))
     add('', False, f'-i {IFACE} -o {IFACE} -s {net} -d {net} -j DROP')          # rule shape used by 0.9.7
@@ -1156,7 +1165,9 @@ def firewall_rules(cfg, net, peers):
         for private in PRIVATE_NETWORKS:
             add('private_access', apart, f'-i {IFACE} -o {cfg["uplink"]} -s {net} -d {private} -j DROP')
             # 1.20: also behind any other network card. What Docker publishes belongs to the setting above.
-            add('private_access', apart, f'-d {private} -i {IFACE} ! -o awg+ -m conntrack ! --ctstate DNAT -j DROP')
+            # 1.20.1: in the mangle table and without the replies to that network, for the reasons above.
+            add('private_access', apart, f'-d {private} -i {IFACE} ! -o awg+ -m conntrack ! --ctstate DNAT --ctdir ORIGINAL -j DROP', 'FORWARD', 'mangle')
+            add('', False, f'-d {private} -i {IFACE} ! -o awg+ -m conntrack ! --ctstate DNAT -j DROP')
     # Link-local is never a legitimate destination behind NAT. On cloud hosts
     # 169.254.169.254 is the instance metadata service (credentials, user-data).
     add('', True, f'-i {IFACE} -s {net} -d 169.254.0.0/16 -j DROP')
@@ -1205,8 +1216,12 @@ def access_live(con):
         elif (code == 0) != wanted: result[key] = 'differs'
         else: result.setdefault(key, switch(cfg, key))
     try:
-        listing = subprocess.run(['iptables', '-w', '2', '-S', 'FORWARD'], capture_output=True, text=True, timeout=5).stdout
+        listing = subprocess.run(['iptables', '-w', '2', '-S'], capture_output=True, text=True, timeout=5).stdout
         policy = 'drop' if '-P FORWARD DROP' in listing else 'accept'
+        # 1.20.1: the rules between clients may be there and still lose to one put above them.
+        one, two = [str(ip) for ip, _ in zip(parse_network(cfg['subnet']).hosts(), range(4))][-2:]
+        verdict = forward_decision(listing, one, two)
+        if verdict in (('drop', 'reject') if switch(cfg, 'client_to_client') == 'on' else ('accept',)): result['client_to_client'] = 'differs'
     except (OSError, subprocess.TimeoutExpired): policy = ''
     # What only the clients' files hold (IPv6) works for those who have the present file.
     stale = sum(bool(p['enabled'] and p.get('exported_hash')) and p['exported_hash'] != config_fingerprint(client_config(cfg, p, peers)) for p in peers)

@@ -125,6 +125,22 @@ awg31_wait_panel() {
 # "no new privileges" for a non-root service that uses RestrictAddressFamilies,
 # and sudo then refuses to run. The panel and the bot cannot work without sudo,
 # so on those systems the unit goes without that one restriction.
+# 1.20.1: the panel's service gets the limits the bot has had, at an installation and at an update.
+awg31_panel_limits() {
+    local unit="$1" line version
+    [[ -f "$unit" ]] || return 0
+    version="$(systemctl --version 2>/dev/null | awk 'NR==1 {print $2}')"
+    [[ "$version" =~ ^[0-9]+$ ]] || version=0
+    # Before systemd 254 most of these also forbid sudo, the panel's way to the controller while the helper is down.
+    local -a lines=(ProtectControlGroups=true)
+    if (( version >= 254 )); then
+        lines+=(ProtectHostname=true LockPersonality=true RestrictRealtime=true RestrictSUIDSGID=true SystemCallArchitectures=native)
+    fi
+    for line in "${lines[@]}"; do
+        grep -q "^${line%%=*}=" "$unit" || sed -i "/^ProtectHome=true\$/a $line" "$unit"
+    done
+}
+
 awg31_unit_compat() {
     local unit="$1" version
     version="$(systemctl --version 2>/dev/null | awk 'NR==1 {print $2}')"

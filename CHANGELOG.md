@@ -3,6 +3,16 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.20.1] — 2026-12-23
+
+- **Security: “Check an address” in the routing of a client answered without signing in** (since 0.34). Somebody who knew the name of a client could learn that it exists and which addresses go through its VPN, and could make the server look up names in DNS. Keys and configurations could not be read and nothing could be changed. A test now opens every page of the panel without a session.
+- **Fixed: ports published by Docker opened to clients again after a restart of Docker**, although access to the server's own services was denied and the panel said the rules were in place. The rules now stand where Docker and other firewalls do not put theirs.
+- **Fixed: with access to the server's own services denied, a port forwarded from the internet to a client stopped working in 1.20.0.** Replies from clients to a network behind a second network card pass again too.
+- **After the update:** if access to the server's own services or to private networks is denied on a server, open Settings → Access and network and put the rules back. This restarts the VPN of that server for a few seconds; until then the former rules stay.
+- Access and network also notices a rule that was put above the ones between clients and cancels them.
+- The service of the panel runs with the same system limits as the bot.
+- Building a release: the tests with their packages run apart from the job that may publish, and the GitHub actions are pinned to exact commits.
+
 ## [1.20.0] — 2026-12-23
 
 - **Why it happened.** An incident opens with the likely reason, a graph and the facts it stands on: the time of day, the client's traffic, the other clients, the address, loss, the handshake, settings changes, planned work. What is not known is said to be unknown. Below is what you can do.

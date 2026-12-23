@@ -78,8 +78,9 @@ def build():
     for name in ('srv', 'r'):
         inside(name, 'sysctl -qw net.ipv4.ip_forward=1 net.ipv4.conf.all.rp_filter=0 net.ipv4.conf.default.rp_filter=0 net.ipv4.conf.all.send_redirects=0')
         for dev in ('awg0', 'awg1', 'eth0', 'eth1') if name == 'srv' else ('tun', 'lan'): inside(name, f'sysctl -qw net.ipv4.conf.{dev}.rp_filter=0')
-    # What Docker does for a published port.
+    # What Docker does for a published port, and a port of a client opened to the internet.
     inside('srv', 'iptables -t nat -A PREROUTING -p tcp --dport 8080 -j DNAT --to 172.20.0.10:80')
+    inside('srv', 'iptables -t nat -A PREROUTING -i eth0 -p tcp --dport 8090 -j DNAT --to 10.77.10.2:80')
 
 
 def rules(which, **switches):
@@ -99,6 +100,10 @@ PATHS = {'client to client': ('c1', '10.77.10.3'), 'to a client of another serve
          'network behind a client': ('c1', '192.168.50.10'), 'from that network': ('rl', '10.77.10.2'), 'server by its VPN address': ('c1', '10.77.10.1'),
          'server by its public address': ('c1', '198.51.100.2'), 'published port': ('c1', '10.77.10.1:8080'), 'internet': ('c1', '203.0.113.5'),
          'private network at the uplink': ('c1', '192.168.1.10'), 'private network at another card': ('c1', '172.20.0.10')}
+PATHS.update({'port of a client from the internet': ('net', '198.51.100.2:8090'), 'network at another card to a client': ('l2', '10.77.10.2')})
+# What comes on top of the chains later: Docker does this each time it starts, an administrator by hand.
+LATER = ('-N DOCKER-FORWARD', '-A DOCKER-FORWARD -d 172.20.0.10/32 ! -i eth1 -o eth1 -p tcp --dport 80 -j ACCEPT', '-I FORWARD -j DOCKER-FORWARD',
+         '-I INPUT -p tcp --dport 80 -j ACCEPT')
 CASES = (
     ('everything allowed', {}, set()),
     ('clients apart', {'client_to_client': 'off'}, {'client to client', 'to a client of another server', 'from a client of another server'}),
@@ -122,8 +127,13 @@ def main():
             else: raise SystemExit(f'no web server in {name}')
         for title, switches, shut in CASES:
             rules('PostUp', **switches)
-            for path, (name, address) in PATHS.items():
-                if reaches(name, address) == (path in shut): problems.append(f'{title}: {path} should {"not " if path in shut else ""}pass')
+            for later in (False, True):
+                if later:
+                    for line in LATER: inside('srv', 'iptables ' + line)
+                for path, (name, address) in PATHS.items():
+                    if reaches(name, address) == (path in shut):
+                        problems.append(f'{title}{", other rules on top" if later else ""}: {path} should {"not " if path in shut else ""}pass')
+            for line in ('-D FORWARD -j DOCKER-FORWARD', '-F DOCKER-FORWARD', '-X DOCKER-FORWARD', '-D INPUT -p tcp --dport 80 -j ACCEPT'): inside('srv', 'iptables ' + line)
             if inside('c1', 'ping -c1 -W2 10.77.10.1', False).returncode: problems.append(f'{title}: no ping of the server')
             rules('PostDown', **switches)
             if inside('srv', 'iptables-save').stdout.count('\n-A ') != clean: problems.append(f'{title}: rules left behind')

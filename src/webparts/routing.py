@@ -222,6 +222,7 @@ async def client_routing_preview(request: Request, name: str, interface: str = '
 @app.get('/client/{name}/routing/check')
 @app.get('/servers/{interface}/clients/{name}/routing/check')
 def client_routing_check(request: Request, name: str, q: str = '', interface: str = ''):
+    require_auth(request)
     if not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(404)
     try: result = control(request, 'routing-check', {'name': name, 'query': q[:253]})
     except RuntimeError as exc: return JSONResponse({'error': controller_message(lang_of(request), exc)}, status_code=400)

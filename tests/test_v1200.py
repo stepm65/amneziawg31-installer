@@ -155,13 +155,13 @@ def test_operation_checks_its_input(db, monkeypatch):
 
 def test_access_rules_close_published_ports_and_other_cards():
     cfg = dict(base_config(), host_access='off', private_access='off', client_to_client='on')
-    rules = [(k, wanted, rule) for k, wanted, chain, _, rule in ctl.firewall_rules(cfg, ctl.parse_network(cfg['subnet']), []) if chain == 'FORWARD']
+    rules = [(k, wanted, rule) for k, wanted, chain, table, rule in ctl.firewall_rules(cfg, ctl.parse_network(cfg['subnet']), []) if (chain, table) == ('FORWARD', 'mangle')]
     host = [r for k, w, r in rules if k == 'host_access' and w]
     private = [r for k, w, r in rules if k == 'private_access' and w]
     assert any('--ctstate DNAT' in r and r.endswith('DROP') for r in host)
     assert any('! -o awg+' in r and r.endswith('DROP') for r in private)
     text = ctl.server_config(dict(cfg, **{k: 1 for k in ('Jc', 'Jmin', 'Jmax', 'S1', 'S2', 'S3', 'S4')}, **{k: '5' for k in ('H1', 'H2', 'H3', 'H4')}), [])
-    up, down = ([x.split(' -j ')[0].split('FORWARD')[1].lstrip(' 1') for x in text.splitlines() if x.startswith(k) and 'DNAT' in x] for k in ('PostUp = iptables -w -I', 'PostDown'))
+    up, down = ([x.split(' -j ')[0].split('FORWARD')[1].lstrip(' 1') for x in text.splitlines() if x.startswith(k) and 'DNAT' in x] for k in ('PostUp = iptables -w -t mangle -I', 'PostDown'))
     assert up and set(up) <= set(down)
 
 
@@ -171,7 +171,7 @@ def test_access_live_compares_the_rules(db, monkeypatch):
     def run(args, **kw):
         line = ' '.join(args)
         if args[0] == 'ip': return types.SimpleNamespace(returncode=0, stdout='', stderr='')
-        if '-S' in args: return types.SimpleNamespace(returncode=0, stdout='-P FORWARD DROP\n', stderr='')
+        if '-S' in args: return types.SimpleNamespace(returncode=0, stdout=f'-P FORWARD DROP\n-A FORWARD -i {ctl.IFACE} -o {ctl.IFACE} -j ACCEPT\n', stderr='')
         key = next(k for k, w, chain, _, rule in ctl.firewall_rules(ctl.get_settings(db), ctl.parse_network(base_config()['subnet']), []) if line.endswith(f'{chain} {rule}'))
         wanted = next(w for k, w, chain, _, rule in ctl.firewall_rules(ctl.get_settings(db), ctl.parse_network(base_config()['subnet']), []) if line.endswith(f'{chain} {rule}'))
         return types.SimpleNamespace(returncode=int(not wanted if key not in missing else wanted), stdout='', stderr='')

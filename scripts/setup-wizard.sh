@@ -691,6 +691,7 @@ RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
 WantedBy=multi-user.target
 EOF
 awg31_unit_compat /etc/systemd/system/awg31-panel.service
+awg31_panel_limits /etc/systemd/system/awg31-panel.service
 say "$(L 'Запуск помощника контроллера (быстрый доступ панели к VPN без sudo на каждый запрос)' 'Starting the controller helper (fast panel access to the VPN without sudo per request)')"
 awg31_install_helper "$DIR" || echo "[AWG31 WARNING] $(L 'Помощник контроллера не запустился: панель работает через sudo, только медленнее' 'The controller helper did not start: the panel works through sudo, only slower')" >&2
 systemctl daemon-reload

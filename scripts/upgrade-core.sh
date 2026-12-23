@@ -164,6 +164,7 @@ for unit in awg31-network.service awg31-sampler.service awg31-sampler.timer awg3
     install -o root -g root -m 644 "$DIR/scripts/$unit" "/etc/systemd/system/$unit"
 done
 awg31_unit_compat /etc/systemd/system/awg31-panel.service
+awg31_panel_limits /etc/systemd/system/awg31-panel.service
 systemctl daemon-reload
 systemctl enable --now awg31-sampler.timer awg31-kernel-check.timer
 systemctl enable awg31-network.service

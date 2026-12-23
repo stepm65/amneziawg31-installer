@@ -47,7 +47,7 @@ def test_release_notes_use_the_changelog(tmp_path):
 
 def test_the_release_is_attested_and_the_installer_can_require_it():
     workflow = (ROOT / '.github/workflows/release.yml').read_text()
-    assert 'actions/attest-build-provenance@v2' in workflow and 'id-token: write' in workflow and 'attestations: write' in workflow
+    assert re.search(r'actions/attest-build-provenance@[0-9a-f]{40}', workflow) and 'id-token: write' in workflow and 'attestations: write' in workflow
     assert workflow.index('attest-build-provenance') < workflow.index('Publish release')
     installer = (ROOT / 'install.sh').read_text()
     assert '"${AWG31_ATTESTATION:-}" == require' in installer and 'gh attestation verify "$WORK/$asset" --repo "$REPO"' in installer

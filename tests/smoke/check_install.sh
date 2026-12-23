@@ -192,6 +192,10 @@ servers_sudo_ms="$(probe awgpanel sudo servers)"
 servers_helper_ms="$(probe awgpanel helper servers)"
 echo "median of 15 calls: list ${via_sudo_ms} ms via sudo, ${via_helper_ms} ms via helper; servers ${servers_sudo_ms} ms via sudo, ${servers_helper_ms} ms via helper"
 python3 -c "import sys; sys.exit(0 if float('$via_helper_ms') < float('$via_sudo_ms') else 1)" || fail 'the helper is not faster than sudo'
+# 1.20.1: the limits of the panel's service must not take sudo, its way to the controller without the helper, away.
+grep -q '^ProtectControlGroups=true' /etc/systemd/system/awg31-panel.service || fail 'the panel service has no limits'
+panel_pid="$(systemctl show -p MainPID --value awg31-panel.service)"
+grep -q '^NoNewPrivs:[[:space:]]*0' "/proc/$panel_pid/status" || fail 'the panel service cannot use sudo'
 systemctl stop awg31-helper.service
 [[ ! -e /run/awg31/control.sock ]] || fail 'socket left behind after stop'
 probe awgpanel sudo list >/dev/null || fail 'sudo path does not work'
@@ -226,12 +230,17 @@ echo '{"interface":"awg0","name":"ci-client"}' | "$MGR" download | grep -q 'Allo
 awg show awg0 >/dev/null || fail 'awg0 went down after the switches'
 echo '{"interface":"awg0","host_access":"on","ipv6_block":"off"}' | "$MGR" settings >/dev/null
 if iptables -w -S INPUT | grep -q -- '-i awg0'; then fail 'INPUT rules survived host_access=on'; fi
+if iptables -w -t mangle -S INPUT | grep -q -- '-i awg0'; then fail 'mangle rules survived host_access=on'; fi
 echo '{"interface":"awg0"}' | "$MGR" access-live | python3 -c '
 import json,sys
 s=json.load(sys.stdin); assert s["running"] and set(s["switches"].values()) <= {"on","off"} and len(s["switches"])==4, s'
 for view in worse mass sites; do
     echo "{\"interface\":\"awg0\",\"view\":\"$view\",\"days\":7}" | runuser -u awgpanel -- sudo -n "$MGR" insight >/dev/null || fail "insight $view does not work"
 done
+# 1.20.1: a rule above the ones between the clients is noticed too.
+iptables -w -I FORWARD 1 -i awg0 -o awg0 -j DROP
+echo '{"interface":"awg0"}' | "$MGR" access-live | grep -q '"client_to_client": "differs"' || fail 'a rule above the clients rules was not noticed'
+iptables -w -D FORWARD -i awg0 -o awg0 -j DROP
 iptables -w -I INPUT 1 -i awg0 -j DROP
 echo '{"interface":"awg0"}' | "$MGR" access-live | grep -q '"host_access": "differs"' || fail 'a foreign rule was not noticed'
 echo '{"interface":"awg0"}' | "$MGR" access-apply >/dev/null
