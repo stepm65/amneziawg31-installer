@@ -501,7 +501,7 @@ def safe_next(value, fallback='/'):
     value = str(value or '')
     parsed = urlsplit(value)
     if (parsed.scheme or parsed.netloc or not parsed.path.startswith('/') or
-            parsed.path.startswith('//') or any(ord(char) < 32 for char in value)):
+            parsed.path.startswith('//') or '\\' in value or any(ord(char) < 32 for char in value)):     # a browser reads /\\ as //
         return fallback
     return parsed.path + (f'?{parsed.query}' if parsed.query else '')
 

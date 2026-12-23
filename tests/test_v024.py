@@ -168,14 +168,14 @@ def test_a_viewer_sees_but_changes_nothing_and_gets_no_keys(ui):
     page = viewer.get('/servers/awg0/clients/alpha')
     assert page.status_code == 200 and 'TEST_ONLY' not in page.text and 'доступны только администраторам' in page.text
     for path in ('/servers/awg0/clients/alpha/download', '/client/alpha/qr', '/servers/awg0/clients/alpha/vpn-link',
-                 '/maintenance/backup/awg31-20261112T030000Z-0123456789.tar.gz', '/servers/awg0/settings/profile',
+                 '/servers/awg0/settings/profile',
                  '/servers/awg0/export/clients.csv', '/maintenance?tab=backups', '/maintenance?tab=accounts', '/maintenance?tab=telegram'):
         assert viewer.get(path).status_code == 403, path
     security = viewer.get('/maintenance?tab=security')
     assert security.status_code == 200 and 'tab=backups' not in security.text and 'tab=audit' in security.text
     csrf = token(security)
     before = len(calls)
-    for path, data in (('/servers/awg0/clients/alpha/delete', {}), ('/maintenance/backup', {}), ('/servers/awg0/clients', {'name': 'x'}),
+    for path, data in (('/maintenance/backup/download', {'name': 'awg31-20261112T030000Z-0123456789.tar.gz'}), ('/servers/awg0/clients/alpha/delete', {}), ('/maintenance/backup', {}), ('/servers/awg0/clients', {'name': 'x'}),
                        ('/maintenance/accounts', {'name': 'petr'}), ('/maintenance/sessions/all', {})):
         assert viewer.post(path, data={'csrf': csrf, **data}).status_code == 403, path
     assert len(calls) == before                                     # nothing reached the controller

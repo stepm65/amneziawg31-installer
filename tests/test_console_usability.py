@@ -17,7 +17,7 @@ def test_primary_server_deletion_is_explicit_and_backed_up(ui):
                            follow_redirects=False)
     assert response.status_code == 303
     assert response.headers['location'] == '/servers'
-    assert ('server-delete', {'interface':'awg0','confirm':'awg0'}) in calls
+    assert ('server-delete', {'interface':'awg0','confirm':'awg0','password':''}) in calls
 
 
 def test_bulk_client_delete_scoped_and_validated(ui):

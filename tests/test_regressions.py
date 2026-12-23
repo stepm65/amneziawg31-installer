@@ -217,7 +217,7 @@ def test_server_delete_form_requires_typing_the_name(ui):
     assert 'type="hidden" name="confirm"' not in form
     assert 'type="text" name="confirm" required' in form and 'pattern="awg1"' in form
     client.post('/server/awg1/delete', data={'csrf': token(page), 'confirm': 'awg1'})
-    assert ('server-delete', {'interface': 'awg1', 'confirm': 'awg1'}) in calls
+    assert ('server-delete', {'interface': 'awg1', 'confirm': 'awg1', 'password': ''}) in calls
 
 
 # --- 5. unknown client exports ------------------------------------------------

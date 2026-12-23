@@ -78,7 +78,7 @@ def test_the_backups_page_ticks_several_and_sets_up_the_storage(ui):
     names = ['awg31-20261112T030000Z-0123456789.tar.gz', 'awg31-20261113T030000Z-0123456789.tar.gz']
     gone = client.post('/maintenance/backup/delete', data={'csrf': token, 'name': names}, follow_redirects=False)
     assert gone.headers['location'] == '/maintenance?tab=backups&deleted=2'
-    assert [d for op, d in calls if op == 'backup-delete'][-1] == {'names': names}
+    assert [d for op, d in calls if op == 'backup-delete'][-1] == {'names': names, 'password': ''}
     assert 'Удалено резервных копий: 2' in client.get(gone.headers['location']).text
     assert client.post('/maintenance/backup/delete', data={'csrf': token, 'name': ['../x']}).status_code == 400
     original = app.ctl

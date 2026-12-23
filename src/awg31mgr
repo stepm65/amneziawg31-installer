@@ -467,6 +467,9 @@ def main():
     os.environ['AWG31_OP']=op                      # a passkey confirms one named action (1.22)
     admin=load_source('awg31admin',Path(__file__).with_name('awg31admin.py'))
     if op=='servers': return {'servers':server_inventory()}
+    if op in ('backup-delete','backup-export','backup-import','backup-restore','snapshot-delete','server-delete'):
+        admin.require_panel_password(data)         # 1.22.1: a session alone neither takes everything nor destroys it
+        data.pop('password',None)
     me=sys.modules[__name__]
     if op=='owners': return admin.owners_list(me,data)
     if op=='owner-set': return admin.owner_set(me,data)

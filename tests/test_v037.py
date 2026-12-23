@@ -454,7 +454,7 @@ def test_the_update_tab_deletes_several(ui):
     done = client.post('/maintenance/update/snapshot-delete', data={'csrf': token(page), 'name': [s['name'] for s in snaps]},
                        follow_redirects=False)
     assert done.headers['location'] == '/maintenance?tab=rollback&snapshot=deleted&n=2'
-    assert ('snapshot-delete', {'names': [s['name'] for s in snaps]}) in calls
+    assert ('snapshot-delete', {'names': [s['name'] for s in snaps], 'password': ''}) in calls
     assert 'Снимков удалено: 2.' in client.get(done.headers['location']).text
     assert client.post('/maintenance/update/snapshot-delete', data={'csrf': token(page), 'name': ['awg31-upgrade.ok000001', '../x']}).status_code == 422
 

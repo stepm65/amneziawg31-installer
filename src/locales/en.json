@@ -873,6 +873,7 @@
  "backup": "Backups",
  "backup_make": "Create full backup",
  "backup_secret": "Backups contain private keys and administrator credentials. Store them securely.",
+ "backup_download_confirm": "The copy holds the keys of the server and of every client. Keep the file in a safe place.",
  "backup_download": "Download archive",
  "backup_restore": "Restore",
  "restore_warn": "Restoration replaces settings, clients and keys from the backup and restarts the VPN and panel. The current administrator password is kept. Current data will be snapshotted first.",

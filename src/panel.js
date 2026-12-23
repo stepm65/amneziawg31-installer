@@ -2283,7 +2283,13 @@ const awgChart = {
   // 1.22: an action that needs the administrator's password asks for it in a dialog, where a passkey will do as well.
   // The passkey signs a question that the root helper made for this very action; the answer travels in the password's place.
   // Without scripts the field stays in the form.
-  const guarded = [...document.querySelectorAll('form[data-confirm-op]')].filter((form) => form.querySelector('input[type=password][name=password]'));
+  const guarded = [...document.querySelectorAll('form[data-confirm-op]')];
+  for (const item of guarded) {
+    if (item.querySelector('input[type=password][name=password]')) continue;
+    const secret = document.createElement('input');          // the page has the field only for a browser without scripts
+    secret.type = 'password'; secret.name = 'password'; secret.autocomplete = 'off';
+    item.append(secret);
+  }
   if (guarded.length) {
     const ru = document.documentElement.lang === 'ru', state = document.body.dataset.passkey || '';
     const glyph = (inner, size) => `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;

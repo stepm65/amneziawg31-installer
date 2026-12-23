@@ -20,6 +20,7 @@ import tempfile
 BACKUP_DIR=Path(os.environ.get('AWG31_BACKUP_DIR','/var/backups/awg31-panel/full'))
 BASE=Path(os.environ.get('AWG31_ROOT','/var/lib/awg31-panel'))
 CONF=Path(os.environ.get('AWG31_CONFIG_DIR','/etc/amnezia/amneziawg'))
+CTL=os.environ.get('AWG31_CTL','/usr/local/sbin/awg31ctl')
 AUTH=Path(os.environ.get('AWG31_AUTH','/etc/awg31-panel/auth.json'))
 OWNERS='databases/owners.sqlite3'                 # owners and their shared limits (0.20), optional
 LIBRARY='routing/library.json'                    # routing templates and service sets of every server (0.40), optional
@@ -31,6 +32,20 @@ MAX_CONTENT=20*1024*1024
 
 def execute(*args,check=True):
     return subprocess.run(args,check=check,capture_output=True,text=True,timeout=90)
+
+
+def server_file(iface,db):
+    """The configuration of a server, built by the controller from the checked values of its database (1.22.1).
+    awg-quick runs the PostUp lines of this file as root, so the text that lies in an archive is never used."""
+    home=Path(db).parent
+    env={'PATH':os.environ.get('PATH','/usr/sbin:/usr/bin:/sbin:/bin'),'AWG31_INTERFACE':iface,'AWG31_DB':str(db),'AWG31_CONF':str(home/'unused.conf'),
+         'AWG31_LOCK':str(home/'lock'),'AWG31_ROUTING_LIBRARY':str(home/'library.json'),'AWG31_ROOT':str(home)}
+    done=subprocess.run([sys.executable,CTL,'server-file'],input='{}',env=env,capture_output=True,text=True,timeout=60)
+    if done.returncode:
+        try:reason=str(json.loads(done.stderr).get('error',''))
+        except ValueError:reason=done.stderr.strip()[-200:]
+        raise ValueError(f'The database of {iface} cannot be used: {reason}')
+    return json.loads(done.stdout)['config'].encode()
 
 
 def validate(name):
@@ -116,6 +131,7 @@ def validate(name):
                 names={row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if not {'clients','config'}.issubset(names):raise ValueError('Unsupported SQLite schema')
             finally:con.close()
+            raw[f'configs/{iface}.conf']=server_file(iface,db)
     return manifest,raw
 
 

@@ -285,6 +285,7 @@ TEXT = {
         'invite_bad': 'Приглашение недействительно: истёк срок, оно уже использовано или отозвано. Попросите новое у администратора.',
         'invite_wait': 'Слишком много попыток. Попробуйте позже.',
         'n_invite': '✉️ Приглашение использовано: <b>{name}</b> ({iface}) теперь у {who}.',
+        'n_confirm_blocked': '🚨 В открытой сессии панели 5 раз подряд ввели неверный пароль для подтверждения действия (учётная запись <b>{target}</b>). Если это не вы, завершите сессии в «Обслуживание → Доступ → Сессии» и смените пароль.',
         'n_totp_recovery': '🔐 Вход в веб-панель по резервному коду. Осталось кодов: {left}.',
         'n_release': '⬆️ Вышла новая версия панели: <b>{target}</b>. Обновить можно в «Обслуживание → Обновление».', 'n_release_open': 'Открыть обновление',
         'n_updated': '⬆️ Панель обновлена: {target}.', 'n_update_failed': '⚠️ Обновление панели не удалось: {target}. Ход — в «Обслуживание → Обновление».',
@@ -468,6 +469,7 @@ TEXT = {
         'invite_bad': 'The invitation is not valid: it expired, was used or was revoked. Ask the administrator for a new one.',
         'invite_wait': 'Too many attempts. Try again later.',
         'n_invite': '✉️ Invitation used: <b>{name}</b> ({iface}) now belongs to {who}.',
+        'n_confirm_blocked': '🚨 A wrong password was entered 5 times in a row to confirm an action in an open panel session (account <b>{target}</b>). If it was not you, end the sessions in Maintenance → Access → Sessions and change the password.',
         'n_totp_recovery': '🔐 Sign-in to the web panel with a recovery code. Codes left: {left}.',
         'n_release': '⬆️ A new version of the panel is out: <b>{target}</b>. Install it in Maintenance → Update.', 'n_release_open': 'Open the update',
         'n_updated': '⬆️ The panel was updated: {target}.', 'n_update_failed': '⚠️ The panel update failed: {target}. The log is under Maintenance → Update.',
@@ -2005,6 +2007,8 @@ class Bot:
                 self.notify(self.t('n_rotated' if event == 'server_rotated' else 'n_rotate_failed', target=html.escape(target or '?')))
             elif event in ('owner_blocked', 'owner_unblocked'):
                 self.owner_limit_changed(event, target)
+            elif event == 'confirm_blocked' and self.on('login_failed'):
+                self.notify(self.t('n_confirm_blocked', target=html.escape(target)))
             elif event == 'totp_recovery_used' and self.on('totp_recovery'):
                 left = re.search(r'([0-9]+) left', target)
                 self.notify(self.t('n_totp_recovery', left=left.group(1) if left else '?') + (self.t('n_by', who=html.escape(who)) if who else ''))

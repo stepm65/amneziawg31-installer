@@ -824,6 +824,11 @@ echo 'a wrong passphrase 123456' >/etc/awg31-panel/backup-passphrase
 if awg31 restore-check "$sealed" 2>/dev/null; then fail 'a wrong passphrase opened the backup'; fi
 mv -f /root/passphrase.keep /etc/awg31-panel/backup-passphrase
 
+step 'A forged backup brings no commands (1.22.1)'
+python3 "$ROOT/tests/smoke/forged_backup.py" "$sealed" || fail 'a command from a backup reached the server'
+for _ in $(seq 1 30); do panel 18081 2>/dev/null && break; sleep 1; done
+panel 18081 || fail 'panel is down after the restore of a forged backup'
+
 step 'A backup file uploaded from a computer joins the copies (0.47)'
 cp "/var/backups/awg31-panel/full/$sealed" /root/awg31-upload-test.bin
 python3 -c 'import base64,json; print(json.dumps({"name": "from my laptop.tar.gz.gpg", "content": base64.b64encode(open("/root/awg31-upload-test.bin","rb").read()).decode()}))' \
@@ -1247,7 +1252,9 @@ systemctl is-active --quiet awg31-helper.service awg31-bot.service || fail 'help
 [[ "$(python3 "$SNAP" list --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" -le 5 ]] || fail 'more than five snapshots are kept'
 oldest="$(python3 "$SNAP" list --json | python3 -c 'import json,sys; print(json.load(sys.stdin)[-1]["name"])')"
 count="$(python3 "$SNAP" list --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')"
-echo "{\"name\":\"$oldest\"}" | runuser -u awgpanel -- sudo -n "$MGR" snapshot-delete >/dev/null || fail 'the panel cannot delete a snapshot'
+if echo "{\"name\":\"$oldest\"}" | runuser -u awgpanel -- sudo -n "$MGR" snapshot-delete >/dev/null 2>&1; then fail 'the panel deleted a snapshot without the password'; fi
+PW="$panel_password" N="$oldest" python3 -c 'import json,os; print(json.dumps({"name": os.environ["N"], "password": os.environ["PW"]}))' \
+  | runuser -u awgpanel -- sudo -n "$MGR" snapshot-delete >/dev/null || fail 'the panel cannot delete a snapshot'
 [[ ! -e "/var/backups/$oldest" ]] || fail 'the snapshot is still there'
 [[ "$(python3 "$SNAP" list --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" == "$((count - 1))" ]] || fail 'snapshot deletion removed more than one'
 

@@ -182,9 +182,10 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                 verify_card=backup_verify_card(request,t,policy_reply.get('verify') or {},bool(backups))
                 cards=''.join(f'''<article class="backup-item"><label class="backup-pick"><input type="checkbox" name="name" value="{h(item['name'])}" form="backup-bulk" data-bulk-pick="backup-bulk" aria-label="{h(t('backup_pick'))}"></label><div class="backup-icon">{icon('archive',20)}</div>
                   <div class="backup-meta"><strong>{h(item['name'])}</strong><span>{h(backup_when(item))} · {h(human_size(item['size']))}</span></div>
-                  <a class="btn btn-secondary btn-small" href="/maintenance/backup/{quote(item['name'],safe='')}">{icon('download',17)}{h(t('backup_download'))}</a>
-                  <form class="inline" method="post" action="/maintenance/backup/delete" data-confirm="{h(t('backup_delete_confirm'))}">
-                  {csrf(request)}<input type="hidden" name="name" value="{h(item['name'])}">
+                  <form class="inline" method="post" action="/maintenance/backup/download" data-confirm-op="backup-export" data-confirm="{h(t('backup_download_confirm'))}">{csrf(request)}{confirm_field(t)}<input type="hidden" name="name" value="{h(item['name'])}">
+                  <button class="btn btn-secondary btn-small" type="submit">{icon('download',17)}{h(t('backup_download'))}</button></form>
+                  <form class="inline" method="post" action="/maintenance/backup/delete" data-confirm-op="backup-delete" data-confirm="{h(t('backup_delete_confirm'))}">
+                  {csrf(request)}{confirm_field(t)}<input type="hidden" name="name" value="{h(item['name'])}">
                   <button class="btn btn-danger btn-small" type="submit">{icon('trash',16)}{h(t('backup_delete'))}</button></form></article>'''
                   for item in backups)
                 freq_options=''.join(f'<option value="{x}" {"selected" if policy["frequency"]==x else ""}>{h(t("backup_"+x))}</option>'
@@ -456,7 +457,7 @@ def backup_bulk_bar(request, t, count):
     notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("backup_deleted_n").format(n=deleted))}</span></p>'
               if deleted.isdigit() and int(deleted) > 1 else '')
     return (f'{notice}<form method="post" action="/maintenance/backup/delete" id="backup-bulk" class="backup-bulk" data-bulk-form '
-            f'data-confirm="{h(t("backup_bulk_confirm"))}">{csrf(request)}'
+            f'data-confirm-op="backup-delete" data-confirm="{h(t("backup_bulk_confirm"))}">{csrf(request)}{confirm_field(t)}'
             f'<label class="check-field"><input type="checkbox" data-bulk-all="backup-bulk"><span>{h(t("backup_pick_all"))}</span></label>'
             f'<span class="backup-bulk-count" data-bulk-count data-label="{h(t("backup_picked"))}">{h(t("backup_picked").format(n=0))}</span>'
             f'<button class="btn btn-danger btn-small" type="submit" disabled data-bulk-submit>{icon("trash",15)}{h(t("backup_delete_picked"))}</button></form>')
@@ -530,7 +531,7 @@ async def remove_backup(request: Request):
     names=list(dict.fromkeys(str(x) for x in form.getlist('name')))
     if not names or len(names)>100 or not all(re.fullmatch(r'awg31-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.tar\.gz(?:\.gpg)?',n) for n in names):
         raise HTTPException(400,detail='Invalid backup name')
-    try: ctl('backup-delete',{'name':names[0]} if len(names)==1 else {'names':names})
+    try: ctl('backup-delete',{**({'name':names[0]} if len(names)==1 else {'names':names}),'password':str(form.get('password',''))})
     except RuntimeError as exc: return error_page(request,tr(lang_of(request),'maintenance_error'),exc)
     return RedirectResponse(f'/maintenance?tab=backups&deleted={len(names)}',status_code=303)
 
@@ -619,7 +620,7 @@ def backup_upload_panel(request, t):
     return f'''<section class="maint-form-panel backup-upload" id="backup-upload">
       <h3>{icon('upload',19)}{h(t('backup_upload_title'))}</h3>
       <p class="info-line">{h(t('backup_upload_hint'))}</p>
-      <form method="post" action="/maintenance/backup/upload" enctype="multipart/form-data" class="backup-upload-form">{csrf(request)}
+      <form method="post" action="/maintenance/backup/upload" enctype="multipart/form-data" class="backup-upload-form" data-confirm-op="backup-import">{csrf(request)}{confirm_field(t)}
         <label class="profile-drop file-drop" data-file-drop>
           <input type="file" name="file" required data-file-input accept=".gz,.gpg,application/gzip,application/pgp-encrypted,application/octet-stream">
           {icon('upload',24)}<strong data-file-label data-many="{{n}}">{h(t('backup_upload_drop'))}</strong>
@@ -687,14 +688,14 @@ def restore_panel(request, t, lang, backups):
     return (warning + notice + f'''<section class="maint-form-panel restore-panel">
       <div class="restore-head"><h3>{icon('archive',19)}{h(t('backup_select'))}</h3><span class="info-chip">{h(t('maint_backup_count'))}: {len(backups)}</span></div>
       <p class="info-line">{h(t('backup_global_note'))}</p>
-      <form method="post" action="/maintenance/restore" class="restore-picker" data-restore-form>{csrf(request)}
+      <form method="post" action="/maintenance/restore" class="restore-picker" data-restore-form data-confirm-op="backup-restore">{csrf(request)}{confirm_field(t)}
         <fieldset class="restore-list"><legend class="sr-only">{h(t('backup_select'))}</legend>{items}</fieldset>
         <div class="restore-actions">
           <label class="field restore-word"><span>{h(t('restore_confirm'))}</span>
             <input type="text" name="confirmation" autocomplete="off" required placeholder="{word}" data-restore-word="{word}"></label>
           <div class="restore-buttons">
             <button class="btn btn-secondary" type="submit" formaction="/maintenance/backup/check" formnovalidate>{icon('check',16)}{h(t('backup_check'))}</button>
-            <button class="btn btn-danger" type="submit" data-restore-submit data-confirm-submit="{h(t('restore_warn'))}">{icon('restart',16)}{h(t('backup_restore'))}</button>
+            <button class="btn btn-danger" type="submit" data-restore-submit data-confirm-op="backup-restore" data-confirm-submit="{h(t('restore_warn'))}">{icon('restart',16)}{h(t('backup_restore'))}</button>
           </div></div>
       </form></section>''' + backup_upload_panel(request, t))
 
@@ -717,7 +718,7 @@ async def upload_backup(request: Request):
         return error_page(request, t('backup_upload_error'), RuntimeError(t('backup_upload_big')), back=back)
     try:
         result = ctl('backup-import', {'name': str(getattr(item, 'filename', '') or '')[:200],
-                                       'content': base64.b64encode(data).decode()})
+                                       'content': base64.b64encode(data).decode(), 'password': str(form.get('password', ''))})
     except RuntimeError as exc:
         # "Not a usable backup: ERROR: <why>" from the check: the reason in the panel's language.
         reason = re.sub(r'^Not a usable backup:\s*(?:ERROR:\s*)?', '', str(exc)).strip()
@@ -748,20 +749,22 @@ async def restore_backup(request: Request):
         raise HTTPException(400,detail='Invalid backup name')
     try:
         ctl('backup-check',{'name':name})
-        result=ctl('backup-restore',{'name':name})
+        result=ctl('backup-restore',{'name':name,'password':str(form.get('password',''))})
     except RuntimeError as exc:
         return error_page(request,tr(lang,'maintenance_error'),exc,back='/maintenance?tab=restore')
     # 0.47.1: back to the tab (a refresh cannot send the form again), which waits for the restart.
     return RedirectResponse(f"/maintenance?tab=restore&restoring={quote(str(result.get('scheduled','')))}",status_code=303)
 
 
-@app.get('/maintenance/backup/{name}')
-def download_backup(request: Request, name: str):
-    require_auth(request)
+@app.post('/maintenance/backup/download')
+async def download_backup(request: Request):
+    """1.22.1: a copy holds every key of the server, so it is given out only after the password or a passkey."""
+    form=await request.form(); require_csrf(request,form.get('csrf',''))
+    name=str(form.get('name',''))
     if not re.fullmatch(r'awg31-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.tar\.gz(?:\.gpg)?',name):
         raise HTTPException(404)
-    try: value=ctl('backup-export',{'name':name})
-    except RuntimeError: raise HTTPException(404)
+    try: value=ctl('backup-export',{'name':name,'password':str(form.get('password',''))})
+    except RuntimeError as exc: return error_page(request,tr(lang_of(request),'maintenance_error'),exc,back='/maintenance?tab=backups')
     return Response(base64.b64decode(value['content'],validate=True),
                     media_type='application/octet-stream',headers={
          'Content-Disposition':f'attachment; filename="{name}"',

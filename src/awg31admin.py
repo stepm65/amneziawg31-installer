@@ -38,7 +38,7 @@ VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_adde
                'client_moved', 'server_silent', 'server_back',
                'monitor_changed', 'network_alert', 'mon_down', 'mon_back', 'mon_poor', 'mon_ip',
                'owner_created', 'owner_changed', 'owner_deleted', 'owner_blocked', 'owner_unblocked', 'clients_imported',
-               'access_policy_changed', 'action_confirmed',
+               'access_policy_changed', 'action_confirmed', 'confirm_blocked',
                'snapshot_deleted', 'account_created', 'account_changed', 'account_deleted', 'session_ended',
                'passkey_added', 'passkey_deleted', 'backup_verified', 'backup_verify_failed', 'databases_compacted',
                'metrics_changed', 'access_request_granted', 'access_request_refused', 'owners_broadcast', 'quality_report', 'logs_cleaned', 'logs_sent',
@@ -671,7 +671,45 @@ def _save_auth(auth, file, rotate=True):
         Path(path).unlink(missing_ok=True)
 
 
+TRY_LIMIT,TRY_WINDOW=5,300
+
+
+def _tries_file():
+    return Path(os.environ.get('AWG31_TRIES_STATE','/run/awg31-password-tries.json'))
+
+
 def _password_ok(auth, password):
+    """The password of an account. A request of the panel gets five wrong ones in five minutes: a stolen session
+    is not a place to guess from. A try is counted before it is checked, so many at once do not slip through."""
+    if not from_service(): return _password_fits(auth,password)
+    if not password: return False                  # nothing was typed: not a guess
+    who=hashlib.sha256(str(auth['salt']).encode()).hexdigest()[:16]
+    def tries(change):
+        path=_tries_file()
+        with open(path.with_suffix('.lock'),'a') as lock:
+            os.fchmod(lock.fileno(),0o600)
+            fcntl.flock(lock.fileno(),fcntl.LOCK_EX)
+            try: kept=json.loads(path.read_text())
+            except (OSError,ValueError): kept={}
+            now=time.time()
+            kept={k:[t for t in v if now-TRY_WINDOW<t<=now] for k,v in kept.items() if isinstance(v,list)} if isinstance(kept,dict) else {}
+            result=change(kept.setdefault(who,[]),now)
+            _atomic_private_file(path,json.dumps({k:v for k,v in kept.items() if v}))
+            return result
+    def count(mine,now):
+        if len(mine)>=TRY_LIMIT: return 0
+        mine.append(now)
+        return len(mine)
+    number=tries(count)
+    if not number: raise ValueError('Too many wrong passwords. Try again in 5 minutes or confirm with a passkey')
+    if _password_fits(auth,password):
+        tries(lambda mine,now: mine.clear())
+        return True
+    if number==TRY_LIMIT: audit({'event':'confirm_blocked','target':str(os.environ.get('AWG31_ACTOR','') or 'admin')[:40]})
+    return False
+
+
+def _password_fits(auth, password):
     check=hashlib.scrypt(str(password).encode(), salt=bytes.fromhex(auth['salt']), n=2**14,r=8,p=1,dklen=32)
     return secrets.compare_digest(check.hex(),auth['password_hash'])
 
@@ -720,7 +758,8 @@ IDLE_MINUTES=(5,15,30,60,240,720)
 LIMIT_HOURS=(0,8,24,168,720)                       # 0: no limit
 CONFIRM_OPS=('account-set','account-delete','telegram-connect','telegram-disconnect','telegram-set','backup-encryption-set',
              'backup-encryption-change','backup-remote-set','metrics-set','logs-limits','logs-clean','logs-forward-set',
-             'update-start','module-update-start','panel-allow-set','access-policy-set')
+             'update-start','module-update-start','panel-allow-set','access-policy-set',
+             'backup-export','backup-delete','backup-import','backup-restore','server-delete','snapshot-delete')
 CONFIRM_TTL=180
 PASSKEY_PROOF='awg31-passkey:'                     # what the panel sends in place of the password
 _PROVEN=set()
@@ -895,7 +934,7 @@ def totp_recovery_use(data):
     """Sign-in with a recovery code instead of the app: the password too, and every code works once."""
     file=auth_file(); root=json.loads(file.read_text()); auth=account_record(root,data.get('account',''))
     if not auth.get('totp_secret') or not auth.get('totp_recovery'): raise ValueError('No recovery codes')
-    if not _password_ok(auth,data.get('password','')): raise ValueError('Incorrect password')
+    if not _password_fits(auth,data.get('password','')): raise ValueError('Incorrect password')
     code=_recovery_norm(data.get('code',''))
     if not re.fullmatch(r'[a-z0-9]{10}',code): raise ValueError('Incorrect recovery code')
     wanted=_recovery_hash(auth.get('totp_recovery_salt',''),code)

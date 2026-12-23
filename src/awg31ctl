@@ -1311,7 +1311,34 @@ def upload_shaping():
     return 'police' if 'police' in shown else ''
 
 
+PLAIN_VALUE = re.compile(r'[A-Za-z0-9+/=.,:_-]{0,200}')
+
+
+def checked_config(cfg, peers):
+    """The file of a server holds commands that root runs, so nothing gets into it unread (1.22.1). The settings
+    form checks its values itself; a database can also come from a backup made elsewhere."""
+    def wrong(what): raise ValueError(f'Недопустимое значение в базе сервера: {what}')
+    if cfg.get('mode') not in ('full', 'split'): wrong('mode')
+    if cfg['mode'] == 'full' and not UPLINK_RE.fullmatch(str(cfg.get('uplink', ''))): wrong('uplink')
+    try:
+        if ipaddress.IPv4Address(str(cfg['server_ip'])) not in parse_network(cfg['subnet']): wrong('server_ip')
+    except (ipaddress.AddressValueError, KeyError): wrong('server_ip')
+    for key in ('port', 'mtu', 'private_key', 'header_key', 'Jc', 'Jmin', 'Jmax', 'ContentPaddingAddition', *S_KEYS, *H_KEYS, *TIMING_KEYS):
+        if not PLAIN_VALUE.fullmatch(str(cfg.get(key) or '')): wrong(key)
+    for peer in peers:
+        name = str(peer.get('name', ''))
+        if not NAME_RE.fullmatch(name): wrong('client')
+        for key in ('public_key', 'psk'):
+            if not PLAIN_VALUE.fullmatch(str(peer.get(key) or '')): wrong(f'{name}: {key}')
+        try:
+            ipaddress.IPv4Address(str(peer['ip']))
+            for item in str(peer.get('routed_subnets') or '').split(','):
+                if item.strip(): ipaddress.IPv4Network(item.strip())
+        except (ValueError, KeyError): wrong(f'{name}: ip')
+
+
 def server_config(cfg, peers):
+    checked_config(cfg, peers)
     net = parse_network(cfg['subnet'])
     lines = [
         '[Interface]', f'Address = {cfg["server_ip"]}/{net.prefixlen}',
@@ -7354,7 +7381,7 @@ def main():
                                                     'client-export','client-import','client-adopt','watch-set','owner-sync','import-batch','client-history','analytics','history-clean','access-live','access-apply','insight','world',
                                                     'once-link','once-fetch','db-maintain','metrics',
                                                     'client-routing','routing-refresh','share-set','routing-check',
-                                                    'routing-templates','routing-batch','routing-services','overview','reserve-ips','monitor-set','client-check','client-mtu','client-network-preview'):
+                                                    'routing-templates','routing-batch','routing-services','overview','reserve-ips','monitor-set','client-check','client-mtu','client-network-preview','server-file'):
         raise ValueError('Неподдерживаемая команда')
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     if sys.argv[1] in ('probe', 'client-mtu'):
@@ -7422,6 +7449,7 @@ def main():
                 if op == 'status': result = get_status(con)
                 elif op == 'list': result = get_status(con, True)
                 elif op == 'reserve-ips': result = reserve_ips(con)
+                elif op == 'server-file': result = {'config': server_config(get_settings(con), peer_rows(con))}     # restore-backup.py only
                 elif op == 'access-live': result = access_live(con)
                 elif op == 'world': result = world(con, read_json())
                 elif op == 'access-apply':

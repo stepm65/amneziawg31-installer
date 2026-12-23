@@ -7,6 +7,12 @@
 - Do not commit files from `/etc/amnezia`, `/var/lib/awg31-panel`, auth JSON, certificates, production logs or backups.
 - The project has not been independently security-audited. Report vulnerabilities privately to the repository owner through GitHub (Security → Report a vulnerability) instead of a public issue.
 
+## Backups and passwords (1.22.1)
+
+- The server file inside a backup is never written: awg-quick runs its `PostUp` lines as root. `restore-backup.py` has the controller build the file from the backup's database (`awg31ctl server-file`, not reachable from the panel), and `checked_config` checks every value each time a server file is made.
+- `backup-export`, `backup-import`, `backup-delete`, `backup-restore`, `server-delete` and `snapshot-delete` need the password or a passkey of the signed-in administrator, checked on the root side.
+- The root side accepts five wrong passwords of one account in five minutes from the panel. A try is counted before it is checked; the sixth is refused without checking and the event `confirm_blocked` is sent to Telegram. Sign-in: five wrong ones from one address in five minutes, and after twenty for one account in fifteen minutes unknown addresses share one try in ten seconds.
+
 ## One configuration, one device (0.33)
 
 - The detector reads the peer endpoints the sampler already reads every minute. A client's last networks are kept in the server database (`endpoint_log`) for 15 minutes only: the address as an HMAC-SHA-256 label made with the IP masking key, and the form shown to the administrator masked as the logging settings say. A mark keeps up to four masked addresses with the time.

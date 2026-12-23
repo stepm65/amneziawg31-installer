@@ -58,7 +58,7 @@ def test_update_tab_has_a_delete_button_per_snapshot(ui):
     done = client.post('/maintenance/update/snapshot-delete', data={'csrf': token(page), 'name': 'awg31-upgrade.Legacy01'},
                        follow_redirects=False)
     assert done.headers['location'] == '/maintenance?tab=rollback&snapshot=deleted'
-    assert ('snapshot-delete', {'name': 'awg31-upgrade.Legacy01'}) in calls
+    assert ('snapshot-delete', {'name': 'awg31-upgrade.Legacy01', 'password': ''}) in calls
     assert 'Снимок удалён' in client.get(done.headers['location']).text
     assert client.post('/maintenance/update/snapshot-delete', data={'csrf': token(page), 'name': '../etc'}).status_code == 422
 

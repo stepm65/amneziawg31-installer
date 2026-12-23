@@ -108,6 +108,12 @@ async def confirm_api(request: Request):
     return JSONResponse({'challenge': made['challenge'], 'keys': made['keys'], 'rpId': rp_id, 'timeout': made['ttl'] * 1000}, headers={'Cache-Control': 'no-store'})
 
 
+def confirm_field(t):
+    """For forms without a place for a password: the dialog of panel.js asks for it; without scripts it stands here."""
+    return (f'<noscript><label class="field"><span>{h(t("password"))}</span>'
+            '<input type="password" name="password" required autocomplete="current-password"></label></noscript>')
+
+
 def access_password(t):
     return (f'<div class="fields-grid"><label class="field"><span>{h(t("password"))}</span>'
             '<input type="password" name="password" required autocomplete="current-password"></label></div>')

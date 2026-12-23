@@ -3,6 +3,16 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.22.1] — 2026-12-23
+
+**A security release.** Update if the panel is open to the internet or if you restore backups that come from others.
+
+- **A restore no longer trusts the configuration inside a backup.** The file of a server is built again from its database, and every value is checked. A backup with foreign commands does not run them, and a database with values that are not allowed is refused.
+- **The password or a passkey is now needed** to download, upload, delete or restore a backup, to delete a server and to delete a rollback snapshot. An open session alone is not enough.
+- **Guessing the password in the confirmation dialog is stopped:** after 5 wrong ones in 5 minutes the password is not accepted, and a warning goes to Telegram. A passkey goes on working.
+- **Guessing the sign-in password from many addresses is slowed down** without locking the account.
+- **Fixed: a link to the sign-in page could lead to another site** after signing in with a passkey.
+
 ## [1.22.0] — 2026-12-23
 
 - **Dates and times look the same across the panel and in the bot's messages:** “Dec 23, 10:00 PM” in English and «23 дек 22:00» in Russian. The year is shown only when it is not the current one. The exact time with seconds is in the tip in monitoring and in the logs. In CSV files dates stay in numbers.

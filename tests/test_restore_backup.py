@@ -11,6 +11,13 @@ import pytest
 ROOT=Path(__file__).resolve().parents[1]
 spec=importlib.util.spec_from_file_location('restore_awg31',ROOT/'scripts/restore-backup.py')
 mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+real_server_file=mod.server_file
+
+
+@pytest.fixture(autouse=True)
+def no_controller(monkeypatch):
+    """The databases of these tests are only a shape; test_v1221.py builds a real one."""
+    monkeypatch.setattr(mod,'server_file',lambda iface,db:b'[Interface]\n# built\n')
 
 
 def make_archive(tmp_path,*,invalid_checksum=False,extra_path=None,owners=None):

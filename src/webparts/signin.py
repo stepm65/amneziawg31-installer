@@ -48,6 +48,7 @@ async def server_service_action(request:Request,interface:str,action:str):
         payload={'interface':interface}
         if action=='delete':
             payload['confirm']=str(body.get('confirm',''))
+            payload['password']=str(body.get('password',''))
         ctl('server-'+action, payload)
         audit_event('server_'+{'start':'started','stop':'stopped','restart':'restarted','delete':'deleted'}[action],interface)
     except RuntimeError as exc:
@@ -64,8 +65,7 @@ def change_language(request: Request, language: str, next: str = '/'):
     if language not in TEXT:
         raise HTTPException(status_code=404)
     # No external redirects or hidden control characters in redirect target.
-    if not next.startswith('/') or next.startswith('//') or any(ord(c) < 32 for c in next):
-        next = '/'
+    next = safe_next(next)
     response = RedirectResponse(next, status_code=303)
     response.set_cookie('awg31_lang', language, max_age=365 * 24 * 60 * 60,
                         httponly=True, secure=COOKIE_SECURE, samesite='strict', path='/')
@@ -76,8 +76,7 @@ def change_language(request: Request, language: str, next: str = '/'):
 def change_theme(request: Request, name: str, next: str = '/'):
     if name not in THEMES:
         raise HTTPException(status_code=404)
-    if not next.startswith('/') or next.startswith('//') or any(ord(c) < 32 for c in next):
-        next = '/'
+    next = safe_next(next)
     response = RedirectResponse(next, status_code=303)
     response.set_cookie('awg31_theme', name, max_age=365 * 24 * 60 * 60,
                         httponly=True, secure=COOKIE_SECURE, samesite='strict', path='/')
@@ -130,6 +129,23 @@ def health():
     return {'ok': True, 'service': 'awg31-panel', 'started': PROCESS_STARTED}
 
 
+ACCOUNT_TRIES = {}                # account name -> times of wrong sign-ins from anywhere
+ACCOUNT_BUSY, ACCOUNT_PAUSE = 20, 10
+FAMILIAR = set()                  # (account, address) that signed in before: a guessing crowd does not slow the owner down
+
+
+def account_wait(name, address, now):
+    """1.22.1: guessing one account from many addresses. After 20 wrong sign-ins in 15 minutes unknown addresses get
+    one try in ten seconds between them all; nobody is locked out, and a passkey is not affected. An account that
+    does not exist answers the same."""
+    if (name, address) in FAMILIAR or any(e['account'] == name and e['addr'] == address[:64] for e in PANEL_SESSIONS.values()): return False
+    tries = [t for t in ACCOUNT_TRIES.get(name, []) if now - t < 900][-200:]
+    if len(ACCOUNT_TRIES) > 1000 and name not in ACCOUNT_TRIES:
+        ACCOUNT_TRIES.pop(min(ACCOUNT_TRIES, key=lambda n: max(ACCOUNT_TRIES[n], default=0)))
+    ACCOUNT_TRIES[name] = tries
+    return len(tries) >= ACCOUNT_BUSY and now - tries[-1] < ACCOUNT_PAUSE
+
+
 @app.get('/login')
 def login_get(request: Request, next: str = '/'):
     target = safe_next(next)
@@ -151,9 +167,12 @@ def login_post(request: Request, password: str = Form(...), next: str = Form('/'
         while len(login_attempts)>4096:
             login_attempts.pop(min(login_attempts, key=lambda a: max(login_attempts[a], default=0)))
     login_attempts[address]=attempts
-    if len(attempts) >= 5:
+    wanted = username.strip().lower()[:32]
+    if len(attempts) >= 5 or account_wait(wanted, address, now):
         return page(tr(lang, 'sign_in'),
                     '<section class="card"><p role="alert">'+h(tr(lang,'login_limited'))+'</p></section>',request)
+    attempts.append(now)          # counted before it is checked: many at once do not slip through
+    ACCOUNT_TRIES[wanted] = [*ACCOUNT_TRIES.get(wanted, []), now]
     name = ''
     try:
         auth=read_auth()
@@ -180,9 +199,11 @@ def login_post(request: Request, password: str = Form(...), next: str = Form('/'
                 if valid: last[0]=step
     except (ValueError,OverflowError,OSError,KeyError,TypeError): valid=False
     if not valid:
-        attempts.append(now)
         audit_event('login_failed',address)
         return login_form(request, tr(lang,'login_error'), target)
+    ACCOUNT_TRIES[wanted] = ACCOUNT_TRIES.get(wanted, [])[:-1]
+    FAMILIAR.add((wanted, address))
+    while len(FAMILIAR) > 1000: FAMILIAR.pop()
     begin_session(request, name, auth, address)
     return RedirectResponse(target, status_code=303)
 

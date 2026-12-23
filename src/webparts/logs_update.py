@@ -233,7 +233,7 @@ def update_tab(request, t, lang, part='version'):
     usable = [x for x in status.get('snapshots', []) if x.get('usable')]
     # One small form per snapshot for deleting it; the buttons sit in the rows and point at them.
     deletes = ''.join(f'<form method="post" action="/maintenance/update/snapshot-delete" id="snapdel-{n}" class="snapshot-delete-form" '
-                      f'data-confirm="{h(t("update_snap_delete_confirm").format(version=item.get("version") or "?"))}">{csrf(request)}'
+                      f'data-confirm-op="snapshot-delete" data-confirm="{h(t("update_snap_delete_confirm").format(version=item.get("version") or "?"))}">{csrf(request)}{confirm_field(t)}'
                       f'<input type="hidden" name="name" value="{h(item["name"])}"></form>'
                       for n, item in enumerate(status.get('snapshots', [])))
     partial = [(n, x) for n, x in enumerate(status.get('snapshots', [])) if not x.get('usable')]
@@ -259,7 +259,7 @@ def update_tab(request, t, lang, part='version'):
                 f'<div class="modal-header"><h2>{icon("trash",20)}{h(t("update_snap_many_title"))}</h2>'
                 f'<button type="button" class="icon-btn modal-close" aria-label="{h(t("close_window"))}">{icon("x",20)}</button></div>'
                 f'<div class="modal-body"><form method="post" action="/maintenance/update/snapshot-delete" class="snap-many-form" data-snap-many '
-                f'data-confirm="{h(t("update_snap_many_confirm"))}">{csrf(request)}'
+                f'data-confirm-op="snapshot-delete" data-confirm="{h(t("update_snap_many_confirm"))}">{csrf(request)}{confirm_field(t)}'
                 f'<label class="check-field snap-all"><input type="checkbox" data-snap-all><span>{h(t("update_snap_all"))}</span></label>'
                 f'<div class="snap-picks">{ticks}</div>'
                 f'<p class="info-line">{icon("info",14)}<span>{h(t("update_snap_many_hint"))}</span></p>'
@@ -316,7 +316,7 @@ async def snapshot_delete_route(request: Request):
     names = [str(x) for x in form.getlist('name')]
     if not 1 <= len(names) <= 20 or any(not re.fullmatch(r'awg31-upgrade\.[A-Za-z0-9_.-]{4,64}', n) for n in names): raise HTTPException(422)
     # One trash button sends one name; the dialog "delete several" (0.37) sends the ticked ones.
-    try: ctl('snapshot-delete', {'name': names[0]} if len(names) == 1 else {'names': names})
+    try: ctl('snapshot-delete', {**({'name': names[0]} if len(names) == 1 else {'names': names}), 'password': str(form.get('password', ''))})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'maintenance_error'), exc)
     return RedirectResponse('/maintenance?tab=rollback&snapshot=deleted' + (f'&n={len(names)}' if len(names) > 1 else ''), status_code=303)
 

@@ -1,5 +1,6 @@
 {
  "en": {
+  "Недопустимое значение в базе сервера: {what}": "A value in the server database is not allowed: {what}",
   "Сначала подтвердите или отмените новые настройки сервера": "Confirm or undo the new server settings first",
   "Новые настройки уже подтверждены или отменены": "The new settings have already been confirmed or undone",
   "Настройки сервера изменились. Проверьте изменения ещё раз": "The server settings have changed. Review the changes again",
@@ -254,6 +255,8 @@
   "Incorrect code of the current key": "Неверный код текущего ключа",
   "Incorrect old password": "Неверный старый пароль",
   "Incorrect panel password": "Неверный пароль панели",
+  "Too many wrong passwords. Try again in 5 minutes or confirm with a passkey": "Слишком много неверных паролей. Попробуйте через 5 минут или подтвердите ключом доступа",
+  "The database of {iface} cannot be used: {reason}": "Базу {iface} нельзя использовать: {reason}",
   "Incorrect password": "Неверный пароль",
   "Invalid access settings": "Неверные настройки доступа",
   "Confirming with a passkey is switched off": "Подтверждение ключом доступа выключено",

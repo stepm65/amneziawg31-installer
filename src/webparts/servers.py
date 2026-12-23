@@ -658,7 +658,7 @@ def server_content(request: Request, section: str = 'overview'):
         dialog = (f'<dialog id="delete-server-{h(iface)}" class="awg-modal awg-modal-small">'
                   f'<div class="modal-header"><h2>{icon("trash",20)}{h(t("server_remove"))} <span class="mono">{h(iface)}</span></h2>'
                   f'<button type="button" class="icon-btn modal-close" aria-label="{h(t("close_window"))}">{icon("x",20)}</button></div>'
-                  f'<div class="modal-body"><form method="post" action="/server/{h(iface)}/delete" class="add-client-form">{csrf(request)}'
+                  f'<div class="modal-body"><form method="post" action="/server/{h(iface)}/delete" class="add-client-form" data-confirm-op="server-delete">{csrf(request)}{confirm_field(t)}'
                   f'<p class="info-line">{icon("alert",14)}<span>{h(t("server_remove_confirm"))}</span></p>'
                   f'<label class="field"><span>{h(t("server_remove_type"))}: <b class="mono">{h(iface)}</b></span>'
                   f'<input class="mono" type="text" name="confirm" required autocomplete="off" spellcheck="false" '
