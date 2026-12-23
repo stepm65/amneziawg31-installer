@@ -14,7 +14,8 @@ import time
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 
-ctl = SourceFileLoader('awg31ctl_access', sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parents[2] / 'src/awg31ctl')).load_module()
+SOURCE = sys.argv[1] if len(sys.argv) > 1 else str(Path(__file__).resolve().parents[2] / 'src/awg31ctl')
+ctl = SourceFileLoader('awg31ctl_access', SOURCE).load_module()
 PREFIX = 'awga-'
 NAMES = ('srv', 'sw', 'c1', 'c2', 'r', 'rl', 'c3', 'net', 'l2')
 # Not HTTPServer: it asks DNS for its own name when it starts, and there is no DNS in here.
@@ -128,6 +129,11 @@ def main():
         for title, switches, shut in CASES:
             rules('PostUp', **switches)
             for later in (False, True):
+                # 1.21: the map of all servers reads the rules; what it says is compared with what the packets do.
+                said = inside('srv', f"python3 -c \"import sys; sys.dont_write_bytecode=True; from importlib.machinery import SourceFileLoader as L; c=L('c','{SOURCE}').load_module(); "
+                              "c.IFACE='awg0'; print(*c.world_firewall([('awg1','10.77.10.2','10.77.11.2','NEW'),('awg1','10.77.10.2','10.77.11.2','ESTABLISHED')]))\"").stdout.split()
+                want = 'drop' if 'to a client of another server' in shut else 'accept'
+                if said != [want, want]: problems.append(f'{title}: the map says {said}, not {want}')
                 if later:
                     for line in LATER: inside('srv', 'iptables ' + line)
                 for path, (name, address) in PATHS.items():

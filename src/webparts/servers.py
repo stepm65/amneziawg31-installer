@@ -674,7 +674,7 @@ def server_content(request: Request, section: str = 'overview'):
                 f'<div class="server-row-actions"><a class="btn btn-secondary btn-small" href="/server/{h(iface)}">{h(t("server_switch"))}</a>'
                 f'{toggle}{menu}</div></div>{dialog}')
     options = ''.join(server_row(x) for x in instances)
-    servers_html=f'''<section class="card instances-card" id="servers"><div class="section-title"><div>
+    servers_html=wm_tabs(request, 'list')+f'''<section class="card instances-card" id="servers"><div class="section-title"><div>
         <span class="section-overline">SERVERS / INSTANCES</span><h2>{icon('server',20)}{h(t('server_instances'))}</h2>
         <p class="section-subtitle">{h(t('new_server_hint'))}</p></div>
         <button type="button" class="btn btn-primary" data-modal-open="create-server-modal">{icon('plus',16)}{h(t('new_server'))}</button></div>
@@ -742,6 +742,7 @@ def server_content(request: Request, section: str = 'overview'):
 @app.get('/servers')
 def servers_page(request: Request):
     require_auth(request)
+    if request.query_params.get('view', 'list') != 'list': return world_page(request)
     return server_content(request, 'servers')
 
 

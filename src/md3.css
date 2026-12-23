@@ -3175,6 +3175,35 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .conf-rules-button{margin-left:auto}
 @media(max-width:700px){.in-facts>div{grid-template-columns:14px minmax(0,1fr)}.in-facts>div>span:last-child{grid-column:2}}
 
+/* 1.21: the map of all servers. */
+.wm-pan{min-width:0;overflow-x:auto;border:1px solid var(--stroke);border-radius:14px;background:var(--bg);padding:14px;scrollbar-width:thin}
+.wm-map{display:block;width:100%;min-width:620px}
+.wm-map text{fill:var(--muted);font-size:12px;font-family:inherit}
+.wm-map .wm-name{fill:var(--text);font-size:15px;font-weight:650}
+.wm-map .wm-bad{fill:var(--crit-ink,var(--crit))}.wm-map .wm-warn{fill:var(--warn-ink,var(--warn))}.wm-map .wm-info{fill:var(--info-ink,var(--info))}
+.wm-card>rect:first-child{fill:var(--panel-2);stroke:var(--stroke)}
+.wm-card:hover>rect:first-child,.wm-card:focus-visible>rect:first-child,.wm-card.is-on>rect:first-child{stroke:var(--amber)}
+.wm-card.is-on>rect:first-child{fill:var(--warn-soft)}
+.wm-card.is-clash>rect:first-child{stroke:var(--crit)}
+.wm-card.is-off{opacity:.6}.wm-card.is-off>rect:first-child{stroke-dasharray:5 4}
+.wm-map .is-dim{opacity:.3}
+.wm-row:hover text{fill:var(--warn-ink,var(--warn))}
+.wm-ok{fill:var(--ok)}.wm-poor,.wm-lan{fill:var(--amber)}.wm-down{fill:var(--crit)}.wm-work{fill:var(--info)}.wm-unknown{fill:var(--muted)}
+.wm-clash{stroke:var(--crit);stroke-dasharray:5 4}
+.wm-stop circle{fill:var(--panel);stroke:var(--crit-ink,var(--crit));stroke-width:2}.wm-stop path{fill:none;stroke:var(--crit-ink,var(--crit));stroke-width:2}
+#wm .tm-side{max-height:none}
+.wm-access .tm-b-poor{background:var(--amber)}
+.cp-tabs+.instances-card{margin-top:18px}
+@media(max-width:760px){.wm-access .mb-table td:last-child{display:block;grid-column:auto;text-align:left}.wm-access .mb-table td:last-child:before{content:attr(data-label);display:block;font-size:11px;color:var(--muted);margin-bottom:3px}}
+.wm-note{display:grid;gap:3px}.wm-note span{color:var(--muted)}
+.wm-access td b{display:flex;align-items:center;gap:8px}
+.tm.an .an-bar input[type=search]{height:42px;width:230px;border-radius:10px;border:1px solid var(--stroke);background:var(--panel-2);color:var(--text);font:inherit;font-size:13px;padding:0 14px}
+.tm.an .an-bar .check-field{margin:0}
+.tm .an-apply{display:inline-flex}
+@media(scripting:enabled){.tm.an .an-bar .an-apply{display:none!important}}
+.in-verdict.in-ok{border-left-color:var(--ok)}
+@media(max-width:700px){.tm.an .an-bar input[type=search]{width:100%}}
+
 /* 1.19: the logs. */
 .lg .an-bar input:not([type=checkbox]){height:42px;width:200px;border-radius:10px;border:1px solid var(--stroke);background:var(--panel-2);color:var(--text);font:inherit;font-size:13px;padding:0 14px}
 .lg .an-bar .check-field{margin:0}
@@ -4469,6 +4498,32 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .conf-live.mb-ok{color:var(--ok-ink,var(--ok-ink,var(--ok)))}
 .conf-live.mb-poor{color:var(--warn-ink,var(--warn-ink,var(--warn)))}
 .conf-live.mb-down{color:var(--crit-ink,var(--crit-ink,var(--crit)))}
+.wm-pan{border:1px solid var(--stroke);background:var(--bg)}
+.wm-map text{fill:var(--muted)}
+.wm-map .wm-name{fill:var(--text)}
+.wm-map .wm-bad{fill:var(--crit-ink,var(--crit))}
+.wm-map .wm-warn{fill:var(--warn-ink,var(--warn))}
+.wm-map .wm-info{fill:var(--info-ink,var(--info))}
+.wm-card>rect:first-child{fill:var(--panel-2);stroke:var(--stroke)}
+.wm-card:hover>rect:first-child,.wm-card:focus-visible>rect:first-child,.wm-card.is-on>rect:first-child{stroke:var(--amber)}
+.wm-card.is-on>rect:first-child{fill:var(--warn-soft)}
+.wm-card.is-clash>rect:first-child{stroke:var(--crit)}
+.wm-row:hover text{fill:var(--warn-ink,var(--warn))}
+.wm-ok{fill:var(--ok)}
+.wm-poor,.wm-lan{fill:var(--amber)}
+.wm-down{fill:var(--crit)}
+.wm-work{fill:var(--info)}
+.wm-unknown{fill:var(--muted)}
+.wm-clash{stroke:var(--crit)}
+.wm-stop circle{fill:var(--panel);stroke:var(--crit-ink,var(--crit))}
+.wm-stop path{fill:none;stroke:var(--crit-ink,var(--crit))}
+.wm-access .tm-b-poor{background:var(--amber)}
+@media(max-width:760px){
+.wm-access .mb-table td:last-child:before{color:var(--muted)}
+}
+.wm-note span{color:var(--muted)}
+.tm.an .an-bar input[type=search]{border:1px solid var(--stroke);background:var(--panel-2);color:var(--text)}
+.in-verdict.in-ok{border-left-color:var(--ok)}
 .lg .an-bar input:not([type=checkbox]){border:1px solid var(--stroke);background:var(--panel-2);color:var(--text)}
 .lg-list{border-top:1px solid var(--stroke)}
 .lg-row{border-bottom:1px solid var(--stroke)}

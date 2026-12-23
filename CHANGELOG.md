@@ -3,6 +3,14 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.21.0] — 2026-12-23
+
+- **A map of all servers** in All servers → Map: the machine, every `awgN` and its groups of clients, with the state of the links in colour. Groups unfold into clients; a search by name, address or network works across all servers. A click on a server, a group or a client opens its details at the side.
+- **Same networks on different servers** are joined by a red line. The machine has one routing table, so packets go to only one of the two clients: a hidden reason why a site cannot be reached.
+- **A route between clients of different servers:** step by step, with the place where the way ends, the reason and what to do. The answer comes from the present routes, the firewall and the configurations of the clients.
+- **Who reaches whom:** a table of all servers against each other, the internet, the services of the machine and its private networks. The settings are compared with the rules that are in place, and differences are pointed out.
+- Viewers see the map without measurements; the route and the table are for administrators.
+
 ## [1.20.1] — 2026-12-23
 
 - **Security: “Check an address” in the routing of a client answered without signing in** (since 0.34). Somebody who knew the name of a client could learn that it exists and which addresses go through its VPN, and could make the server look up names in DNS. Keys and configurations could not be read and nothing could be changed. A test now opens every page of the panel without a session.

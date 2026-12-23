@@ -14,7 +14,7 @@ def tm_ms(value):
     return '—' if value is None else f'{value:.0f} ms' if value >= 10 else f'{value:.1f} ms'
 
 
-def tm_model(request, state):
+def tm_model(request, state, full=True):
     """Every client as the map needs it. A viewer gets what the client list shows; measurements are for administrators."""
     iface, now = state['interface'], time.time()
     watched, pairs, clashes, failed = {}, [], {}, False
@@ -22,8 +22,9 @@ def tm_model(request, state):
         issues = []
         try:
             watched = {p['name']: p for p in nx_peers(request, iface)['clients']}
-            pairs = [p for p in nx_read(iface, 'pairs')['pairs'] if not p.get('removed')]
-            issues = nx_read(iface, 'issues')['items']
+            if full:                                       # the map of all servers does without the pairs and the remarks
+                pairs = [p for p in nx_read(iface, 'pairs')['pairs'] if not p.get('removed')]
+                issues = nx_read(iface, 'issues')['items']
         except RuntimeError: failed = True               # the networks themselves are known without the measurements
         for issue in issues:
             if issue.get('net') and issue['kind'] in ('overlap', 'duplicate', 'pool'):
@@ -49,7 +50,7 @@ def tm_model(request, state):
         items.append(dict(name=client['name'], ip=client['ip'], enabled=bool(client.get('enabled', True)), status=status, nets=nets,
                           group=(client.get('group_name') or '') if grouped else ('routers' if nets else 'devices'), avg=sample.get('avg'), loss=sample.get('loss'),
                           handshake=handshake, age=int(now - handshake) if handshake else None, comment=client.get('comment', ''),
-                          rx=int(stats.get('received') or 0), tx=int(stats.get('sent') or 0), path=scoped_client(request, client['name'])))
+                          rx=int(stats.get('received') or 0), tx=int(stats.get('sent') or 0), path=f'/servers/{iface}/clients/{quote(client["name"], safe="")}'))
     items.sort(key=lambda x: ipaddress.IPv4Address(x['ip']))
     names = sorted({x['group'] for x in items if x['group']}, key=str.lower) if grouped else ['routers', 'devices']
     groups = [(g, [x for x in items if x['group'] == g]) for g in [*names, *([''] if grouped else [])]]

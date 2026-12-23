@@ -18,6 +18,14 @@ Site monitoring starts observing forwarded IPv4 only after a pair has been saved
 
 The audit stores up to 2,000 network changes per server, starting at upgrade. Only the VPN address, mask and routed LANs of the same peer can be restored. Server settings and routing policy changes are comparison only. Reissue changed files and import them on the affected devices.
 
+## Map of all servers
+
+All servers → Map (since 1.21) shows every `awgN` of this machine together. Other machines with a panel of their own are not on it.
+
+- **Same networks** are looked for between different servers. Within one server Network health watches them.
+- **Find a route** takes the name of a client, its address, or an address in the network behind it. When two servers have the name, the panel asks which one. The check sends nothing to the clients: it reads the routes, the firewall and the configurations. The firewall of the device itself cannot be seen from the server.
+- **Who reaches whom** describes a server as a whole. A client with its own routing may send fewer addresses into the VPN; Find a route is more exact for it.
+
 ## Availability monitoring
 
 1. Open Checks in the client's monitoring settings. Enable VPN checks, choose a 1, 5 or 15 minute interval and save. Under LAN devices, add up to eight addresses in the networks routed through that client. Each device has its own notification switch. Upgrades keep the existing address.

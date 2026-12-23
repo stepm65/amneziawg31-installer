@@ -10,6 +10,7 @@ import base64
 import hashlib
 import secrets
 import ipaddress
+import itertools
 import json
 import os
 from pathlib import Path
@@ -6656,11 +6657,14 @@ def forward_rules(rules):
     return chains, policy
 
 
-def forward_decision(rules, source, destination, trace=None):
+def forward_decision(rules, source, destination, trace=None, leave='', state='NEW'):
+    """leave: the interface the packet goes out of, when it is not this one. state: NEW, or ESTABLISHED for the replies."""
     chains, policy = forward_rules(rules) if isinstance(rules,str) else rules
 
     def parse(words):
         match, op, target = True, 'continue', None
+        if any(a == '-j' and b in ('TCPMSS','MARK','CONNMARK') for a, b in zip(words, words[1:])):
+            return False, op, None                   # changes a packet, decides nothing
         plain, negated = [w for w in words if w != '!'], set()
         for i, word in enumerate(words[:-1]):
             if word == '!':
@@ -6669,7 +6673,8 @@ def forward_decision(rules, source, destination, trace=None):
             return None, 'unknown', None
         for opt, val in zip(plain[::2], plain[1::2]):
             if opt in ('-i','-o'):
-                if (IFACE.startswith(val[:-1]) if val.endswith('+') else IFACE == val) == (opt in negated):
+                dev = leave if opt == '-o' and leave else IFACE
+                if (dev.startswith(val[:-1]) if val.endswith('+') else dev == val) == (opt in negated):
                     return False, op, target
             elif opt in ('-s','-d'):
                 ip = source if opt == '-s' else destination
@@ -6692,7 +6697,10 @@ def forward_decision(rules, source, destination, trace=None):
                 # Between two clients nothing is translated: DNAT never applies to a flow this function is asked about.
                 if not states <= {'NEW','ESTABLISHED','RELATED','INVALID','UNTRACKED','DNAT'}:
                     return None, 'unknown', None
-                if ('NEW' in states) == (opt in negated):
+                if (state in states) == (opt in negated):
+                    return False, op, target
+            elif opt == '--ctdir':
+                if (val == 'ORIGINAL') != (state == 'NEW'):
                     return False, op, target
             elif opt in ('-p','--icmp-type','--sport','--dport','--limit','--limit-burst'):
                 # Different protocols may take different paths. Only report a common verdict.
@@ -6706,7 +6714,7 @@ def forward_decision(rules, source, destination, trace=None):
         return 'unknown'
 
 
-def firewalld_decision(table, source, destination):
+def firewalld_decision(table, source, destination, leave='', state='NEW'):
     """Inspect firewalld's native inet table, including zone dispatch, for new IPv4 flows."""
     chains, roots = {}, []
     for item in table['nftables']:
@@ -6736,9 +6744,9 @@ def firewalld_decision(table, source, destination):
             meta = left.get('meta', {}).get('key')
             payload = left.get('payload', {})
             if meta in ('iifname', 'oifname', 'nfproto') and all(isinstance(s,str) and '*' not in s and not s.startswith('@') for s in options):
-                hit = ('ipv4' if meta == 'nfproto' else IFACE) in options
+                hit = ('ipv4' if meta == 'nfproto' else leave if meta == 'oifname' and leave else IFACE) in options
             elif left == {'ct': {'key':'state'}} and all(isinstance(s, str) for s in options):
-                hit = 'new' in options
+                hit = state.lower() in options
             elif payload.get('protocol') == 'ip' and payload.get('field') in ('saddr','daddr'):
                 addr = ipaddress.IPv4Address(source if payload['field']=='saddr' else destination)
                 def network(net):
@@ -6784,6 +6792,75 @@ def path_firewall(peers,details=None):
         return verdicts
     except (OSError,ValueError,KeyError,IndexError,TypeError,AttributeError,StopIteration,subprocess.SubprocessError):
         return ['unknown','unknown']
+
+
+def world_firewall(flows):
+    """1.21: does the server pass these packets from this interface to another one? flows: (out, source, destination, state)."""
+    listings = []
+    for table in ('mangle', 'filter'):
+        listings.append(subprocess.run(['iptables', '-w', '2', '-t', table, '-S'], check=True, timeout=5, capture_output=True, text=True).stdout)
+    native = None
+    if shutil.which('firewall-cmd') and shutil.which('nft'):
+        found = subprocess.run(['nft', '-j', 'list', 'table', 'inet', 'firewalld'], timeout=5, capture_output=True, text=True)
+        if found.returncode == 0: native = json.loads(found.stdout)
+        elif (not any('-N '+name in listings[1] for name in ('FORWARD_direct', 'FORWARD_IN_ZONES', 'FWDI_'))
+              and subprocess.run(['firewall-cmd', '--state'], timeout=5, capture_output=True).returncode == 0): native = False
+    result = []
+    for leave, source, destination, state in flows:
+        verdicts = [forward_decision(rules, source, destination, leave=leave, state=state) for rules in listings]
+        if native: verdicts.append(firewalld_decision(native, source, destination, leave, state))
+        elif native is False: verdicts.append('unknown')
+        result.append('drop' if set(verdicts) & {'drop', 'reject'} else 'unknown' if 'unknown' in verdicts else 'accept')
+    return result
+
+
+def world(con, data):
+    """1.21: this server among the others of the machine. access: whom its clients reach. path: one end of a route."""
+    cfg, peers = get_settings(con), peer_rows(con)
+    net = parse_network(cfg['subnet'])
+    names = re.compile(r'awg[0-9]{1,2}')
+    if data.get('action') == 'access':
+        others = data.get('others')
+        if not isinstance(others, list) or len(others) > 32: raise ValueError('Invalid monitor window')
+        flows = []
+        for other in others:
+            if not isinstance(other, dict) or not names.fullmatch(str(other.get('interface', ''))): raise ValueError('Invalid monitor window')
+            there = parse_network(str(other.get('subnet', '')))
+            here, far = [str(list(itertools.islice(n.hosts(), 3))[-1]) for n in (net, there)]
+            flows += [(other['interface'], here, far, 'NEW'), (other['interface'], here, far, 'ESTABLISHED')]
+        result = dict(access_live(con), mode=cfg['mode'], isolated=switch(cfg, 'client_to_client') == 'off', host_access=switch(cfg, 'host_access'),
+                      private_access=switch(cfg, 'private_access'), reach={}, answers={})
+        try: verdicts = world_firewall(flows)
+        except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, StopIteration, subprocess.SubprocessError): verdicts = ['unknown']*len(flows)
+        for i, other in enumerate(others):
+            result['reach'][other['interface']], result['answers'][other['interface']] = verdicts[2*i], verdicts[2*i+1]
+        return result
+    if data.get('action') != 'path' or not names.fullmatch(str(data.get('out', ''))) or type(data.get('reply', False)) is not bool:
+        raise ValueError('Invalid monitor window')
+    p = next((p for p in peers if p['name'] == data.get('name')), None)
+    if p is None: raise ValueError('Клиент не найден')
+    try: source, target = (ipaddress.IPv4Address(str(data.get(k, ''))) for k in ('source', 'target'))
+    except ValueError: raise ValueError('Invalid monitor window') from None
+    own = [ipaddress.ip_network(p['ip'])]+list(string_routes(p.get('routed_subnets') or ''))
+    if not any(source in n for n in own): raise ValueError('Invalid monitor window')
+    running = subprocess.run(['ip', 'link', 'show', IFACE], capture_output=True).returncode == 0
+    shake = int(live_stats().get(p['public_key'], {}).get('handshake') or 0) if running else 0
+    allowed = [n for n in (ipaddress.ip_network(x.strip(), strict=False) for x in client_allowed_ips(cfg, p, peers).split(',') if x.strip()) if n.version == 4]
+    result = dict(running=running, enabled=bool(p['enabled']), age=int(_time.time())-shake if shake else None, allowed=any(target in n for n in allowed),
+                  stale=bool(p['exported_hash']) and p['exported_hash'] != config_fingerprint(client_config(cfg, p, peers)),
+                  isolated=switch(cfg, 'client_to_client') == 'off', mode=cfg['mode'], owner=None, route='', firewall='unknown', forward=None)
+    if not running: return result
+    try:
+        found = [(mask, key) for start, mask, key, _ in allowed_table(run('awg', 'show', IFACE, 'allowed-ips'))[1] if int(source) & mask == start]
+        result['owner'] = bool(found) and max(found)[1] == p['public_key']
+        result['forward'] = Path('/proc/sys/net/ipv4/ip_forward').read_text().strip() == '1'
+    except (OSError, ValueError, RuntimeError, subprocess.SubprocessError): pass
+    found = subprocess.run(['ip', '-j', '-4', 'route', 'get', str(target), 'from', str(source), 'iif', IFACE], capture_output=True, text=True, timeout=5)
+    try: result['route'] = next(r.get('dev', '') for r in json.loads(found.stdout) if r.get('type', 'unicast') == 'unicast') if found.returncode == 0 else ''
+    except (ValueError, StopIteration): pass
+    try: result['firewall'], = world_firewall([(data['out'], str(source), str(target), 'ESTABLISHED' if data.get('reply') else 'NEW')])
+    except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError, StopIteration, subprocess.SubprocessError): pass
+    return result
 
 
 def observe_flows(peers, deadline):
@@ -7274,7 +7351,7 @@ def main():
     if len(sys.argv) != 2 or sys.argv[1] not in ('init','status','list','add','download','enable','disable','delete','delete-batch','client-network','client-extra','client-policy','settings','sample','history','add-batch','sessions',
                                                     'client-rename','client-rekey','client-batch','client-invite','invite-redeem',
                                                     'sub-token','sub-fetch','rotate','rotate-schedule','mask-apply','probe',
-                                                    'client-export','client-import','client-adopt','watch-set','owner-sync','import-batch','client-history','analytics','history-clean','access-live','access-apply','insight',
+                                                    'client-export','client-import','client-adopt','watch-set','owner-sync','import-batch','client-history','analytics','history-clean','access-live','access-apply','insight','world',
                                                     'once-link','once-fetch','db-maintain','metrics',
                                                     'client-routing','routing-refresh','share-set','routing-check',
                                                     'routing-templates','routing-batch','routing-services','overview','reserve-ips','monitor-set','client-check','client-mtu','client-network-preview'):
@@ -7346,6 +7423,7 @@ def main():
                 elif op == 'list': result = get_status(con, True)
                 elif op == 'reserve-ips': result = reserve_ips(con)
                 elif op == 'access-live': result = access_live(con)
+                elif op == 'world': result = world(con, read_json())
                 elif op == 'access-apply':
                     if settings_trial(con): raise ValueError('Сначала подтвердите или отмените новые настройки сервера')
                     apply(get_settings(con), con, restart=True)

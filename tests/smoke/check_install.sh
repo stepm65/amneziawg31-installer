@@ -237,6 +237,9 @@ s=json.load(sys.stdin); assert s["running"] and set(s["switches"].values()) <= {
 for view in worse mass sites; do
     echo "{\"interface\":\"awg0\",\"view\":\"$view\",\"days\":7}" | runuser -u awgpanel -- sudo -n "$MGR" insight >/dev/null || fail "insight $view does not work"
 done
+# 1.21: the map of all servers asks each of them about the others.
+echo '{"interface":"awg0","action":"access","others":[{"interface":"awg1","subnet":"10.99.1.0/24"}]}' | runuser -u awgpanel -- sudo -n "$MGR" world \
+  | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["reach"]["awg1"] in ("accept","drop","unknown") and s["running"], s' || fail 'the server does not answer about the others'
 # 1.20.1: a rule above the ones between the clients is noticed too.
 iptables -w -I FORWARD 1 -i awg0 -o awg0 -j DROP
 echo '{"interface":"awg0"}' | "$MGR" access-live | grep -q '"client_to_client": "differs"' || fail 'a rule above the clients rules was not noticed'
