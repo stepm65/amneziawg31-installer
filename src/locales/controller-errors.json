@@ -307,6 +307,7 @@
   "Invalid value: port": "Неверное значение: port",
   "Invalid value: {name}": "Неверное значение: {name}",
   "Invalid version": "Неверная версия",
+  "Invalid update check settings": "Неверные настройки проверки обновлений",
   "Invalid {name}": "Неверное значение: {name}",
   "Keep 1 to 20 snapshots": "Храните от 1 до 20 снимков",
   "Language: ru or en": "Язык: ru или en",

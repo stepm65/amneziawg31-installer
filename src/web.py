@@ -8,6 +8,7 @@ import hmac
 import io
 import ipaddress
 import base64
+import contextlib
 import json
 import math
 import os
@@ -22,7 +23,7 @@ from urllib.parse import quote, urlsplit, urlencode
 
 import awg31client
 import re
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import qrcode
 from amnezialink import build_vpn_uri
@@ -65,7 +66,7 @@ def asset_version(name):
         return '0'
 COOKIE_SECURE = os.environ.get('AWG31_COOKIE_SECURE', '1') == '1'
 REPOSITORY = 'stepm65/amneziawg31-installer'
-_latest = {'checked': 0.0, 'tag': '', 'busy': False, 'body': '', 'url': ''}
+_latest = {'checked': 0.0, 'tried': 0.0, 'tag': '', 'busy': False, 'body': '', 'url': ''}
 
 
 def panel_version():
@@ -121,7 +122,7 @@ def _fetch_latest_release(force=False):
         if not history:
             return False
         latest = history[max(history)]
-        _latest.update(**latest, history=history, partial=not complete)
+        _latest.update(**latest, history=history, partial=not complete, checked=time.time())
         return True
     except Exception:
         return False                           # offline, rate-limited or blocked: simply no hint
@@ -129,19 +130,13 @@ def _fetch_latest_release(force=False):
         _latest['busy'] = False
 
 
-def newer_release():
-    """A newer published release, if one is known. GitHub is asked in the background at most twice a day;
-    AWG31_UPDATE_CHECK=0 in the panel's unit switches the check off."""
-    if os.environ.get('AWG31_UPDATE_CHECK', '1') == '0':
-        return ''
-    now = time.time()
-    if now - _latest['checked'] > 12 * 3600 and not _latest['busy']:
-        import threading
-        _latest.update(checked=now, busy=True)
-        threading.Thread(target=_fetch_latest_release, name='release-check', daemon=True).start()
-    installed, latest = _version_tuple(panel_version()), _version_tuple(_latest['tag'])
-    return _latest['tag'] if installed and latest and latest > installed else ''
-app = FastAPI(title='AWG 3.1 Panel', docs_url=None, redoc_url=None, openapi_url=None)
+@contextlib.asynccontextmanager
+async def lifespan(_):
+    release_start()                            # 1.21.1: looks for new releases by the schedule (webparts/release.py)
+    yield
+
+
+app = FastAPI(title='AWG 3.1 Panel', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(SessionMiddleware, secret_key=AUTH['session_key'],
                    session_cookie='awg31_session', max_age=3600,
                    same_site='strict', https_only=COOKIE_SECURE)
@@ -586,10 +581,10 @@ def page(title, content, request, *, heading_action=''):
         if not version:
             return ''
         newer = newer_release()
-        update = (f'<a class="sidebar-update" href="/maintenance?tab=update" '
-                  f'title="{h(t("version_update_hint"))}">{icon("arrow-up",14)}'
-                  f'<span>{h(t("version_available").format(version=newer))}</span></a>') if newer else ''
-        return (f'<div class="sidebar-version{" has-update" if newer else ""}">{update}'
+        update = release_hint(request)
+        # 1.21.1: the page asks for the answer of the check that its own opening has started (panel.js).
+        watch = ' data-release-watch' if not newer and is_admin(request) and release_allowed() else ''
+        return (f'<div class="sidebar-version{" has-update" if newer else ""}"{watch}>{update}'
                 f'<a class="sidebar-version-link" href="https://github.com/{REPOSITORY}/releases/tag/v{h(version)}" target="_blank" '
                 f'rel="noopener noreferrer" title="{h(t("version_notes"))}">{icon("tag",15)}<span>v{h(version)}</span></a></div>')
     def nav_link(label, href, icon_name, nav_key):
@@ -758,7 +753,7 @@ def javascript():
 
 # 1.0.3: the pages and routes live in webparts/*.py. They run here, in this module's namespace and in
 # this order (routes are matched in the order they are added), exactly as if they were written below.
-PARTS = ('zone', 'telemetry', 'signin', 'servers', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs')
+PARTS = ('zone', 'telemetry', 'signin', 'servers', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('webparts') / f'{_part}.py'
     exec(compile(_path.read_text(encoding='utf-8'), str(_path), 'exec'), globals())

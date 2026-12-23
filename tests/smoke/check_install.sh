@@ -237,6 +237,12 @@ s=json.load(sys.stdin); assert s["running"] and set(s["switches"].values()) <= {
 for view in worse mass sites; do
     echo "{\"interface\":\"awg0\",\"view\":\"$view\",\"days\":7}" | runuser -u awgpanel -- sudo -n "$MGR" insight >/dev/null || fail "insight $view does not work"
 done
+# 1.21.1: when to look for a new release: written by the helper, read by the panel, announced once.
+echo '{"login":true,"schedule":"daily","hour":4,"minute":30,"weekday":0,"telegram":true}' | runuser -u awgpanel -- sudo -n "$MGR" update-check-set >/dev/null
+runuser -u awgpanel -- cat /etc/awg31-panel/update-check.json | grep -q '"schedule": "daily"' || fail 'the panel cannot read when to look for a new release'
+echo '{"tag":"v99.0.0"}' | runuser -u awgpanel -- sudo -n "$MGR" update-found | grep -q '"new": true' || fail 'a new release is not announced'
+echo '{"tag":"v99.0.0"}' | "$MGR" update-found | grep -q '"new": false' || fail 'a new release is announced twice'
+rm -f /etc/awg31-panel/update-check.json /var/lib/awg31-panel/update-found
 # 1.21: the map of all servers asks each of them about the others.
 echo '{"interface":"awg0","action":"access","others":[{"interface":"awg1","subnet":"10.99.1.0/24"}]}' | runuser -u awgpanel -- sudo -n "$MGR" world \
   | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["reach"]["awg1"] in ("accept","drop","unknown") and s["running"], s' || fail 'the server does not answer about the others'

@@ -214,29 +214,6 @@ def test_version_at_the_foot_of_the_sidebar_and_a_newer_release(ui, monkeypatch)
     assert 'sidebar-update' not in client.get('/').text and not started
 
 
-def test_release_check_asks_github_at_most_twice_a_day(ui, monkeypatch):
-    module, client, _ = ui
-    monkeypatch.setenv('AWG31_UPDATE_CHECK', '1')
-    started = []
-
-    class Thread:
-        def __init__(self, target, **_):
-            self.target = target
-
-        def start(self):
-            started.append(1)
-            module._latest['busy'] = False
-    import threading
-    monkeypatch.setattr(threading, 'Thread', Thread)
-    module._latest.update(checked=0.0, tag='', busy=False)
-    for _ in range(3):
-        module.newer_release()
-    assert len(started) == 1
-    module._latest['checked'] -= 13 * 3600
-    module.newer_release()
-    assert len(started) == 2
-
-
 def test_client_table_sorts_by_every_column_and_has_one_main_action_with_a_menu(ui):
     module, client, _ = ui
     listing = module.ctl

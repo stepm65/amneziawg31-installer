@@ -169,12 +169,17 @@ def update_tab(request, t, lang, part='version'):
     status = ctl('update-status')
     state = status.get('state') or {}
     version = status.get('version') or panel_version()
+    for _ in range(40):                                # a check has just started: wait a little for its answer
+        if not _latest['busy']: break
+        time.sleep(.1)
     newer = newer_release()
     running = bool(status.get('running'))
     notice = ''
     if request.query_params.get('checked') == '1':
         notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>'
                   f'{h(t("update_checked_new").format(version=newer) if newer else t("update_checked_none"))}</span></p>')
+    elif request.query_params.get('saved') == '1':
+        notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("rc_saved"))}</span></p>'
     elif request.query_params.get('checked') == '0':
         notice = f'<p class="bulk-notice is-warn" role="status">{icon("alert",16)}<span>{h(t("update_check_failed"))}</span></p>'
     elif request.query_params.get('snapshot') == 'keep' and request.query_params.get('n', '').isdigit():
@@ -187,19 +192,16 @@ def update_tab(request, t, lang, part='version'):
     check = (f'<form method="post" action="/maintenance/update/check" class="inline">{csrf(request)}'
              f'<button class="btn btn-secondary btn-small" type="submit"{" disabled" if running else ""}>{icon("restart",15)}{h(t("update_check"))}</button></form>')
     known = _latest.get('tag') or ''
-    checked_at = (datetime.fromtimestamp(_latest['checked'], timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
-                  if _latest.get('checked') else '')
-    checked_note = f'<small>{h(t("update_checked_at").format(when=checked_at))}</small>' if checked_at else ''
     head = (f'<section class="maint-form-panel update-card"><div class="update-versions">'
             f'<div><span class="update-label">{h(t("update_installed"))}</span><strong class="mono">v{h(version or "?")}</strong></div>'
             f'<div><span class="update-label">{h(t("update_latest"))}</span><strong class="mono">{h(known or "—")}</strong>'
-            f'{checked_note}</div>'
+            '</div>'
             f'<div class="update-check">{check}</div></div>')
     if not status.get('available'):
         unavailable = f'<p class="info-line">{icon("info",14)}<span>{h(t("update_unavailable"))}</span></p></section>'
         if part == 'rollback':                                      # no updater, so no snapshots either
             return notice + '<section class="maint-form-panel update-card">' + unavailable
-        return notice + head + unavailable + module_card(request, t)   # 1.1: the module has its own updater
+        return notice + head + unavailable + release_form(request, t) + module_card(request, t)   # 1.1: the module has its own updater
     if newer:
         url = _latest.get('url') or f'https://github.com/{REPOSITORY}/releases/tag/{newer}'
         head += (f'<div class="update-new"><h3>{icon("arrow-up",18)}{h(t("update_available").format(version=newer))}</h3>'
@@ -212,7 +214,7 @@ def update_tab(request, t, lang, part='version'):
                  f'<p class="info-line">{h(t("update_how"))}</p></div>')
     else:
         head += f'<p class="update-latest-ok">{icon("check",16)}<span>{h(t("update_none"))}</span></p>'
-    head += '</section>' + module_card(request, t)
+    head += '</section>' + release_form(request, t) + module_card(request, t)
     # Progress of the last run (live while it runs: the page asks for it every two seconds).
     progress = ''
     if state:
@@ -324,7 +326,7 @@ async def update_check(request: Request):
     form = await request.form(); require_csrf(request, form.get('csrf', ''))
     from starlette.concurrency import run_in_threadpool
     ok = await run_in_threadpool(_fetch_latest_release, force=True)
-    _latest['checked'] = time.time()
+    _latest['tried'] = time.time()
     return RedirectResponse('/maintenance?tab=update&checked=' + ('1' if ok else '0'), status_code=303)
 
 

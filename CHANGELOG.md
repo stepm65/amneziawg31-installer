@@ -3,6 +3,14 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.21.1] — 2026-12-23
+
+- **Fixed: a new version was shown only after “Check now”.** The panel asked GitHub at most twice a day and only when somebody opened a page, and after a failed attempt it was silent for as long.
+- **Checking for new versions is set in Maintenance → Update:** when somebody signs in, and by a schedule: every hour, every 6 or 12 hours, every day or once a week at a given time (server time). Both can be switched off; the button always works. By default the panel checks at a sign-in and every hour. After a failure it tries again in ten minutes.
+- **A message in Telegram about a new version,** once for each; off by default.
+- The hint at the foot of the sidebar appears by itself on an open page; no reload is needed.
+- The page shows when the last check was and when the next one is.
+
 ## [1.21.0] — 2026-12-23
 
 - **A map of all servers** in All servers → Map: the machine, every `awgN` and its groups of clients, with the state of the links in colour. Groups unfold into clients; a search by name, address or network works across all servers. A click on a server, a group or a client opens its details at the side.

@@ -275,6 +275,7 @@ TEXT = {
         'invite_wait': 'Слишком много попыток. Попробуйте позже.',
         'n_invite': '✉️ Приглашение использовано: <b>{name}</b> ({iface}) теперь у {who}.',
         'n_totp_recovery': '🔐 Вход в веб-панель по резервному коду. Осталось кодов: {left}.',
+        'n_release': '⬆️ Вышла новая версия панели: <b>{target}</b>. Обновить можно в «Обслуживание → Обновление».', 'n_release_open': 'Открыть обновление',
         'n_updated': '⬆️ Панель обновлена: {target}.', 'n_update_failed': '⚠️ Обновление панели не удалось: {target}. Ход — в «Обслуживание → Обновление».',
         'n_rolled_back': '↩️ Панель откачена: {target}.',
         'b_probe': '📡 Пакеты 15 с', 'b_rotate': '🔀 Сменить порт',
@@ -457,6 +458,7 @@ TEXT = {
         'invite_wait': 'Too many attempts. Try again later.',
         'n_invite': '✉️ Invitation used: <b>{name}</b> ({iface}) now belongs to {who}.',
         'n_totp_recovery': '🔐 Sign-in to the web panel with a recovery code. Codes left: {left}.',
+        'n_release': '⬆️ A new version of the panel is out: <b>{target}</b>. Install it in Maintenance → Update.', 'n_release_open': 'Open the update',
         'n_updated': '⬆️ The panel was updated: {target}.', 'n_update_failed': '⚠️ The panel update failed: {target}. The log is under Maintenance → Update.',
         'n_rolled_back': '↩️ The panel was rolled back: {target}.',
         'b_probe': '📡 Packets 15 s', 'b_rotate': '🔀 Change port',
@@ -1972,6 +1974,9 @@ class Bot:
                 match = re.fullmatch(r'(awg[0-9]{1,2}) [\w-]+ ((?:UDP|TCP) \d+(?: (?:UDP|TCP) \d+)?) timeout', target)
                 if match:
                     self.notify(self.t('n_fw_undo', iface=match[1], ports=match[2]))
+            elif event == 'panel_release_found':          # its own switch: Maintenance -> Update
+                self.notify(self.t('n_release', target=html.escape(target))
+                            + self.insight_link('/maintenance?tab=update', self.t('n_release_open')))
             elif event in ('panel_updated', 'panel_update_failed', 'panel_rolled_back') and self.on('update'):
                 key = {'panel_updated': 'n_updated', 'panel_update_failed': 'n_update_failed', 'panel_rolled_back': 'n_rolled_back'}[event]
                 self.notify(self.t(key, target=target or '?'))

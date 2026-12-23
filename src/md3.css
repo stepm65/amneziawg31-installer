@@ -3204,6 +3204,20 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .in-verdict.in-ok{border-left-color:var(--ok)}
 @media(max-width:700px){.tm.an .an-bar input[type=search]{width:100%}}
 
+/* 1.21.1: when to look for a new release. */
+.release-check{display:grid;gap:12px}
+.release-check form{display:grid;gap:14px}
+.release-check .check-field{margin:0;align-items:flex-start}
+.release-check .check-field input{flex:none}
+.release-check small{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+.release-fields{display:grid;grid-template-columns:repeat(3,minmax(0,240px));gap:14px;align-items:start}
+.release-check form:not(:has(option[value=weekly]:checked)) .release-day{display:none}
+.release-check form:not(:has(option[value=daily]:checked,option[value=weekly]:checked)) .release-time{display:none}
+.release-check h3,.release-check .info-line,.release-check .bulk-notice,.release-fields .field{margin:0}
+@media(max-width:640px){.update-check.update-check{margin-left:auto}}
+.release-save{display:flex;justify-content:flex-end}
+@media(max-width:700px){.release-fields{grid-template-columns:1fr}}
+
 /* 1.19: the logs. */
 .lg .an-bar input:not([type=checkbox]){height:42px;width:200px;border-radius:10px;border:1px solid var(--stroke);background:var(--panel-2);color:var(--text);font:inherit;font-size:13px;padding:0 14px}
 .lg .an-bar .check-field{margin:0}
@@ -4524,6 +4538,7 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .wm-note span{color:var(--muted)}
 .tm.an .an-bar input[type=search]{border:1px solid var(--stroke);background:var(--panel-2);color:var(--text)}
 .in-verdict.in-ok{border-left-color:var(--ok)}
+.release-check small{color:var(--muted)}
 .lg .an-bar input:not([type=checkbox]){border:1px solid var(--stroke);background:var(--panel-2);color:var(--text)}
 .lg-list{border-top:1px solid var(--stroke)}
 .lg-row{border-bottom:1px solid var(--stroke)}

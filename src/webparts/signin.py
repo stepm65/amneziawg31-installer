@@ -199,6 +199,7 @@ def begin_session(request, name, auth, address, how=''):
     save_sessions()
     request.session.clear()
     request.session['authenticated']=True
+    release_signed_in()
     request.session['auth_version']=auth.get('auth_version','')
     request.session['sid']=sid
     request.session['csrf']=secrets.token_urlsafe(32)

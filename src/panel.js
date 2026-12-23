@@ -3920,3 +3920,28 @@ const awgChart = {
 
 // 1.19: filters of the analytics pages apply as soon as they change.
 for (const form of document.querySelectorAll('form[data-auto]')) form.addEventListener('change', (event) => { if (!event.target.matches('[data-logs-auto]')) form.requestSubmit(); });
+
+// 1.21.1: a newer release appears at the foot of the sidebar without a reload. Asked when a page opens and when
+// somebody returns to it, never by a timer alone: that would keep a forgotten session alive.
+{
+  const foot = document.querySelector('[data-release-watch]');
+  let asked = 0, tries = 0;
+  const ask = async () => {
+    asked = Date.now();
+    try {
+      const reply = await fetch('/api/release', { headers: { Accept: 'application/json' }, cache: 'no-store', credentials: 'same-origin' });
+      if (!reply.ok || foot.querySelector('.sidebar-update')) return;
+      const data = await reply.json();
+      if (data.html) {
+        foot.prepend(...new DOMParser().parseFromString(data.html, 'text/html').body.childNodes);
+        foot.classList.add('has-update');
+      } else if (data.busy && ++tries < 12) setTimeout(ask, 2000);
+    } catch { /* the next page asks again */ }
+  };
+  if (foot) {
+    setTimeout(ask, 1200);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && Date.now() - asked > 300000 && !foot.querySelector('.sidebar-update')) { tries = 0; ask(); }
+    });
+  }
+}
