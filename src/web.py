@@ -35,6 +35,7 @@ from panelkit import (  # noqa: F401
     traffic_scale, traffic_label, duration_text, ago, nice_time, age_text, uptime_text, csv_cell, prom_label,
     ua_short, totp_step, dtls_client_hello, certificate_pin, watchdog_script, error_translator,
     quality_figure, quality_dates, quality_total, quality_change, quality_report, quality_rows, quality_csv,
+    log_hint, log_source_name, log_alert,
 )
 from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -217,7 +218,8 @@ TG_SCHEDULES = (('0 * * * *', 'tg_s_hourly'), ('0 */6 * * *', 'tg_s_6h'), ('0 */
 READ_ONLY_OPS = frozenset({'servers', 'list', 'owners', 'status', 'diagnostics', 'history', 'host-history', 'backup-list',
                            'backup-policy', 'backup-encryption', 'backup-remote', 'telegram-status', 'audit-list',
                            'audit-search', 'logging-status', 'logs-read', 'sessions', 'db-status', 'metrics',
-                           'geo-status', 'profile-undo-info', 'client-check', 'client-network-preview', 'port-status', 'analytics'})
+                           'geo-status', 'profile-undo-info', 'client-check', 'client-network-preview', 'port-status', 'analytics',
+                           'logs-view', 'logs-text', 'logs-storage', 'logs-forward-status'})
 _REQUEST_CACHE = contextvars.ContextVar('awg31_ctl_cache', default=None)
 
 
@@ -658,7 +660,7 @@ def page(title, content, request, *, heading_action=''):
                 f'{h(label)}</a>' for key,label in section_labels.items())+'</nav>'
     subtitle = (f'{active_metadata.get("subnet","")}  ·  UDP {active_metadata.get("port","")}'
                 if scoped and active_metadata else
-                (tr(lang,'maint_page_subtitle') if is_maintenance else ''))
+                '')
     status_link = (f'<a class="top-link" href="/logout" title="{h(tr(lang,"logout"))}">{icon("logout",18)}<span>{h(tr(lang,"logout"))}</span></a>'
                    if authenticated else '')
     me = current(request) if authenticated else None
@@ -693,7 +695,7 @@ def page(title, content, request, *, heading_action=''):
     <header class="topbar"><div class="topbar-left">{nav_toggle}<a href="/" class="brand"><span class="brand-emblem">{icon('shield',18)}</span><span>AmneziaWG <b>3.1</b></span></a></div>
     <div class="topbar-right">{language_picker(request)}{theme_button(request)}{refresh_button}{status_link}</div></header>
     {nav_overlay}<div class="shell {'shell-auth' if not authenticated else ''}">{sidebar}<main class="main {'main-login' if not authenticated else ''}">
-    <div class="page-heading"><div><div class="eyebrow">{h((('СЕРВЕРЫ / ' if lang=='ru' else 'SERVERS / ')+context.upper()) if scoped else ('AWG CONSOLE / SYSTEM' if is_maintenance else 'AWG CONSOLE'+(' / '+tr(lang,'mb_board').upper() if path=='/monitor' else '')))}</div>
+    <div class="page-heading"><div><div class="eyebrow">{h((('СЕРВЕРЫ / ' if lang=='ru' else 'SERVERS / ')+context.upper()) if scoped else ('AWG CONSOLE / '+tr(lang,'nav_maintenance_short').upper() if is_maintenance else 'AWG CONSOLE'+(' / '+tr(lang,'mb_board').upper() if path=='/monitor' else '')))}</div>
     <h1>{h(title)}</h1>{f'<p class="heading-subtitle">{h(subtitle)}</p>' if subtitle else ''}{login_intro}</div>{heading_action}</div>
     {viewer_note}{conf_trial_note(request) if authenticated else ''}{server_tabs}{scope_content(request, content)}</main></div></body></html>'''
     return HTMLResponse(body, headers={
@@ -755,7 +757,7 @@ def javascript():
 
 # 1.0.3: the pages and routes live in webparts/*.py. They run here, in this module's namespace and in
 # this order (routes are matched in the order they are added), exactly as if they were written below.
-PARTS = ('zone', 'telemetry', 'signin', 'servers', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'analytics')
+PARTS = ('zone', 'telemetry', 'signin', 'servers', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'analytics', 'logs')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('webparts') / f'{_part}.py'
     exec(compile(_path.read_text(encoding='utf-8'), str(_path), 'exec'), globals())

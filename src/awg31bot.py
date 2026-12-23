@@ -38,6 +38,7 @@ PENDING_SECONDS = 300
 READ_KINDS = {'m', 'h', 's', 'cl', 'c', 'st', 'bk'}     # buttons a viewer may press: screens only
 BROADCAST = Path(os.environ.get('AWG31_BOT_BROADCAST', '/var/lib/awg31-bot/broadcast.json'))   # queued by the panel
 QUALITY_NOW = BROADCAST.with_name('quality-now.json')        # "send the quality report now", queued by the panel
+LOGS_NOW = BROADCAST.with_name('logs-now.json')              # a log to send as a file, or a test message
 BROADCAST_MAX = 1000             # characters of one message to owners
 REQUEST_PENDING_MAX = 20         # access requests waiting for an administrator at once
 REQUEST_COOLDOWN = 7 * 86400     # after a refusal, no new request for a week
@@ -222,6 +223,7 @@ TEXT = {
         'request_gone': 'Эта заявка уже обработана.', 'request_no': 'Администратор отклонил заявку на доступ.',
         'request_ok': '✅ Доступ выдан: клиент <code>{name}</code>. Ниже — ваши подключения.',
         'request_refused_admin': 'Заявка отклонена: {who}', 'request_granted_admin': '✅ Выдано: {who} → <code>{iface}/{name}</code>',
+        'logs_test': 'Пробное сообщение: так придёт ошибка службы.',
         'b_broadcast': '📣 Рассылка', 'ask_broadcast': 'Напишите сообщение для владельцев клиентов (сейчас их {n}). До 1000 символов.',
         'broadcast_preview': 'Сообщение получат владельцы: {n}.', 'b_send': '📨 Отправить', 'b_send_button': '📨 С кнопкой «Мои подключения»',
         'broadcast_long': 'Слишком длинно: не больше {n} символов.', 'broadcast_sending': 'Отправляю…',
@@ -403,6 +405,7 @@ TEXT = {
         'request_gone': 'This request was already answered.', 'request_no': 'The administrator refused your access request.',
         'request_ok': '✅ Access granted: client <code>{name}</code>. Your connections are below.',
         'request_refused_admin': 'Request refused: {who}', 'request_granted_admin': '✅ Granted: {who} → <code>{iface}/{name}</code>',
+        'logs_test': 'A test message: an error of a service will look like this.',
         'b_broadcast': '📣 Message owners', 'ask_broadcast': 'Write a message for the client owners ({n} now). Up to 1000 characters.',
         'broadcast_preview': 'Owners who get the message: {n}.', 'b_send': '📨 Send', 'b_send_button': '📨 With a “My connections” button',
         'broadcast_long': 'Too long: at most {n} characters.', 'broadcast_sending': 'Sending…',
@@ -601,6 +604,7 @@ def load_config(path=CONFIG):
             # Viewers see the menus and get notifications but cannot change anything.
             'viewers': {int(item) for item in data.get('viewers', [])} - admins,
             'digest': CRON_ALIASES.get(digest, digest), 'quality': data.get('quality') if isinstance(data.get('quality'), dict) else {},
+            'log_alerts': data.get('log_alerts') if isinstance(data.get('log_alerts'), dict) else {},
             'api_base': str(data.get('api_base') or 'https://api.telegram.org'),
             'username': str(data.get('username') or ''),
             'requests': request_settings(data.get('requests'))}
@@ -2113,6 +2117,8 @@ class Bot:
             warned.pop(key)
         self.maybe_digest(servers, snapshot)
         self.maybe_quality(servers)
+        self.queued_logs()
+        self.check_logs()
 
     def host_sample(self):
         """CPU counters, memory and the root file system, read the same way as the panel does."""
@@ -2198,6 +2204,75 @@ class Bot:
         # The loop can run a little late: look at every minute since the last check (at most three hours).
         return any(cron_due(fields, time.localtime(m * 60)) for m in range(max(int(last) + 1, minute - 180), minute + 1))
 
+    @staticmethod
+    def take_queued(path):
+        """What the panel left for the bot in this file, once; None without it."""
+        try:
+            data = json.loads(path.read_text())
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as exc:
+            log(f'cannot read {path.name}: {exc}')
+            data = None
+        with contextlib.suppress(OSError):
+            path.unlink()
+        return data if isinstance(data, dict) else None
+
+    def queued_logs(self):
+        from panelkit import log_alert
+        queued = self.take_queued(LOGS_NOW)
+        if queued is None:
+            return
+        for admin in sorted(self.config['admins']):
+            try:
+                if queued.get('test'):
+                    sample = dict(level='error', source='server:awg0', count=3, text='RTNETLINK answers: File exists')
+                    self.api.call('sendMessage', chat_id=admin, parse_mode='HTML', disable_web_page_preview=True,
+                                  text=self.t('logs_test') + '\n\n' + log_alert([sample], 0, self.config['lang']))
+                else:
+                    name = time.strftime('awg31-logs-%Y%m%dT%H%M%SZ.txt', time.gmtime(self.clock()))
+                    self.api.send_file('sendDocument', 'document', admin, name, str(queued.get('text') or '-').encode(), '')
+            except BotError as exc:
+                log(f'cannot send the logs to {admin}: {exc}')
+
+    def check_logs(self):
+        """1.19: errors of the services for the administrators; the same line again only after the chosen time."""
+        settings = self.config.get('log_alerts') or {}
+        if settings.get('enabled') is not True:
+            self.state.pop('logs_at', None)
+            return
+        from panelkit import log_alert
+        now = self.clock()
+        since = self.state.get('logs_at')
+        if since is None:                          # just switched on: from now on
+            self.state['logs_at'] = now
+            return
+        try:
+            entries = self.ctl('logs-errors', {'since': since, 'level': settings.get('level', 'error')})['entries']
+        except BotError as exc:
+            log(f'service logs: {exc}')            # asked again in a minute, from the same place
+            return
+        repeat = settings.get('repeat') if settings.get('repeat') in (3600, 21600, 86400) else 21600
+        told = {k: v for k, v in self.state.get('logs_told', {}).items() if now - v < repeat}
+        fresh = []
+        for entry in entries:
+            since = max(since, entry['at'])
+            # Numbers differ from line to line (process IDs, times): the words decide whether it is the same.
+            key = entry['source'] + ' ' + re.sub(r'[0-9]+', '#', entry['text'])[:160]
+            if key not in told:
+                told[key] = now
+                fresh.append(entry)
+        self.state['logs_at'], self.state['logs_told'] = since, dict(list(told.items())[-200:])
+        if not fresh:
+            return
+        quiet = settings.get('quiet') is True and not 8 <= time.localtime(now).tm_hour < 22
+        for admin in sorted(self.config['admins']):
+            try:
+                self.api.call('sendMessage', chat_id=admin, text=log_alert(fresh, len(fresh) - 5, self.config['lang']), parse_mode='HTML',
+                              disable_web_page_preview=True, disable_notification=quiet)
+            except BotError as exc:
+                log(f'cannot notify {admin}: {exc}')
+
     def maybe_quality(self, servers):
         """1.19: the report on link quality, on its own schedule or when the panel asks for it. Administrators only."""
         settings = self.config.get('quality') or {}
@@ -2205,17 +2280,8 @@ class Bot:
             due = self.schedule_due('quality_minute', str(settings.get('schedule') or 'off') if settings.get('enabled') is True else 'off')
         except ValueError:
             due = False
-        try:
-            queued = json.loads(QUALITY_NOW.read_text())
-            QUALITY_NOW.unlink()
-        except FileNotFoundError:
-            queued = None
-        except (OSError, ValueError) as exc:
-            log(f'cannot read the queued report: {exc}')
-            queued = None
-            with contextlib.suppress(OSError):
-                QUALITY_NOW.unlink()
-        if isinstance(queued, dict):
+        queued = self.take_queued(QUALITY_NOW)
+        if queued is not None:
             settings, due = queued, True
         if due:
             self.send_quality(servers, settings)

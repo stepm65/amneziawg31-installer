@@ -3856,6 +3856,25 @@ def client_import_row(con):
     return {'ok': True, 'name': name, 'ip': address, 'interface': IFACE}
 
 
+def history_clean(con):
+    """1.19: records of connections or of traffic older than some days; with "dry" only how many there are.
+    The limits of the clients count from their own totals, so removed samples change only the charts."""
+    data = read_json()
+    tables = {'connections': (('sessions', 'last_seen'), ('link_events', 'at')), 'traffic': (('traffic_samples', 'measured_at'), ('client_traffic', 'hour'))}
+    if data.get('dry'):
+        return {kind: {'rows': sum(con.execute(f'SELECT COUNT(*) FROM {t}').fetchone()[0] for t, _ in found),
+                       'oldest': min((v for t, c in found if (v := con.execute(f'SELECT MIN({c}) FROM {t}').fetchone()[0])), default=0)}
+                for kind, found in tables.items()}
+    kind, days = data.get('kind'), data.get('days')
+    if kind not in tables or type(days) is not int or not 0 <= days <= 365: raise ValueError('Invalid clean-up request')
+    limit, removed = int(_time.time()) - days * 86400, 0
+    with con:
+        for table, column in tables[kind]:
+            open_only = ' AND ended<>0' if table == 'sessions' else ''          # a connection still open stays
+            removed += con.execute(f'DELETE FROM {table} WHERE {column}<=?{open_only}', (limit,)).rowcount
+    return {'ok': True, 'removed': removed}
+
+
 def client_history_adopt(con):
     """The moved client's measurements, incidents and connection log, read from its former server's database.
     Not in any sudo list: awg31mgr client-move asks before it deletes the client there."""
@@ -6878,7 +6897,7 @@ def main():
     if len(sys.argv) != 2 or sys.argv[1] not in ('init','status','list','add','download','enable','disable','delete','delete-batch','client-network','client-extra','client-policy','settings','sample','history','add-batch','sessions',
                                                     'client-rename','client-rekey','client-batch','client-invite','invite-redeem',
                                                     'sub-token','sub-fetch','rotate','rotate-schedule','mask-apply','probe',
-                                                    'client-export','client-import','client-adopt','watch-set','owner-sync','import-batch','client-history','analytics',
+                                                    'client-export','client-import','client-adopt','watch-set','owner-sync','import-batch','client-history','analytics','history-clean',
                                                     'once-link','once-fetch','db-maintain','metrics',
                                                     'client-routing','routing-refresh','share-set','routing-check',
                                                     'routing-templates','routing-batch','routing-services','overview','reserve-ips','monitor-set','client-check','client-mtu','client-network-preview'):
@@ -6982,6 +7001,7 @@ def main():
                 elif op == 'overview': result = overview_data(con)
                 elif op == 'sessions': result = client_sessions(con)
                 elif op == 'client-history': result = client_history(con)
+                elif op == 'history-clean': result = history_clean(con)
                 elif op == 'analytics': result = analytics(con, read_json())
                 elif op == 'once-link': result = once_link(con)
                 elif op == 'once-fetch': result = once_fetch(con)

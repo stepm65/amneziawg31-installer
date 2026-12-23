@@ -1835,34 +1835,22 @@ const awgChart = {
 // Maintenance → Logs: refresh the journal every 5 seconds while the box is ticked.
 (() => {
   'use strict';
-  const form = document.querySelector('[data-logs-form]');
-  const view = document.querySelector('[data-log-view]');
+  // 1.19: the feed is fetched as the page itself, so the filters and the words stay the panel's own.
   const auto = document.querySelector('[data-logs-auto]');
-  const count = document.querySelector('[data-log-count]');
-  if (!form || !view || !auto) return;
+  if (!auto) return;
   let timer = null;
-  const pinnedToBottom = () => view.scrollHeight - view.scrollTop - view.clientHeight < 24;
+  const stop = () => { clearInterval(timer); timer = null; };
   const load = async () => {
-    const params = new URLSearchParams(new FormData(form));
-    params.delete('tab');
-    view.classList.add('is-loading');
+    const old = document.querySelector('[data-log-live]');
+    if (document.hidden || document.querySelector('dialog[open]') || old.querySelector('details[open]')) return;
     try {
-      const reply = await fetch(`/api/logs?${params}`, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
-      const data = await reply.json();
-      if (!reply.ok) throw new Error(data.error || reply.statusText);
-      const stick = pinnedToBottom();
-      view.textContent = data.lines.join('\n') || view.dataset.empty || '';
-      if (count) count.textContent = count.textContent.replace(/[0-9]+/, String(data.lines.length));
-      if (stick) view.scrollTop = view.scrollHeight;
-    } catch (error) {
-      auto.checked = false; stop();
-    } finally {
-      view.classList.remove('is-loading');
-    }
+      const reply = await fetch(location.href, {cache: 'no-store'});
+      const fresh = reply.ok && new DOMParser().parseFromString(await reply.text(), 'text/html').querySelector('[data-log-live]');
+      if (!fresh) throw new Error(String(reply.status));
+      old.replaceWith(document.adoptNode(fresh));
+    } catch { auto.checked = false; stop(); }
   };
-  const stop = () => { if (timer) { clearInterval(timer); timer = null; } };
-  auto.addEventListener('change', () => { stop(); if (auto.checked) { load(); timer = setInterval(load, 5000); } });
-  view.scrollTop = view.scrollHeight;
+  auto.addEventListener('change', () => { stop(); if (auto.checked) { load(); timer = setInterval(load, 10000); } });
 })();
 
 // Clients table: sort by any column; a second click reverses; the choice is remembered in this browser.
@@ -3931,4 +3919,4 @@ const awgChart = {
 })();
 
 // 1.19: filters of the analytics pages apply as soon as they change.
-for (const form of document.querySelectorAll('form[data-auto]')) form.addEventListener('change', () => form.requestSubmit());
+for (const form of document.querySelectorAll('form[data-auto]')) form.addEventListener('change', (event) => { if (!event.target.matches('[data-logs-auto]')) form.requestSubmit(); });

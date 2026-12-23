@@ -32,9 +32,17 @@ def ui(tmp_path, monkeypatch):
         if op=='audit-list':return {'entries':[{'timestamp':'2026-11-13T01:00Z','event':'backup_created','target':'awg0'}]}
         if op=='audit-search':return {'entries':[{'timestamp':'2026-11-13T01:00Z','event':'backup_created','target':'awg0'}],
                                       'total':1,'page':1,'pages':1,'size':50,'events':['backup_created','login_failed']}
+        if op=='logs-view':
+            entry={'at':1797985000,'first':1797984000,'source':'server:awg0','level':'error','text':'RTNETLINK answers: File exists','detail':'','count':2}
+            return {'entries':[entry,dict(entry,level='warning',count=1),dict(entry,level='info',count=1,source='panel')],'more':0,'cut':False,'usage':4096,
+                    'errors':2,'warnings':1,'error_sources':['server:awg0'],'last_error':{'at':1797985000,'source':'server:awg0'}}
+        if op=='logs-storage':
+            return {'journal':{'bytes':4096,'oldest':1797000000,'free':{'168':0,'24':0,'1':0},'mb':0,'days':0},'audit':{'bytes':10,'rows':1,'oldest':'','old':0},
+                    'connections':{'rows':0,'oldest':0},'traffic':{'rows':0,'oldest':0},
+                    'settings':{'history':False,'retention_days':30,'masking':'partial','traffic_days':32,'client_traffic_days':62}}
+        if op=='logs-forward-status':return {'enabled':False}
         if op=='logging-status':return {'settings':{'history':False,'retention_days':30,'masking':'partial'},
                                         'debug':{'enabled':False,'until':0,'available':True}}
-        if op=='logs-read':return {'source':data.get('source'),'level':data.get('level'),'lines':['2026-11-20T10:00:00 uvicorn[1]: started']}
         if op=='sessions':return {'name':data.get('name'),'sessions':[],'history':False,'retention_days':30,'masking':'partial'}
         if op=='servers':return {'servers':[{'interface':'awg0','subnet':'10.77.10.0/24','port':45678,'clients':0,'running':True}]}
         if op=='list':return {'interface':'awg0','subnet':'10.77.10.0/24','server_ip':'10.77.10.1',
@@ -76,9 +84,8 @@ def test_app_sidebar_sections_are_grouped_no_top_kernel(ui):
 def test_diagnostics_cards_health_and_no_duplicate_title(ui):
     _,client,calls=ui
     html=client.get('/maintenance').text
-    assert html.count('<h1>Обслуживание</h1>')==1
+    assert html.count('<h1>Состояние</h1>')==1 and 'AWG CONSOLE / ОБСЛУЖИВАНИЕ' in html
     assert '<h2>Обслуживание и безопасность</h2>' not in html
-    assert 'Диагностика, резервные копии и управление доступом' in html
     assert html.count('class="diag-row ') == 5
     assert '<strong>4 / 5</strong>' in html
     assert '7.0.0-43-generic' in html

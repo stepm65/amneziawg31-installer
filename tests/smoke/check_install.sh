@@ -274,6 +274,40 @@ echo '{"interface":"awg0","names":["team-01","team-02"],"action":"disable"}' | p
 awg show awg0 peers | wc -l | grep -qx 3 || fail 'bulk disable did not remove the peers'
 echo '{"interface":"awg0","names":["team-01","team-02"],"action":"enable"}' | panel_mgr client-batch | grep -q '"enabled": \["team-01", "team-02"\]' \
   || fail 'bulk enable failed'
+
+step 'Logs: the real journal, a limit, clean-up and forwarding to a syslog server'
+echo '{"source":"all","level":"all","hours":24}' | panel_mgr logs-view | python3 -c '
+import json,sys
+r=json.load(sys.stdin); found={e["source"] for e in r["entries"]}
+assert {"panel","server:awg0"} <= found, found
+assert r["usage"] > 0, r["usage"]'
+echo '{}' | panel_mgr logs-storage | python3 -c '
+import json,sys
+r=json.load(sys.stdin); assert r["journal"]["bytes"] > 0 and r["journal"]["oldest"] > 0 and r["audit"]["rows"] > 0, r'
+if echo '{"what":"journal","keep":168}' | panel_mgr logs-clean >/dev/null 2>&1; then fail 'the journal was cleaned without the panel password'; fi
+echo '{"mb":300,"days":60}' | "$MGR" logs-limits >/dev/null
+grep -q '^SystemMaxUse=300M$' /etc/systemd/journald.conf.d/90-awg31.conf || fail 'no journal limit written'
+systemctl is-active --quiet systemd-journald.service || fail 'journald did not come back'
+echo '{"what":"journal","keep":168}' | "$MGR" logs-clean | grep -q '"ok": true' || fail 'journal clean-up failed'
+grep -q 'logs_cleaned' /var/log/awg31-panel/audit.jsonl || fail 'the clean-up is not in the audit log'
+python3 - >/tmp/awg31-syslog.txt 2>&1 <<'PY' &
+import socket
+s = socket.create_server(('127.0.0.1', 15514)); s.settimeout(120)
+for _ in range(2):
+    c, _a = s.accept()
+    while data := c.recv(65536): print(data.decode(), end='', flush=True)
+PY
+syslog_pid=$!
+sleep 1
+echo '{"host":"127.0.0.1","port":15514,"proto":"tcp","level":"all","sources":["panel","vpn","audit"],"test":true}' | "$MGR" logs-forward-set >/dev/null
+echo '{"host":"127.0.0.1","port":15514,"proto":"tcp","level":"all","sources":["panel","vpn","audit"]}' | "$MGR" logs-forward-set >/dev/null
+systemctl restart awg31-panel.service
+wait "$syslog_pid" || { cat /tmp/awg31-syslog.txt; echo '{}' | "$MGR" logs-forward-status; fail 'the sampler did not forward the logs'; }
+grep -q 'test message' /tmp/awg31-syslog.txt || fail 'no test message at the syslog server'
+grep -q 'awg31-panel - - - ' /tmp/awg31-syslog.txt && grep -q 'awg31-audit - - - event=' /tmp/awg31-syslog.txt || fail "forwarded lines are missing: $(cat /tmp/awg31-syslog.txt)"
+echo '{"off":true}' | "$MGR" logs-forward-set >/dev/null
+[[ ! -e /etc/awg31-panel/log-forward.json ]] || fail 'forwarding is still on'
+for _ in $(seq 1 30); do curl -fs http://127.0.0.1:18080/health >/dev/null 2>&1 && break; sleep 1; done
 echo '{"interface":"awg0","names":["team-03"],"action":"extend","days":30}' | panel_mgr client-batch | grep -q '"no_expiry"' \
   || fail 'a client without expiry was extended'
 old_key="$("$MGR" list <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; print({c["name"]:c["public_key"] for c in json.load(sys.stdin)["clients"]}["team-03"])')"

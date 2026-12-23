@@ -304,7 +304,9 @@ def test_panel_logs_pages(monkeypatch, tmp_path):
         return {'servers': {'servers': [{'interface': 'awg0'}]},
                 'logging-status': {'settings': {'history': True, 'retention_days': 30, 'masking': 'partial'},
                                    'debug': {'enabled': True, 'until': 1795000000, 'available': True}},
-                'logs-read': {'lines': ['2026-11-20 uvicorn: =cmd started <b>']},
+                'logs-view': {'entries': [{'at': 1795000000, 'first': 1795000000, 'source': 'server:awg0', 'level': 'error', 'text': '=cmd started <b>', 'detail': '', 'count': 1}],
+                              'more': 0, 'cut': False, 'usage': 1, 'errors': 1, 'warnings': 0, 'error_sources': ['server:awg0'], 'last_error': None},
+                'logs-text': {'lines': ['2026-11-20 uvicorn: =cmd started <b>']},
                 'audit-search': {'entries': [{'timestamp': '2026-11-20T10:00:00', 'event': 'client_added', 'target': '=HYPERLINK("x")'}],
                                  'total': 1, 'page': 1, 'pages': 1, 'events': ['client_added']},
                 'support-report': {'name': 'awg31-support-20261120T100000Z.tar.gz', 'data': base64.b64encode(report.getvalue()).decode()},
@@ -316,15 +318,13 @@ def test_panel_logs_pages(monkeypatch, tmp_path):
     from fastapi.testclient import TestClient
     client = TestClient(web.app)
     client.post('/login', data={'password': 'testpassword1234'})
-    page = client.get('/maintenance?tab=logs&source=server:awg0&level=error&lines=500&query=handshake')
-    assert page.status_code == 200 and '=cmd started &lt;b&gt;' in page.text and 'Сервер awg0 (awg-quick)' in page.text
-    assert ('logs-read', {'source': 'server:awg0', 'level': 'error', 'lines': 500, 'query': 'handshake'}) in calls
+    page = client.get('/maintenance?tab=logs&source=server:awg0&level=error&hours=168&query=handshake')
+    assert page.status_code == 200 and '=cmd started &lt;b&gt;' in page.text and 'awg-quick@awg0' in page.text
+    assert ('logs-view', {'source': 'server:awg0', 'level': 'error', 'hours': 168, 'query': 'handshake', 'since': 0}) in calls
     debug = client.get('/maintenance?tab=debug')                                       # 0.39: its own part
     assert 'Включена до' in debug.text and 'value="0">Выключить сейчас' in debug.text
-    odd = client.get('/maintenance?tab=logs&source=;rm&lines=7&level=x')
-    assert ('logs-read', {'source': 'panel', 'level': 'all', 'lines': 200, 'query': ''}) in calls and odd.status_code == 200
-    api = client.get('/api/logs?source=bot')
-    assert api.json()['lines'] == ['2026-11-20 uvicorn: =cmd started <b>']
+    odd = client.get('/maintenance?tab=logs&source=;rm&hours=7&level=x')
+    assert ('logs-view', {'source': 'all', 'level': 'all', 'hours': 24, 'query': '', 'since': 0}) in calls and odd.status_code == 200
     text = client.get('/maintenance/logs/download?source=kernel')
     assert text.headers['content-type'].startswith('text/plain') and 'attachment; filename="awg31-kernel-' in text.headers['content-disposition']
     token = __import__('re').search(r'name="csrf" value="([^"]+)"', debug.text).group(1)

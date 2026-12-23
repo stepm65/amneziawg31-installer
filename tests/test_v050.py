@@ -46,7 +46,7 @@ def test_the_panel_shows_controller_errors_in_its_language(ui):
         raise RuntimeError('Расписание: неизвестный часовой пояс')
     app.ctl = refuse
     client.cookies.set('awg31_lang', 'en')
-    reply = client.get('/api/logs')
+    reply = client.get('/api/update-status')
     assert reply.status_code == 400 and reply.json() == {'error': 'Schedule: unknown time zone'}
 
 

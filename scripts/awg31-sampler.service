@@ -8,6 +8,8 @@ User=root
 ExecStart=/usr/local/sbin/awg31mgr sample-all
 ExecStartPost=-/usr/bin/timeout 45s /usr/local/sbin/awg31mgr monitor-all
 ExecStartPost=-/usr/bin/timeout 40s /usr/bin/python3 /usr/local/libexec/awg31/scripts/awg31-firewall.py monitor
+# 1.19: only when forwarding to a syslog server is on.
+ExecStartPost=-/usr/bin/timeout 30s /bin/sh -c 'test ! -f /etc/awg31-panel/log-forward.json || exec /usr/local/sbin/awg31mgr logs-forward'
 PrivateTmp=true
 ProtectHome=true
 NoNewPrivileges=true

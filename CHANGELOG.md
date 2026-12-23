@@ -9,9 +9,14 @@ What is new in each release. The release script puts the section of its version 
 - **Comparison of periods:** 7, 30, 90 days or a year against the same time before: availability, round-trip time, loss, interruptions, for everything and for each client.
 - **Heat map:** clients by day for the round-trip time, loss or availability. A client opens by the hour and day of the week, with its worst time of day in words.
 - **Report on link quality in Telegram** for the bot's administrators: on a schedule or at once, with a preview, for one group or all, with a CSV file if you want it. The traffic report stays as it was.
+- **Service logs are one feed:** all services together, a period, levels in colour, equal lines joined. Known errors come with an explanation. Earlier lines can be hidden, the choice downloaded or sent to Telegram.
+- **Storage and clean-up of the logs:** how much the system journal, the audit log, the connection and the traffic history take. A limit of size and age for the system journal, and manual clean-up. Only entries older than 30 days leave the audit log, and a note of the clean-up always stays in it. Cleaning these two needs the panel password.
+- **Forwarding to a log server** (syslog, RFC 5424) over TLS, TCP or UDP. After an outage sending goes on from the same place. Keys, tokens and addresses are masked.
+- **Errors of the services in Telegram** for the bot's administrators: the level, how often the same error repeats, silent at night.
 - The rating and the comparison download as CSV.
 - Interruptions are now kept by day for 400 days. The last month is counted from the measurements after the update.
-- **Fixed:** Settings, Network map, Sites and Network health had no heading. In Monitoring the heading now names the open section.
+- **Fixed:** Settings, Network map, Sites and Network health had no heading. In Monitoring and Maintenance the heading now names the open section.
+- **Fixed:** the audit log did not show who did it.
 
 ## [1.18.0] — 2026-12-22
 

@@ -5,63 +5,17 @@
 
 
 # ------------------------------------------------------------------ 0.14: logs, connection history, masking
-LOG_SOURCE_KEYS = ('panel', 'bot', 'helper', 'sampler', 'backup', 'kernel-check', 'kernel')
-LOG_LINE_CHOICES = (100, 200, 500, 1000)
-
-
 def utc_minute(stamp):
     try: return datetime.fromtimestamp(int(stamp), timezone.utc).strftime('%Y-%m-%d %H:%M')
     except (TypeError, ValueError, OverflowError, OSError): return '—'
 
 
-def log_query(request):
-    """The viewer's choices from the query string, checked the same way the controller checks them."""
-    params = request.query_params
-    source = params.get('source', 'panel')
-    if source not in LOG_SOURCE_KEYS and not re.fullmatch(r'server:awg(?:0|[1-9][0-9]?)', source): source = 'panel'
-    level = params.get('level', 'all')
-    if level not in ('error', 'warning', 'all'): level = 'all'
-    try: lines = int(params.get('lines', 200))
-    except ValueError: lines = 200
-    if lines not in LOG_LINE_CHOICES: lines = 200
-    query = ''.join(c for c in params.get('query', '')[:100] if ord(c) >= 32)
-    return {'source': source, 'level': level, 'lines': lines, 'query': query}
-
-
-def logs_tab(request, t, lang, part='services'):
-    choice = log_query(request)
+def logs_tab(request, t, lang, part='connections'):
     status = ctl('logging-status', {})
     settings, debug = status.get('settings', {}), status.get('debug', {})
-    servers = [s.get('interface') for s in server_list() if isinstance(s, dict)]
-    try:
-        lines = ctl('logs-read', choice).get('lines', [])
-        log_error = ''
-    except RuntimeError as exc:
-        lines, log_error = [], controller_message(lang_of(request), exc)
-    sources = [(key, t('log_src_' + key.replace('-', '_'))) for key in LOG_SOURCE_KEYS] + \
-              [(f'server:{iface}', t('log_src_server').format(iface=iface)) for iface in servers]
     def options(pairs, current):
         return ''.join(f'<option value="{h(value)}"{" selected" if str(value) == str(current) else ""}>{h(label)}</option>'
                        for value, label in pairs)
-    viewer = f'''<section class="logs-card">
-      <h3>{icon('logs', 18)}{h(t('logs_view'))}</h3>
-      <p class="logs-warning">{icon('info', 16)}{h(t('logs_view_hint'))}</p>
-      <form class="logs-filter" method="get" action="/maintenance" data-logs-form>
-        <input type="hidden" name="tab" value="logs">
-        <label><span>{h(t('logs_source'))}</span><select name="source">{options(sources, choice['source'])}</select></label>
-        <label><span>{h(t('logs_level'))}</span><select name="level">{options((('all', t('logs_level_all')), ('warning', t('logs_level_warning')), ('error', t('logs_level_error'))), choice['level'])}</select></label>
-        <label><span>{h(t('logs_lines'))}</span><select name="lines">{options(((n, str(n)) for n in LOG_LINE_CHOICES), choice['lines'])}</select></label>
-        <label class="logs-search"><span>{h(t('logs_search'))}</span><input name="query" value="{h(choice['query'])}" maxlength="100" autocomplete="off" spellcheck="false"></label>
-        <div class="logs-buttons">
-          <button class="btn btn-primary" type="submit">{icon('search', 16)}{h(t('logs_show'))}</button>
-          <button class="btn btn-secondary" type="submit" formaction="/maintenance/logs/download">{icon('download', 16)}{h(t('logs_download'))}</button>
-          <label class="logs-auto"><input type="checkbox" data-logs-auto><span>{h(t('logs_auto'))}</span></label>
-        </div>
-      </form>
-      {f'<p class="error-message">{h(log_error)}</p>' if log_error else ''}
-      <pre class="log-view" data-log-view tabindex="0" aria-label="{h(t('logs_view'))}">{h(chr(10).join(lines)) or h(t('logs_empty'))}</pre>
-      <p class="logs-count" data-log-count>{h(t('logs_count').format(n=len(lines)))}</p>
-    </section>'''
     masking = settings.get('masking', 'partial')
     history_form = f'''<section class="logs-card">
       <h3>{icon('clock', 18)}{h(t('logs_history'))}</h3>
@@ -91,7 +45,7 @@ def logs_tab(request, t, lang, part='services'):
       <p class="logs-warning">{icon('alert', 16)}{h(t('logs_debug_warning'))}</p>
       <p class="info-line">{h(t('logs_debug_hint'))}</p>
       <form method="post" action="/maintenance/logs/debug" class="tg-actions">{csrf(request)}{debug_button}
-        <a class="btn btn-secondary" href="/maintenance?tab=logs&amp;source=kernel">{h(t('logs_debug_view'))}</a></form>
+        <a class="btn btn-secondary" href="/maintenance?tab=logs&amp;source=kernel&amp;hours=1">{h(t('logs_debug_view'))}</a></form>
     </section>'''
     report_card = f'''<section class="logs-card">
       <h3>{icon('archive', 18)}{h(t('logs_report'))}</h3>
@@ -100,8 +54,7 @@ def logs_tab(request, t, lang, part='services'):
         <button class="btn btn-secondary" type="submit">{icon('download', 16)}{h(t('logs_report_button'))}</button></form>
     </section>'''
     if part == 'connections': inner = history_form + database_card(request, t, lang)
-    elif part == 'debug': inner = debug_card + report_card
-    else: inner = viewer
+    else: inner = debug_card + report_card
     return f'<div class="logs-workspace">{inner}</div>'
 
 
@@ -448,24 +401,6 @@ def update_status_api(request: Request):
     return JSONResponse({'state': status.get('state') or {}, 'running': bool(status.get('running')),
                          'log': status.get('log', ''), 'version': status.get('version', '')},
                         headers={'Cache-Control': 'no-store'})
-
-
-@app.get('/api/logs')
-def logs_api(request: Request):
-    require_auth(request)
-    try: return JSONResponse(ctl('logs-read', log_query(request)), headers={'Cache-Control': 'no-store'})
-    except RuntimeError as exc: return JSONResponse({'error': controller_message(lang_of(request), exc)}, status_code=400)
-
-
-@app.get('/maintenance/logs/download')
-def logs_download(request: Request):
-    require_auth(request)
-    choice = log_query(request)
-    try: lines = ctl('logs-read', choice).get('lines', [])
-    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'maintenance_error'), exc)
-    name = f"awg31-{choice['source'].replace(':', '-')}-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}.txt"
-    return Response('\n'.join(lines) + '\n', media_type='text/plain; charset=utf-8',
-                    headers={'Content-Disposition': f'attachment; filename="{name}"', 'Cache-Control': 'no-store'})
 
 
 @app.post('/maintenance/logs/settings')

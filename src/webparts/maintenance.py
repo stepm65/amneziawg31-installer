@@ -18,7 +18,7 @@ MAINT_GROUPS = (
                                          ('telegram', 'maint_telegram'), ('telegram-requests', 'maint_p_tg_requests'),
                                          ('telegram-broadcast', 'maint_p_tg_broadcast'))),
     ('logs', 'maint_g_logs', 'logs', (('audit', 'maint_audit'), ('logs', 'maint_p_services'), ('connections', 'maint_p_connections'),
-                                      ('debug', 'maint_p_debug'))),
+                                      ('debug', 'maint_p_debug'), ('log-storage', 'maint_p_storage'), ('log-forward', 'maint_p_forward'))),
     ('update', 'maint_g_update', 'arrow-up', (('update', 'maint_p_version'), ('rollback', 'maint_p_rollback'))),
 )
 MAINT_ALIASES = {'system': 'diagnostics'}
@@ -26,9 +26,9 @@ MAINT_ALIASES = {'system': 'diagnostics'}
 MAINT_SPLIT = {'backups': ('backups', 'copies'), 'backup-schedule': ('backups', 'schedule'), 'backup-encryption': ('backups', 'encryption'),
                'security': ('security', 'signin'), 'sessions': ('security', 'sessions'),
                'telegram': ('telegram', 'settings'), 'telegram-requests': ('telegram', 'requests'), 'telegram-broadcast': ('telegram', 'broadcast'),
-               'logs': ('logs', 'services'), 'connections': ('logs', 'connections'), 'debug': ('logs', 'debug'),
+               'connections': ('logs', 'connections'), 'debug': ('logs', 'debug'),
                'update': ('update', 'version'), 'rollback': ('update', 'rollback')}
-MAINT_FIRST = {'backups': 'copies', 'security': 'signin', 'telegram': 'settings', 'logs': 'services', 'update': 'version'}
+MAINT_FIRST = {'backups': 'copies', 'security': 'signin', 'telegram': 'settings', 'update': 'version'}
 MAINTENANCE_TABS = tuple((key, label, glyph) for _, _, glyph, parts in MAINT_GROUPS for key, label in parts)
 
 
@@ -121,7 +121,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
         'audit':'maint_audit_hint','import':'maint_import_hint',
         'accounts':'maint_accounts_hint','metrics':'maint_metrics_hint',
         'telegram':'maint_telegram_hint','telegram-requests':'maint_p_tg_requests_hint','telegram-broadcast':'maint_p_tg_broadcast_hint',
-        'logs':'maint_logs_hint','connections':'maint_p_connections_hint','debug':'maint_p_debug_hint',
+        'logs':'maint_logs_hint','connections':'maint_p_connections_hint','debug':'maint_p_debug_hint','log-storage':'maint_p_storage_hint','log-forward':'maint_p_forward_hint',
         'update':'maint_update_hint','rollback':'maint_p_rollback_hint'}
     section_title=next(t(label) for key,label,_ in MAINTENANCE_TABS if key==tab)
     page_tab,part=MAINT_SPLIT.get(tab,(tab,''))
@@ -426,8 +426,10 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                 body+=telegram_extras(request,t,bot)
         elif tab=='import':
             body+=import_tab(request,t)
-        elif tab=='logs':
+        elif page_tab=='logs' and part:
             body+=logs_tab(request,t,lang,part)
+        elif tab in ('logs','log-storage','log-forward'):
+            body+=lg_page(request,tab)
         elif tab=='update':
             body+=update_tab(request,t,lang,part)
         elif tab=='audit':
@@ -437,7 +439,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
     if part and page_tab in ('backups','security','telegram'):
         body=body[:start]+pick_part(body[start:],part,MAINT_FIRST[page_tab])
     body+='</div></div>'
-    return page(t('nav_maintenance_short'),body,request)
+    return page(t(group[1]),body,request)
 
 
 @app.post('/maintenance/backup')

@@ -60,7 +60,7 @@ def test_ports_scope_and_access(ui, monkeypatch):
 def test_diagnostics_is_one_grouped_list_and_privileged_actions_unchanged(ui):
     _, client, calls = ui
     html = client.get('/maintenance?tab=diagnostics').text
-    assert '<h1>Обслуживание</h1>' in html
+    assert '<h1>Состояние</h1>' in html
     assert '<h2>Диагностика</h2>' in html
     assert 'class="diag-list"' in html
     assert 'class="diag-row ' in html

@@ -78,6 +78,11 @@ rm -f /etc/systemd/system/awg31-network.service /etc/systemd/system/awg31-panel.
 systemctl daemon-reload >/dev/null 2>&1 || :
 systemctl reset-failed 'awg31-*' >/dev/null 2>&1 || :
 rm -f /etc/sudoers.d/awg31-panel /etc/sudoers.d/awg31-bot /etc/logrotate.d/awg31-panel /etc/sysctl.d/96-awg31-ipv4.conf /etc/sysctl.d/96-awg31-network.conf
+# 1.19: the limit of the system journal, if the panel set one.
+if [[ -f /etc/systemd/journald.conf.d/90-awg31.conf ]]; then
+    rm -f /etc/systemd/journald.conf.d/90-awg31.conf
+    systemctl restart systemd-journald.service >/dev/null 2>&1 || :
+fi
 rm -f /usr/local/sbin/awg31ctl /usr/local/sbin/awg31mgr /usr/local/sbin/awg31admin.py /usr/local/sbin/awg31helper /usr/local/bin/awg31
 rm -rf /opt/awg31-panel /usr/local/libexec/awg31
 # Answers of an interrupted installation (they may hold the password and the bot token).

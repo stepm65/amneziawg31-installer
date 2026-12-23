@@ -466,3 +466,54 @@ def quality_csv(clients, lang, group=''):
     head, rows = quality_rows([c for c in clients if not group or c['group'] == group], lang)
     quote = lambda value: '"' + str(csv_cell(value)).replace('"', '""') + '"'
     return '\r\n'.join(';'.join(quote(v) for v in row) for row in [head, *rows]) + '\r\n'
+
+
+# ---- 1.19: what known lines of the logs mean. (pattern, where to look, Russian, English)
+LOG_HINTS = tuple((re.compile(pattern, re.I), place, ru, en) for pattern, place, ru, en in (
+    (r'RTNETLINK answers: File exists', 'issues', 'Такой маршрут или адрес на сервере уже есть: его добавил другой интерфейс или прежний запуск. Проверьте пересечения сетей.',
+     'The server already has this route or address: another interface or an earlier start added it. Check for overlapping networks.'),
+    (r'Address already in use', 'ports', 'Порт занят другой программой. Выберите для сервера другой UDP-порт или освободите этот.',
+     'Another program holds the port. Choose another UDP port for the server or free this one.'),
+    (r'Unknown device type|Protocol not supported|module amneziawg not found|Module amneziawg not found', 'checks', 'Модуль ядра AmneziaWG не загружен или не подходит к этому ядру.',
+     'The AmneziaWG kernel module is not loaded or does not fit this kernel.'),
+    (r'No space left on device', 'storage', 'На диске нет места. Очистите журналы или старые резервные копии.', 'The disk is full. Clean up the logs or old backups.'),
+    (r'terminated by other getUpdates|\b409\b.*Conflict|Conflict: ', 'telegram', 'С этим токеном работает ещё одна копия бота. Остановите её или выпустите новый токен в @BotFather.',
+     'Another copy of the bot uses this token. Stop it or issue a new token in @BotFather.'),
+    (r'getUpdates.*Unauthorized|Unauthorized.*getUpdates', 'telegram', 'Telegram не принимает токен: он отозван или введён с ошибкой.', 'Telegram does not accept the token: it was revoked or typed wrong.'),
+    (r'getUpdates', 'telegram', 'Бот не смог связаться с Telegram и повторит попытку сам. Если это продолжается, проверьте доступ сервера к api.telegram.org.',
+     'The bot could not reach Telegram and will retry by itself. If it goes on, check that the server can reach api.telegram.org.'),
+    (r'Handshake for peer .* did not complete', '', 'Клиент не ответил: он выключен, без интернета или UDP до него не доходит. Само по себе это не ошибка сервера.',
+     'The client did not answer: it is off, offline or UDP does not reach it. By itself this is not a fault of the server.'),
+    (r'Invalid MAC of handshake|Invalid handshake initiation|Invalid header', '', 'Пришёл пакет с другим ключом или параметрами обфускации. Если такой клиент у вас есть, выдайте ему конфигурацию заново.',
+     'A packet came with another key or other obfuscation parameters. If it is your client, issue its configuration again.'),
+    (r'name resolution|Name or service not known|No address associated with hostname', '', 'Сервер не смог узнать адрес по имени. Проверьте DNS на сервере.', 'The server could not resolve a name. Check DNS on the server.'),
+    (r'certificate verify failed', '', 'Сертификат другой стороны не прошёл проверку: он самоподписанный, просрочен или выдан на другое имя.',
+     'The certificate of the other side failed the check: it is self-signed, expired or issued for another name.'),
+    (r'Out of memory|oom-kill', 'checks', 'На сервере не хватило памяти, и система остановила процесс.', 'The server ran out of memory and the system stopped a process.'),
+    (r'database is locked', '', 'База была занята другой операцией дольше обычного. Если повторяется, проверьте скорость диска.',
+     'Another operation held the database longer than usual. If it repeats, check the speed of the disk.'),
+))
+
+
+def log_hint(text, lang):
+    """(what it means, where to look) of a known line, else ('', '')."""
+    return next(((ru if lang == 'ru' else en, place) for pattern, place, ru, en in LOG_HINTS if pattern.search(text)), ('', ''))
+
+
+def log_source_name(source, lang):
+    names = {'panel': ('Панель', 'Panel'), 'bot': ('Telegram-бот', 'Telegram bot'), 'helper': ('Помощник управления', 'Control helper'), 'sampler': ('Сбор статистики', 'Statistics'),
+             'backup': ('Резервные копии', 'Backups'), 'kernel-check': ('Проверка ядра', 'Kernel check'), 'kernel': ('Модуль ядра', 'Kernel module')}
+    return names[source][lang != 'ru'] if source in names else 'awg-quick@' + source.split(':', 1)[-1]
+
+
+def log_alert(entries, more, lang):
+    """The Telegram message about errors of the services: at most five of them."""
+    blocks = []
+    for e in entries[:5]:
+        mark = ('🔴 Ошибка', '🔴 Error') if e['level'] == 'error' else ('🟡 Предупреждение', '🟡 Warning')
+        text = e['text'] if len(e['text']) <= 300 else e['text'][:299] + '…'
+        times = '' if e['count'] < 2 else f" (×{e['count']})"
+        hint = log_hint(e['text'], lang)[0]
+        blocks.append(f"<b>{mark[lang != 'ru']} · {h(log_source_name(e['source'], lang))}</b>{times}\n{h(text)}" + (f'\n{h(hint)}' if hint else ''))
+    if more > 0: blocks.append(f'и ещё {more}' if lang == 'ru' else f'and {more} more')
+    return '\n\n'.join(blocks)

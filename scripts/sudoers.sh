@@ -23,6 +23,7 @@ AWG31_SUDO_COMMANDS=(
   backup-encryption backup-encryption-set backup-encryption-change backup-remote
   backup-remote-set backup-remote-test
   audit-search logging-status logging-set logs-read handshake-debug support-report
+  logs-view logs-text logs-storage logs-limits logs-clean logs-forward-status logs-forward-set telegram-logs
 )
 
 # The Telegram bot runs as its own user with a narrower list: it cannot delete
@@ -30,7 +31,7 @@ AWG31_SUDO_COMMANDS=(
 AWG31_BOT_SUDO_COMMANDS=(
   servers server-start server-stop server-restart
   list add download enable disable delete client-policy client-rekey client-invite invite-redeem probe rotate owners owner-device-add
-  diagnostics analytics backup-create backup-list backup-export-encrypted audit audit-list
+  diagnostics analytics logs-errors backup-create backup-list backup-export-encrypted audit audit-list
 )
 
 # shellcheck disable=SC2120  # the manager path is optional; tests pass another one

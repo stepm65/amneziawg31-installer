@@ -37,6 +37,15 @@ def ui(tmp_path,monkeypatch):
                                  'routed_subnets':'','i_enabled':False}
         if op=='add':return {'name':data['name']}
         if op=='diagnostics':return {'kernel':{'ok':True,'output':'7.0.0-43'},'loaded_module':{'ok':True,'output':'3.1.20260812'}}
+        if op=='logs-view':
+            entry={'at':1797985000,'first':1797984000,'source':'server:awg0','level':'error','text':'RTNETLINK answers: File exists','detail':'','count':2}
+            return {'entries':[entry,dict(entry,level='warning',count=1),dict(entry,level='info',count=1,source='panel')],'more':0,'cut':False,'usage':4096,
+                    'errors':2,'warnings':1,'error_sources':['server:awg0'],'last_error':{'at':1797985000,'source':'server:awg0'}}
+        if op=='logs-storage':
+            return {'journal':{'bytes':4096,'oldest':1797000000,'free':{'168':0,'24':0,'1':0},'mb':0,'days':0},'audit':{'bytes':10,'rows':1,'oldest':'','old':0},
+                    'connections':{'rows':0,'oldest':0},'traffic':{'rows':0,'oldest':0},
+                    'settings':{'history':False,'retention_days':30,'masking':'partial','traffic_days':32,'client_traffic_days':62}}
+        if op=='logs-forward-status':return {'enabled':False}
         if op=='history':return {'points':[]}
         if op == 'port-status':
             number = '51821' if iface == 'awg1' else '45678'

@@ -26,7 +26,7 @@ CTL = os.environ.get('AWG31_CTL_PATH', '/usr/local/sbin/awg31ctl')
 VALID = re.compile(r'^awg(?:0|[1-9][0-9]?)$')
 OPTIONAL_PROFILE = ('client_to_client', 'private_access', 'ipv6_block', 'host_access', 'mss_clamp', 'endpoint_domain', 'use_domain')
 OPS = {'status', 'list', 'add', 'add-batch', 'download', 'enable', 'disable', 'delete', 'delete-batch', 'settings', 'client-network', 'client-extra', 'client-policy', 'history', 'sessions',
-       'client-rename', 'client-rekey', 'client-batch', 'client-invite', 'invite-redeem', 'reserve-ips', 'monitor-set', 'monitor-now', 'client-check', 'client-mtu', 'client-network-preview',
+       'client-rename', 'client-rekey', 'client-batch', 'client-invite', 'invite-redeem', 'reserve-ips', 'monitor-set', 'monitor-now', 'history-clean', 'client-check', 'client-mtu', 'client-network-preview',
        'sub-token', 'sub-fetch', 'rotate', 'rotate-schedule', 'mask-apply', 'probe', 'watch-set', 'client-history', 'analytics', 'once-link', 'once-fetch',
        'share-set', 'routing-check', 'routing-templates', 'routing-batch', 'client-routing', 'routing-services', 'overview'}
 ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop', 'server-restart', 'server-delete',
@@ -37,7 +37,7 @@ ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop
          'telegram-status','telegram-connect','telegram-disconnect','telegram-set','telegram-test','telegram-quality',
          'backup-encryption','backup-encryption-set','backup-export-encrypted',
          'backup-encryption-change','backup-remote','backup-remote-set','backup-remote-test',
-         'audit-search','logging-status','logging-set','logs-read','handshake-debug','support-report','port-status',
+         'audit-search','logging-status','logging-set','logs-read','logs-view','logs-text','logs-errors','logs-storage','logs-limits','logs-clean','logs-forward','logs-forward-status','logs-forward-set','telegram-logs','handshake-debug','support-report','port-status',
          'firewall-preview','firewall-apply','firewall-confirm','firewall-revert',
          'owners','owner-set','owner-delete','owner-device-add','clients-import','snapshot-delete','snapshot-keep','account-set','account-delete','session-save','passkey-add','passkey-delete','passkey-used',
          'backup-verify','backup-import','backup-restore-status','db-status','db-vacuum','metrics','metrics-set','telegram-broadcast','routes-refresh','geo-status','geo-refresh'}
@@ -453,7 +453,7 @@ def main():
     # The web API still sends structured JSON through a non-TTY pipe.
     no_payload = {'servers', 'sample-all', 'backup-create', 'backup-list', 'backup-policy', 'backup-run', 'audit-list',
                   'session-revoke', 'obfuscation-generate', 'totp-reset', 'telegram-status', 'telegram-test',
-                  'backup-encryption', 'backup-remote', 'backup-remote-test', 'logging-status', 'support-report', 'panel-allow', 'panel-allow-timeout', 'panel-allow-refresh'}
+                  'backup-encryption', 'backup-remote', 'backup-remote-test', 'logging-status', 'logs-storage', 'logs-forward', 'logs-forward-status', 'support-report', 'panel-allow', 'panel-allow-timeout', 'panel-allow-refresh'}
     large = ('profile-preview', 'profile-apply', 'profile-import', 'client-network', 'client-network-preview')
     raw = '' if op in no_payload or sys.stdin.isatty() else sys.stdin.read(1 << 25 if op == 'backup-import' else 1 << 20 if op == 'clients-import' else 1 << 18 if op in large else 1 << 17 if op == 'session-save' else 32768)
     data=json.loads(raw) if raw.strip() else {}
@@ -477,6 +477,12 @@ def main():
     if op=='logging-status': return {'settings':admin.logging_settings(),'debug':admin.handshake_debug()}
     if op=='logging-set': return admin.logging_set(data)
     if op=='logs-read': return admin.logs_read(data,sys.modules[__name__])
+    if op in ('logs-view','logs-text','logs-errors','logs-clean','telegram-logs'):
+        return getattr(admin,op.replace('-','_'))(data,sys.modules[__name__])
+    if op in ('logs-storage','logs-forward'): return getattr(admin,op.replace('-','_'))(sys.modules[__name__])
+    if op=='logs-limits': return admin.logs_limits(data)
+    if op=='logs-forward-status': return admin.logs_forward_status()
+    if op=='logs-forward-set': return admin.logs_forward_set(data)
     if op=='handshake-debug': return admin.handshake_debug(data)
     if op=='support-report': return admin.support_report(sys.modules[__name__])
     if op=='password-change': return admin.password_change(data)
