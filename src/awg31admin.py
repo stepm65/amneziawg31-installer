@@ -40,7 +40,7 @@ VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_adde
                'owner_created', 'owner_changed', 'owner_deleted', 'owner_blocked', 'owner_unblocked', 'clients_imported',
                'snapshot_deleted', 'account_created', 'account_changed', 'account_deleted', 'session_ended',
                'passkey_added', 'passkey_deleted', 'backup_verified', 'backup_verify_failed', 'databases_compacted',
-               'metrics_changed', 'access_request_granted', 'access_request_refused', 'owners_broadcast',
+               'metrics_changed', 'access_request_granted', 'access_request_refused', 'owners_broadcast', 'quality_report',
                'client_routes_updated', 'country_lists_failed',
                'config_shared', 'routing_template_changed', 'share_guard_changed', 'share_mark_changed', 'subscription_other_device', 'subscription_unbound',
                'routing_lists_refreshed', 'routing_services_changed', 'profile_undone', 'snapshot_keep_changed'}
@@ -970,7 +970,7 @@ def telegram_status():
             'requests':_requests_or_default(config.get('requests')),
             'notify':groups,
             'events':{key:bool(chosen.get(key,groups.get(group,group!='ports' and key!='mon_ip'))) for key,group in TELEGRAM_EVENTS.items()},
-            'thresholds':thresholds,'digest':digest,
+            'thresholds':thresholds,'digest':digest,'quality':_quality_or_default(config.get('quality')),
             'monitor_options':config.get('monitor_options',{}),
             'backup_file':bool(config.get('backup_file',groups['backups'])),
             'encrypted_backups':backup_key_file().is_file(),
@@ -1211,6 +1211,66 @@ def validate_link_preferences(opts):
             raise ValueError('Invalid reminder pause')
 
 
+def _bot_config_write(file,config):
+    original=file.stat()
+    fd,path=tempfile.mkstemp(prefix='.telegram-',dir=file.parent)
+    try:
+        with os.fdopen(fd,'w') as fp:
+            json.dump(config,fp,indent=1);fp.flush();os.fsync(fp.fileno())
+            os.fchmod(fp.fileno(),0o640)
+        os.chown(path,original.st_uid,original.st_gid)
+        os.replace(path,file)
+    finally:
+        Path(path).unlink(missing_ok=True)
+
+
+# ---- 1.19: the report on link quality, for the bot's administrators
+QUALITY_PARTS=('totals','attention','better','csv')
+
+
+def quality_settings(raw):
+    if not isinstance(raw,dict): raise ValueError('Invalid notification settings')
+    group=raw.get('group','')
+    if raw.get('days',7) not in (7,30) or not isinstance(group,str) or len(group)>64 or (group and not group.isprintable()):
+        raise ValueError('Invalid notification settings')
+    result={'enabled':raw.get('enabled') is True,'schedule':telegram_schedule(raw.get('schedule') or '0 9 * * 1'),
+            'days':raw.get('days',7),'group':group,**{k:raw.get(k,k!='csv') is True for k in QUALITY_PARTS}}
+    if result['schedule']=='off': raise ValueError('Report schedule: five crontab fields, e.g. 0 9 * * *')
+    if not any(result[k] for k in QUALITY_PARTS): raise ValueError('Choose at least one part of the report')
+    return result
+
+
+def _quality_or_default(raw):
+    try: return quality_settings(raw if isinstance(raw,dict) else {})
+    except ValueError: return quality_settings({})
+
+
+def quality_file():
+    return broadcast_file().with_name('quality-now.json')
+
+
+def telegram_quality(data):
+    """Save the settings of the report, or ask the bot to send it now (within a minute)."""
+    file=bot_config_file()
+    if not file.is_file(): raise ValueError('The bot is not connected: connect it first')
+    settings=quality_settings(data.get('settings'))
+    if data.get('send'):
+        path=quality_file(); path.parent.mkdir(parents=True,exist_ok=True)
+        _atomic_private_file(path,json.dumps(settings)+'\n',mode=0o600)
+        try:
+            bot=pwd.getpwnam('awgbot')
+            os.chown(path,bot.pw_uid,bot.pw_gid)
+        except (KeyError,OSError): pass
+        audit({'event':'quality_report','target':'queued'})
+        return {'ok':True,'queued':True}
+    config=json.loads(file.read_text())
+    config['quality']=settings
+    _bot_config_write(file,config)
+    subprocess.run(['systemctl','try-restart','awg31-bot.service'],capture_output=True,timeout=30,check=False)
+    audit({'event':'telegram_changed','target':'quality report '+(settings['schedule'] if settings['enabled'] else 'off')})
+    return {'ok':True}
+
+
 def telegram_set(data):
     file=bot_config_file()
     if not file.is_file(): raise ValueError('The bot is not connected: connect it first')
@@ -1278,16 +1338,7 @@ def telegram_set(data):
                    'notify':{g:any(on for key,on in events.items() if TELEGRAM_EVENTS[key]==g) for g in NOTIFY_GROUPS}})
     if api_base==TELEGRAM_API: config.pop('api_base',None)
     else: config['api_base']=api_base
-    original=file.stat()
-    fd,path=tempfile.mkstemp(prefix='.telegram-',dir=file.parent)
-    try:
-        with os.fdopen(fd,'w') as fp:
-            json.dump(config,fp,indent=1);fp.flush();os.fsync(fp.fileno())
-            os.fchmod(fp.fileno(),0o640)
-        os.chown(path,original.st_uid,original.st_gid)
-        os.replace(path,file)
-    finally:
-        Path(path).unlink(missing_ok=True)
+    _bot_config_write(file,config)
     if enabled:
         subprocess.run(['systemctl','enable','awg31-bot.service'],capture_output=True,timeout=30,check=False)
         subprocess.run(['systemctl','restart','awg31-bot.service'],capture_output=True,timeout=30,check=False)

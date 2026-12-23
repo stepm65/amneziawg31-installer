@@ -30,10 +30,17 @@ The audit stores up to 2,000 network changes per server, starting at upgrade. On
 
 8. Open a status in the overview for an explanation. Select clients to check VPN alone or VPN and LAN. The manual result stays until the next automatic check. The countdown shows when a check is due. A queue can delay it.
 9. Choose 10, 20 or 50 packets in Thresholds. One lost packet means 10%, 5% or 2%. Existing checks without a packet setting use 10. New checks default to 20. P95 uses successful sample averages. Each chart point reports the last check time, average latency, maximum loss and total replies in that bucket.
-10. Reports accept dates within the past 30 days. Availability is the share of checks with a reply. Excluding maintenance removes all checks in planned windows. Downtime sums client durations. Export summaries, interruptions or maintenance separately as CSV.
+10. Reports → Availability accepts dates within the past 30 days. Availability is the share of checks with a reply. Excluding maintenance removes all checks in planned windows. Downtime sums client durations. Export summaries, interruptions or maintenance separately as CSV.
 11. In Service, check timer status, skipped targets and alert thresholds per server. Telegram can group VPN alerts of the same kind on one server. The bot polls every minute. Pausing reminders preserves new alerts and recoveries.
 12. Monitoring, diagnostics, the network map and the network log show times in the browser's time zone, always with the offset, for example `UTC+7` (since 1.16). Without a zone from the browser they stay in UTC. Telegram messages, schedules, client end dates and backups remain in UTC.
 13. A server runs up to 64 checks at the same time (32 with less than 1 GB of memory); several servers share them equally. With 20 packets a check that is about 500 addresses a minute.
+14. **Analytics** (since 1.19) is in Reports:
+    - **Rating.** It starts at 100. Points are lost for unavailability (8 for each percent), interruptions (2 each, counted per 30 days), loss (4 for each percent) and round-trip time. The time lowers the rating when it is above half of the limit in Thresholds. Checks without an answer during planned maintenance are left out. A rating appears after about a day of checks.
+    - **Comparison.** The chosen period and the same time before it. The page says so when some days have no measurements.
+    - **Heat map.** Clients by day. Press a name to see the client by hour and day of the week over the last 30 days.
+    - **Telegram.** A report on link quality for the bot's administrators: schedule, period, group and contents. "Send now" sends the report with the settings in the form and does not save them.
+
+    Daily totals are kept for up to 400 days, the measurements for up to 30. Days in the analytics are UTC days, hours are in the browser's time zone.
 
 | Clients | Export |
 |---|---|

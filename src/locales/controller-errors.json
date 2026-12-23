@@ -336,6 +336,7 @@
   "Remote storage is not configured": "Внешнее хранилище не настроено",
   "Report schedule: \"{item}\" is out of range {low}-{high}": "Расписание отчёта: «{item}» вне диапазона {low}–{high}",
   "Report schedule: cannot read \"{item}\"": "Расписание отчёта: не удалось прочитать «{item}»",
+  "Choose at least one part of the report": "Выберите хотя бы одну часть отчёта",
   "Report schedule: five crontab fields, e.g. 0 9 * * *": "Расписание отчёта: пять полей crontab, например 0 9 * * *",
   "Role: admin or viewer": "Роль: admin или viewer",
   "Root required": "Нужны права root",

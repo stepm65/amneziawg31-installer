@@ -12,6 +12,7 @@ Only the numeric Telegram user IDs listed in the configuration are served, and
 only in a private chat. Everybody else gets no answer at all.
 """
 import base64
+import contextlib
 import html
 import io
 import json
@@ -36,6 +37,7 @@ PAGE = 8
 PENDING_SECONDS = 300
 READ_KINDS = {'m', 'h', 's', 'cl', 'c', 'st', 'bk'}     # buttons a viewer may press: screens only
 BROADCAST = Path(os.environ.get('AWG31_BOT_BROADCAST', '/var/lib/awg31-bot/broadcast.json'))   # queued by the panel
+QUALITY_NOW = BROADCAST.with_name('quality-now.json')        # "send the quality report now", queued by the panel
 BROADCAST_MAX = 1000             # characters of one message to owners
 REQUEST_PENDING_MAX = 20         # access requests waiting for an administrator at once
 REQUEST_COOLDOWN = 7 * 86400     # after a refusal, no new request for a week
@@ -598,7 +600,7 @@ def load_config(path=CONFIG):
             'monitor_options':data.get('monitor_options') or {},
             # Viewers see the menus and get notifications but cannot change anything.
             'viewers': {int(item) for item in data.get('viewers', [])} - admins,
-            'digest': CRON_ALIASES.get(digest, digest),
+            'digest': CRON_ALIASES.get(digest, digest), 'quality': data.get('quality') if isinstance(data.get('quality'), dict) else {},
             'api_base': str(data.get('api_base') or 'https://api.telegram.org'),
             'username': str(data.get('username') or ''),
             'requests': request_settings(data.get('requests'))}
@@ -2110,6 +2112,7 @@ class Bot:
         for key in [k for k in warned if k not in current]:
             warned.pop(key)
         self.maybe_digest(servers, snapshot)
+        self.maybe_quality(servers)
 
     def host_sample(self):
         """CPU counters, memory and the root file system, read the same way as the panel does."""
@@ -2181,22 +2184,73 @@ class Bot:
             return self.plain('dg_hours', n=round(hours))
         return self.plain('dg_days', n=round(hours / 24))
 
+    def schedule_due(self, key, schedule):
+        """Has a minute of this crontab line come since the last look? `key` keeps the last look in the state."""
+        if schedule == 'off':
+            self.state.pop(key, None)
+            return False
+        fields = cron_fields(schedule)
+        minute = int(self.clock() // 60)
+        last = self.state.get(key)
+        self.state[key] = minute
+        if last is None:
+            return False               # just switched on or first start: wait for the next scheduled minute
+        # The loop can run a little late: look at every minute since the last check (at most three hours).
+        return any(cron_due(fields, time.localtime(m * 60)) for m in range(max(int(last) + 1, minute - 180), minute + 1))
+
+    def maybe_quality(self, servers):
+        """1.19: the report on link quality, on its own schedule or when the panel asks for it. Administrators only."""
+        settings = self.config.get('quality') or {}
+        try:
+            due = self.schedule_due('quality_minute', str(settings.get('schedule') or 'off') if settings.get('enabled') is True else 'off')
+        except ValueError:
+            due = False
+        try:
+            queued = json.loads(QUALITY_NOW.read_text())
+            QUALITY_NOW.unlink()
+        except FileNotFoundError:
+            queued = None
+        except (OSError, ValueError) as exc:
+            log(f'cannot read the queued report: {exc}')
+            queued = None
+            with contextlib.suppress(OSError):
+                QUALITY_NOW.unlink()
+        if isinstance(queued, dict):
+            settings, due = queued, True
+        if due:
+            self.send_quality(servers, settings)
+
+    def send_quality(self, servers, settings):
+        from panelkit import quality_csv, quality_report
+        clients, first, last = [], 0, 0
+        offset = time.localtime(self.clock()).tm_gmtoff
+        for s in servers:
+            try:
+                data = self.ctl('analytics', {'interface': s['interface'], 'days': 30 if settings.get('days') == 30 else 7,
+                                              'finished': True, 'worst': True, 'offset': offset})
+            except BotError as exc:
+                log(f"quality report, {s['interface']}: {exc}")
+                continue
+            first, last = data['first'], data['last']
+            clients += [dict(c, iface=s['interface']) for c in data['clients']]
+        if not last:
+            return
+        lang = self.config['lang']
+        text = quality_report(clients, first, last, lang, settings)
+        table = quality_csv(clients, lang, settings.get('group', '')) if settings.get('csv') else ''
+        for admin in sorted(self.config['admins']):
+            try:
+                self.api.call('sendMessage', chat_id=admin, text=text[:4000], parse_mode='HTML', disable_web_page_preview=True)
+                if table:
+                    self.api.send_file('sendDocument', 'document', admin, 'awg31-quality.csv', table.encode('utf-8-sig'), '')
+            except BotError as exc:
+                log(f'cannot send the report to {admin}: {exc}')
+
     def maybe_digest(self, servers, snapshot):
         """The summary on the crontab schedule set in the panel (server local time)."""
-        schedule = self.config.get('digest', 'off')
-        if schedule == 'off':
-            self.state.pop('digest_minute', None)
+        if not self.schedule_due('digest_minute', self.config.get('digest', 'off')):
             return
-        fields = cron_fields(schedule)
         now = self.clock()
-        minute = int(now // 60)
-        last = self.state.get('digest_minute')
-        self.state['digest_minute'] = minute
-        if last is None:
-            return                     # just switched on or first start: wait for the next scheduled minute
-        # The loop can run a little late: look at every minute since the last check (at most three hours).
-        if not any(cron_due(fields, time.localtime(m * 60)) for m in range(max(int(last) + 1, minute - 180), minute + 1)):
-            return
         since = self.state.get('digest_at')
         self.state['digest_at'] = now
         before = self.state.get('digest_used')

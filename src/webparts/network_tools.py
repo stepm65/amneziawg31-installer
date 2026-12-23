@@ -457,7 +457,7 @@ def nx_monitor(view,servers,nav):
         return error_page(view.req,nt('error'),exc)
     if isinstance(body,Response):
         return body
-    return page(view.mt('board'),nx_view(nav,body),view.req)
+    return page(view.title(),nx_view(nav,body),view.req)
 
 
 def nx_smart(req,state,peer):

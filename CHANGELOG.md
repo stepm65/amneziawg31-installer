@@ -3,6 +3,16 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.19.0] — 2026-12-23
+
+- **Rating of clients** in Monitoring → Reports: 0 to 100 points, the worst first, with the reasons points were lost for and the change from the period before. The limit for the round-trip time is the one set in Thresholds. Planned maintenance does not lower the rating.
+- **Comparison of periods:** 7, 30, 90 days or a year against the same time before: availability, round-trip time, loss, interruptions, for everything and for each client.
+- **Heat map:** clients by day for the round-trip time, loss or availability. A client opens by the hour and day of the week, with its worst time of day in words.
+- **Report on link quality in Telegram** for the bot's administrators: on a schedule or at once, with a preview, for one group or all, with a CSV file if you want it. The traffic report stays as it was.
+- The rating and the comparison download as CSV.
+- Interruptions are now kept by day for 400 days. The last month is counted from the measurements after the update.
+- **Fixed:** Settings, Network map, Sites and Network health had no heading. In Monitoring the heading now names the open section.
+
 ## [1.18.0] — 2026-12-22
 
 - **One network map instead of two.** Clients stand in their groups, or as routers and devices when there are no groups. The colour of a line shows the quality of the link, a blue line shows the traffic between the networks of watched sites. A click on a client opens its details at the side: round-trip time, loss, networks, monitored devices, sites.

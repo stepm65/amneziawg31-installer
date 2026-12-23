@@ -3929,3 +3929,6 @@ const awgChart = {
   else if (search.value.trim()) { const found = resolve(search.value); if (found) select(found.name, true); }
   if (root.dataset.route === '1' && route) { toggleRoute(true); }
 })();
+
+// 1.19: filters of the analytics pages apply as soon as they change.
+for (const form of document.querySelectorAll('form[data-auto]')) form.addEventListener('change', () => form.requestSubmit());

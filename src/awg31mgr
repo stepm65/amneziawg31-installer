@@ -27,14 +27,14 @@ VALID = re.compile(r'^awg(?:0|[1-9][0-9]?)$')
 OPTIONAL_PROFILE = ('client_to_client', 'private_access', 'ipv6_block', 'host_access', 'mss_clamp', 'endpoint_domain', 'use_domain')
 OPS = {'status', 'list', 'add', 'add-batch', 'download', 'enable', 'disable', 'delete', 'delete-batch', 'settings', 'client-network', 'client-extra', 'client-policy', 'history', 'sessions',
        'client-rename', 'client-rekey', 'client-batch', 'client-invite', 'invite-redeem', 'reserve-ips', 'monitor-set', 'monitor-now', 'client-check', 'client-mtu', 'client-network-preview',
-       'sub-token', 'sub-fetch', 'rotate', 'rotate-schedule', 'mask-apply', 'probe', 'watch-set', 'client-history', 'once-link', 'once-fetch',
+       'sub-token', 'sub-fetch', 'rotate', 'rotate-schedule', 'mask-apply', 'probe', 'watch-set', 'client-history', 'analytics', 'once-link', 'once-fetch',
        'share-set', 'routing-check', 'routing-templates', 'routing-batch', 'client-routing', 'routing-services', 'overview'}
 ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop', 'server-restart', 'server-delete',
          'sample-all','host-history','backup-create','backup-list','backup-export','backup-check','backup-restore','profile-export',
          'profile-import','profile-preview','profile-apply','profile-undo','profile-undo-info','audit','audit-list','password-change','diagnostics',
          'backup-delete','backup-policy','backup-policy-set','backup-run','password-reset',
          'session-revoke','obfuscation-generate','totp-enable','totp-disable','totp-reset','totp-recovery-new','totp-recovery-use','update-status','update-start','module-status','module-update-start','panel-allow','panel-allow-set','panel-allow-confirm','panel-allow-revert','panel-allow-timeout','panel-allow-console','panel-allow-refresh',
-         'telegram-status','telegram-connect','telegram-disconnect','telegram-set','telegram-test',
+         'telegram-status','telegram-connect','telegram-disconnect','telegram-set','telegram-test','telegram-quality',
          'backup-encryption','backup-encryption-set','backup-export-encrypted',
          'backup-encryption-change','backup-remote','backup-remote-set','backup-remote-test',
          'audit-search','logging-status','logging-set','logs-read','handshake-debug','support-report','port-status',
@@ -509,6 +509,7 @@ def main():
     if op=='telegram-disconnect': return admin.telegram_disconnect(data)
     if op=='telegram-set': return admin.telegram_set(data)
     if op=='telegram-test': return admin.telegram_test(data)
+    if op=='telegram-quality': return admin.telegram_quality(data)
     if op=='backup-encryption': return admin.backup_encryption()
     if op=='backup-encryption-set': return admin.backup_encryption_set(data)
     if op=='backup-export-encrypted': return admin.export_backup(data,encrypted_only=True)

@@ -170,6 +170,11 @@ class MonitorView:
         self.prefs = request.session.get('mb_view',{})
         self.view = self.q.get('view','overview')
 
+    def title(self):
+        """The heading names the section, as on the pages of a server (1.19)."""
+        key = {'analysis':'incidents','prefs':'overview','guide':'overview',**dict.fromkeys(AN_VIEWS,'reports')}.get(self.view,self.view)
+        return nx_t(self.req)(key) if key in ('pairs','sites') else self.mt(key)
+
     def url(self,**changes):
         args = dict(self.q,**changes)
         return '/monitor?'+urlencode({k:v for k,v in args.items() if v!='' and v is not None})
@@ -680,12 +685,16 @@ class MonitorView:
         if not self.ic and (view=='policy' or q.get('mode') and view=='work'):
             self.ic = next(iter(servers),'')
         tabs = ('overview','incidents','policy','work','reports','service','pairs','sites')
-        current = {'analysis':'incidents','prefs':'overview','guide':'overview'}.get(view,view)
+        current = {'analysis':'incidents','prefs':'overview','guide':'overview',**dict.fromkeys(AN_VIEWS,'reports')}.get(view,view)
         if current not in tabs:
             raise HTTPException(404)
-        nav = nx_tabs([(k,nx_t(self.req)(k) if k in ('pairs','sites') else mt(k),'/monitor?view='+k) for k in tabs],current)
+        nav = nx_tabs([(k,nx_t(self.req)(k) if k in ('pairs','sites') else mt(k),'/monitor?view='+('rating' if k=='reports' else k)) for k in tabs],current)
         if view in ('pairs','sites'):
             return nx_monitor(self,servers,nav)
+        if current=='reports':
+            nav += an_tabs(self)
+        if view in AN_VIEWS:
+            return an_page(self,servers,nav)
         failed,peers,events,works = [],[],[],[]
         data = {}
         more = False
@@ -754,7 +763,7 @@ class MonitorView:
         msg = self.req.session.pop('mb_message','')
         if msg:
             nav += mb_div('cp-notice',h(msg))
-        return page(mt('board'),'<div id="mb-root"><div class="cp">'+nav+body+'</div></div>',self.req)
+        return page(self.title(),'<div id="mb-root"><div class="cp">'+nav+body+'</div></div>',self.req)
 
 
 def mb_work_request(form):

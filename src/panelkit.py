@@ -356,3 +356,113 @@ def error_translator(table):
             if match: return value.format(**{name: table.get(part, part) for name, part in match.groupdict().items()})
         return text
     return translate
+
+
+# ---- 1.19: link quality in words. The panel's pages and the bot's report use the same functions, so they always agree.
+QUALITY_TEXT = {
+    'ru': dict(title='Качество связи', up='Доступность', delay='Задержка', loss='потери', breaks='Перерывов', down='простой', ms='мс',
+               pp='п. п.', attention='Требуют внимания', better='Стало лучше', of='из 100', none='Все клиенты в порядке.',
+               empty='За этот период нет измерений.', worst='хуже всего {a:02}:00–{b:02}:00', more='и ещё {n}',
+               b='перерывы: {n}', u='доступность {n}', l='потери {n}', d='задержка {n}',
+               months='января февраля марта апреля мая июня июля августа сентября октября ноября декабря'.split()),
+    'en': dict(title='Link quality', up='Availability', delay='Round-trip time', loss='loss', breaks='Interruptions', down='downtime', ms='ms',
+               pp='pp', attention='Need attention', better='Got better', of='of 100', none='All clients are fine.',
+               empty='There are no measurements for this period.', worst='worst at {a:02}:00–{b:02}:00', more='and {n} more',
+               b='interruptions: {n}', u='availability {n}', l='loss {n}', d='round-trip time {n}',
+               months='January February March April May June July August September October November December'.split()),
+}
+
+
+def quality_figure(value, lang, digits=1, unit=''):
+    if value is None: return '—'
+    text = f'{value:.{digits}f}'
+    if unit == '%' and value < 100 and float(text) == 100: text = '>99.99'
+    return (text.replace('.', ',') if lang == 'ru' else text) + (f' {unit}' if unit else '')
+
+
+def quality_dates(first, last, lang):
+    """Two day numbers since 1970 as "14–20 December"."""
+    names = QUALITY_TEXT[lang]['months']
+    a, b = (time.gmtime(x * 86400) for x in (first, last))
+    end = f'{b.tm_mday} {names[b.tm_mon - 1]}'
+    if (a.tm_year, a.tm_mon) == (b.tm_year, b.tm_mon): return f'{a.tm_mday}–{end}'
+    year = f' {a.tm_year}' if a.tm_year != b.tm_year else ''
+    return f'{a.tm_mday} {names[a.tm_mon - 1]}{year} – {end}' + (f' {b.tm_year}' if year else '')
+
+
+def quality_total(clients, key):
+    """The totals of several clients: checks and answers weigh, not clients."""
+    rows = [c[key] for c in clients if c[key]['checks']]
+    checks, planned = sum(r['checks'] for r in rows), sum(r['planned'] for r in rows)
+    replies = sum(r['replies'] for r in rows)
+    known = [r for r in rows if r['breaks'] is not None]
+    def mean(field):
+        have = [r for r in rows if r[field] is not None]
+        weight = sum(r['replies'] for r in have)
+        return sum(r[field] * r['replies'] for r in have) / weight if weight else None
+    return dict(checks=checks, up=100 * replies / (checks - planned) if checks > planned else None, avg=mean('avg'), loss=mean('loss'),
+                breaks=sum(r['breaks'] for r in known) if known else None, downtime=sum(r['downtime'] for r in known) if known else None)
+
+
+def quality_change(now, before, lang, unit='', digits=1, more_is_good=False):
+    """(text with an arrow, True for better or False for worse), or ('', None) when nothing changed or is not known."""
+    if now is None or before is None: return '', None
+    change = round(now - before, digits)
+    if not change: return '', None
+    return ('▲ ' if change > 0 else '▼ ') + quality_figure(abs(change), lang, digits, unit), (change > 0) == more_is_good
+
+
+def quality_report(clients, first, last, lang, settings):
+    """The Telegram message: HTML with <b> only. clients carry 'iface' when there are several servers."""
+    w = QUALITY_TEXT[lang]
+    if settings.get('group'): clients = [c for c in clients if c['group'] == settings['group']]
+    head = f"<b>📊 {w['title']} · {quality_dates(first, last, lang)}</b>" + (f"\n{h(settings['group'])}" if settings.get('group') else '')
+    rated = [c for c in clients if c['score'] is not None]
+    now, before = quality_total(clients, 'now'), quality_total(clients, 'before')
+    if not now['checks']: return head + '\n' + w['empty']
+    several = len({c.get('iface') for c in clients}) > 1
+    name = lambda c: h(c['name']) + (f" · {h(c['iface'])}" if several else '')
+    blocks = [head]
+    if settings.get('totals', True):
+        def value(key, digits, unit, good=False):
+            change = quality_change(now[key], before[key], lang, w['pp'] if unit == '%' else unit, digits, good)[0]
+            return quality_figure(now[key], lang, digits, unit) + (f' ({change})' if change else '')
+        blocks[0] += (f"\n{w['up']} {value('up', 2, '%', True)}\n{w['delay']} {value('avg', 0, w['ms'])} · {w['loss']} {value('loss', 1, '%')}"
+                      + ('' if now['breaks'] is None else f"\n{w['breaks']} {now['breaks']}"
+                         + (f", {w['down']} {duration_text(now['downtime'], lang)}" if now['downtime'] else '')))
+    if settings.get('attention', True):
+        bad = sorted((c for c in rated if c['score'] < 80), key=lambda c: (c['score'], c['name']))
+        lines = []
+        for c in bad[:10]:
+            why = {'breaks': w['b'].format(n=c['now']['breaks']), 'up': w['u'].format(n=quality_figure(c['now']['up'], lang, 2, '%')),
+                   'loss': w['l'].format(n=quality_figure(c['now']['loss'], lang, 1, '%')),
+                   'delay': w['d'].format(n=quality_figure(c['now']['avg'], lang, 0, w['ms']))}
+            words = [why[k] for k in sorted(c['off'], key=c['off'].get, reverse=True)][:3]
+            if c.get('worst'): words.append(w['worst'].format(a=c['worst'][0], b=c['worst'][1]))
+            lines.append(f"{'🔴' if c['score'] < 70 else '🟡'} {name(c)}: {c['score']} {w['of']}\n      {', '.join(words)}")
+        if len(bad) > 10: lines.append(w['more'].format(n=len(bad) - 10))
+        blocks.append(f"<b>{w['attention']}</b>\n" + '\n'.join(lines) if lines else '🟢 ' + w['none'] if rated else '')
+    if settings.get('better', True):
+        up = sorted((c for c in rated if c['former'] is not None and c['score'] - c['former'] >= 5), key=lambda c: c['former'] - c['score'])
+        if up: blocks.append(f"<b>{w['better']}</b>\n" + '\n'.join(f"🟢 {name(c)}: {c['former']} → {c['score']}" for c in up[:5]))
+    return '\n\n'.join(b for b in blocks if b)
+
+
+def quality_rows(clients, lang):
+    """The rating as a table: the header and one row a client, the worst first, those without a rating last."""
+    head = (['Клиент', 'Сервер', 'Группа', 'Оценка', 'Прошлая оценка', 'Доступность, %', 'Задержка, мс', 'Потери, %', 'Перерывы', 'Простой, мин', 'Проверок']
+            if lang == 'ru' else
+            ['Client', 'Server', 'Group', 'Rating', 'Previous rating', 'Availability, %', 'Round-trip time, ms', 'Loss, %', 'Interruptions', 'Downtime, min', 'Checks'])
+    def number(value, digits): return '' if value is None else f'{value:.{digits}f}'.replace('.', ',' if lang == 'ru' else '.')
+    rows = []
+    for c in sorted(clients, key=lambda c: (c['score'] is None, c['score'] or 0, c['name'])):
+        n = c['now']
+        rows.append([c['name'], c.get('iface', ''), c['group'], number(c['score'], 0), number(c['former'], 0), number(n['up'], 3), number(n['avg'], 1),
+                     number(n['loss'], 2), number(n['breaks'], 0), number(None if n['downtime'] is None else n['downtime'] / 60, 0), str(n['checks'])])
+    return head, rows
+
+
+def quality_csv(clients, lang, group=''):
+    head, rows = quality_rows([c for c in clients if not group or c['group'] == group], lang)
+    quote = lambda value: '"' + str(csv_cell(value)).replace('"', '""') + '"'
+    return '\r\n'.join(';'.join(quote(v) for v in row) for row in [head, *rows]) + '\r\n'

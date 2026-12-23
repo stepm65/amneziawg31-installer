@@ -368,6 +368,12 @@ def get_conn(create=False):
         con.execute('''CREATE TRIGGER IF NOT EXISTS link_days_gone AFTER DELETE ON link_series BEGIN
             DELETE FROM link_days WHERE series=OLD.id;
             END''')
+        # 1.19: interruptions of a day beside its totals. A table of its own, so an older version still writes link_days.
+        con.execute('''CREATE TABLE IF NOT EXISTS link_breaks (
+            series INTEGER, day INTEGER, breaks INTEGER, downtime INTEGER, PRIMARY KEY(series,day)) WITHOUT ROWID''')
+        con.execute('''CREATE TRIGGER IF NOT EXISTS link_breaks_gone AFTER DELETE ON link_series BEGIN
+            DELETE FROM link_breaks WHERE series=OLD.id;
+            END''')
         # 1.17: who changed the server settings, what was before and what came after (all values, without the server's key).
         con.execute('''CREATE TABLE IF NOT EXISTS settings_log(id INTEGER PRIMARY KEY AUTOINCREMENT, at INTEGER NOT NULL,
             actor TEXT NOT NULL, source TEXT NOT NULL, before TEXT NOT NULL, after TEXT NOT NULL, configs INTEGER NOT NULL)''')
@@ -479,6 +485,7 @@ def link_expire(con,cutoff):
     for (series,) in con.execute('SELECT id FROM link_series').fetchall():
         con.execute('DELETE FROM link_points WHERE series=? AND at<?',(series,cutoff))
     con.execute('DELETE FROM link_days WHERE day<?',(cutoff//86400-LINK_DAYS,))
+    con.execute('DELETE FROM link_breaks WHERE day<?',(cutoff//86400-LINK_DAYS,))
     con.execute('DELETE FROM link_series WHERE NOT EXISTS (SELECT 1 FROM link_points WHERE series=id)'
                 ' AND NOT EXISTS (SELECT 1 FROM link_days WHERE series=id)')
 
@@ -501,22 +508,182 @@ def link_rollup(con,now):
         if not row:
             con.execute("INSERT OR REPLACE INTO maintenance(key,value) VALUES('link_days',?)",(str(today-1),))
         return False
+    for number,peer,target in con.execute('SELECT id,peer,target FROM link_series').fetchall():
+        totals = link_day(con,number,peer,target,day)
+        if totals:
+            con.execute('INSERT OR REPLACE INTO link_days VALUES(?,?,?,?,?,?,?,?,?,?,?)',(number,day,*totals))
+    con.execute("INSERT OR REPLACE INTO maintenance(key,value) VALUES('link_days',?)",(str(day),))
+    return True
+
+
+def link_day(con,number,peer,target,day):
+    """The totals of one UTC day in the order of link_days, or None without measurements."""
     start = day*86400
     def mean(values):
         return round(sum(values)/len(values)) if values else None
-    for number,peer,target in con.execute('SELECT id,peer,target FROM link_series').fetchall():
-        rows = con.execute('SELECT avg,jitter,loss FROM link_points WHERE series=? AND at>=? AND at<?',
-                           (number,start,start+86400)).fetchall()
-        if not rows:
-            continue
-        times = sorted(r[0] for r in rows if r[0] is not None)
-        planned = con.execute('SELECT COUNT(DISTINCT at) FROM monitor_planned WHERE peer=? AND target=? AND at>=? AND at<?',
-                              (peer,target,start,start+86400)).fetchone()[0]
-        con.execute('INSERT OR REPLACE INTO link_days VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-                    (number,day,len(rows),len(times),mean(times),*((times[0],times[-1],times[(len(times)*95+99)//100-1]) if times else (None,)*3),
-                     mean([r[1] for r in rows if r[1] is not None]),mean([(r[2] or 0)*100 for r in rows]),planned))
-    con.execute("INSERT OR REPLACE INTO maintenance(key,value) VALUES('link_days',?)",(str(day),))
+    rows = con.execute('SELECT avg,jitter,loss FROM link_points WHERE series=? AND at>=? AND at<?',
+                       (number,start,start+86400)).fetchall()
+    if not rows:
+        return None
+    times = sorted(r[0] for r in rows if r[0] is not None)
+    planned = con.execute('SELECT COUNT(DISTINCT at) FROM monitor_planned WHERE peer=? AND target=? AND at>=? AND at<?',
+                          (peer,target,start,start+86400)).fetchone()[0]
+    return (len(rows),len(times),mean(times),*((times[0],times[-1],times[(len(times)*95+99)//100-1]) if times else (None,)*3),
+            mean([r[1] for r in rows if r[1] is not None]),mean([(r[2] or 0)*100 for r in rows]),planned)
+
+
+def day_breaks(con,key,target,day,work):
+    """Interruptions that began on this UTC day and the downtime within it, maintenance left out; None without data."""
+    start = day*86400
+    m = monitor_metrics(con,key,target,start,start+86399,work)
+    if m['first'] is None:
+        return None
+    count = m['total']
+    if count and m['outages'][-1][0]==m['first']:             # did it begin the day before?
+        before = con.execute('SELECT at,interval,avg FROM link_view WHERE peer=? AND target=? AND at<? ORDER BY at DESC LIMIT 1',
+                             (key,target,start)).fetchone()
+        if before and before[2] is None and m['first']-before[0]<=before[1]*1.6 and not any(
+                key in w['members'] and w['start']<=before[0]<w['finish'] for w in work):
+            count -= 1
+    return count,int(m['downtime'])
+
+
+def breaks_rollup(con,now):
+    """Interruptions of one finished day a call, for the clients' own addresses; starts from the last month."""
+    if former_tables(con) or now%86400<600:
+        return False
+    row = con.execute("SELECT value FROM maintenance WHERE key='link_breaks'").fetchone()
+    today = now//86400
+    day = max(int(row[0])+1 if row else 0,today-30)
+    if day>=today:
+        return False
+    work = monitor_work(con,now,True)
+    series = {(peer,target):number for number,peer,target in con.execute('SELECT id,peer,target FROM link_series')}
+    for p in peer_rows(con):
+        key = diagnostic_key(p)
+        number = series.get((key,p['ip']))
+        found = day_breaks(con,key,p['ip'],day,work) if number else None
+        if found:
+            con.execute('INSERT OR REPLACE INTO link_breaks VALUES(?,?,?,?)',(number,day,*found))
+    con.execute("INSERT OR REPLACE INTO maintenance(key,value) VALUES('link_breaks',?)",(str(day),))
     return True
+
+
+# ---- 1.19: rating, comparison of periods, heat map. One answer for the panel and for the bot's report.
+AN_DAYS = (7,30,90,365)
+
+
+def an_sum(days):
+    """Totals of several days. A lost check counts as lost availability, so loss is taken from the answered ones."""
+    checks = sum(d['checks'] for d in days)
+    replies = sum(d['replies'] for d in days)
+    planned = min(checks-replies,sum(d['planned'] for d in days))
+    timed = [d for d in days if d['avg'] is not None]
+    weight = sum(d['replies'] for d in timed)
+    loss = sum((d['loss'] or 0)*d['checks'] for d in days)-10000*(checks-replies)
+    known = [d for d in days if d['breaks'] is not None]
+    return dict(days=len(days),checks=checks,replies=replies,planned=planned,
+                up=100*replies/(checks-planned) if checks>planned else None,
+                avg=sum(d['avg']*d['replies'] for d in timed)/weight/100 if weight else None,
+                loss=max(0,loss/replies/100) if replies else None,
+                breaks=sum(d['breaks'] for d in known) if known else None,breakdays=len(known),
+                downtime=sum(d['downtime'] for d in known) if known else None)
+
+
+def an_score(total,limit,interval):
+    """100 minus whole points for each reason; None while there is less than a day of checks."""
+    if total['checks']*interval<86400 and total['days']<3 or total['up'] is None or total['breaks'] is None:
+        return None,{}
+    rate = total['breaks']*30/max(7,total['breakdays'])
+    off = dict(up=min(60,(100-total['up'])*8),breaks=min(20,rate*2),loss=min(30,(total['loss'] or 0)*4),
+               delay=min(20,max(0,(total['avg'] or 0)/limit-.5)*20))
+    off = {k:round(v) for k,v in off.items() if round(v)>0}
+    return max(0,100-sum(off.values())),off
+
+
+def an_worst(cells):
+    """The hours of the day that are clearly slower than the rest: [from, to, average], or None."""
+    hours = {}
+    for _,hour,avg,_,_,replies in cells:
+        if replies:
+            total = hours.setdefault(hour,[0,0])
+            total[0] += avg*replies
+            total[1] += replies
+    if len(hours)<12:
+        return None
+    means = {k:a/n for k,(a,n) in hours.items()}
+    typical = sorted(means.values())[len(means)//2]
+    slow = {k for k,v in means.items() if v>=typical*1.3 and v>=typical+10}
+    peak = max(means,key=means.get)
+    if peak not in slow or len(slow)>12:
+        return None
+    first = last = peak
+    while (first-1)%24 in slow:
+        first = (first-1)%24
+    while (last+1)%24 in slow:
+        last = (last+1)%24
+    span = [(first+i)%24 for i in range((last-first)%24+1)]
+    return [first,(last+1)%24,sum(hours[k][0] for k in span)/sum(hours[k][1] for k in span)]
+
+
+def an_hours(con,key,target,now,offset):
+    return [list(r) for r in con.execute(
+        'SELECT ((at+?)/86400+3)%7,((at+?)%86400)/3600,AVG(avg),AVG(loss),COUNT(*),COUNT(avg) FROM link_view '
+        'WHERE peer=? AND target=? AND at>? GROUP BY 1,2',(offset,offset,key,target,now-2592000))]
+
+
+def analytics(con,data):
+    """Quality of every client over the last days and over the same number of days before them. UTC days."""
+    days,offset = data.get('days',30),data.get('offset',0)
+    if type(days) is not int or days not in AN_DAYS or type(offset) is not int or abs(offset)>86400:
+        raise ValueError('Invalid monitor window')
+    now = int(_time.time())
+    last = now//86400-(1 if data.get('finished') else 0)
+    first = last-days+1
+    done = con.execute("SELECT value FROM maintenance WHERE key='link_days'").fetchone()
+    counted = con.execute("SELECT value FROM maintenance WHERE key='link_breaks'").fetchone()
+    work = monitor_work(con,now,True)
+    series = {(peer,target):number for number,peer,target in con.execute('SELECT id,peer,target FROM link_series')}
+    clients = []
+    hours = None
+    for p in peer_rows(con):
+        if not p['enabled']:
+            continue
+        key,number = diagnostic_key(p),series.get((diagnostic_key(p),p['ip']))
+        active = json.loads(p['monitor'])
+        cfg = active or json.loads(p['monitor_saved']) or MON_DEFAULT
+        rules = monitor_policy(con) if cfg.get('inherit') else cfg
+        interval,limit = cfg.get('interval',60),rules.get('rtt',200)
+        history = {}
+        for row in con.execute('SELECT d.day,d.checks,d.replies,d.avg,d.loss,d.planned,b.breaks,b.downtime FROM link_days d '
+                               'LEFT JOIN link_breaks b ON b.series=d.series AND b.day=d.day WHERE d.series=? AND d.day BETWEEN ? AND ?',
+                               (number,first-days,last)):
+            history[row[0]] = dict(zip(('day','checks','replies','avg','loss','planned','breaks','downtime'),row))
+        # Today, and a day that just ended, are not in the totals yet.
+        for day in range(max(last-1,first),last+1):
+            if number and (not done or day>int(done[0])):
+                fresh = link_day(con,number,key,p['ip'],day)
+                if fresh:
+                    history[day] = dict(day=day,checks=fresh[0],replies=fresh[1],avg=fresh[2],loss=fresh[7],planned=fresh[8],breaks=None,downtime=None)
+            if day in history and (not counted or day>int(counted[0])):
+                found = day_breaks(con,key,p['ip'],day,work)
+                if found:
+                    history[day].update(breaks=found[0],downtime=found[1])
+        current,previous = an_sum([d for k,d in history.items() if k>=first]),an_sum([d for k,d in history.items() if k<first])
+        score,off = an_score(current,limit,interval)
+        before,_ = an_score(previous,limit,interval)
+        item = dict(name=p['name'],group=p['group_name'],ip=p['ip'],active=bool(active),limit=limit,score=score,off=off,now=current,
+                    before=previous,former=before)
+        if data.get('heat'):
+            item['days'] = [[d['day'],None if d['avg'] is None else d['avg']/100,an_sum([d])['loss'],
+                             an_sum([d])['up'],d['checks'],d['replies']] for k,d in sorted(history.items()) if k>=first]
+        if data.get('worst') and score is not None and off.get('delay',0)+off.get('loss',0)>=5:
+            item['worst'] = an_worst(an_hours(con,key,p['ip'],now,offset))
+        if data.get('name')==p['name']:
+            cells = an_hours(con,key,p['ip'],now,offset)
+            hours = dict(name=p['name'],cells=cells,worst=an_worst(cells))
+        clients.append(item)
+    return dict(first=first,last=last,days=days,clients=clients,hours=hours)
 
 
 def get_settings(con):
@@ -2501,6 +2668,7 @@ def sample_usage(con, now=None, owners_blocked=None):
     con.execute('DELETE FROM diagnostics WHERE at<?', (instant-DIAG_PERIOD,))
     cutoff = instant-min(30,keep['client_traffic_days'])*86400
     link_rollup(con,instant)
+    breaks_rollup(con,instant)
     link_expire(con,cutoff)
     # Close retired peers after disable, rekey or network changes, even with no new probes.
     pending = {r[0] for r in con.execute('SELECT DISTINCT peer FROM monitor_incidents WHERE finish IS NULL')}
@@ -3709,6 +3877,9 @@ def client_history_adopt(con):
                     'SELECT at,interval,avg,jitter,loss,packets FROM link_points WHERE series=? ORDER BY at', (series,)))
                 con.executemany(f'INSERT OR IGNORE INTO link_days VALUES({number},?,?,?,?,?,?,?,?,?,?)', old.execute(
                     'SELECT day,checks,replies,avg,low,high,p95,jitter,loss,planned FROM link_days WHERE series=?', (series,)))
+                if old.execute("SELECT 1 FROM sqlite_master WHERE name='link_breaks'").fetchone():      # 1.19
+                    con.executemany(f'INSERT OR IGNORE INTO link_breaks VALUES({number},?,?,?)', old.execute(
+                        'SELECT day,breaks,downtime FROM link_breaks WHERE series=?', (series,)))
             if 'link_samples' in former_tables(old):            # that database still waits for its new format
                 for at, target, interval, avg, jitter, loss in old.execute(
                         'SELECT at,target,interval,avg,jitter,loss FROM link_samples WHERE peer=? ORDER BY at', (key,)):
@@ -6707,7 +6878,7 @@ def main():
     if len(sys.argv) != 2 or sys.argv[1] not in ('init','status','list','add','download','enable','disable','delete','delete-batch','client-network','client-extra','client-policy','settings','sample','history','add-batch','sessions',
                                                     'client-rename','client-rekey','client-batch','client-invite','invite-redeem',
                                                     'sub-token','sub-fetch','rotate','rotate-schedule','mask-apply','probe',
-                                                    'client-export','client-import','client-adopt','watch-set','owner-sync','import-batch','client-history',
+                                                    'client-export','client-import','client-adopt','watch-set','owner-sync','import-batch','client-history','analytics',
                                                     'once-link','once-fetch','db-maintain','metrics',
                                                     'client-routing','routing-refresh','share-set','routing-check',
                                                     'routing-templates','routing-batch','routing-services','overview','reserve-ips','monitor-set','client-check','client-mtu','client-network-preview'):
@@ -6811,6 +6982,7 @@ def main():
                 elif op == 'overview': result = overview_data(con)
                 elif op == 'sessions': result = client_sessions(con)
                 elif op == 'client-history': result = client_history(con)
+                elif op == 'analytics': result = analytics(con, read_json())
                 elif op == 'once-link': result = once_link(con)
                 elif op == 'once-fetch': result = once_fetch(con)
                 elif op == 'db-maintain': result = db_maintain(con)
