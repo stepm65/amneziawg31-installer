@@ -134,9 +134,11 @@ def release_notes_text(body, lang='en', limit=4000):
 
 def release_range(version, newer, t, lang):
     start, end = _version_tuple(version), _version_tuple(newer)
+    dev = _latest.get('dev') if newer.startswith('dev-') else None
     history = _latest.get('history', {})
     releases = [history[v] for v in sorted(history, reverse=True) if start and end and start < v <= end]
-    if not releases or releases[0]['tag'] != newer:
+    if dev: releases = [dev]
+    elif not releases or releases[0]['tag'] != newer:
         releases = [dict(tag=newer, body=_latest.get('body'))]
     rows = []
     for i, item in enumerate(releases):
@@ -178,9 +180,11 @@ def update_tab(request, t, lang, part='version'):
     if request.query_params.get('checked') == '1':
         notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>'
                   f'{h(t("update_checked_new").format(version=newer) if newer else t("update_checked_none"))}</span></p>')
+    elif request.query_params.get('channel') in RELEASE_CHANNELS:
+        notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("ch_saved_" + release_settings()["channel"]))}</span></p>'
     elif request.query_params.get('saved') == '1':
         notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("rc_saved"))}</span></p>'
-    elif request.query_params.get('checked') == '0':
+    elif request.query_params.get('checked') == '0' or request.query_params.get('channel') == 'unknown':
         notice = f'<p class="bulk-notice is-warn" role="status">{icon("alert",16)}<span>{h(t("update_check_failed"))}</span></p>'
     elif request.query_params.get('snapshot') == 'keep' and request.query_params.get('n', '').isdigit():
         notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>'
@@ -191,9 +195,11 @@ def update_tab(request, t, lang, part='version'):
         notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(text)}</span></p>'
     check = (f'<form method="post" action="/maintenance/update/check" class="inline">{csrf(request)}'
              f'<button class="btn btn-secondary btn-small" type="submit"{" disabled" if running else ""}>{icon("restart",15)}{h(t("update_check"))}</button></form>')
-    known = _latest.get('tag') or ''
+    dev = _latest.get('dev') if release_settings()['channel'] == 'dev' else None
+    build = int(status.get('build') or 0)
+    known = f'v{".".join(map(str, dev["version"]))} · {dev["tag"]}' if dev and (newer or '').startswith('dev-') or dev and not newer and build else _latest.get('tag') or ''
     head = (f'<section class="maint-form-panel update-card"><div class="update-versions">'
-            f'<div><span class="update-label">{h(t("update_installed"))}</span><strong class="mono">v{h(version or "?")}</strong></div>'
+            f'<div><span class="update-label">{h(t("update_installed"))}</span><strong class="mono">{h(version_label(version or "?", build))}</strong></div>'
             f'<div><span class="update-label">{h(t("update_latest"))}</span><strong class="mono">{h(known or "—")}</strong>'
             '</div>'
             f'<div class="update-check">{check}</div></div>')
@@ -201,9 +207,9 @@ def update_tab(request, t, lang, part='version'):
         unavailable = f'<p class="info-line">{icon("info",14)}<span>{h(t("update_unavailable"))}</span></p></section>'
         if part == 'rollback':                                      # no updater, so no snapshots either
             return notice + '<section class="maint-form-panel update-card">' + unavailable
-        return notice + head + unavailable + release_form(request, t) + module_card(request, t)   # 1.1: the module has its own updater
+        return notice + head + unavailable + channel_form(request, t) + release_form(request, t) + module_card(request, t)   # 1.1: the module has its own updater
     if newer:
-        url = _latest.get('url') or f'https://github.com/{REPOSITORY}/releases/tag/{newer}'
+        url = (dev['url'] if newer.startswith('dev-') else _latest.get('url')) or f'https://github.com/{REPOSITORY}/releases/tag/{newer}'
         head += (f'<div class="update-new"><h3>{icon("arrow-up",18)}{h(t("update_available").format(version=newer))}</h3>'
                  + release_range(version, newer, t, lang)
                  + f'<p><a href="{h(url)}" target="_blank" rel="noopener noreferrer">{h(t("update_notes_link"))}</a></p>'
@@ -212,9 +218,11 @@ def update_tab(request, t, lang, part='version'):
                  f'<label class="field"><span>{h(t("password"))}</span><input type="password" name="password" required autocomplete="current-password"></label>'
                  f'<button class="btn btn-primary" type="submit"{" disabled" if running else ""}>{icon("arrow-up",16)}{h(t("update_button").format(version=newer))}</button></form>'
                  f'<p class="info-line">{h(t("update_how"))}</p></div>')
+    elif build and release_settings()['channel'] == 'stable':        # ahead of the releases: nothing to go to yet
+        head += f'<p class="info-line">{icon("info",14)}<span>{h(t("ch_ahead").format(build=f"dev-{build}", version=version))}</span></p>'
     else:
         head += f'<p class="update-latest-ok">{icon("check",16)}<span>{h(t("update_none"))}</span></p>'
-    head += '</section>' + release_form(request, t) + module_card(request, t)
+    head += '</section>' + channel_form(request, t) + release_form(request, t) + module_card(request, t)
     # Progress of the last run (live while it runs: the page asks for it every two seconds).
     progress = ''
     if state:
@@ -222,7 +230,7 @@ def update_tab(request, t, lang, part='version'):
         what = (t('update_what_update').format(target=state.get('target', '')) if state.get('action') == 'update'
                 else t('update_what_rollback').format(target=state.get('target', '')))
         progress = (f'<section class="maint-form-panel update-progress" id="update-progress" data-update-status="{h(state.get("status",""))}"'
-                    f' data-update-version="{h(version)}" data-update-running="{"1" if running else "0"}"'
+                    f' data-update-version="{h(version_label(version, build))}" data-update-running="{"1" if running else "0"}"'
                     f' data-text-restarting="{h(t("update_restarting"))}" data-text-ok="{h(t("update_ok"))}"'
                     f' data-text-failed="{h(t("update_failed"))}" data-text-running="{h(t("update_running"))}">'
                     f'<header><h3>{icon("activity",18)}{h(what)}</h3><span class="update-state is-{h(state.get("status",""))}" data-update-label>{h(t(label))}</span></header>'
@@ -272,7 +280,7 @@ def update_tab(request, t, lang, part='version'):
             why = (t('update_snap_before').format(version=item.get('to', '')) if item.get('reason') == 'upgrade' and item.get('to')
                    else t('update_snap_rollback') if str(item.get('reason', '')).startswith('before rollback') else item.get('reason', ''))
             rows += (f'<div class="update-snapshot-row"><label class="update-snapshot"><input type="radio" name="target" value="{h(item["name"])}"{" checked" if index == 0 else ""}>'
-                     f'<strong class="mono">v{h(item.get("version",""))}</strong><span>{h(why)}</span>'
+                     f'<strong class="mono">v{h(item.get("version",""))}{h(" · " + item["build"] if item.get("build") else "")}</strong><span>{h(why)}</span>'
                      f'<small class="mono">{h(utc_when(item.get("created","")))} UTC</small></label>'
                      f'<button class="icon-btn snapshot-delete" type="submit" form="snapdel-{n}" title="{h(t("update_snap_delete"))}" '
                      f'aria-label="{h(t("update_snap_delete"))}: v{h(item.get("version",""))}"{" disabled" if running else ""}>{icon("trash",16)}</button></div>')
@@ -386,7 +394,7 @@ async def update_start_route(request: Request):
     form = await request.form(); require_csrf(request, form.get('csrf', ''))
     action = str(form.get('action', ''))
     target = str(form.get('target', ''))
-    if action not in ('update', 'rollback') or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+|awg31-upgrade\.[A-Za-z0-9_.-]{4,64}', target):
+    if action not in ('update', 'rollback') or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+|dev-[1-9][0-9]{0,6}|awg31-upgrade\.[A-Za-z0-9_.-]{4,64}', target):
         raise HTTPException(422)
     try:
         ctl('update-start', {'action': action, 'target': target, 'password': str(form.get('password', ''))})
@@ -401,7 +409,7 @@ def update_status_api(request: Request):
     try: status = ctl('update-status')
     except RuntimeError as exc: return JSONResponse({'error': controller_message(lang_of(request), exc)}, status_code=400)
     return JSONResponse({'state': status.get('state') or {}, 'running': bool(status.get('running')),
-                         'log': status.get('log', ''), 'version': status.get('version', '')},
+                         'log': status.get('log', ''), 'version': version_label(status.get('version', ''), int(status.get('build') or 0))},
                         headers={'Cache-Control': 'no-store'})
 
 

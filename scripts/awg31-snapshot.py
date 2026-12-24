@@ -74,6 +74,13 @@ def installed_version():
     return text if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', text) else ''
 
 
+def installed_build():
+    """dev-57 for a build of the dev branch (1.26), nothing for a release."""
+    try: found = re.match(r'(dev-[1-9][0-9]{0,6})(?:\s|$)', (ROOT / APP / 'BUILD').read_text())
+    except OSError: return ''
+    return found.group(1) if found else ''
+
+
 def code_members():
     """Relative paths of everything that belongs to the program."""
     out = []
@@ -115,7 +122,7 @@ def snapshots():
         usable = bool(manifest.get('format') == 1 and (path / 'code.tar').is_file() and manifest.get('version'))
         created = manifest.get('created') or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(timespec='seconds')
         found.append({'name': path.name, 'version': manifest.get('version', ''), 'to': manifest.get('to', ''),
-                      'reason': manifest.get('reason', ''), 'created': created, 'usable': usable})
+                      'build': manifest.get('build', ''), 'reason': manifest.get('reason', ''), 'created': created, 'usable': usable})
     found.sort(key=lambda item: (item['created'], item['name']), reverse=True)
     return found
 
@@ -190,7 +197,7 @@ def create(reason, to='', protect=()):
         dest.parent.mkdir(exist_ok=True)
         shutil.copy2(source, dest)
         dest.chmod(0o600)
-    manifest = {'format': 1, 'version': installed_version(), 'to': to, 'reason': reason,
+    manifest = {'format': 1, 'version': installed_version(), 'build': installed_build(), 'to': to, 'reason': reason,
                 'created': datetime.now(timezone.utc).isoformat(timespec='microseconds'), 'files': len(members)}
     (target / 'manifest.json').write_text(json.dumps(manifest, indent=1) + '\n')
     prune(protect={target.name, *protect})

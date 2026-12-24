@@ -5,6 +5,7 @@
 ```bash
 sudo awg31 update            # latest release
 sudo awg31 update v0.9.6     # a specific release
+sudo awg31 update dev        # the newest signed build of the dev branch (dev-57: that one)
 sudo awg31 update dev-latest # rolling build from main
 ```
 
@@ -12,11 +13,28 @@ Running the [Quick Start](../README.md#quick-start) command again on a server th
 
 Before every update a **snapshot** of the program is saved in `/var/backups/awg31-upgrade.*`: the panel (without its Python packages), the controller, the helper, the menu, the scripts, the `sudo` rules and the systemd units; next to it, as material for a manual recovery, the databases and server configurations. If an update fails, the program returns from the snapshot at once. `sudo awg31 rollback` returns to the version before the last update later: the snapshot is restored, the panel, the helper and the bot restart, the VPN keeps running. Clients, servers and settings made after the update stay: only the program goes back, not the data. The state before a rollback is saved as well, so a second `sudo awg31 rollback` goes forward again. `sudo awg31 rollback list` shows the snapshots. The five newest are kept by default; set another number (1 to 20) in **Maintenance → Update → Rollback and snapshots** or with `sudo awg31 rollback keep N`, and the extra ones go at the next update. Remove one you do not need with `sudo awg31 rollback delete NAME` or the bin button in **Maintenance → Update → Rollback and snapshots**; **Delete several…** there removes the ticked snapshots at once. A rollback does not change the panel’s port.
 
+## Update channels
+
+Since 1.26, Maintenance → Update lets you choose where new versions come from:
+
+- **Main channel:** the releases, `vX.Y.Z`. This is the setting from the start.
+- **Dev channel:** builds of the development branch as well: `dev-57`, `dev-58` and so on. New things come earlier, and so may mistakes.
+
+A dev build appears only when every automatic check of that commit has passed, including installations on Ubuntu and Rocky Linux. It is signed by GitHub, and the server checks the signature as it does for a release. When a release is newer than the last build, the dev channel offers the release. `sudo awg31 update` without a version follows the chosen channel.
+
+Versions before 1.26 know no channels. Go to dev for the first time in the console, as root:
+
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/dev/install.sh) dev
+```
+
+Then choose the dev channel in the panel. **To go back to the main channel**, choose it at any time: the panel moves to a release of the same or a newer version when that comes out. To go back at once, roll back to the snapshot taken before the move.
+
 ## Updating from the panel
 
 **Maintenance → Update** shows the installed and the latest version on GitHub, the notes of a new release and the button **Update to vX.Y.Z** (with the administrator password). The update runs in its own systemd unit, so it goes on while the panel, the helper and the bot restart; the page follows the installer’s log and reloads by itself once the new version is up. A **rollback** to any saved snapshot is there too. Only a newer release can be installed from the panel; the archive is checked against its SHA256 as in the console. The bot reports the outcome to the administrators (event “Panel update or rollback”). Updating from the panel is available from 0.16 on: the first update to it is made in the console. On systems where `/run` is mounted `noexec`, the 0.16 panel cannot start an update (it ends at once without a log): update to 0.17 once in the console with `sudo awg31 update`; from then on the panel update works.
 
-The installed version is shown at the foot of the panel's sidebar and links to its release notes. When a newer release is published, a **vX.Y.Z is available** hint appears above it, leading to Maintenance → Update. When the panel asks GitHub is set there too, under **Checking for new versions**: when somebody signs in, and by a schedule (every hour, every 6 or 12 hours, every day or once a week, server time). A Telegram message about a new version is switched on in the same place. `Environment=AWG31_UPDATE_CHECK=0` in `awg31-panel.service` switches every automatic check off; the button stays.
+The installed version is shown at the foot of the page and links to its release notes. When a newer release is published, a **vX.Y.Z is available** hint appears above it, leading to Maintenance → Update. When the panel asks GitHub is set there too, under **Checking for new versions**: when somebody signs in, and by a schedule (every hour, every 6 or 12 hours, every day or once a week, server time). A Telegram message about a new version is switched on in the same place. `Environment=AWG31_UPDATE_CHECK=0` in `awg31-panel.service` switches every automatic check off; the button stays.
 
 If your installed `awg31` has no `update` command yet, run `bash <(curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/install.sh) --upgrade` once.
 

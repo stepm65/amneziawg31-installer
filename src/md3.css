@@ -3524,6 +3524,7 @@ form:not(:has(.set-row[open]:not([hidden]))) > .set-foot {display:none}
 }
 @media (prefers-reduced-motion:reduce) {.river-run {animation:none}}
 .page-heading > .btn {margin-left:auto} .accounts-table td:last-child {text-align:right}
+#release-channel .allow-modes {margin:16px 0 18px}
 /* The other parts of monitoring stand on the page itself: no frame around everything, no frames inside it. */
 .mon-flat.mon-flat .mb-card:not(:fullscreen) {border:0;padding:0;background:none;box-shadow:none}
 .mon-flat.mon-flat .mb-card + .mb-card {margin-top:12px;padding-top:30px;border-top:1px solid var(--line-soft)}

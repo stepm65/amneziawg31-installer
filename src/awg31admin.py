@@ -33,7 +33,7 @@ VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_adde
                'backup_remote_changed', 'logging_changed', 'debug_changed', 'support_report',
                'client_rekeyed', 'client_invite_created', 'client_invite_used', 'totp_recovery_used',
                'totp_recovery_new', 'clients_exported', 'panel_update_started', 'panel_updated',
-               'panel_update_failed', 'panel_rolled_back', 'panel_release_found', 'update_check_changed', 'module_update_started', 'subscription_viewed', 'once_link_viewed', 'panel_allow_changed', 'panel_allow_reverted', 'panel_allow_confirmed', 'server_rotated', 'server_rotate_failed',
+               'panel_update_failed', 'panel_rolled_back', 'panel_release_found', 'update_check_changed', 'update_channel_changed', 'module_update_started', 'subscription_viewed', 'once_link_viewed', 'panel_allow_changed', 'panel_allow_reverted', 'panel_allow_confirmed', 'server_rotated', 'server_rotate_failed',
                'server_settings_trial', 'server_settings_reverted', 'server_settings_revert_failed',
                'mask_profile_applied', 'subscription_created', 'subscription_revoked', 'once_link_created', 'once_link_revoked', 'once_link_used', 'packet_probe',
                'client_moved', 'server_silent', 'server_back',
@@ -3206,6 +3206,13 @@ def _installed_version():
     return text if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',text) else ''
 
 
+def _installed_build():
+    """1.26: the number of an installed build of the dev branch, 0 for a release."""
+    try: found=re.match(r'dev-([1-9][0-9]{0,6})(?:\s|$)',APP_VERSION.with_name('BUILD').read_text())
+    except OSError: return 0
+    return int(found.group(1)) if found else 0
+
+
 def _version_key(text):
     found=re.fullmatch(r'v?([0-9]+)\.([0-9]+)\.([0-9]+)',str(text or ''))
     return tuple(int(x) for x in found.groups()) if found else None
@@ -3285,15 +3292,22 @@ def update_status(data=None):
         tail=''
     lines=tail.splitlines()[-200:]
     return {'state':state,'running':running,'log':redact('\n'.join(lines)),
-            'version':_installed_version(),'snapshots':_snapshot_list(),'keep':_snapshot_keep(),
+            'version':_installed_version(),'build':_installed_build(),'snapshots':_snapshot_list(),'keep':_snapshot_keep(),
             'available':UPDATE_RUNNER.exists() and SNAPSHOT_TOOL.exists()}
 
 
 UPDATE_CHECK=Path(os.environ.get('AWG31_UPDATE_SETTINGS','/etc/awg31-panel/update-check.json'))
 
 
+def _update_channel():
+    try: known=json.loads(UPDATE_CHECK.read_text()).get('channel')
+    except (OSError,ValueError,AttributeError): return 'stable'
+    return known if known=='dev' else 'stable'
+
+
 def update_check_set(data):
-    """1.21.1: when the panel looks for a new release. The panel's user reads this file and cannot write it."""
+    """1.21.1: when the panel looks for a new release. The panel's user reads this file and cannot write it.
+    1.26: and where: the releases ("stable") or the builds of the dev branch; without "channel" it stays as it is."""
     settings={}
     for key in ('login','telegram'):
         if type(data.get(key)) is not bool: raise ValueError('Invalid update check settings')
@@ -3303,17 +3317,29 @@ def update_check_set(data):
         settings[key]=data[key]
     if data.get('schedule') not in ('off','hourly','6h','12h','daily','weekly'): raise ValueError('Invalid update check settings')
     settings['schedule']=data['schedule']
+    before=_update_channel(); channel=data.get('channel',before)
+    if channel not in ('stable','dev'): raise ValueError('Invalid update check settings')
+    if channel=='dev': settings['channel']='dev'
     UPDATE_CHECK.parent.mkdir(parents=True,exist_ok=True)
     _atomic_private_file(UPDATE_CHECK,json.dumps(settings,indent=1)+'\n',mode=0o644)
     audit({'event':'update_check_changed','target':settings['schedule']+(' login' if settings['login'] else '')+(' telegram' if settings['telegram'] else '')})
+    if channel!=before: audit({'event':'update_channel_changed','target':f'{before} -> {channel}'})
     return {'ok':True}
+
+
+def _newer(tag):
+    """Is this release or build of dev (dev-57) newer than what is installed? A release follows the builds of its own version."""
+    built=re.fullmatch(r'dev-([1-9][0-9]{0,6})',tag)
+    if built: return int(built.group(1))>_installed_build()
+    if not re.fullmatch(r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}',tag): return False
+    wanted,current=_version_key(tag),_version_key(_installed_version())
+    return not current or wanted>current or wanted==current and _installed_build()>0
 
 
 def update_found(data):
     """The panel has seen a newer release: written to the audit log once, from where the bot takes it."""
     tag=str(data.get('tag',''))
-    wanted,current=_version_key(tag),_version_key(_installed_version())
-    if not re.fullmatch(r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}',tag) or current and wanted<=current: raise ValueError('Invalid version')
+    if not _newer(tag): raise ValueError('Invalid version')
     told=UPDATE_STATE.with_name('update-found')
     try: known=told.read_text().strip()
     except OSError: known=''
@@ -3325,13 +3351,13 @@ def update_found(data):
 
 def update_start(data):
     """Start an update to a newer release, or a rollback to a snapshot, in a transient unit.
-    Releases come only from this project's GitHub page and are checked against their SHA256 by the installer."""
+    Releases and builds of dev come only from this project's GitHub page; the installer checks their SHA256 and signature."""
     require_admin(data)
     action=str(data.get('action','')); target=str(data.get('target',''))
     if action=='update':
-        wanted,current=_version_key(target),_version_key(_installed_version())
-        if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',target) or not wanted: raise ValueError('Invalid version')
-        if current and wanted<=current: raise ValueError('Only a newer release can be installed here; use a rollback to go back')
+        if not re.fullmatch(r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}|dev-[1-9][0-9]{0,6}',target): raise ValueError('Invalid version')
+        if target.startswith('dev-') and _update_channel()!='dev': raise ValueError('Choose the dev channel first')
+        if not _newer(target): raise ValueError('Only a newer release can be installed here; use a rollback to go back')
     elif action=='rollback':
         if not re.fullmatch(r'awg31-upgrade\.[A-Za-z0-9_.-]{4,64}',target): raise ValueError('Invalid snapshot')
         if not any(x.get('name')==target and x.get('usable') for x in _snapshot_list()): raise ValueError('No such snapshot')

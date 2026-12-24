@@ -115,7 +115,7 @@ ssh -L 8080:127.0.0.1:8080 root@ваш-сервер
 
 ```text
 sudo awg31 status           панель и экземпляры VPN
-sudo awg31 update [VER]     обновить до последнего релиза, vX.Y.Z или dev-latest
+sudo awg31 update [VER]     обновить до последнего релиза, vX.Y.Z, dev или dev-latest
 sudo awg31 rollback         вернуть версию до последнего обновления (list — снимки, delete ИМЯ — удалить снимок, --yes — без вопроса)
 sudo awg31 version          установленная версия
 sudo awg31 servers          настроенные интерфейсы
@@ -161,6 +161,7 @@ sudo awg31 logs             журнал панели
 ```bash
 sudo awg31 update            # последний релиз
 sudo awg31 update v0.9.6     # конкретный релиз
+sudo awg31 update dev        # новейшая сборка ветки dev (см. «Каналы обновлений»)
 sudo awg31 update dev-latest # текущая сборка из main
 ```
 

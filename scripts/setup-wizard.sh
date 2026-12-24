@@ -576,6 +576,7 @@ install -d -o root -g root -m 755 /opt/awg31-panel/fonts
 install -o root -g root -m 644 "$DIR"/src/fonts/* /opt/awg31-panel/fonts/
 install -o root -g root -m 644 "$DIR/src/requirements.txt" /opt/awg31-panel/requirements.txt
 install -o root -g root -m 644 "$DIR/VERSION" /opt/awg31-panel/VERSION
+if [[ -f "$DIR/BUILD" ]]; then install -o root -g root -m 644 "$DIR/BUILD" /opt/awg31-panel/BUILD; else rm -f /opt/awg31-panel/BUILD; fi
 
 step 40 venv
 # 0.38: Python 3.11+ for the panel (on Rocky Linux 9 python3.12 from AppStream; the system 3.9 stays as it is).

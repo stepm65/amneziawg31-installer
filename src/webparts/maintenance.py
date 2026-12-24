@@ -102,7 +102,7 @@ def maint_brief(request, key, t):
         if key == 'sessions': return t('brief_sessions').format(n=len(PANEL_SESSIONS))
         if key == 'update':
             newer = newer_release()
-            return f'v{panel_version()}' + (' · ' + t('home_n_release').format(v=newer) if newer else '')
+            return version_label(panel_version()) + (' · ' + t('home_n_build' if newer.startswith('dev-') else 'home_n_release').format(v=newer) if newer else '')
     except (RuntimeError, ValueError, KeyError, TypeError, OSError): pass
     return t('brief_' + key.replace('-', '_'))
 

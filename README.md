@@ -115,7 +115,7 @@ Prefer to read the code first? Clone the repository and run `sudo bash install.s
 
 ```text
 sudo awg31 status           panel and VPN instances
-sudo awg31 update [VER]     update to the latest release, vX.Y.Z or dev-latest
+sudo awg31 update [VER]     update to the latest release, vX.Y.Z, dev or dev-latest
 sudo awg31 rollback         return to the version before the last update (list: snapshots, delete NAME: remove one, --yes: no question)
 sudo awg31 version          installed version
 sudo awg31 servers          configured interfaces
@@ -161,6 +161,7 @@ After upgrading, run `sudo awg31 firewall --check`. Verify each VPN UDP port and
 ```bash
 sudo awg31 update            # latest release
 sudo awg31 update v0.9.6     # a specific release
+sudo awg31 update dev        # newest build of the dev branch (see Update channels)
 sudo awg31 update dev-latest # rolling build from main
 ```
 

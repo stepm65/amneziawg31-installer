@@ -1404,7 +1404,7 @@
  "update_notes_link": "Release notes on GitHub",
  "update_button": "Update to {version}",
  "update_confirm": "Update the panel to {version}? The panel and the bot restart, the VPN keeps running. A snapshot for a rollback is saved first.",
- "update_how": "The release archive is downloaded from GitHub and checked against its SHA256. The panel restarts; this page shows the progress and the result by itself.",
+ "update_how": "The archive is downloaded from GitHub; its checksum and signature are checked. The panel restarts; this page shows the progress and the result by itself.",
  "update_none": "The latest version is installed.",
  "update_what_update": "Update to {target}",
  "update_what_rollback": "Rollback: {target}",
@@ -3577,5 +3577,14 @@
  "brief_log_storage": "How long to keep",
  "brief_log_forward": "To a log server",
  "brief_rollback": "Return the former version",
- "brief_update": "Version of the panel"
+ "brief_update": "Version of the panel",
+ "ch_title": "Where updates come from",
+ "ch_stable": "Main channel",
+ "ch_stable_hint": "Finished releases with a version number. The right choice for a server people rely on.",
+ "ch_dev": "Dev channel",
+ "ch_dev_hint": "Builds of the development branch: new things come earlier, and so may mistakes. A build appears only after every automatic check and is signed by GitHub.",
+ "ch_saved_stable": "The main channel is chosen.",
+ "ch_saved_dev": "The dev channel is chosen.",
+ "ch_ahead": "Build {build} is installed, and it is newer than the last release. The panel moves to the main channel when v{version} comes out. To go back sooner, use Rollback and snapshots.",
+ "home_n_build": "Build {v} is out"
 }

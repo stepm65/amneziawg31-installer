@@ -81,6 +81,13 @@ def panel_version():
     return ''
 
 
+def panel_build():
+    """1.26: the number of an installed build of the dev branch, 0 for a release."""
+    try: found = re.match(r'dev-([1-9][0-9]{0,6})(?:\s|$)', Path(__file__).with_name('BUILD').read_text(encoding='utf-8'))
+    except OSError: return 0
+    return int(found.group(1)) if found else 0
+
+
 def _fetch_latest_release(force=False):
     import urllib.request
     try:
@@ -119,7 +126,7 @@ def _fetch_latest_release(force=False):
             if len(releases) < 30 or installed in history:
                 complete = True
                 break
-        if not history:
+        if not history or not release_dev_fetch():
             return False
         latest = history[max(history)]
         _latest.update(**latest, history=history, partial=not complete, checked=time.time())
@@ -579,8 +586,8 @@ def page(title, content, request, *, heading_action=''):
         # 1.21.1: the page asks for the answer of the check that its own opening has started (panel.js).
         watch = ' data-release-watch' if not newer and is_admin(request) and release_allowed() else ''
         return (f'<div class="sidebar-version{" has-update" if newer else ""}"{watch}>{update}'
-                f'<a class="sidebar-version-link" href="https://github.com/{REPOSITORY}/releases/tag/v{h(version)}" target="_blank" '
-                f'rel="noopener noreferrer" title="{h(t("version_notes"))}">{icon("tag",15)}<span>v{h(version)}</span></a></div>')
+                f'<a class="sidebar-version-link" href="{release_page(version)}" target="_blank" '
+                f'rel="noopener noreferrer" title="{h(t("version_notes"))}">{icon("tag",15)}<span>{h(version_label(version))}</span></a></div>')
     def nav_link(label, href, icon_name, nav_key):
         active = ((href == '/' and path == '/') or (nav_key == 'servers' and path.startswith(('/servers','/server/')) and '/clients/' not in path)
                   or (nav_key == 'maintenance' and path.startswith('/maintenance'))

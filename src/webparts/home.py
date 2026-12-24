@@ -44,7 +44,7 @@ def home_notices(request, servers, t, lang):
         except (RuntimeError, AttributeError): sealed = None
         if sealed is False: found.append((t('home_n_plain'), t('home_n_plain_text'), go('/maintenance?tab=backup-encryption', 'home_n_plain_do')))
         newer = newer_release()
-        if newer: found.append((t('home_n_release').format(v=newer), t('home_n_release_text'), go('/maintenance?tab=update', 'home_open')))
+        if newer: found.append((t('home_n_build' if newer.startswith('dev-') else 'home_n_release').format(v=newer), t('home_n_release_text'), go('/maintenance?tab=update', 'home_open')))
     return found
 
 

@@ -150,6 +150,8 @@ if ((head)); then
   exit 0
 fi
 case "$url" in
+  https://api.github.com/*/releases/tags/dev-build) file="$FAKE_GITHUB/dev.json" ;;
+  https://raw.githubusercontent.com/*/dev/scripts/verify-release.py) file="$FAKE_GITHUB/verify-dev.py" ;;
   https://api.github.com/*/releases/latest) file="$FAKE_GITHUB/latest.json" ;;
   'https://api.github.com/'*'/releases?per_page='*) file="$FAKE_GITHUB/releases.json" ;;
   https://github.com/*/releases/download/*) file="$FAKE_GITHUB/assets/${url##*/}" ;;

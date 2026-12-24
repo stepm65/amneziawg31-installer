@@ -1,0 +1,70 @@
+name: Dev build
+# 1.26: a build of the dev branch for the servers that chose the dev channel (Maintenance -> Update, or
+# `awg31 update dev`). It appears only when every other check of the same commit has passed, is signed like a release,
+# and lies on one page marked as a pre-release ("dev-build"): the latest release and other servers do not notice it.
+on:
+  push:
+    branches: [dev]
+permissions:
+  contents: read
+concurrency:
+  group: dev-build
+  cancel-in-progress: true          # a newer commit replaces the one that still waits for its checks
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      actions: read
+    steps:
+      - name: Wait for the tests and the installations of this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for ((i = 0; i < 160; i++)); do
+            runs="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs?head_sha=$GITHUB_SHA&event=push&per_page=50" \
+                      --jq '.workflow_runs[] | [.name, (.conclusion // "")] | @tsv' 2>/dev/null || :)"
+            good=0
+            for name in 'Static and unit tests' 'Install smoke test' 'Install smoke test (virtual machines)'; do
+              result="$(awk -F'\t' -v n="$name" '$1 == n {print $2; exit}' <<<"$runs")"
+              case "$result" in
+                success) good=$((good + 1)) ;;
+                '') ;;
+                *) echo "::error::$name: $result; there is no build of this commit"; exit 1 ;;
+              esac
+            done
+            [[ $good -lt 3 ]] || { echo 'All checks passed'; exit 0; }
+            sleep 30
+          done
+          echo '::error::The checks did not finish in time'; exit 1
+  build:
+    needs: checks
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write          # the attestation is signed with the workflow's identity
+      attestations: write
+    env:
+      BUILD: dev-${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - name: Build archive and checksum
+        run: bash scripts/build-release.sh "$BUILD" dist
+      - name: Attest the archive (build provenance)
+        id: attest
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2
+        with:
+          subject-path: dist/awg31-console-${{ env.BUILD }}.tar.gz
+      - name: Check the signature the way servers do
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          cp -- "$BUNDLE" "dist/awg31-console-$BUILD.tar.gz.sigstore.json"
+          python3 scripts/verify-release.py "dist/awg31-console-$BUILD.tar.gz" "$BUILD" --repo "$GITHUB_REPOSITORY" \
+            --bundle "dist/awg31-console-$BUILD.tar.gz.sigstore.json"
+      - name: Publish the build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-dev.sh "$BUILD" dist

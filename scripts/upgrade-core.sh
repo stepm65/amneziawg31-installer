@@ -74,6 +74,8 @@ install -o root -g root -m 644 "$DIR/src/panel.css" "$APP/panel.css"
 install -o root -g root -m 644 "$DIR/src/md3.css" "$APP/md3.css"
 install -o root -g root -m 644 "$DIR/src/panel.js" "$APP/panel.js"
 if [[ -f "$DIR/VERSION" ]]; then install -o root -g root -m 644 "$DIR/VERSION" "$APP/VERSION"; fi
+# 1.26: which build of the dev branch this is; a release has no such file.
+if [[ -f "$DIR/BUILD" ]]; then install -o root -g root -m 644 "$DIR/BUILD" "$APP/BUILD"; else rm -f -- "$APP/BUILD"; fi
 # Self-hosted UI fonts (no CDN); older installations do not have them yet.
 install -d -o root -g root -m 755 "$APP/fonts"
 install -o root -g root -m 644 "$DIR"/src/fonts/* "$APP/fonts/"

@@ -4,6 +4,7 @@
 #   bash <(curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/install.sh)
 #   bash <(curl -Ls .../install.sh) v0.9.6        a specific release
 #   bash <(curl -Ls .../install.sh) dev-latest    rolling build from main
+#   bash <(curl -Ls .../install.sh) dev           newest signed build of the dev branch (dev-N: that one)
 #   bash <(curl -Ls .../install.sh) --upgrade     update panel + controller only
 #   bash <(curl -Ls .../install.sh) --doctor      read-only diagnostics
 #   bash <(curl -Ls .../install.sh) --uninstall [--purge]
@@ -31,6 +32,7 @@ AmneziaWG 3.1 Console installer
   bash <(curl -Ls $RAW)              install the latest release
   bash <(curl -Ls $RAW) v0.9.6       install a specific release
   bash <(curl -Ls $RAW) dev-latest   install the rolling build from main
+  bash <(curl -Ls $RAW) dev          install the newest signed build of the dev branch (dev-N: that one)
   ... --upgrade [VERSION]            update panel and controller, VPN untouched
   ... --doctor                       read-only diagnostics
   ... --uninstall [--purge]          remove the console (and, with --purge, all VPN data)
@@ -63,7 +65,7 @@ for ((i = 0; i < ${#args[@]}; i++)); do
         --purge) PURGE=1 ;;
         --allow-downgrade) ALLOW_DOWNGRADE=1 ;;
         -h|--help) usage; exit 0 ;;
-        dev-latest) TARGET=dev-latest ;;
+        dev-latest|dev|dev-[1-9]*) TARGET="$arg" ;;
         v[0-9]*) TARGET="$arg" ;;
         *) usage >&2; die "Unknown argument: $arg" ;;
     esac
@@ -99,8 +101,8 @@ if [[ -n "$ANSWERS" ]]; then
     TARGET="${TARGET:-${AWG31_VERSION:-}}"
 fi
 export AWG31_UNATTENDED="$UNATTENDED" AWG31_DRY_RUN="$DRY_RUN"
-if [[ -n "$TARGET" && "$TARGET" != dev-latest && ! "$TARGET" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-    die "Invalid version '$TARGET': use a release tag such as v0.9.6, or dev-latest"
+if [[ -n "$TARGET" && ! "$TARGET" =~ ^(v[0-9]+\.[0-9]+\.[0-9]+|dev|dev-latest|dev-[1-9][0-9]{0,6})$ ]]; then
+    die "Invalid version '$TARGET': use a release tag such as v0.9.6, dev, dev-N or dev-latest"
 fi
 if [[ "$DRY_RUN" == 1 && "$MODE" != install ]]; then die '--dry-run is for a new installation only'; fi
 
@@ -196,16 +198,32 @@ latest_release(){
     if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then printf '%s\n' "$tag"; fi
 }
 
+latest_dev(){
+    # 1.26: the newest build of the dev branch, "dev-57 1.26.0", or nothing. They lie on one page marked as a pre-release.
+    curl --fail --silent --location --connect-timeout 8 --max-time 20 -H 'Accept: application/vnd.github+json' \
+         "https://api.github.com/repos/$REPO/releases/tags/dev-build" 2>/dev/null |
+        sed -nE 's/^[[:space:]]*"name"[[:space:]]*:[[:space:]]*"(dev-[1-9][0-9]{0,6}) \(([0-9]+\.[0-9]+\.[0-9]+)\)".*/\1 \2/p' | head -n1 || :
+}
+
+on_dev_channel(){  # chosen in Maintenance -> Update of the panel
+    grep -Eqs '"channel"[[:space:]]*:[[:space:]]*"dev"' "${AWG31_UPDATE_SETTINGS:-/etc/awg31-panel/update-check.json}"
+}
+
 # 1.23: who built the archive. The sum lies next to it and could be replaced together with it; the signature is
 # made by GitHub Actions for this repository and this tag. AWG31_ATTESTATION=skip goes on without the check.
 verify_signature(){  # archive tag
-    local tool=/usr/local/libexec/awg31/scripts/verify-release.py status=0 output
+    local tool=/usr/local/libexec/awg31/scripts/verify-release.py status=0 output branch=main
     if [[ "${AWG31_ATTESTATION:-}" == skip ]]; then say 'WARNING: the signature of the release is not checked (AWG31_ATTESTATION=skip)'; return 0; fi
     # An update checks with the program that is installed already, a first installation with the one from where this script came.
     if [[ ! -f "$tool" && -n "$SCRIPT_DIR" ]]; then tool="$SCRIPT_DIR/scripts/verify-release.py"; fi
+    # A program older than 1.26 does not know the builds of dev: the first one is checked with the program from that branch.
+    if [[ "$2" == dev-* ]]; then
+        branch=dev
+        if [[ -f "$tool" ]] && ! grep -q 'refs/heads/dev' "$tool"; then tool=''; fi
+    fi
     if [[ ! -f "$tool" ]]; then
         tool="$WORK/verify-release.py"
-        fetch "https://raw.githubusercontent.com/$REPO/main/scripts/verify-release.py" "$tool" 60 || die 'Cannot download the program that checks the signature'
+        fetch "https://raw.githubusercontent.com/$REPO/$branch/scripts/verify-release.py" "$tool" 60 || die 'Cannot download the program that checks the signature'
     fi
     if ! command -v python3 >/dev/null 2>&1 || ! command -v openssl >/dev/null 2>&1; then
         [[ "${AWG31_ATTESTATION:-}" != require && ! -d /opt/awg31-panel ]] || die 'python3 and openssl are required to check the signature of the release'
@@ -233,7 +251,12 @@ download_project(){
     else
         asset="awg31-console-$tag.tar.gz"
         url="https://github.com/$REPO/releases/download/$tag"
-        say "Downloading release $tag and its SHA256 sum"
+        if [[ "$tag" == dev-* ]]; then
+            url="https://github.com/$REPO/releases/download/dev-build"
+            say "Downloading $tag, a build of the dev branch (not a release), and its SHA256 sum"
+        else
+            say "Downloading release $tag and its SHA256 sum"
+        fi
         fetch "$url/$asset" "$WORK/$asset" 180 || die "Release $tag not found"
         fetch "$url/$asset.sha256" "$WORK/$asset.sha256" 30 || die "SHA256 file for $tag is missing; refusing to install"
         [[ "$(wc -l < "$WORK/$asset.sha256")" -le 1 ]] || die 'Malformed checksum file'
@@ -251,8 +274,16 @@ if [[ -z "$TARGET" && -n "$SCRIPT_DIR" ]] && valid_project "$SCRIPT_DIR"; then
     PROJECT="$SCRIPT_DIR"
     say "Using the local project directory ($(cat "$PROJECT/VERSION"))"
 else
-    if [[ -z "$TARGET" ]]; then
+    if [[ "$TARGET" == dev ]]; then
+        TARGET="$(latest_dev)"; TARGET="${TARGET%% *}"
+        [[ -n "$TARGET" ]] || die 'No build of the dev branch is published, or GitHub did not answer'
+    elif [[ -z "$TARGET" ]]; then
         TARGET="$(latest_release)"
+        if on_dev_channel; then
+            # The channel of this server: the newest build, unless a release has gone past it.
+            newest_dev="$(latest_dev)"
+            if [[ -n "$newest_dev" && "$(printf '%s\n' "${TARGET#v}" "${newest_dev#* }" | sort -V | tail -n1)" == "${newest_dev#* }" ]]; then TARGET="${newest_dev%% *}"; fi
+        fi
         if [[ -z "$TARGET" ]]; then
             say 'No published release found; falling back to the rolling build (dev-latest)'
             TARGET=dev-latest

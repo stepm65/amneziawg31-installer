@@ -342,6 +342,7 @@
   "One or more clients no longer exist": "Некоторых клиентов уже нет",
   "Only IPv4 CIDRs /8.. /32, excluding default route": "Только сети IPv4 от /8 до /32, кроме маршрута по умолчанию",
   "Only a newer release can be installed here; use a rollback to go back": "Здесь можно поставить только более новый выпуск; чтобы вернуться, используйте откат",
+  "Choose the dev channel first": "Сначала выберите канал dev",
   "Only encrypted backups are uploaded": "Отправляются только зашифрованные копии",
   "Only encrypted backups can be sent": "Отправлять можно только зашифрованные копии",
   "Overlapping routed networks: {net}": "Сети пересекаются: {net}",

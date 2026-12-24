@@ -95,9 +95,11 @@ if not r.get("changed") and not r.get("failed"): print("No clients with their ow
     python3 /usr/local/libexec/awg31/scripts/restore-backup.py --apply "$2" "${@:3}" ;;
   version)
     cat /opt/awg31-panel/VERSION 2>/dev/null || echo 'unknown: installed before version tracking'
+    if [[ -f /opt/awg31-panel/BUILD ]]; then echo "build of the dev branch: $(cat /opt/awg31-panel/BUILD)"; fi
     ;;
   update)
-    # Optional argument: a release tag (v1.2.3) or dev-latest. Release archives
+    # Optional argument: a release tag (v1.2.3), dev (or dev-57), or dev-latest.
+    # Without one: the newest of the channel chosen in the panel. Release archives
     # are SHA256-verified. The installer that does this is the copy shipped
     # with the installed (already verified) release, not a script from main.
     shift || true
@@ -414,7 +416,7 @@ AmneziaWG 3.1 local management
   sudo awg31 doctor          Check kernel/DKMS and interface
   sudo awg31 firewall [--check] Review and confirm direct iptables rules (--check only reports)
   sudo awg31 module-update   Update the AmneziaWG kernel module (VPN pauses a few seconds)
-  sudo awg31 update [VER]    Update panel and controller (latest release, vX.Y.Z or dev-latest)
+  sudo awg31 update [VER]    Update panel and controller (latest release, vX.Y.Z, dev or dev-latest)
   sudo awg31 rollback [list|NAME]  Return to the version before the last update
   sudo awg31 version         Show the installed version
   sudo awg31 reset-password  Set a new panel password and sign-in name (forgotten password)
