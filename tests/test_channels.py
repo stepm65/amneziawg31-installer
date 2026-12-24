@@ -60,6 +60,14 @@ def test_a_release_cannot_pass_for_a_build_of_dev(bundle):  # noqa: F811
     with pytest.raises(verify.Refused, match='dev-build workflow'): verify.check(bundle, DIGEST, REPO, 'dev-57')
 
 
+def test_the_signature_of_a_real_build_is_accepted_for_that_build_only():
+    real = json.loads((ROOT / 'tests/dev-1.sigstore.json').read_text())
+    digest = 'd3385f1b5e0585097aedc739860b2e902ac815d406fa029607ab7f1372b7a0ae'
+    verify.check(real, digest, REPO, 'dev-1')
+    for wrong in ((digest, REPO, 'dev-2'), (digest, REPO, 'v1.26.0'), ('0' * 64, REPO, 'dev-1'), (digest, 'evil/amneziawg31-installer', 'dev-1')):
+        with pytest.raises(verify.Refused): verify.check(real, *wrong)
+
+
 def test_only_the_dev_branch_publishes_builds():
     flow = (ROOT / '.github/workflows/dev-build.yml').read_text()
     assert 'branches: [dev]' in flow and 'pull_request' not in flow and 'workflow_dispatch' not in flow and 'needs: checks' in flow
