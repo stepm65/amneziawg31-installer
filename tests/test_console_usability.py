@@ -62,7 +62,7 @@ def test_settings_visible_confirm_and_redirect(ui):
 
 def test_russian_host_metric_labels(ui):
     _, client, _ = ui
-    root = client.get('/').text
+    root = client.get('/?view=load').text
     for label in ('Процессор','Память','Подкачка','Диск','СЕТЬ / СОЕДИНЕНИЯ'):
         assert label in root
 

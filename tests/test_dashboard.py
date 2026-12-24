@@ -12,7 +12,7 @@ ROOT=Path(__file__).resolve().parents[1]
 
 def test_overview_has_3xui_host_blocks_and_instance_charts(ui):
     _,client,_=ui
-    html=client.get('/').text
+    html=client.get('/?view=load').text
     assert html.count('class="instance-dashboard"')==2
     assert html.count('class="host-kpi"')==4
     assert 'class="fleet-list-panel"' not in html

@@ -56,35 +56,31 @@ def ui(tmp_path, monkeypatch):
     return module,client,calls
 
 
-def test_app_sidebar_sections_are_grouped_no_top_kernel(ui):
+def test_the_sections_are_in_the_top_bar(ui):
     _,client,_=ui
     html=client.get('/').text
     assert '<span class="top-kernel">' not in html
-    assert 'ИНФРАСТРУКТУРА' in html and 'ЭКЗЕМПЛЯРЫ' in html and 'СИСТЕМА' in html
+    assert re.findall(r'data-nav-key="(\w+)"',html)==['overview','servers','owners','monitor','maintenance']
     assert 'Серверы и интерфейсы</span></a>' not in html
     assert 'Обслуживание и безопасность</span></a>' not in html
     assert 'data-nav-key="overview"' in html
-    assert 'class="instance-nav-list"' in html
     assert 'href="/servers/awg0/overview"' in html
     assert 'id="server-picker"' not in html
     assert 'data-nav-key="maintenance"' in html
-    assert 'aria-controls="app-sidebar"' in html
-    assert 'class="server-tabs"' not in html
+    assert 'app-sidebar' not in html
     # Asset URLs carry a content hash, so they can never be stale again.
     assert re.search(r'/assets/panel\.js\?v=[0-9a-f]{12}"', html)
     assert re.search(r'/assets/md3\.css\?v=[0-9a-f]{12}"', html)
     js=client.get('/assets/panel.js').text
-    assert 'mobile-nav-toggle' in js and 'server-picker' not in js
-    assert 'nav-open' in js and 'nav-collapsed' in js
+    assert 'mobile-nav-toggle' not in js and 'server-picker' not in js
     css=client.get('/assets/md3.css').text
-    assert '.maint-workspace' in css and '.health-grid' in css and '.nav-scrim' in css
-    assert 'grid-template-columns:248px minmax(0,1fr)' in css
+    assert '.maint-workspace' in css and '.health-grid' in css and '.main-nav' in css
 
 
 def test_diagnostics_cards_health_and_no_duplicate_title(ui):
     _,client,calls=ui
     html=client.get('/maintenance').text
-    assert html.count('<h1>Состояние</h1>')==1 and 'AWG CONSOLE / ОБСЛУЖИВАНИЕ' in html
+    assert html.count('<h1>Состояние</h1>')==1 and 'AWG CONSOLE' not in html
     assert '<h2>Обслуживание и безопасность</h2>' not in html
     assert html.count('class="diag-row ') == 5
     assert '<strong>4 / 5</strong>' in html
@@ -185,7 +181,7 @@ def test_no_class_or_id_that_ad_blockers_hide_everywhere():
     assert 'cfgx-text' in names and 'cfgx-config-details' in names
 
 
-def test_version_at_the_foot_of_the_sidebar_and_a_newer_release(ui, monkeypatch):
+def test_version_at_the_foot_of_the_page_and_a_newer_release(ui, monkeypatch):
     module, client, _ = ui
     version = (ROOT / 'VERSION').read_text().strip()
     assert module.panel_version() == version

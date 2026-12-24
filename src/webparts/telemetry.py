@@ -119,7 +119,7 @@ def _interface_uptime(name):
 
 
 @app.get('/api/overview/telemetry')
-def fleet_telemetry(request: Request):
+def fleet_telemetry(request: Request, tree: bool = False):
     require_auth(request)
     admin = is_admin(request)
     lang = lang_of(request)
@@ -140,6 +140,7 @@ def fleet_telemetry(request: Request):
             stats['connected']=sum(int(bool(c.get('enabled') and
                 int((c.get('stats') or {}).get('handshake') or 0)>time.time()-180)) for c in clients)
             stats['clients']=len(clients)
+            if tree: stats['list']=tree_clients(clients)
             total_rx+=stats['rx'];total_tx+=stats['tx'];total_connected+=stats['connected']
         except (RuntimeError,ValueError,TypeError,KeyError):
             # A stopped/unavailable peer must not blank all other servers.

@@ -72,7 +72,8 @@ def token(page):return page.text.split('name="csrf" value="')[1].split('"')[0]
 def test_fleet_home_and_server_pages_are_separate(ui):
     _,c,calls=ui
     root=c.get('/'); assert root.status_code==200
-    assert 'Обзор инфраструктуры' in root.text
+    assert 'id="net-tree"' in root.text
+    root=c.get('/?view=load')
     assert root.text.count('class="instance-dashboard"')==2
     assert 'class="host-kpi-grid"' in root.text and 'class="instance-dash-grid"' in root.text
     assert 'action="/client"' not in root.text
@@ -90,7 +91,7 @@ def test_fleet_home_and_server_pages_are_separate(ui):
     assert 'client-search' not in settings.text
     assert 'name="server-picker"' not in root.text
     assert 'id="server-picker"' not in root.text
-    assert root.text.count('class="instance-nav-link')==2
+    assert c.get('/servers/awg0/clients').text.count('class="server-switch-link ')==2
     assert 'href="/servers/awg1/overview"' in root.text
     assert 'href="/#clients"' not in root.text
     assert c.get('/servers/awg2/clients').status_code==404

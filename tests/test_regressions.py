@@ -386,10 +386,10 @@ def test_tables_show_human_readable_sizes(ui):
 
 def test_dashboard_chart_labels_follow_the_interface_language(ui):
     _, client, _ = ui
-    russian = client.get('/').text
+    russian = client.get('/?view=load').text
     assert 'Сейчас' in russian and '>15м<' in russian
     client.get('/lang/en?next=/')
-    english = client.get('/').text
+    english = client.get('/?view=load').text
     assert '>Now<' in english and '>15m<' in english and 'Peak: —' in english
     assert 'Сейчас' not in english and '15м' not in english
     assert "'−5m'" in (ROOT / 'src/panel.js').read_text()

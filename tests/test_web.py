@@ -39,7 +39,7 @@ def test_login_dashboard_csrf_and_cookie(tmp_path,monkeypatch):
     assert response.status_code==303
     assert 'httponly' in response.headers['set-cookie'].lower()
     dashboard=client.get('/')
-    assert 'Обзор инфраструктуры' in dashboard.text
+    assert '<h1>Обзор</h1>' in dashboard.text
     assert '/servers/awg0/overview' in dashboard.text
     assert dashboard.headers['Cache-Control']=='no-store'
     assert client.post('/client',data={'name':'new', 'csrf':'invalid'}).status_code==403
@@ -105,7 +105,7 @@ def test_language_switch_persists_and_translates(tmp_path, monkeypatch):
     assert 'lang="ru"' not in dashboard.text
     ru_switch = client.get('/lang/ru', follow_redirects=False)
     assert ru_switch.status_code == 303
-    assert 'Обзор инфраструктуры' in client.get('/').text
+    assert '<h1>Обзор</h1>' in client.get('/').text
 
 
 def test_language_switch_rejects_external_redirects(tmp_path, monkeypatch):

@@ -8,13 +8,13 @@ from test_v1220 import serve
 from test_workflows import token, ui  # noqa: F401
 
 
-def test_the_menu_button_tells_of_a_new_version(ui, monkeypatch):  # noqa: F811
+def test_the_menu_tells_of_a_new_version(ui, monkeypatch):  # noqa: F811
     app, http, _ = ui
-    def button(): return http.get('/').text.split('id="mobile-nav-toggle"')[1].split('>')[0]
+    def button(): return http.get('/').text.split('data-nav-key="maintenance"')[1].split('>')[0]
     monkeypatch.setattr(app, 'newer_release', lambda: '')
-    quiet = button(); assert 'has-news' not in quiet and 'aria-label="Открыть меню"' in quiet
+    quiet = button(); assert 'has-news' not in quiet and 'aria-label' not in quiet
     monkeypatch.setattr(app, 'newer_release', lambda: '99.0.0')
-    loud = button(); assert 'has-news' in loud and 'aria-label="Открыть меню: есть новая версия"' in loud
+    loud = button(); assert 'has-news' in loud and 'aria-label="Обслуживание: есть новая версия"' in loud
 
 
 def test_a_route_is_not_refreshed(fleet):  # noqa: F811

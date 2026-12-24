@@ -557,7 +557,6 @@ def page(title, content, request, *, heading_action=''):
     lang = lang_of(request)
     authenticated = logged(request)
     path = request.url.path
-    is_maintenance = path.startswith('/maintenance')
 
     scoped = scoped_prefix(request) if authenticated else ''
     context = selected_server(request) if authenticated else 'awg0'
@@ -571,7 +570,7 @@ def page(title, content, request, *, heading_action=''):
     if path == '/': section = 'overview'
 
     def version_block():
-        # Shown to signed-in administrators only, at the foot of the sidebar (as in 3x-ui).
+        # Shown to signed-in administrators only, at the foot of the page.
         version = panel_version()
         if not version:
             return ''
@@ -583,61 +582,38 @@ def page(title, content, request, *, heading_action=''):
                 f'<a class="sidebar-version-link" href="https://github.com/{REPOSITORY}/releases/tag/v{h(version)}" target="_blank" '
                 f'rel="noopener noreferrer" title="{h(t("version_notes"))}">{icon("tag",15)}<span>v{h(version)}</span></a></div>')
     def nav_link(label, href, icon_name, nav_key):
-        active = ((href == '/' and path == '/') or (href == '/servers' and path == '/servers')
+        active = ((href == '/' and path == '/') or (nav_key == 'servers' and path.startswith(('/servers','/server/','/client')))
                   or (nav_key == 'maintenance' and path.startswith('/maintenance'))
                   or (nav_key == 'monitor' and path == '/monitor') or
                   (nav_key == 'owners' and path.startswith('/owners')))
+        # 1.24: a dot for a new version, now on the section that installs it.
+        news = f' data-has-news aria-label="{h(label)}: {h(t("nav_news"))}"' if nav_key == 'maintenance' and is_admin(request) and newer_release() else ''
         return (f'<a class="side-link{" side-active" if active else ""}" href="{h(href)}" '
-                f'data-nav-key="{h(nav_key)}" title="{h(label)}"'
+                f'data-nav-key="{h(nav_key)}"{news}'
                 f'{" aria-current=page" if active else ""}>'
                 f'{icon(icon_name,19)}<span class="side-link-label">{h(label)}</span></a>')
 
-    sidebar = ''
-    nav_overlay = ''
-    nav_toggle = ''
-    server_tabs = ''
+    main_nav = server_tabs = switch = foot = ''
     active_metadata = None
     if authenticated:
         t = lambda key: tr(lang,key)
-        news = bool(newer_release())                                  # 1.24: a dot, as the sidebar is folded away on a phone
-        nav_toggle = (f'<button type="button" id="mobile-nav-toggle" class="icon-btn mobile-menu-toggle{" has-news" if news else ""}" '
-                      f'aria-label="{h(t("nav_toggle_news" if news else "nav_toggle"))}" data-news="{h(t("nav_toggle_news"))}" aria-expanded="false" '
-                      f'aria-controls="app-sidebar">{icon("menu",22)}</button>')
-        available = server_list()
-        for server in available:
-            if server.get('interface') == context:
-                active_metadata = server
-                break
-        top_links=(nav_link(t('nav_overview'), '/', 'home','overview')+
-                   nav_link(t('all_servers'), '/servers', 'server', 'servers')+
-                   nav_link(t('owners'), '/owners', 'users', 'owners'))
-        if is_admin(request):
-            top_links += nav_link(t('mb_board'), '/monitor', 'activity', 'monitor')
-        server_links=''.join(
-            f'<a class="instance-nav-link{" instance-current" if scoped.startswith("/servers/"+item["interface"]) else ""}" '
-            f'href="/servers/{h(item["interface"])}/overview" '
-            f'aria-label="{h(item["interface"])} — {h(item.get("subnet",""))}" '
-            f'{"aria-current=location" if scoped.startswith("/servers/"+item["interface"]) else ""}>'
-            f'<span class="instance-nav-status {"is-up" if item.get("running") else "is-down"}"></span>'
-            f'<span class="instance-nav-text"><strong>{h(item["interface"])}</strong>'
-            f'<small>{h(item.get("subnet",""))}</small></span>'
-            f'<span class="instance-nav-chevron">{icon("chevron-right",16)}</span></a>'
-            for item in available if SERVER_RE.fullmatch(item.get('interface','')))
-        sidebar = f'''<aside class="sidebar" id="app-sidebar" aria-label="{h(t('dashboard'))}">
-          <div class="sidebar-header"><span class="sidebar-nav-caption">AWG CONSOLE</span>
-          <button type="button" id="sidebar-collapse" class="sidebar-collapse" aria-expanded="true"
-            aria-label="{h(t('nav_collapse'))}" title="{h(t('nav_collapse'))}">{icon('chevron-left',18)}</button>
-          <button type="button" class="sidebar-mobile-close" id="sidebar-mobile-close"
-            aria-label="{h(t('nav_close'))}">{icon('chevron-left',18)}</button></div>
-          <nav class="sidebar-navigation" aria-label="{h(t('dashboard'))}">
-            <div class="nav-group"><div class="nav-group-label">{h(t('nav_scope_global'))}</div>{top_links}</div>
-            <div class="nav-group nav-server-group"><div class="nav-group-label">{h('ЭКЗЕМПЛЯРЫ' if lang=='ru' else 'INSTANCES')}
-              <span class="instance-count">{len(available)}</span></div>
-              <div class="instance-nav-list">{server_links}</div></div>
-            <div class="nav-group"><div class="nav-group-label">{h(t('nav_group_system'))}</div>
-              {nav_link(t('nav_maintenance_short'),'/maintenance?tab=diagnostics','settings','maintenance')}</div>
-          </nav>{version_block()}</aside>'''
-        nav_overlay = '<button type="button" class="nav-scrim" id="nav-scrim" aria-label="'+h(t('nav_close'))+'" tabindex="-1"></button>'
+        available = [s for s in server_list() if SERVER_RE.fullmatch(s.get('interface',''))]
+        active_metadata = next((s for s in available if s['interface'] == context), None)
+        links = [('nav_overview','/','home','overview'), ('nav_servers','/servers','server','servers'), ('owners','/owners','users','owners')]
+        if is_admin(request): links.append(('mb_board','/monitor','activity','monitor'))
+        links.append(('nav_maintenance_short','/maintenance?tab=diagnostics','settings','maintenance'))
+        main_nav = (f'<nav class="main-nav" id="main-nav" aria-label="{h(t("dashboard"))}" data-news="{h(t("nav_news"))}">'
+                    + ''.join(nav_link(t(label), *rest) for label,*rest in links) + '</nav>')
+        foot = f'<footer class="page-foot">{version_block()}</footer>'
+        if scoped and len(available) > 1:
+            # The same section of another server: the name of the server is the heading.
+            stay = section if section in ('overview','clients','addresses','network','monitoring','settings','ports') else 'overview'
+            switch = f'<nav class="server-switch" aria-label="{h(t("nav_servers"))}">' + ''.join(
+                f'<a class="server-switch-link {tone(s["interface"])}{"" if s.get("running") else " is-down"}" href="/servers/{h(s["interface"])}/{stay}"'
+                f'{" aria-current=true" if s["interface"] == context else ""}><i></i>{h(s["interface"])}</a>' for s in available) + '</nav>'
+        elif scoped:
+            down = '' if (active_metadata or {}).get('running') else ' is-down'
+            switch = f'<div class="server-switch"><span class="server-switch-link {tone(context)}{down}" aria-current="true"><i></i>{h(context)}</span></div>'
         if scoped and active_metadata:
             section_labels = {'overview':t('nav_overview'), 'clients':t('clients'),
                               'addresses':t('map_addresses'), 'network':t('map_network'),
@@ -684,12 +660,12 @@ def page(title, content, request, *, heading_action=''):
     <link rel="stylesheet" href="/assets/md3.css?v={asset_version('md3.css')}">{light_link(theme)}
     <script defer src="/assets/panel.js?v={asset_version('panel.js')}"></script>
     </head><body data-server-scope="{h(scoped)}"{' class="role-viewer"' if viewer else ''}{access_attributes(request) if authenticated else ''}>
-    <header class="topbar"><div class="topbar-left">{nav_toggle}<a href="/" class="brand"><span class="brand-emblem">{icon('shield',18)}</span><span>AmneziaWG <b>3.1</b></span></a></div>
+    <header class="topbar"><div class="topbar-left"><a href="/" class="brand"><span class="brand-emblem">{icon('shield',18)}</span><span>AmneziaWG <b>3.1</b></span></a>{main_nav}</div>
     <div class="topbar-right">{language_picker(request)}{theme_button(request)}{refresh_button}{status_link}</div></header>
-    {nav_overlay}<div class="shell {'shell-auth' if not authenticated else ''}">{sidebar}<main class="main {'main-login' if not authenticated else ''}">
-    <div class="page-heading"><div><div class="eyebrow">{h((('СЕРВЕРЫ / ' if lang=='ru' else 'SERVERS / ')+context.upper()) if scoped else ('AWG CONSOLE / '+tr(lang,'nav_maintenance_short').upper() if is_maintenance else 'AWG CONSOLE'+(' / '+tr(lang,'mb_board').upper() if path=='/monitor' else '')))}</div>
-    <h1>{h(title)}</h1>{f'<p class="heading-subtitle">{h(subtitle)}</p>' if subtitle else ''}{login_intro}</div>{heading_action}</div>
-    {viewer_note}{conf_trial_note(request) if authenticated else ''}{server_tabs}{scope_content(request, content)}</main></div></body></html>'''
+    <div class="shell {'shell-auth' if not authenticated else ''}"><main class="main {'main-login' if not authenticated else ''}">
+    <div class="page-heading"><div>{switch}
+    <h1{' class="sr-only"' if switch else ''}>{h(title)}</h1>{f'<p class="heading-subtitle">{h(subtitle)}</p>' if subtitle else ''}{login_intro}</div>{heading_action}</div>
+    {viewer_note}{conf_trial_note(request) if authenticated else ''}{server_tabs}{scope_content(request, content)}</main></div>{foot}</body></html>'''
     return HTMLResponse(body, headers={
         'Cache-Control': 'no-store',
         'X-Content-Type-Options': 'nosniff',
@@ -749,7 +725,7 @@ def javascript():
 
 # 1.0.3: the pages and routes live in webparts/*.py. They run here, in this module's namespace and in
 # this order (routes are matched in the order they are added), exactly as if they were written below.
-PARTS = ('zone', 'telemetry', 'signin', 'access', 'servers', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs')
+PARTS = ('zone', 'telemetry', 'signin', 'access', 'servers', 'home', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('webparts') / f'{_part}.py'
     exec(compile(_path.read_text(encoding='utf-8'), str(_path), 'exec'), globals())

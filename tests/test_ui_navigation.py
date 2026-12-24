@@ -3,16 +3,14 @@ import re
 from test_workflows import ui
 
 
-def test_server_sidebar_is_a_direct_link_list(ui):
+def test_servers_are_direct_links(ui):
     _, client, calls = ui
     home = client.get('/').text
     assert 'id="server-picker"' not in home
     assert '<select id="server-picker"' not in home
-    assert home.count('class="instance-nav-link') == 2
     assert 'href="/servers/awg0/overview"' in home
     assert 'href="/servers/awg1/overview"' in home
-    assert 'ЭКЗЕМПЛЯРЫ' in home
-    assert 'ТЕКУЩИЙ СЕРВЕР' not in home
+    home = client.get('/?view=load').text
     assert 'class="instance-dash-grid"' in home
     assert home.count('class="instance-dashboard"') == 2
     assert 'class="fleet-stat"' not in home
@@ -25,7 +23,8 @@ def test_scoped_tabs_server_identity_and_separate_settings(ui):
     _, client, calls = ui
     p0 = client.get('/servers/awg0/settings').text
     p1 = client.get('/servers/awg1/settings').text
-    assert 'СЕРВЕРЫ / AWG1' in p1
+    links = re.findall(r'<a class="server-switch-link tone-(\d)" href="([^"]+)"( aria-current=true)?', p1)
+    assert links == [('0', '/servers/awg0/settings', ''), ('1', '/servers/awg1/settings', ' aria-current=true')]
     assert '10.77.20.0/24' in p1 and '51821' in p1
     assert '10.77.10.0/24' in p0
     assert p1.count('<a class="server-tab') == 7
@@ -75,12 +74,10 @@ def test_css_mobile_layout_and_no_selector_js(ui):
     _, client, calls = ui
     css = client.get('/assets/md3.css').text
     js = client.get('/assets/panel.js').text
-    assert 'grid-template-columns:248px minmax(0,1fr)' in css
-    assert '.server-tabs' in css and '.instance-nav-list' in css
+    assert '.server-tabs' in css and '.server-switch' in css
     assert '.diag-row' in css and '.instance-dashboard' in css
     assert '@media(max-width:650px)' in css
     assert 'server-picker' not in js
-    assert 'nav-open' in js
     home = client.get('/').text
     assert re.search(r'md3\.css\?v=[0-9a-f]{12}"', home)
     assert re.search(r'panel\.js\?v=[0-9a-f]{12}"', home)

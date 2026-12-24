@@ -38,11 +38,11 @@ def test_timing_ranges_are_opt_in(ui):
     assert 'timing_ranges=' in js and 'generate-timings' in js
 
 
-def test_only_one_sidebar_and_maintenance_tabs(ui):
+def test_one_menu_and_maintenance_tabs(ui):
     _,client,calls=ui
     for tab in ('diagnostics','backups','restore','profiles','security','audit','system'):
         text=client.get('/maintenance?tab='+tab).text
-        assert text.count('class="sidebar"')==1
+        assert text.count('class="main-nav"')==1 and 'sidebar"' not in text
         assert 'class="maint-tabs"' in text
         assert 'class="maint-nav"' not in text
         assert 'class="maint-nav-heading"' not in text
@@ -60,7 +60,7 @@ def test_authenticated_fleet_telemetry_aggregates_only_safe_values(ui,monkeypatc
     assert isinstance(result['uptime'],int) or result['uptime'] is None
     assert 'private_key' not in json.dumps(result)
     # Real metrics must be available on the overview, but never hardcoded.
-    overview=client.get('/').text
+    overview=client.get('/?view=load').text
     assert 'id="wan-rx-rate"' in overview
     assert 'id="wan-tx-rate"' in overview
     assert 'id="host-cpu"' in overview
@@ -101,6 +101,7 @@ def test_fleet_telemetry_never_exposes_client_keys_and_is_per_interface(ui):
                 'stats':{'received':100+idx*50,'sent':200+idx*70,'handshake':10**11}}]}
         return previous(op,data)
     mod.ctl=fake
+    calls.clear()
     response=client.get('/api/overview/telemetry')
     assert response.status_code==200
     data=response.json()
