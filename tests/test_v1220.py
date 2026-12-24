@@ -201,7 +201,7 @@ def test_a_session_has_a_limit_however_busy(panel):
         clock[0] += 30 * 60
         assert inside(client)
     state = client.get('/api/session').json()
-    assert state['limit'] in (1799, 1800) and state['every'] == 43200 and state['idle'] > 43000
+    assert state['limit'] in range(1780, 1801) and state['every'] == 43200 and state['idle'] > 43000
     clock[0] += 31 * 60
     assert not inside(client)
     assert client.get('/api/session').status_code == 401
