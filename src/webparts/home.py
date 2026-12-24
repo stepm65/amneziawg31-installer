@@ -61,8 +61,20 @@ def home_tabs(view, t):
     return f'<nav class="server-tabs" aria-label="{h(t("nav_overview"))}">{links}</nav>'
 
 
+def tree_box(request, servers, t, only=''):
+    """The place of the tree; only: one server with its clients as rows."""
+    listed = ''.join(f'<li><a href="/servers/{h(s["interface"])}/overview">{h(s["interface"])}</a> '
+                     f'{h(t("home_up" if s.get("running") else "home_down"))}</li>' for s in servers)
+    starts = ''.join(f'<form method="post" action="/server/{h(s["interface"])}/start" data-tree-start="{h(s["interface"])}" hidden>{csrf(request)}'
+                     f'<button type="submit" class="btn btn-primary">{h(t("home_start"))}</button></form>' for s in servers) if is_admin(request) else ''
+    words = {'cpu': 'home_cpu', 'ram': 'home_ram', 'disk': 'home_disk', 'more': 'home_more', 'mbit': 'unit_mbit', 'gbit': 'unit_gbit',
+             'lost': 'home_lost', 'label': 'home_tree_label', 'off': 'path_lost', 'down': 'home_down', 'none': 'no_clients'}
+    data = ' '.join(f'data-{key}="{h(t(word))}"' for key, word in words.items())
+    return (f'<div class="net-tree{" is-single" if only else ""}" id="net-tree" data-only="{h(only)}" {data}>'
+            f'<ul class="net-list">{listed}</ul>{starts}<p class="net-lost" role="status"></p></div>')
+
+
 def home_tree(request, servers, t, lang):
-    admin = is_admin(request)
     notices = home_notices(request, servers, t, lang)
     rows = ''.join(f'<li><div><h3>{h(title)}</h3><p>{h(text)}</p></div>{button}</li>' for title, text, button in notices)
     action = (f'<button type="button" class="btn btn-secondary home-notices-open" data-modal-open="home-notices">{h(count_word(len(notices), lang, "home_notices_n"))}</button>'
@@ -70,16 +82,9 @@ def home_tree(request, servers, t, lang):
     dialog = (f'<dialog class="awg-modal home-notices" id="home-notices" aria-labelledby="home-notices-title"><div class="modal-header">'
               f'<h2 id="home-notices-title">{h(t("home_notices"))}</h2><button type="button" class="icon-btn modal-close" aria-label="{h(t("close_window"))}">{icon("x",20)}</button></div>'
               f'<div class="modal-body"><ul>{rows}</ul></div></dialog>' if notices else '')
-    listed = ''.join(f'<li><a href="/servers/{h(s["interface"])}/overview">{h(s["interface"])}</a> '
-                     f'{h(t("home_up" if s.get("running") else "home_down"))}</li>' for s in servers)
-    starts = ''.join(f'<form method="post" action="/server/{h(s["interface"])}/start" data-tree-start="{h(s["interface"])}" hidden>{csrf(request)}'
-                     f'<button type="submit" class="btn btn-primary">{h(t("home_start"))}</button></form>' for s in servers) if admin else ''
-    words = {'cpu': 'home_cpu', 'ram': 'home_ram', 'disk': 'home_disk', 'more': 'home_more', 'mbit': 'unit_mbit', 'gbit': 'unit_gbit',
-             'lost': 'home_lost', 'label': 'home_tree_label'}
-    data = ' '.join(f'data-{key}="{h(t(word))}"' for key, word in words.items())
     if not servers:
         body = (f'<div class="infra-empty"><p>{h(t("home_empty"))}</p>'
                 f'<a class="btn btn-primary" href="/servers">{h(t("home_empty_do"))}</a></div>')
     else:
-        body = f'<div class="net-tree" id="net-tree" {data}><ul class="net-list">{listed}</ul>{starts}<p class="net-lost" role="status"></p></div>'
+        body = tree_box(request, servers, t)
     return page(t('nav_overview'), home_tabs('tree', t) + body + dialog, request, heading_action=action)

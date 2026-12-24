@@ -60,7 +60,7 @@ def test_the_sections_are_in_the_top_bar(ui):
     _,client,_=ui
     html=client.get('/').text
     assert '<span class="top-kernel">' not in html
-    assert re.findall(r'data-nav-key="(\w+)"',html)==['overview','servers','owners','monitor','maintenance']
+    assert re.findall(r'data-nav-key="(\w+)"',html)==['overview','servers','clients','monitor','maintenance']
     assert 'Серверы и интерфейсы</span></a>' not in html
     assert 'Обслуживание и безопасность</span></a>' not in html
     assert 'data-nav-key="overview"' in html

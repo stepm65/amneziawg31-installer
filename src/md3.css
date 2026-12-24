@@ -3339,7 +3339,7 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .net-run[data-pace="0"] {display:none} .net-run[data-pace="1"] {animation-duration:9s} .net-run[data-pace="3"] {animation-duration:5.5s} .net-run[data-pace="4"] {animation-duration:3.5s}
 @keyframes net-run {to {stroke-dashoffset:-364}}
 .net-line.is-off .net-band {stroke:var(--muted2);stroke-dasharray:1 10;opacity:.6}
-.is-down > .net-line:first-child .net-band {stroke:var(--stopped);opacity:1}
+.net-tree:not(.is-single) .is-down > .net-line:first-child .net-band {stroke:var(--stopped);opacity:1}
 .net-server circle {fill:var(--panel);stroke:var(--tone);stroke-width:5}
 .is-down .net-server circle {stroke:var(--stopped)}
 .net-client circle {fill:var(--tone);transition:r .8s}
@@ -3380,6 +3380,107 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
   .net-tree svg {max-height:none}
 }
 @media (prefers-reduced-motion:reduce) {.net-run {animation:none} .net-tree svg,.net-band,.net-arc,.net-client circle {transition:none}}
+
+/* 1.26: rows. A name, what is set now and a button; the form opens under the row. */
+.set-rows {border-top:1px solid var(--line-soft)}
+.set-rows.is-next {border-top:0}
+.set-row {display:block;border-bottom:1px solid var(--line-soft);color:var(--text);text-decoration:none}
+.set-row > summary,a.set-row,div.set-row {display:grid;grid-template-columns:minmax(180px,300px) minmax(0,1fr) auto;gap:6px 30px;align-items:center;min-height:74px;padding:12px 0;list-style:none}
+.set-row > summary {cursor:pointer}
+.set-row > summary::-webkit-details-marker {display:none}
+.set-row > span,.set-row > summary > span {color:var(--muted);font-size:16px}
+.set-row > b,.set-row > summary > b {font-size:20px;font-weight:600;overflow-wrap:anywhere}
+.set-row > i,.set-row > summary > i {justify-self:end;font-style:normal;font-weight:600;font-size:15px;padding:9px 17px;border:1px solid var(--stroke);border-radius:10px;white-space:nowrap}
+.set-row:hover > i,.set-row > summary:hover > i {background:var(--panel-2)}
+.set-row > summary > .set-less,.set-row[open] > summary > .set-more {display:none}
+.set-row[open] > summary > .set-less {display:block;color:var(--muted)}
+.set-row > summary:focus-visible {outline:3px solid var(--info);outline-offset:-3px;border-radius:8px}
+.set-body {padding:4px 0 28px;margin-left:330px}
+@media (max-width:1080px) {.set-body {margin-left:0}}
+.set-body > :first-child {margin-top:0}
+.set-save,.set-foot {display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:12px;margin-top:18px}
+.set-foot #net-error {margin:0 auto 0 0;color:var(--crit)}
+form:not(:has(.set-row[open]:not([hidden]))) > .set-foot {display:none}
+.set-foot {margin-block:18px}
+.is-plain.is-plain {border:0;padding:0;margin:0;background:none}
+.is-plain > summary {display:none!important}
+.set-body :is(.card,.access-block,.nm-card,.mb-card) {border:0;padding:0;margin:0;background:none;box-shadow:none}
+.set-body .access-block {display:block}
+.set-body .access-block h3,.set-body .client-routing > .section-title h2 {display:none}
+.set-body .access-hint {margin:0 0 16px;max-width:72ch}
+.set-body .access-body.access-body > :is(.info-line,.access-hint,.access-state) {flex:1 1 100%;margin:0;justify-content:flex-start;text-align:left}
+.set-body .access-body.access-body {display:flex;width:100%;max-width:none;margin:0;justify-content:flex-start;text-align:left;flex-wrap:wrap;align-items:flex-end;gap:14px}
+.set-body .access-form {display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px 18px;width:100%}
+.set-body .access-form .field {margin:0;min-width:220px}
+.set-body .access-form > .btn {margin-left:auto}
+.set-body .cp-schedule {padding:0;border:0}
+.client-policy {margin:0}
+/* The page of a client. */
+.cp.cp {gap:22px;font-size:15px}
+.cp .cp-head h2 {font-size:34px;font-weight:650;letter-spacing:-.01em;line-height:1.2}
+.cp-where {display:flex;flex-wrap:wrap;gap:6px 18px;margin:6px 0 0;color:var(--muted)}
+.cp-where a {display:inline-flex;align-items:center;gap:8px;color:var(--text)}
+.cp-where i {width:10px;height:10px;border-radius:50%;background:var(--tone)}
+.cp .client-detail {display:block}
+.cp .client-detail > .cp-sub {margin:0 0 24px}
+.cp-tabs.cp-sub.cp-sub {width:fit-content;gap:2px;padding:4px;border:0;border-radius:11px;background:var(--track)}
+.cp-tabs.cp-sub.cp-sub :is(a,button) {padding:7px 15px;border-radius:8px}
+.cp-tabs.cp-sub.cp-sub [aria-current] {background:var(--panel);box-shadow:none}
+.cp-main.cp-main {margin:0 0 6px}
+.cp-main.cp-main a {font-size:16px;padding-bottom:12px;white-space:nowrap}
+.cp-main .cp-badge {margin-left:8px}
+.cp-actions {position:relative}
+.cp-actions > summary {list-style:none;cursor:pointer}
+.cp-actions > summary::-webkit-details-marker {display:none}
+.cp-actions > .row-menu-list {right:0;left:auto;top:calc(100% + 6px);min-width:260px}
+.cp .cfgx-dialog {margin-bottom:34px}
+.net-path svg {max-height:none}
+.net-path .path-tall {display:none}
+.net-path {margin:12px auto 34px}
+.path-node {fill:var(--panel);stroke:var(--tone);stroke-width:6}
+.path-node.is-client {fill:var(--tone)}
+.is-down .path-node {stroke:var(--stopped)}
+.net-tree .path-name {font-weight:650}
+.net-tree .path-rate {font-weight:700}
+.net-line.is-off .net-band {stroke-width:4}
+.net-tree.is-single {max-width:none;margin-bottom:34px}
+/* Every client. */
+.every-tools {display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:18px}
+.every-tools .table-search {flex:1 1 240px;max-width:380px}
+.every-tools select {width:auto;min-width:170px;height:44px;padding:0 34px 0 14px;border:1px solid var(--stroke);border-radius:10px;background-color:var(--panel);color:var(--text);font-size:15px}
+.every-list {margin:0;padding:0;list-style:none}
+.every-list li {border-bottom:1px solid var(--line-soft)}
+.every-list li[hidden] {display:none}
+.every-list a {display:grid;grid-template-columns:22px minmax(150px,1.4fr) 1fr 90px 130px minmax(120px,auto);align-items:center;gap:18px;min-height:62px;color:var(--text)}
+.every-list a:hover b {text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
+.every-list i {width:16px;height:16px;border-radius:50%;background:var(--tone)}
+.every-list :is(.is-offline,.is-disabled) i {background:none;border:2px solid var(--muted2)}
+.every-list b {font-size:19px;font-weight:600;overflow-wrap:anywhere} .every-list b small {margin-left:12px;font-size:14px;font-weight:400;color:var(--muted)}
+.every-list :is(span,code) {color:var(--muted);font-size:15px;background:none}
+.every-list em {font-style:normal;font-weight:600;font-size:17px;text-align:right} .every-list li:not(.is-online) em {font-weight:400;font-size:15px;color:var(--muted)}
+/* The clients of a server: the same look for the table with its checkboxes and menus. */
+.card.clients-card.clients-card {border:0;padding:0;background:none;box-shadow:none}
+.clients-card .table-scroll {border:0;border-radius:0;background:none}
+.clients-card thead {background:none} .clients-card td {height:64px}
+.clients-card .client-name {font-size:17px} .clients-card .client-name > svg,.clients-card .client-name .client-icon svg {color:var(--tone)}
+.clients-card .filter-chip,.every-tools .filter-chip {border-radius:10px}
+.conf.set-rows {display:block;gap:0}
+.conf .set-row.is-open {border-bottom:0}
+.conf .set-body {border-bottom:1px solid var(--line-soft)}
+.conf .set-body > * > .cp-line:first-child > h2 {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.conf .set-row {scroll-margin-top:84px}
+@media (max-width:760px) {
+  .set-row > summary,a.set-row,div.set-row {grid-template-columns:minmax(0,1fr) auto;gap:2px 14px;min-height:66px}
+  .set-row > span,.set-row > summary > span {grid-column:1;font-size:14px} .set-row > b,.set-row > summary > b {grid-column:1;font-size:17px}
+  .set-row > i,.set-row > summary > i {grid-column:2;grid-row:1/3;padding:8px 13px;font-size:14px}
+  .set-body {margin-left:0}
+  .cp .cp-head h2 {font-size:27px} .cp-head > .cp-row {margin-left:auto}
+  .cp-main.cp-main {flex-wrap:nowrap;overflow-x:auto;gap:0 22px;scrollbar-width:none}
+  .cp-tabs.cp-sub.cp-sub {max-width:100%;flex-wrap:nowrap;overflow-x:auto} .cp-tabs.cp-sub.cp-sub :is(a,button) {white-space:nowrap}
+  .net-path .path-tall {display:block} .net-path .path-wide {display:none}
+  .every-list a {grid-template-columns:20px minmax(0,1fr) auto;gap:12px} .every-list :is(span,code) {display:none}
+  .every-tools :is(.table-search,select) {flex:1 1 100%;max-width:none}
+}
 
 /* 1.19: the logs. */
 .lg .an-bar input:not([type=checkbox]){height:42px;width:200px;border-radius:10px;border:1px solid var(--stroke);background:var(--panel-2);color:var(--text);font:inherit;font-size:13px;padding:0 14px}
@@ -4749,7 +4850,7 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .net-tree .net-value{fill:var(--text)}
 .net-band,.net-run{fill:none;stroke:var(--tone)}
 .net-line.is-off .net-band{stroke:var(--muted2)}
-.is-down > .net-line:first-child .net-band{stroke:var(--stopped)}
+.net-tree:not(.is-single) .is-down > .net-line:first-child .net-band{stroke:var(--stopped)}
 .net-server circle{fill:var(--panel);stroke:var(--tone)}
 .is-down .net-server circle{stroke:var(--stopped)}
 .net-client circle{fill:var(--tone)}
@@ -4771,6 +4872,40 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .main-nav{background:var(--panel);border-top:1px solid var(--line-soft)}
 .main-nav .side-link.side-active{box-shadow:inset 0 3px 0 var(--amber)}
 }
+.set-rows{border-top:1px solid var(--line-soft)}
+.set-rows.is-next{border-top:0}
+.set-row{border-bottom:1px solid var(--line-soft);color:var(--text)}
+.set-row > span,.set-row > summary > span{color:var(--muted)}
+.set-row > i,.set-row > summary > i{border:1px solid var(--stroke)}
+.set-row:hover > i,.set-row > summary:hover > i{background:var(--panel-2)}
+.set-row[open] > summary > .set-less{color:var(--muted)}
+.set-row > summary:focus-visible{outline:3px solid var(--info-ink,var(--info))}
+.set-foot #net-error{color:var(--crit-ink,var(--crit))}
+.is-plain.is-plain{border:0;background:none}
+.set-body :is(.card,.access-block,.nm-card,.mb-card){border:0;background:none;box-shadow:none}
+.set-body .cp-schedule{border:0}
+.cp-where{color:var(--muted)}
+.cp-where a{color:var(--text)}
+.cp-where i{background:var(--tone)}
+.cp-tabs.cp-sub.cp-sub{border:0;background:var(--track)}
+.cp-tabs.cp-sub.cp-sub [aria-current]{background:var(--panel);box-shadow:none}
+.path-node{fill:var(--panel);stroke:var(--tone)}
+.path-node.is-client{fill:var(--tone)}
+.is-down .path-node{stroke:var(--stopped)}
+.every-tools select{border:1px solid var(--stroke);background-color:var(--panel);color:var(--text)}
+.every-list li{border-bottom:1px solid var(--line-soft)}
+.every-list a{color:var(--text)}
+.every-list i{background:var(--tone)}
+.every-list :is(.is-offline,.is-disabled) i{background:none;border:2px solid var(--muted2)}
+.every-list b small{color:var(--muted)}
+.every-list :is(span,code){color:var(--muted);background:none}
+.every-list li:not(.is-online) em{color:var(--muted)}
+.card.clients-card.clients-card{border:0;background:none;box-shadow:none}
+.clients-card .table-scroll{border:0;background:none}
+.clients-card thead{background:none}
+.clients-card .client-name > svg,.clients-card .client-name .client-icon svg{color:var(--tone)}
+.conf .set-row.is-open{border-bottom:0}
+.conf .set-body{border-bottom:1px solid var(--line-soft)}
 .lg .an-bar input:not([type=checkbox]){border:1px solid var(--stroke);background:var(--panel-2);color:var(--text)}
 .lg-list{border-top:1px solid var(--stroke)}
 .lg-row{border-bottom:1px solid var(--stroke)}

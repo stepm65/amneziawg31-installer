@@ -6,7 +6,7 @@
 
 @app.get('/api/traffic')
 @app.get('/servers/{interface}/api/traffic')
-def traffic(request: Request, interface: str = ''):
+def traffic(request: Request, interface: str = '', client: str = ''):
     require_auth(request)
     # Only aggregate counters and enabled/connected client counts. Never send
     # private keys, PSKs, configs or privileged controller metadata to JS.
@@ -19,8 +19,9 @@ def traffic(request: Request, interface: str = ''):
     tx = sum(int(c.get('stats', {}).get('sent', 0)) for c in clients)
     recent = sum(1 for c in clients if c.get('enabled') and
                  int(c.get('stats', {}).get('handshake', 0)) > time.time() - 180)
+    one = {'client': next((x[1:] for x in tree_clients(clients) if x[0] == client), None)} if client else {}
     return Response(json.dumps({'rx': rx, 'tx': tx, 'connected': recent,
-                                'clients': len(clients), 'running': bool(state.get('running'))}),
+                                'clients': len(clients), 'running': bool(state.get('running')), **one}),
                     media_type='application/json', headers={'Cache-Control': 'no-store'})
 
 
@@ -119,7 +120,7 @@ def _interface_uptime(name):
 
 
 @app.get('/api/overview/telemetry')
-def fleet_telemetry(request: Request, tree: bool = False):
+def fleet_telemetry(request: Request, tree: bool = False, only: str = ''):
     require_auth(request)
     admin = is_admin(request)
     lang = lang_of(request)
@@ -127,7 +128,7 @@ def fleet_telemetry(request: Request, tree: bool = False):
     total_rx=total_tx=total_connected=0
     for server in server_list():
         name=server.get('interface','')
-        if not SERVER_RE.fullmatch(name):continue
+        if not SERVER_RE.fullmatch(name) or only and name!=only:continue
         stats={'interface':name,'running':bool(server.get('running')),
                'clients':int(server.get('clients',0)),'rx':None,'tx':None,
                'connected':None,'recorded_bytes':None,'uptime':None}
@@ -313,7 +314,7 @@ def extra_lines_block(prefix, value, t):
         f'<small>{h(t("extra_tpl_" + key + "_hint"))}</small></button>'
         for key, _ in EXTRA_TEMPLATES)
     label = '' if prefix == 'detail' else f'<label for="{field}"><strong>{h(t("extra_title"))}</strong></label>'
-    labelled = ' aria-labelledby="detail-extra-title"' if prefix == 'detail' else ''
+    labelled = f' aria-label="{h(t("extra_title"))}"' if prefix == 'detail' else ''
     return (f'<div class="extra-lines" data-extra-lines>'
             f'<div class="extra-lines-head">{label}'
             f'<details class="extra-menu"><summary class="btn btn-secondary btn-small">{icon("plus",15)}{h(t("extra_insert"))}'

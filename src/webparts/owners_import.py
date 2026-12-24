@@ -131,7 +131,7 @@ def owners_page(request: Request):
       <details class="new-instance new-owner"><summary class="btn btn-primary">{icon('plus', 16)}{h(t('owner_new'))}</summary>
       <p class="info-line">{h(t('owner_new_hint'))}</p>{owner_form(request, None, server_names(), lang, '/owners')}</details>
     </section>'''
-    return page(t('owners'), body, request)
+    return page(t('clients'), people_tabs('owners', t) + body, request)
 
 
 @app.post('/owners')

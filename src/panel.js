@@ -36,11 +36,12 @@ function localStamp(date){
 (() => {
   const panel = document.querySelector('.cp[data-active]');
   if (!panel) return;
-  const mobile = panel.querySelector('.cp-mobile select');
-  const rail = panel.querySelector('.cp-rail');
-  const legacy = {'#client-network':'network','#link-settings':'settings','#routing':'routing',
-    '#device-guard':'devices','#client-traffic':'traffic','#quality':'quality','#mtu':'mtu'};
-  const linkFor = tab => Array.from(panel.querySelectorAll('.cp-tabs a, .cp-rail a'))
+  const rail = panel.querySelector('.cp-main');
+  const legacy = {'#client-network':'network','#link-settings':'settings','#routing':'network',
+    '#device-guard':'profile','#client-traffic':'traffic','#quality':'quality','#mtu':'mtu'};
+  // 1.26: an old address may point at what is a row of a section now.
+  const rows = key => { for (const row of panel.querySelectorAll('.set-row[data-row]')) if (row.dataset.row.split(' ').includes(key)) row.open = true; };
+  const linkFor = tab => Array.from(panel.querySelectorAll('.cp-tabs a'))
     .find(a => a.dataset.cpLink === tab);
   const localLink = tab => {
     const link = linkFor(tab);
@@ -49,11 +50,13 @@ function localStamp(date){
   function render() {
     const url = new URL(location.href);
     const requested = url.searchParams.get('tab') || url.searchParams.get('view');
+    const former = {advanced:'config', routing:'network', limits:'profile', devices:'profile'};
     let tab = panel.dataset.active;
-    if (requested && localLink(requested)) tab = requested;
+    if (requested && localLink(former[requested] || requested)) tab = former[requested] || requested;
     const old = legacy[location.hash];
-    if (old && localLink(old) && (!requested || old === 'devices' || old === 'routing')) {
+    if (old && localLink(old) && (!requested || location.hash === '#device-guard' || location.hash === '#routing')) {
       tab = old;
+      rows(location.hash === '#device-guard' ? 'devices' : location.hash.slice(1));
       const canonical = new URL(localLink(tab).href);
       canonical.searchParams.forEach((v,k) => url.searchParams.set(k,v));
     }
@@ -65,40 +68,22 @@ function localStamp(date){
     panel.querySelectorAll('[data-cp]').forEach(node => {
       node.hidden = !node.dataset.cp.split(' ').includes(tab);
     });
-    const section = panel.querySelector('.cp-tabs[data-cp]:not([hidden])');
-    const keys = section ? section.dataset.cp.split(' ') : [tab];
     panel.querySelectorAll('.cp-tabs a[data-cp-link]').forEach(a => {
-      if (a.dataset.cpLink === tab) a.setAttribute('aria-current','page');
+      if ((a.dataset.cpKeys || a.dataset.cpLink).split(' ').includes(tab)) a.setAttribute('aria-current','page');
       else a.removeAttribute('aria-current');
     });
-    rail.querySelectorAll('a').forEach((a,i) => {
-      if (keys.includes(a.dataset.cpLink)) {
-        a.setAttribute('aria-current','page');
-        mobile.selectedIndex = i;
-      } else a.removeAttribute('aria-current');
-    });
+    for (const bar of panel.querySelectorAll('.cp-tabs:not([hidden])')) {
+      const on = bar.querySelector('[aria-current]');
+      if (on && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = on.offsetLeft - bar.offsetLeft - (bar.clientWidth - on.offsetWidth) / 2;
+    }
     panel.dataset.current = tab;
   }
   render();
   window.addEventListener('hashchange',render);
-  mobile.addEventListener('change', () => {
-    const destination = mobile.value;
-    render();
-    navigate(destination);
-  });
-  const delivery = panel.querySelectorAll('[data-issue]');
-  function issue(key) {
-    for (const button of delivery) button.setAttribute('aria-pressed',String(button.dataset.issue === key));
-    panel.querySelectorAll('[data-delivery]').forEach(group => {group.hidden = group.dataset.delivery !== key;});
+  {
+    const query = new URL(location.href).searchParams, tab = query.get('tab');
+    for (const key of [...(query.get('open') || '').split(' '), ...(['advanced','routing','limits','devices'].includes(tab) && !panel.querySelector('.cp-notice.link-ok') ? [tab] : [])]) if (key) rows(key);
   }
-  for (const button of delivery) button.addEventListener('click',() => {
-    issue(button.dataset.issue);
-    const url = new URL(location.href);
-    url.searchParams.set('delivery',button.dataset.issue);
-    history.replaceState(null,'',url);
-  });
-  const method = new URL(location.href).searchParams.get('delivery');
-  issue([...delivery].some(button => button.dataset.issue === method) ? method : 'invite');
   // Refresh the seven server checks, then run only the standard, read-only client probes.
   // Never pick up the advanced MTU form or a previously selected LAN address.
   const suite = panel.querySelector('#cp-suite');
@@ -107,15 +92,12 @@ function localStamp(date){
     const count = Number(panel.querySelector('#cp-summary')?.dataset.warnings);
     if (!link || !Number.isFinite(count)) return;
     link.querySelector('.cp-badge')?.remove();
-    const option = mobile.options[[...rail.querySelectorAll('a')].indexOf(link)];
-    option.textContent = link.textContent;
     if (count) {
       const badge = document.createElement('span');
       badge.className = 'cp-badge';
       badge.textContent = count;
       badge.title = panel.dataset.badge;
       link.append(badge);
-      option.textContent += ' ⚠ ' + count;
     }
   }
   issues();
@@ -3785,7 +3767,6 @@ const awgChart = {
     location.replace(location.pathname + '?part=' + legacy);
     return;
   }
-  root.querySelector('[data-conf-nav]')?.addEventListener('change', (event) => { location.href = event.target.value; });
   const form = root.querySelector('[data-conf-form]');
   if (!form) return;
   const was = JSON.parse(form.dataset.was || '{}');
@@ -4304,12 +4285,19 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
       el('text', { x, y: y + r / 6, 'text-anchor': 'middle', 'font-size': r / 2 }, a, s.name);
       return a;
     }
-    function place(s, x, y, width, height) {                                // the button under a stopped server
-      const form = box.querySelector(`[data-tree-start="${s.name}"]`);
-      if (!form) return;
-      form.hidden = s.up;
-      form.style.left = `${x / width * 100}%`; form.style.top = `${y / height * 100}%`;
+    const spots = new Map();
+    function place(s, x, y) { spots.set(s.name, [x, y]); }                  // the button under a stopped server
+    function buttons() {
+      const matrix = svg.getScreenCTM(), frame = box.getBoundingClientRect();
+      for (const s of data?.servers || []) {
+        const form = box.querySelector(`[data-tree-start="${s.name}"]`), spot = spots.get(s.name);
+        if (!form || !spot || !matrix) continue;
+        form.hidden = s.up;
+        const at = new DOMPoint(...spot).matrixTransform(matrix);
+        form.style.left = `${at.x - frame.left}px`; form.style.top = `${at.y - frame.top}px`;
+      }
     }
+    new ResizeObserver(buttons).observe(box);
 
     function wide(room) {
       const n = data.servers.length, alone = n === 1, rows = Math.ceil(n / 2), step = rows > 2 ? 290 : 350;
@@ -4332,7 +4320,7 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
           return { line: branch(g, `M${x} ${y}L${px} ${py}`), node: clientNode(top, s, c, px, py, side, 15) };
         });
         serverNode(top, s, x, y, 42);
-        place(s, x - 100 - side * 46, y + 54, 1240, H);
+        place(s, x - side * 62, y + 54);
         result.servers.push({ trunk, clients });
       });
       result.host = rings(cx, cy, 1);
@@ -4355,7 +4343,7 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
           return { line: branch(g, `M116 ${y}C170 ${y} 160 ${py} 226 ${py}`), node: clientNode(top, s, c, 226, py, 1, 14, true) };
         });
         serverNode(top, s, 100, y, 32);
-        place(s, 100, y + 42, 390, Y);
+        place(s, 100, y + 42);
         result.servers.push({ trunk, clients });
       });
       svg.setAttribute('viewBox', `0 0 390 ${Y}`);
@@ -4363,25 +4351,59 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
       return result;
     }
 
+    function single(room, phone) {                                          // the page of a server: its clients as rows
+      const s = data.servers[0], list = ends(s, room), g = el('g', { class: `${tone(s.name)}${s.up ? '' : ' is-down'}` }), step = phone ? 66 : 80;
+      const W = phone ? 354 : 1240, H = Math.max(list.length * step, phone ? 150 : 230) + (s.up ? 0 : 50), y = H / 2, x = phone ? 46 : 110, r = phone ? 43 : 84, dot = phone ? 142 : 430;
+      svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.classList.add('is-long');
+      const result = { servers: [], host: null };
+      const clients = list.map((c, j) => {
+        const py = y + (j - (list.length - 1) / 2) * step;
+        const line = branch(g, `M${x} ${y}C${(x + dot) / 2 + r / 3} ${y} ${(x + dot) / 2} ${py} ${dot} ${py}`);
+        const node = clientNode(g, s, c, dot, py, 1, phone ? 15 : 40);
+        node.row = phone ? 172 : 490; node.end = W; node.small = phone;
+        node.rate ||= el('text', {}, node.a);
+        node.label.setAttribute('font-size', phone ? 17 : 21);
+        return { line, node };
+      });
+      if (!list.length) el('text', { x: dot, y: y + 7, class: 'net-soft', 'font-size': phone ? 15 : 19 }, g, words.none);
+      el('circle', { cx: x, cy: y, r, class: 'path-node' }, g);
+      result.total = el('text', { x, y: y + (phone ? 5 : 6), 'text-anchor': 'middle', class: 'net-total', 'font-size': phone ? 22 : 38 }, g, '0');
+      result.unit = el('text', { x, y: y + (phone ? 21 : 32), 'text-anchor': 'middle', class: 'net-soft', 'font-size': phone ? 12 : 16 }, g, words.mbit);
+      result.total.classList.remove('net-total'); result.total.classList.add('path-rate');
+      place(s, x, y + r + 12);
+      result.servers.push({ trunk: null, clients });
+      return result;
+    }
+
     function draw() {
-      const n = data.servers.length, phone = narrow.matches, room = phone ? 4 : n === 1 ? 7 : n > 4 ? 3 : 4;
+      const n = data.servers.length, phone = narrow.matches, room = words.only ? 8 : phone ? 4 : n === 1 ? 7 : n > 4 ? 3 : 4;
+      if (!n) return;
       choose(room);
       const lists = data.servers.map((s) => ends(s, room));
       const shape = JSON.stringify([phone, data.servers.map((s, i) => [s.name, s.up, lists[i].map((c) => c.more ? 0 : c.name)])]);
       if (shape !== drawn) {
         const focus = svg.contains(document.activeElement) ? document.activeElement.getAttribute('href') : '';
         svg.replaceChildren();
-        parts = phone ? tall(room) : wide(room);
+        parts = words.only ? single(room, phone) : phone ? tall(room) : wide(room);
+        buttons();
         drawn = shape;
         if (focus) [...svg.querySelectorAll('a')].find((a) => a.getAttribute('href') === focus)?.focus();
       }
       data.servers.forEach((s, i) => {
         const part = parts.servers[i];
-        flow(part.trunk, s.rate, s.up, phone ? 7 : 18);
+        if (part.trunk) flow(part.trunk, s.rate, s.up, phone ? 7 : 18);
         lists[i].forEach((c, j) => {
           const { line, node } = part.clients[j], on = c.state === 2;
           flow(line, c.rate, on);
           node.a.classList.toggle('is-off', !on);
+          if (node.row) {
+            node.dot.setAttribute('r', (on ? size(c.rate) * (phone ? .55 : .8) : 8).toFixed(1));
+            node.label.setAttribute('x', node.row);
+            node.rate.setAttribute('x', node.end); node.rate.setAttribute('y', node.y + 7); node.rate.setAttribute('text-anchor', 'end'); node.rate.setAttribute('font-size', phone ? (on ? 19 : 14) : 21);
+            node.rate.textContent = !on ? words.off : phone ? speed(c.rate)[0] : speed(c.rate).join(' ');
+            if (c.more) node.label.textContent = words.more.replace('{n}', c.more);
+            return;
+          }
           const r = on ? size(c.rate) * (node.small ? .62 : 1) : 8, said = !node.small && on && c.rate >= .1;
           node.dot.setAttribute('r', r.toFixed(1));
           node.label.setAttribute('x', node.small ? node.x + 28 : node.x + node.side * (r + 12));
@@ -4390,6 +4412,8 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
           if (node.rate) { node.rate.setAttribute('x', node.x + node.side * (r + 12)); node.rate.setAttribute('y', node.y + 19); node.rate.textContent = said ? speed(c.rate).join(' ') : ''; }
         });
       });
+      const [number, unit] = speed(data.servers.reduce((sum, s) => sum + s.rate, 0));
+      if (!parts.host) { parts.total.textContent = data.servers[0].up ? number : '—'; parts.unit.textContent = data.servers[0].up ? unit : words.down; return; }
       for (const key of ['cpu', 'ram', 'disk']) {
         const ring = parts.host[key], value = data[key];
         if (!Number.isFinite(value)) continue;
@@ -4397,7 +4421,6 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
         ring.arc.setAttribute('stroke-dasharray', `${Math.max(.1, ring.length * Math.min(100, Math.max(0, value)) / 100).toFixed(1)} ${ring.length + 60}`);
         ring.arc.dataset.level = ring.value.dataset.level = value >= 90 ? 'crit' : value >= 70 ? 'warn' : 'ok';
       }
-      const [number, unit] = speed(data.servers.reduce((sum, s) => sum + s.rate, 0));
       parts.host.total.textContent = number; parts.host.unit.textContent = unit;
     }
 
@@ -4405,7 +4428,7 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
       if (busy || document.hidden) return;
       busy = true;
       try {
-        const reply = await fetch('/api/overview/telemetry?tree=1', { cache: 'no-store', credentials: 'same-origin' });
+        const reply = await fetch('/api/overview/telemetry?tree=1' + (words.only ? '&only=' + words.only : ''), { cache: 'no-store', credentials: 'same-origin' });
         if (!reply.ok) throw Error(String(reply.status));
         data = rates(await reply.json());
         draw();
@@ -4429,5 +4452,68 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
       setTimeout(() => { location.href = link.getAttribute('href'); }, 240);
     });
     window.addEventListener('pageshow', () => svg.classList.remove('is-leaving'));
+  }
+}
+
+// 1.26: the way of one client's traffic on its page, and the speed of every client in the list of all of them.
+{
+  const path = document.querySelector('[data-client-path]'), every = document.getElementById('every-list'), ru = document.documentElement.lang === 'ru';
+  const say = (mbit, words) => {
+    const big = mbit >= 1000, value = big ? mbit / 1000 : mbit;
+    return [value.toLocaleString(ru ? 'ru' : 'en', { maximumFractionDigits: value < 100 && value >= .05 ? 1 : 0 }), big ? words.gbit : words.mbit];
+  };
+  const watch = (url, take) => {
+    let busy = false;
+    const read = async () => {
+      if (busy || document.hidden) return;
+      busy = true;
+      try {
+        const reply = await fetch(url, { cache: 'no-store', credentials: 'same-origin' });
+        if (reply.ok) take(await reply.json(), performance.now() / 1000);
+      } catch { /* the last numbers stay */ } finally { busy = false; }
+    };
+    read().then(() => setTimeout(read, 1500));
+    setInterval(read, 5000);
+  };
+  if (path && path.checkVisibility?.() !== false) {
+    let before = null;
+    watch(path.dataset.url, (data, now) => {
+      if (!data.client) return;
+      const sum = data.client[0] + data.client[1], on = data.client[2] === 2 && data.running;
+      const mbit = before && sum >= before.sum && now - before.now > .5 ? (sum - before.sum) * 8 / (now - before.now) / 1e6 : 0;
+      const [number, unit] = say(mbit, path.dataset);
+      for (const node of path.querySelectorAll('[data-path-rate]')) node.textContent = on ? number : '—';
+      for (const node of path.querySelectorAll('[data-path-unit]')) node.textContent = unit;
+      for (const line of path.querySelectorAll('[data-path-line]')) {
+        line.classList.toggle('is-off', !on);
+        line.querySelector('.net-run').dataset.pace = !on || mbit < .02 ? 0 : mbit < 1 ? 1 : mbit < 5 ? 2 : mbit < 25 ? 3 : 4;
+      }
+      before = { sum, now };
+    });
+  }
+  if (every) {
+    const search = document.getElementById('every-search'), none = document.getElementById('every-none'), picks = [...document.querySelectorAll('[data-every]')];
+    const states = [...document.querySelectorAll('[data-every-state]')], rows = [...every.children];
+    const show = () => {
+      const text = search.value.trim().toLowerCase(), state = states.find((b) => b.getAttribute('aria-pressed') === 'true').dataset.everyState;
+      let left = 0;
+      for (const row of rows) {
+        const fits = row.dataset.text.includes(text) && (state === 'all' || row.dataset.state === state) && picks.every((p) => p.value === '*' || row.dataset[p.dataset.every] === p.value);
+        row.hidden = !fits; left += fits;
+      }
+      none.hidden = left > 0;
+    };
+    search.addEventListener('input', show);
+    for (const pick of picks) pick.addEventListener('change', show);
+    for (const button of states) button.addEventListener('click', () => { for (const b of states) b.setAttribute('aria-pressed', String(b === button)); show(); });
+    show();
+    const cells = new Map([...every.querySelectorAll('[data-rate]')].map((cell) => [cell.dataset.rate, cell])), before = new Map();
+    watch('/api/overview/telemetry?tree=1', (data, now) => {
+      for (const server of data.instances) for (const [name, rx, tx, state] of server.list || []) {
+        const key = `${server.interface}/${name}`, old = before.get(key), cell = cells.get(key);
+        if (cell && state === 2 && server.running && old && rx + tx >= old.sum && now - old.now > .5) cell.textContent = say((rx + tx - old.sum) * 8 / (now - old.now) / 1e6, every.dataset).join(' ');
+        before.set(key, { sum: rx + tx, now });
+      }
+    });
   }
 }

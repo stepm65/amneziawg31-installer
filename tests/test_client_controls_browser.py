@@ -177,12 +177,11 @@ def test_client_detail_sections_and_mobile_navigation(page, width):
     page.set_viewport_size({'width':width, 'height':1000})
     path = 'http://panel.test/servers/awg0/clients/alpha'
     page.goto(path)
-    assert page.locator('.cp-rail a').count()==7
+    assert page.locator('.cp-main a').count()==8 and page.locator('.server-tabs').count()==0
     assert page.locator('[data-cp="overview"]').is_visible()
     assert not page.locator('#edit-routed-subnets').is_visible()
-    assert page.locator('.cp-mobile select').is_visible() == (width==390)
-    for tab,selector in [('config','#cfgx-panel-conf'),('network','#edit-routed-subnets'),
-                         ('limits','#policy-expires'),('settings','#link-settings'),('actions','[data-modal-open="rename-client-modal"]')]:
+    for tab,selector in [('config','#cfgx-panel-conf'),('network&open=routes','#edit-routed-subnets'),
+                         ('limits','#policy-expires'),('settings','#link-settings'),('issue','[data-row=once]')]:
         page.goto(path+'?tab='+tab)
         assert page.locator(selector).is_visible()
         assert not page.locator('[data-cp="overview"]').is_visible()
@@ -234,15 +233,17 @@ def test_network_review_preserves_input_and_only_writes_after_confirmation(page,
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
 
 
-def test_actions_spacing_and_monitor_reset(page):
+def test_actions_menu_and_monitor_reset(page):
     path='http://panel.test/servers/awg0/clients/alpha'
-    page.goto(path+'?tab=actions')
+    page.goto(path)
     for width in (1740,390):
         page.set_viewport_size(dict(width=width,height=820))
-        gap=page.locator('[data-cp="actions"]').evaluate("""el =>
-          el.querySelector('.access-block').getBoundingClientRect().top -
-          Math.max(...[...el.querySelectorAll('.cp-line button')].map(b=>b.getBoundingClientRect().bottom))""")
-        assert gap>=16
+        page.locator('.cp-actions > summary').click()
+        items = page.locator('.cp-actions .row-menu-list').locator('button')
+        assert items.count() >= 4 and all(items.nth(n).is_visible() for n in range(items.count()))
+        box = page.locator('.cp-actions .row-menu-list').bounding_box()
+        assert box['x'] >= 0 and box['x'] + box['width'] <= width
+        page.locator('.cp-actions > summary').click()
     page.goto(path+'?tab=settings')
     loss=page.locator('#link-settings [name=loss]')
     loss.fill('5')
@@ -261,7 +262,7 @@ def test_unsaved_client_changes_and_old_network_link(page):
     page.goto(path+'#client-network')
     field = page.locator('#edit-routed-subnets')
     field.fill('192.168.10.0/24')
-    link = page.locator('.cp-rail a[href$="?tab=config"]')
+    link = page.locator('.cp-main a[href$="?tab=config"]')
     link.click()
     page.locator('.awg-confirm-dialog[open] [data-cancel]').click()
     assert field.input_value() == '192.168.10.0/24'
@@ -324,14 +325,13 @@ def test_client_rename_and_mask_controls(page):
         dialog.locator('input[name=new_name]').fill('changed')
         dialog.locator('.modal-footer .modal-close').click()
         assert not dialog.is_visible()
-    page.goto('http://panel.test/servers/awg0/clients/alpha?tab=network')
+    page.goto('http://panel.test/servers/awg0/clients/alpha?tab=network&open=address')
     mask = page.locator('#net-form select[name=address_mask]')
     assert mask.input_value() == 'inherit'
     mask.select_option('subnet')
     assert mask.input_value() == 'subnet'
     page.locator('#net-form button[type=reset]').click()
     page.goto('http://panel.test/servers/awg0/clients/alpha?tab=advanced')
-    head = page.locator('#detail-extra-title')
-    head.click()
+    head = page.locator('[data-row="advanced lines"] > summary > span')          # the row is open already
     assert page.locator('#detail-extra-lines').is_visible()
     assert page.locator('#net-form').inner_text().count(head.inner_text()) == 1

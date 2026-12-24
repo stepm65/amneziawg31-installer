@@ -72,11 +72,32 @@ def conf_trial_note(request):
 def conf_shell(request, state, t, part, body):
     iface = state['interface']
     parts = [(k, g) for k, g in CONF_PARTS if is_admin(request) or k in ('connect', 'access')]
-    rail = ''.join(f'<a href="{h(conf_url(iface, k))}"{" aria-current=page" if k == part else ""}>{icon(g,17)}{h(t("set_part_" + k))}</a>' for k, g in parts)
-    options = ''.join(f'<option value="{h(conf_url(iface, k))}"{" selected" if k == part else ""}>{h(t("set_part_" + k))}</option>' for k, _ in parts)
-    return (f'<div class="cp conf" data-conf><label class="cp-mobile card">{h(t("set_parts"))}<select data-conf-nav>{options}</select></label>'
-            f'<div class="cp-grid"><nav class="card cp-rail" aria-label="{h(t("set_parts"))}"><strong>{h(t("set_parts"))}</strong>{rail}</nav>'
-            f'<div class="client-detail">{body}</div></div></div>')
+    rows = ''
+    for k, _ in parts:
+        on = k == part
+        rows += (f'<a class="set-row{" is-open" if on else ""}" id="part-{k}" href="{h(conf_url(iface, "none" if on else k))}#part-{k}"{" aria-current=page" if on else ""}>'
+                 f'<span>{h(t("set_part_" + k))}</span><b>{h(conf_brief(state, t, k))}</b><i>{h(t("row_close" if on else "row_open" if k == "history" else "row_edit"))}</i></a>')
+        if on: rows += f'<div class="set-body client-detail">{body}</div>'
+    return f'<nav class="cp conf set-rows" data-conf aria-label="{h(t("set_parts"))}">{rows}</nav>' if part == 'none' else f'<div class="cp conf set-rows" data-conf>{rows}</div>'
+
+
+def conf_brief(state, t, part):
+    """What is set now, in a few words, for the row of a part."""
+    if part == 'connect': return f'UDP {state.get("port", "")} · MTU {state.get("mtu", "")}'
+    if part == 'access': return t(state.get('mode', 'full'))
+    if part == 'obf':
+        values = conf_values(state)
+        return 'AmneziaWG 3.1 · ' + t('set_obf_weak' if [values[f'H{n}'] for n in range(1, 5)] == ['1', '2', '3', '4'] else 'set_obf_ok')
+    if part == 'rotate':
+        profile, following = state.get('mask_profile') or 'none', conf_next_rotation(state)
+        return t('mask_' + profile) + (' · ' + t('conf_next').format(when=conf_time(following, 'd')) if following else '')
+    if part == 'guard':
+        minutes = int((state.get('watch') or {}).get('minutes', 30) or 0)
+        return t('conf_watch').format(n=minutes) if minutes else t('row_off')
+    if part == 'new':
+        known = next((x for x in state.get('routing_templates') or [] if x.get('id') == state.get('routing_default')), None)
+        return template_name(known, t) if known else t('path_net_all')
+    return t('conf_history')
 
 
 def conf_form(request, state, t, part, body, values):
@@ -212,8 +233,9 @@ def conf_domain_note(warning, domain, address, seen, t):
 def conf_page(request, state, t, lang, part='', values=None):
     part = part or request.query_params.get('part') or 'connect'
     allowed = [k for k, _ in CONF_PARTS if is_admin(request) or k in ('connect', 'access')]
-    if part not in allowed: raise HTTPException(404)
-    if part in CONF_FORM:
+    if part not in (*allowed, 'none'): raise HTTPException(404)
+    if part == 'none': body = ''
+    elif part in CONF_FORM:
         body = conf_edit(request, state, t, lang, part, values or conf_values(state), saved=not values)
     elif part in ('rotate', 'guard'):
         body = rotation_card(request, state, t, part)

@@ -475,7 +475,7 @@ def server_content(request: Request, section: str = 'overview'):
         for chip in ('all', 'online', 'offline', 'disabled'))
     mon_button = (f'<button type="button" class="btn btn-secondary btn-small" data-modal-open="mon-batch" '
                   f'data-needs-selection disabled>{icon("activity",16)}{h(t("nav_monitoring"))}</button>' if is_admin(request) else '')
-    clients = f'''<section class="card clients-card" id="clients">
+    clients = f'''<section class="card clients-card {tone(state['interface'])}" id="clients">
         <div class="section-title"><div><span class="section-overline">PEERS / ACCESS</span>
         <h2>{icon('users',20)}{h(t('clients'))}</h2>
         <p class="section-subtitle">{h(t('client_help'))}</p></div>
@@ -725,7 +725,7 @@ def server_content(request: Request, section: str = 'overview'):
         silent += split_notice(state, t)
         try: overview = control(request, 'overview')
         except RuntimeError: overview = {}
-        section_html=silent+f'''<div class="server-home-grid">
+        section_html=silent+tree_box(request,[state],t,state['interface'])+f'''<div class="server-home-grid">
           {status_card(request, state, t, lang, clients_all, connected_count, total_rx + total_tx, friendly_size, overview)}
           <section class="card server-connection-card"><div class="server-home-top"><h2>{h('Подключение' if lang=='ru' else 'Connection')}</h2>
             <a class="quiet-link" href="/servers/{h(state['interface'])}/settings">{h(t('server_settings'))}{icon('chevron-right',15)}</a></div>

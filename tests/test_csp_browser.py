@@ -115,7 +115,7 @@ def test_link_dialogs(ui,monkeypatch,engine):
                 page.locator('.link-packet').first.wait_for()
                 assert '192.0.2.1:34567' in page.locator('#link-result').inner_text()
             assert page.locator('#q-dialog .modal-body').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
-            assert page.locator('.cp-mobile select').is_visible()
+            assert page.locator('.cp-main [aria-current]').is_visible()
         browser.close()
 
 
@@ -165,7 +165,7 @@ def test_quality_dialogs(ui,monkeypatch,engine):
         page.locator('[form=q-history]').click()
         page.locator('.q-compare').wait_for()
         assert page.locator('.q-modal .modal-body').evaluate('e=>e.scrollWidth<=e.clientWidth+1')
-        page.locator('.cp-mobile select').select_option(label='Диагностика')
+        page.locator('.cp-main a', has_text='Диагностика').click()
         page.locator('.q-route').click()
         page.wait_for_load_state('domcontentloaded')
         page.locator('#q-route [name=destination]').select_option('gamma')

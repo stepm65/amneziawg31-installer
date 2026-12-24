@@ -582,10 +582,10 @@ def page(title, content, request, *, heading_action=''):
                 f'<a class="sidebar-version-link" href="https://github.com/{REPOSITORY}/releases/tag/v{h(version)}" target="_blank" '
                 f'rel="noopener noreferrer" title="{h(t("version_notes"))}">{icon("tag",15)}<span>v{h(version)}</span></a></div>')
     def nav_link(label, href, icon_name, nav_key):
-        active = ((href == '/' and path == '/') or (nav_key == 'servers' and path.startswith(('/servers','/server/','/client')))
+        active = ((href == '/' and path == '/') or (nav_key == 'servers' and path.startswith(('/servers','/server/')) and '/clients/' not in path)
                   or (nav_key == 'maintenance' and path.startswith('/maintenance'))
                   or (nav_key == 'monitor' and path == '/monitor') or
-                  (nav_key == 'owners' and path.startswith('/owners')))
+                  (nav_key == 'clients' and (path.startswith(('/owners','/client')) or '/clients/' in path)))
         # 1.24: a dot for a new version, now on the section that installs it.
         news = f' data-has-news aria-label="{h(label)}: {h(t("nav_news"))}"' if nav_key == 'maintenance' and is_admin(request) and newer_release() else ''
         return (f'<a class="side-link{" side-active" if active else ""}" href="{h(href)}" '
@@ -599,7 +599,7 @@ def page(title, content, request, *, heading_action=''):
         t = lambda key: tr(lang,key)
         available = [s for s in server_list() if SERVER_RE.fullmatch(s.get('interface',''))]
         active_metadata = next((s for s in available if s['interface'] == context), None)
-        links = [('nav_overview','/','home','overview'), ('nav_servers','/servers','server','servers'), ('owners','/owners','users','owners')]
+        links = [('nav_overview','/','home','overview'), ('nav_servers','/servers','server','servers'), ('clients','/clients','users','clients')]
         if is_admin(request): links.append(('mb_board','/monitor','activity','monitor'))
         links.append(('nav_maintenance_short','/maintenance?tab=diagnostics','settings','maintenance'))
         main_nav = (f'<nav class="main-nav" id="main-nav" aria-label="{h(t("dashboard"))}" data-news="{h(t("nav_news"))}">'
@@ -614,7 +614,7 @@ def page(title, content, request, *, heading_action=''):
         elif scoped:
             down = '' if (active_metadata or {}).get('running') else ' is-down'
             switch = f'<div class="server-switch"><span class="server-switch-link {tone(context)}{down}" aria-current="true"><i></i>{h(context)}</span></div>'
-        if scoped and active_metadata:
+        if scoped and active_metadata and '/clients/' not in path:              # a client has sections of its own
             section_labels = {'overview':t('nav_overview'), 'clients':t('clients'),
                               'addresses':t('map_addresses'), 'network':t('map_network'),
                               'monitoring':t('traffic'), 'settings':'Настройки' if lang == 'ru' else 'Settings'}
@@ -725,7 +725,7 @@ def javascript():
 
 # 1.0.3: the pages and routes live in webparts/*.py. They run here, in this module's namespace and in
 # this order (routes are matched in the order they are added), exactly as if they were written below.
-PARTS = ('zone', 'telemetry', 'signin', 'access', 'servers', 'home', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs')
+PARTS = ('zone', 'telemetry', 'signin', 'access', 'servers', 'home', 'clients', 'workspace', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('webparts') / f'{_part}.py'
     exec(compile(_path.read_text(encoding='utf-8'), str(_path), 'exec'), globals())

@@ -101,3 +101,73 @@ def test_the_tree_shows_measured_traffic(fleet, engine):  # noqa: F811
             assert 'No connection' in page.locator('.net-lost').inner_text() and page.locator('.net-list a').count() == 4
         finally:
             browser.close()
+
+
+def test_every_client_in_one_list(fleet):  # noqa: F811
+    app, http, seen = fleet
+    page = http.get('/clients').text
+    assert page.count('<li class="tone-') == 6 and 'href="/servers/awg1/clients/evil%3Cb%3E"' in page and 'evil<b>' not in page and 'style=' not in page
+    assert 'href="/owners"' in page and 'aria-current=page' in page and page.count('/clients?new_ip=') == 4 and '<option value="awg2">' in page
+    old = app.ctl
+    def broken(op, data=None):
+        if op == 'list' and data['interface'] == 'awg1': raise RuntimeError('gone')
+        return old(op, data)
+    app.ctl = broken
+    assert 'Could not get the clients: awg1' in http.get('/clients').text
+    seen['admin'] = False
+    assert 'new_ip' not in http.get('/clients').text
+    assert TestClient(app.app).get('/clients', follow_redirects=False).status_code == 303
+
+
+def test_former_addresses_of_a_client_open_the_right_row(ui):  # noqa: F811
+    _, http, _ = ui
+    base = '/servers/awg0/clients/alpha'
+    def opened(query): return re.findall(r'<details class="set-row" data-row="([^"]+)"[^>]* open>', http.get(base + query).text)
+    assert opened('') == opened('?tab=network') == opened('?tab=profile') == []
+    assert opened('?tab=limits') == ['limits expires'] and opened('?tab=devices') == ['devices'] and opened('?tab=routing') == ['routing']
+    assert opened('?tab=advanced') == ['advanced packets', 'advanced lines'] and opened('?tab=issue&delivery=once') == ['once']
+    page = http.get(base).text
+    for action in ('disable', 'rekey', 'delete', 'policy', 'network/preview', 'routing', 'move'): assert f'/clients/alpha/{action}"' in page, action
+
+
+def test_one_client_is_measured_for_its_page(ui):  # noqa: F811
+    _, http, _ = ui
+    assert http.get('/servers/awg0/api/traffic?client=alpha').json()['client'] == [0, 0, 1]
+    assert http.get('/servers/awg0/api/traffic?client=nobody').json()['client'] is None and 'client' not in http.get('/servers/awg0/api/traffic').json()
+    assert [s['interface'] for s in http.get('/api/overview/telemetry?tree=1&only=awg1').json()['instances']] == ['awg1']
+
+
+def test_the_settings_of_a_server_are_rows(ui):  # noqa: F811
+    _, http, _ = ui
+    page = http.get('/servers/awg0/settings').text
+    assert page.count('class="set-row') == 7 and page.count('class="set-row is-open"') == 1 and 'UDP 45678 · MTU 1380' in page
+    assert 'part=none#part-connect' in page and '<form method="post" action="/servers/awg0/settings/review"' not in http.get('/servers/awg0/settings?part=none').text
+
+
+@pytest.mark.parametrize('engine', ENGINES)
+def test_rows_and_filters_in_a_browser(fleet, engine):  # noqa: F811
+    sync = pytest.importorskip('playwright.sync_api')
+    app, _, _ = fleet
+    web = TestClient(app.app, base_url='http://localhost'); web.post('/login', data={'password': 'correct-test-password'}); web.cookies.set('awg31_lang', 'en')
+    with sync.sync_playwright() as runtime:
+        browser = launch(runtime, engine)
+        try:
+            page = browser.new_page(viewport=dict(width=1300, height=900)); errors = []
+            page.on('pageerror', lambda e: errors.append(str(e))); page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
+            page.route('http://localhost/**', serve(web, []))
+            page.goto('http://localhost/clients')
+            shown = page.locator('#every-list li:visible')
+            assert shown.count() == 6
+            page.fill('#every-search', 'laptop'); assert shown.count() == 2
+            page.select_option('[data-every=server]', 'awg1'); assert shown.count() == 1
+            page.fill('#every-search', 'zzz'); assert shown.count() == 0 and page.locator('#every-none').is_visible()
+            page.goto('http://localhost/servers/awg0/overview')
+            page.wait_for_selector('#net-tree.is-live .net-client')
+            assert page.locator('.net-client').count() == 2 and page.locator('.path-rate').text_content() == '0'
+            page.goto('http://localhost/servers/awg3/overview')
+            page.wait_for_selector('[data-tree-start=awg3]:not([hidden])')
+            button, ring = page.locator('[data-tree-start=awg3]').bounding_box(), page.locator('.path-node').bounding_box()
+            assert button['y'] >= ring['y'] + ring['height'] and abs(button['x'] + button['width'] / 2 - ring['x'] - ring['width'] / 2) < 3
+            assert not errors, errors
+        finally:
+            browser.close()

@@ -378,7 +378,7 @@ def owners_ui(ui):
 def test_owners_page_lists_and_creates(ui):
     app, client, calls = owners_ui(ui)
     page = client.get('/owners')
-    assert page.status_code == 200 and 'href="/owners"' in page.text and 'data-nav-key="owners"' in page.text
+    assert page.status_code == 200 and 'href="/owners"' in page.text and 'data-nav-key="clients" aria-current' in page.text
     assert 'Анна' in page.text and '2 / 3' in page.text and '38.0 GiB / 100.0 GiB в месяц' in page.text and seen('2027-01-31') in page.text
     reply = client.post('/owners', data={'csrf': token(page), 'name': 'Борис', 'telegram_id': '700000009', 'quota_gib': '50',
                                          'quota_monthly': '1', 'expires_at': '31.12.2027', 'max_devices': '2', 'self_add': '1',

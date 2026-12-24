@@ -273,7 +273,7 @@ def test_actions_keep_their_distance_and_line_up():
     assert '.client-access .access-grid, .rotation-grid {display:flex;flex-direction:column' in head
     assert 'grid-template-columns:minmax(0,5fr) minmax(0,7fr)' in head and 'margin-top:auto' not in head.split('/* 0.33')[1]
     web = web_source()
-    assert web.count('class="access-about"') == web.count('class="access-body"') >= 11
+    assert web.count('class="access-about"') == web.count('class="access-body"') >= 10
     assert ':is(.fields-grid, .info-line, .route-summary, .check-field) + :is(.btn, button, .tg-actions, .form-actions) {margin-top:16px}' in head
     assert 'select:not([multiple]):not([size])' in head and 'appearance:none' in head
     assert 'main :is(.tg-actions, .cfgx-actions, .form-actions) {justify-content:flex-end}' in head
