@@ -2818,6 +2818,20 @@ def service_uptime():
     return int(_time.time() - (boot - monotonic))
 
 
+def service_stopped():
+    """When the VPN service of this server went down, as a Unix time; None while it runs or if systemd does not say."""
+    try:
+        shown = subprocess.run(['systemctl', 'show', f'awg-quick@{IFACE}', '-p', 'ActiveState', '-p', 'InactiveEnterTimestampMonotonic'],
+                               capture_output=True, text=True, timeout=5).stdout
+        values = dict(line.split('=', 1) for line in shown.splitlines() if '=' in line)
+        monotonic = int(values.get('InactiveEnterTimestampMonotonic') or 0) / 1e6
+        boot = float(Path('/proc/uptime').read_text().split()[0])
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return None
+    if values.get('ActiveState') not in ('inactive', 'failed') or not 0 < monotonic <= boot: return None
+    return int(_time.time() - (boot - monotonic))
+
+
 def overview_data(con):
     """0.42: what the Status card of the server page shows beyond the counters: the traffic of the last day,
     the clients that used most of it and how long the server has been up."""
@@ -2826,7 +2840,8 @@ def overview_data(con):
                           WHERE measured_at>=? GROUP BY 1 ORDER BY 1''', (since,)).fetchall()
     top = con.execute('''SELECT client, SUM(rx), SUM(tx) FROM client_traffic WHERE hour>=? GROUP BY client
                          ORDER BY SUM(rx)+SUM(tx) DESC LIMIT 3''', (since - since % 3600,)).fetchall()
-    return {'interface': IFACE, 'started': service_uptime(), 'bucket': 1800,
+    started = service_uptime()
+    return {'interface': IFACE, 'started': started, 'stopped': None if started else service_stopped(), 'bucket': 1800,
             'points': [{'ts': int(r[0]), 'rx': int(r[1] or 0), 'tx': int(r[2] or 0)} for r in bins],
             'top': [{'name': r[0], 'rx': int(r[1] or 0), 'tx': int(r[2] or 0)} for r in top if (r[1] or 0) + (r[2] or 0) > 0]}
 

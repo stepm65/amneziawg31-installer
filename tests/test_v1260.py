@@ -1,6 +1,8 @@
 """1.26: the network as a tree on the front page, the notices, the menu in the top bar."""
+import html
 import json
 import re
+import time
 from urllib.parse import urlsplit
 
 import pytest
@@ -144,6 +146,62 @@ def test_the_settings_of_a_server_are_rows(ui):  # noqa: F811
     assert 'part=none#part-connect' in page and '<form method="post" action="/servers/awg0/settings/review"' not in http.get('/servers/awg0/settings?part=none').text
 
 
+def with_overview(app, **answers):
+    old, now = app.ctl, int(time.time())
+
+    def ctl(op, data=None):
+        if op != 'overview': return old(op, data)
+        found = answers.get(data['interface'], {})
+        if found == 'broken': raise RuntimeError('no answer')
+        return {**dict(started=now - 9000, stopped=None, bucket=1800, points=[], top=[]), **found}
+    app.ctl = ctl
+    return now
+
+
+def test_every_server_is_a_line_over_the_last_day(fleet):  # noqa: F811
+    app, _, _ = fleet
+    now = int(time.time()); half = now - now % 1800
+    with_overview(app, awg0=dict(points=[dict(ts=half - 5 * 1800, rx=225_000_000, tx=0), dict(ts=half - 90 * 1800, rx=9e12, tx=0)]),
+                  awg1='broken', awg3=dict(started=None, stopped=half - 9 * 1800 + 60))
+    web = TestClient(app.app, base_url='http://localhost'); web.post('/login', data={'password': 'correct-test-password'}); web.cookies.set('awg31_lang', 'en')
+    page = web.get('/monitor?view=servers').text
+    lines = [json.loads(html.unescape(v)) for v in re.findall(r'data-speeds="([^"]*)"', page)]
+    assert [len(v) for v in lines] == [48] * (len(lines) - 1) + [39]                      # the stopped one breaks off where it stopped
+    assert lines[0][42] == 1.0 and sum(lines[0]) == 1.0                                   # 225 MB in half an hour is 1 Mbit/s; older parts stay out
+    assert page.count('class="river-end"') == 1 and 'action="/server/awg3/start"' in page and 'action="/server/awg0/start"' not in page
+    assert page.count('data-river-note>') == len(lines) and 'nan' not in page.split('id="rivers"')[1].split('</ul>')[0].lower()
+    assert 'href="/monitor?view=servers"' in web.get('/').text
+
+
+def test_when_a_server_stopped_is_asked_from_systemd(monkeypatch):
+    from test_controller import ctl
+    uptime = float(open('/proc/uptime').read().split()[0])
+    say = {}
+    monkeypatch.setattr(ctl.subprocess, 'run', lambda *a, **k: type('R', (), dict(stdout=say['text'], returncode=0))())
+    say['text'] = f'ActiveState=inactive\nInactiveEnterTimestampMonotonic={int(uptime / 2 * 1e6)}\n'
+    assert abs(ctl.service_stopped() - (time.time() - uptime / 2)) < 3
+    for text in ('ActiveState=active\nInactiveEnterTimestampMonotonic=5000000\n', 'ActiveState=inactive\nInactiveEnterTimestampMonotonic=0\n', '',
+                 'ActiveState=failed\nInactiveEnterTimestampMonotonic=x\n'):
+        say['text'] = text
+        assert ctl.service_stopped() is None, text
+
+
+def test_the_parts_of_maintenance_are_rows_with_their_values(ui):  # noqa: F811
+    _, http, _ = ui
+    page = http.get('/maintenance?tab=backup-schedule').text
+    rows = re.findall(r'class="set-row maint-part( is-open)?" id="part-([a-z-]+)"', page)
+    assert [k for _, k in rows] == ['backups', 'backup-schedule', 'backup-encryption', 'restore'] and [k for o, k in rows if o] == ['backup-schedule']
+    assert page.index('id="part-backup-schedule"') < page.index('id="maintenance-panel"') < page.index('id="part-backup-encryption"')
+
+
+def test_the_way_to_the_port_is_drawn(ui):  # noqa: F811
+    _, http, _ = ui
+    page = http.get('/servers/awg0/ports').text
+    way = page.split('net-path')[1].split('</div>')[0]
+    assert way.count('class="path-node"') == 6 and '45678' in way                          # a wide and a tall drawing
+    assert ('is-down' in way) == ('is-off' in way)
+
+
 @pytest.mark.parametrize('engine', ENGINES)
 def test_rows_and_filters_in_a_browser(fleet, engine):  # noqa: F811
     sync = pytest.importorskip('playwright.sync_api')
@@ -171,3 +229,10 @@ def test_rows_and_filters_in_a_browser(fleet, engine):  # noqa: F811
             assert not errors, errors
         finally:
             browser.close()
+
+
+def test_the_heading_is_not_written_twice(ui):  # noqa: F811
+    app, _, _ = ui
+    once = app.once_named('Инциденты', '<a>x</a><h2><svg><path/></svg>Инциденты</h2><h2>Инциденты</h2>')
+    assert once == '<a>x</a><h2 class="sr-only">Инциденты</h2><h2>Инциденты</h2>'
+    assert app.once_named('A', '<h2><svg></svg>B</h2>') == '<h2><svg></svg>B</h2>'

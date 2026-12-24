@@ -209,7 +209,7 @@ def nx_filters(nt,view,servers,groups=()):
             mb_div('mb-cols',mb_field('server',nt('server'),view.ic,[('',nt('all'))]+[(i,i) for i in servers]),
             mb_field('group',nt('group'),view.q.get('group'),[('',nt('all'))]+[(g,g) for g in sorted(groups) if g])
             if view.view=='sites' else mb_field('search',nt('search'),view.q.get('search','')),
-            mb_field('period',nt('period'),view.period,[(k,k) for k in MB_PERIODS]),
+            mb_field('period',nt('period'),view.period,[(k,tr(view.lang,'mon_'+k)) for k in MB_PERIODS]),
             mb_field('state',nt('status'),view.q.get('state'),[('',nt('all'))]+[(k,nt(k)) for k in
                 ('both','one','empty','unknown','halted','blocked','quiet','work','archived')]) if view.view=='pairs' else
             mb_check('keep',nt('keep'),'keep' in view.q))+nx_actions(mb_link('/monitor?view='+view.view,nt('reset')),mb_submit(nt('apply'),'search'))+'</form>')
@@ -354,7 +354,7 @@ def nx_audit(req,translate):
         mb_div('mb-cols',mb_field('server',nt('server'),q.get('server'),[('',nt('all'))]+[(s['interface'],s['interface']) for s in server_list()]),
         mb_field('field',nt('what'),q.get('field'),[('',nt('all'))]+[(k,nt(k)) for k in fields]),
         mb_field('client',nt('client'),q.get('client','')),mb_field('actor',nt('actor'),q.get('actor','')),
-        mb_field('period',nt('period'),q.get('period','7d'),[(k,k) for k in MB_PERIODS]),mb_check('files',nt('files'),'files' in q),
+        mb_field('period',nt('period'),q.get('period','7d'),[(k,tr(lang_of(req),'mon_'+k)) for k in MB_PERIODS]),mb_check('files',nt('files'),'files' in q),
         *(mb_field(k,nt(k),q.get(k,''),kind='datetime-local') for k in ('since','until')))+mb_submit(nt('apply'))+'</form>')
     rows = []
     for stamp,actor,iface,name,what,pid in sorted(nx_logs(req,nt),reverse=True):
@@ -457,7 +457,7 @@ def nx_monitor(view,servers,nav):
         return error_page(view.req,nt('error'),exc)
     if isinstance(body,Response):
         return body
-    return page(view.title(),nx_view(nav,body),view.req)
+    return page(view.title(),mb_div('mon-flat',nx_view(nav,once_named(view.title(),body))),view.req)
 
 
 def nx_smart(req,state,peer):

@@ -236,7 +236,7 @@ def an_page(view, servers, nav):
     if isinstance(body, Response): return body
     message = view.req.session.pop('mb_message', '')
     if message: nav += mb_div('cp-notice', h(message))
-    return page(view.title(), f'<div id="mb-root"><div class="cp an">{nav}{body}</div></div>', view.req)
+    return page(view.title(), f'<div id="mb-root" class="mon-flat"><div class="cp an">{nav}{once_named(view.title(), body)}</div></div>', view.req)
 
 
 @app.post('/monitor/quality')

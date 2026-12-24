@@ -14,9 +14,9 @@ MAINT_GROUPS = (
                                                ('backup-encryption', 'maint_p_encryption'), ('restore', 'maint_restore'))),
     ('transfer', 'maint_g_transfer', 'file', (('profiles', 'maint_profiles'), ('import', 'maint_import'))),
     ('routing', 'maint_g_routing', 'route', (('templates', 'maint_p_templates'), ('service-sets', 'maint_p_service_sets'), ('lists', 'maint_lists'))),
-    ('access', 'maint_g_access', 'lock', (('security', 'maint_p_signin'), ('sessions', 'maint_p_sessions'), ('panel-allow', 'maint_p_panel_allow'), ('accounts', 'maint_accounts'),
-                                         ('telegram', 'maint_telegram'), ('telegram-requests', 'maint_p_tg_requests'),
-                                         ('telegram-broadcast', 'maint_p_tg_broadcast'))),
+    ('access', 'maint_g_access', 'lock', (('security', 'maint_p_signin'), ('sessions', 'maint_p_sessions'), ('panel-allow', 'maint_p_panel_allow'), ('accounts', 'maint_accounts'))),
+    ('telegram', 'maint_g_telegram', 'send', (('telegram', 'maint_telegram'), ('telegram-requests', 'maint_p_tg_requests'),
+                                              ('telegram-broadcast', 'maint_p_tg_broadcast'))),
     ('logs', 'maint_g_logs', 'logs', (('audit', 'maint_audit'), ('logs', 'maint_p_services'), ('connections', 'maint_p_connections'),
                                       ('debug', 'maint_p_debug'), ('log-storage', 'maint_p_storage'), ('log-forward', 'maint_p_forward'))),
     ('update', 'maint_g_update', 'arrow-up', (('update', 'maint_p_version'), ('rollback', 'maint_p_rollback'))),
@@ -86,6 +86,27 @@ def diagnostic_card(lang, key, value):
         <pre>{h(raw or t('maint_missing'))}</pre></details></div>'''
 
 
+def maint_brief(request, key, t):
+    """What is set now, for the row of a part. Only what is cheap to ask; the rest says what is inside."""
+    try:
+        if key == 'backups':
+            kept = ctl('backup-list', {}).get('backups', [])
+            return t('brief_copies').format(when=backup_when(kept[0]), n=len(kept)) if kept else t('brief_no_copies')
+        if key == 'backup-schedule':
+            policy = ctl('backup-policy', {}).get('policy') or {}
+            if policy.get('frequency') not in ('daily', 'weekly'): return t('backup_off')
+            return f'{t("backup_" + policy["frequency"])}, {int(policy["hour"]):02}:{int(policy["minute"]):02} UTC'
+        if key == 'backup-encryption': return t('row_on' if ctl('backup-encryption', {}).get('enabled') else 'row_off')
+        if key == 'telegram': return t('brief_bot_on' if ctl('telegram-status', {}).get('configured') else 'brief_bot_off')
+        if key == 'accounts': return t('brief_accounts').format(n=len(accounts_of(read_auth())))
+        if key == 'sessions': return t('brief_sessions').format(n=len(PANEL_SESSIONS))
+        if key == 'update':
+            newer = newer_release()
+            return f'v{panel_version()}' + (' · ' + t('home_n_release').format(v=newer) if newer else '')
+    except (RuntimeError, ValueError, KeyError, TypeError, OSError): pass
+    return t('brief_' + key.replace('-', '_'))
+
+
 @app.get('/maintenance')
 def maintenance(request: Request, tab: str = 'diagnostics'):
     require_auth(request)
@@ -97,7 +118,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
     if not allowed(tab): raise HTTPException(status_code=403,detail=t('viewer_denied'))
     group=next(g for g in MAINT_GROUPS if tab in {k for k,_ in g[3]})
     parts=[(k,label) for k,label in group[3] if allowed(k)]
-    if group[0]=='access' and is_admin(request):
+    if group[0]=='telegram' and is_admin(request):
         # Requests and broadcast exist once the bot is connected.
         try: bot_ready=bool(ctl('telegram-status',{}).get('configured'))
         except RuntimeError: bot_ready=False
@@ -109,11 +130,13 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
         active=key==group[0]
         nav+=(f'<a class="maint-nav-link{" is-active" if active else ""}" href="/maintenance?tab={visible[0]}" '
               f'aria-current="{"page" if active else "false"}">{icon(glyph,19)}<span>{h(t(label))}</span></a>')
-    subnav=('' if len(parts)<2 else
-            f'<nav class="maint-subtabs" aria-label="{h(t(group[1]))}">'
-            + ''.join(f'<a class="maint-subtab{" is-active" if k==tab else ""}" href="/maintenance?tab={k}" '
-                      f'aria-current="{"page" if k==tab else "false"}">{h(t(label))}</a>' for k,label in parts)
-            + '</nav>')
+    # 1.26: the parts of a group are rows; the open one has its page under it.
+    before=after=''
+    for k,label in parts:
+        row=(f'<a class="set-row maint-part{" is-open" if k==tab else ""}" id="part-{k}" href="/maintenance?tab={k}#part-{k}" aria-current="{"page" if k==tab else "false"}">'
+             f'<span>{h(t(label))}</span><b>{h(maint_brief(request,k,t))}</b><i>{h(t("row_opened" if k==tab else "row_open"))}</i></a>')
+        if after or k!=tab and before.count('is-open'): after+=row
+        else: before+=row
     info_key={
         'diagnostics':'maint_diagnostics_hint','backups':'maint_backups_hint','restore':'maint_restore_hint',
         'backup-schedule':'maint_p_schedule_hint','backup-encryption':'maint_p_encryption_hint',
@@ -126,8 +149,8 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
     section_title=next(t(label) for key,label,_ in MAINTENANCE_TABS if key==tab)
     page_tab,part=MAINT_SPLIT.get(tab,(tab,''))
     body=f'''<div class="maint-workspace"><nav class="maint-tabs" aria-label="{h(t('maint_choose'))}">
-      {nav}</nav>{subnav}
-      <div class="maint-panel" id="maintenance-panel"><div class="maint-panel-heading">
+      {nav}</nav><div class="set-rows maint-rows">{before}
+      <div class="maint-panel set-body" id="maintenance-panel"><div class="maint-panel-heading">
       <div><h2>{h(section_title)}</h2><p>{h(t(info_key[tab]))}</p></div>
       </div>'''
     start=len(body)
@@ -440,7 +463,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
         return error_page(request,t('maintenance_error'),exc)
     if part and page_tab in ('backups','security','telegram'):
         body=body[:start]+pick_part(body[start:],part,MAINT_FIRST[page_tab])
-    body+='</div></div>'
+    body+=f'</div>{after}</div></div>'
     return page(t(group[1]),body,request)
 
 

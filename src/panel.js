@@ -1460,10 +1460,9 @@ const awgChart = {
 
 // Keep the current server tab in view and let the route map use the entire viewport.
 (function(){
-  const bar = document.querySelector('.server-tabs');
-  const active = bar?.querySelector('.active');
-  if (active && bar.scrollWidth > bar.clientWidth) {
-    bar.scrollLeft = active.offsetLeft - bar.offsetLeft - (bar.clientWidth - active.offsetWidth) / 2;
+  for (const bar of document.querySelectorAll('.server-tabs,.maint-tabs,.cp-tabs')) {
+    const active = bar.querySelector('.active,.is-active,[aria-current=page]');
+    if (active && bar.scrollWidth > bar.clientWidth) bar.scrollLeft = active.offsetLeft - bar.offsetLeft - (bar.clientWidth - active.offsetWidth) / 2;
   }
 })();
 
@@ -4515,5 +4514,27 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
         before.set(key, { sum: rx + tx, now });
       }
     });
+  }
+}
+
+// 1.26: the lines of the servers over a day: the time and the speeds under the pointer.
+{
+  const box = document.getElementById('rivers');
+  if (box) {
+    const times = JSON.parse(box.dataset.times), time = document.querySelector('[data-river-time]'), ru = document.documentElement.lang === 'ru';
+    const lanes = [...box.children].map((row) => ({ svg: row.querySelector('svg'), cursor: row.querySelector('.river-cursor'), note: row.querySelector('[data-river-note]'), speeds: JSON.parse(row.dataset.speeds) }));
+    for (const lane of lanes) lane.was = lane.note.textContent;
+    const show = (event) => {
+      const frame = lanes[0].svg.getBoundingClientRect(), n = Math.round((event.clientX - frame.left) / frame.width * (times.length - 1));
+      if (n < 0 || n >= times.length) return hide();
+      time.textContent = times[n];
+      for (const lane of lanes) {
+        lane.cursor.setAttribute('d', `M${1000 * n / (times.length - 1)} 0V100`);
+        const value = lane.speeds[n], big = value >= 1000;
+        lane.note.textContent = value === undefined ? lane.was : `${(big ? value / 1000 : value).toLocaleString(ru ? 'ru' : 'en', { maximumFractionDigits: 1 })} ${big ? box.dataset.gbit : box.dataset.mbit}`;
+      }
+    };
+    const hide = () => { time.textContent = ''; for (const lane of lanes) { lane.cursor.setAttribute('d', ''); lane.note.textContent = lane.was; } };
+    for (const { svg } of lanes) { svg.addEventListener('pointermove', show); svg.addEventListener('pointerdown', show); svg.addEventListener('pointerleave', hide); }
   }
 }

@@ -135,7 +135,7 @@ def address_page(request, state, t):
     else:
         note = t('map_' + kind + '_note')
     nearby = map_link(url(free), t('map_next') + ' · ' + free) if free else h(t('map_full'))
-    content = f'''<div class="nm-tools">{tools}</div><div class="nm-layout">
+    content = f'''<div class="nm-tools">{tools}</div><div class="nm-layout {tone(selected_server(request))}">
       <section class="card nm-card"><div class="nm-bar"><h2>{icon('network',20)} {net}</h2><div class="nm-view">{view}</div></div>
       <div class="nm-legend">{legend}</div><div class="nm-{'list' if listing else 'grid'}">{''.join(cells)}</div>
       <p class="nm-sub">{'' if listing else h(t('map_octet'))}</p></section>

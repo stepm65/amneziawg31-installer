@@ -3436,7 +3436,7 @@ form:not(:has(.set-row[open]:not([hidden]))) > .set-foot {display:none}
 .cp .cfgx-dialog {margin-bottom:34px}
 .net-path svg {max-height:none}
 .net-path .path-tall {display:none}
-.net-path {margin:12px auto 34px}
+.net-path {width:100%;margin:12px auto 34px}
 .path-node {fill:var(--panel);stroke:var(--tone);stroke-width:6}
 .path-node.is-client {fill:var(--tone)}
 .is-down .path-node {stroke:var(--stopped)}
@@ -3475,12 +3475,63 @@ form:not(:has(.set-row[open]:not([hidden]))) > .set-foot {display:none}
   .set-row > i,.set-row > summary > i {grid-column:2;grid-row:1/3;padding:8px 13px;font-size:14px}
   .set-body {margin-left:0}
   .cp .cp-head h2 {font-size:27px} .cp-head > .cp-row {margin-left:auto}
-  .cp-main.cp-main {flex-wrap:nowrap;overflow-x:auto;gap:0 22px;scrollbar-width:none}
+  .cp-tabs.cp-tabs:not(.cp-sub) {flex-wrap:nowrap;overflow-x:auto;gap:0 22px;scrollbar-width:none} .cp-tabs.cp-tabs :is(a,button) {white-space:nowrap}
+  .nm-tools {justify-content:flex-end}
   .cp-tabs.cp-sub.cp-sub {max-width:100%;flex-wrap:nowrap;overflow-x:auto} .cp-tabs.cp-sub.cp-sub :is(a,button) {white-space:nowrap}
   .net-path .path-tall {display:block} .net-path .path-wide {display:none}
   .every-list a {grid-template-columns:20px minmax(0,1fr) auto;gap:12px} .every-list :is(span,code) {display:none}
   .every-tools :is(.table-search,select) {flex:1 1 100%;max-width:none}
 }
+
+/* 1.26: the servers over a day, one line each. */
+.rivers {margin:26px 0 0;padding:0;list-style:none}
+.river {display:grid;grid-template-columns:200px minmax(0,1fr);align-items:center;gap:4px 30px;min-height:122px;position:relative}
+.river-name a {display:block;font-size:27px;font-weight:650;color:var(--text)}
+.river-name span {color:var(--muted);font-size:16px;font-variant-numeric:tabular-nums} .river.is-down .river-name span {color:var(--stopped)}
+.river svg {display:block;width:100%;height:104px;overflow:visible;touch-action:pan-y}
+.river path {fill:none} .river .river-band {fill:var(--tone);opacity:.36}
+.river-run {stroke:var(--tone);stroke-width:5;stroke-linecap:round;stroke-dasharray:3 25;animation:net-run 9s linear infinite}
+.river-lost {stroke:var(--stopped);stroke-width:3;stroke-linecap:round;stroke-dasharray:1 11}
+.river-end {stroke:var(--stopped);stroke-width:4;stroke-linecap:round}
+.river-cursor {stroke:var(--text);stroke-width:2}
+.river form {position:absolute;right:0;bottom:2px;margin:0}
+.river-times {display:grid;grid-template-columns:200px minmax(0,1fr);gap:30px;margin:10px 0 24px;color:var(--muted);font-size:15px;font-variant-numeric:tabular-nums}
+.river-times b {color:var(--text);font-size:18px} .river-times > div {display:grid;grid-template-columns:repeat(8,1fr)}
+.way-sign {fill:none;stroke:var(--text);stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
+/* Maintenance: the parts of a group as rows, the open one with its page. */
+.maint-rows {width:100%} .maint-rows .set-row {scroll-margin-top:84px}
+.maint-rows .set-row.is-open {border-bottom:0} .maint-rows .set-row.is-open > i {border-color:transparent;color:var(--muted)}
+.maint-rows .maint-panel.set-body {margin-left:0;padding:6px 0 34px;border:0;border-bottom:1px solid var(--line-soft);border-radius:0;background:none;box-shadow:none}
+.maint-rows .maint-panel-heading {margin:0 0 20px;padding:0;border:0} .maint-rows .maint-panel-heading h2 {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.maint-rows .maint-panel-heading p {font-size:15px;max-width:80ch}
+.set-body .access-body.access-body {flex-direction:row}
+/* The addresses of a server: a point each, large where somebody lives. */
+.nm-grid {grid-template-columns:repeat(32,minmax(0,1fr));gap:8px 4px;margin:26px 0 20px}
+.nm-grid .nm-cell {position:relative;min-height:0;aspect-ratio:1;border:0!important;border-radius:50%;background:none;color:transparent;font-size:12px}
+.nm-grid .nm-cell::before {content:"";position:absolute;inset:34%;border-radius:50%;background:var(--track)}
+.nm-grid .nm-used {color:#1a1408;font-weight:700} .nm-grid .nm-used::before {inset:4%;z-index:-1;background:var(--tone)}
+.nm-grid {isolation:isolate}
+.nm-grid .nm-reserved::before {inset:24%;background:var(--muted2)} .nm-grid .nm-service::before {inset:24%;background:var(--text)}
+.nm-grid .nm-cell:is(:hover,[aria-current]) {background:none;outline:2px solid var(--text);outline-offset:0} .nm-grid .nm-free:is(:hover,[aria-current]),.nm-grid :is(.nm-reserved,.nm-service):is(:hover,[aria-current]) {color:transparent}
+.nm-legend i {border-radius:50%} .nm-legend .nm-used {background:var(--tone);border:0!important} .nm-legend .nm-free {background:var(--track);border:0} .nm-legend .nm-reserved {background:var(--muted2);border:0!important} .nm-legend .nm-service {background:var(--text);border:0}
+@media (max-width:1300px) {.nm-grid {grid-template-columns:repeat(16,minmax(0,1fr))}}
+@container (max-width:600px) {.nm-grid {grid-template-columns:repeat(16,minmax(0,1fr));gap:4px 2px} .nm-grid .nm-cell {min-height:0;font-size:9px}}
+.cp .client-detail > .card[data-cp] {border:0;padding:0;background:none;box-shadow:none}
+@media (max-width:760px) {
+  .river,.river-times {grid-template-columns:minmax(0,1fr);gap:0} .river {min-height:0;padding:10px 0} .river svg {height:76px}
+  .river-name {display:flex;align-items:baseline;gap:12px} .river-name a {font-size:20px} .river-name span {font-size:14px}
+  .river-times span:nth-child(even) {visibility:hidden} .river.is-down {padding-bottom:54px}
+}
+@media (prefers-reduced-motion:reduce) {.river-run {animation:none}}
+/* The other parts of monitoring stand on the page itself: no frame around everything, no frames inside it. */
+.mon-flat.mon-flat .mb-card:not(:fullscreen) {border:0;padding:0;background:none;box-shadow:none}
+.mon-flat.mon-flat .mb-card + .mb-card {margin-top:12px;padding-top:30px;border-top:1px solid var(--line-soft)}
+.mon-flat.mon-flat .mb-card h2 {font-size:21px}
+.mon-flat.mon-flat .mb-stats {margin:6px 0 10px} .mon-flat.mon-flat .mb-stats > div {border:0;padding:0} .mon-flat.mon-flat .mb-stats strong {font-size:30px;line-height:1.2} .mon-flat.mon-flat .mb-stats small {font-size:15px}
+.mon-flat.mon-flat :is(.mb-expand,.nx-detail) {border:0;border-top:1px solid var(--line-soft);border-radius:0;padding:17px 0} .mon-flat.mon-flat :is(.mb-expand,.nx-detail) + :is(.mb-expand,.nx-detail) {margin-top:-17px}
+.mon-flat.mon-flat :is(.mb-expand,.nx-detail) > summary {font-size:17px;font-weight:600;cursor:pointer}
+.mon-flat.mon-flat .mb-foot {border:0;padding-top:0}
+.mon-flat.mon-flat .cp-line > :last-child:not(:first-child) {margin-left:auto}
 
 /* 1.19: the logs. */
 .lg .an-bar input:not([type=checkbox]){height:42px;width:200px;border-radius:10px;border:1px solid var(--stroke);background:var(--panel-2);color:var(--text);font:inherit;font-size:13px;padding:0 14px}
@@ -4906,6 +4957,40 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .clients-card .client-name > svg,.clients-card .client-name .client-icon svg{color:var(--tone)}
 .conf .set-row.is-open{border-bottom:0}
 .conf .set-body{border-bottom:1px solid var(--line-soft)}
+.river-name a{color:var(--text)}
+.river-name span{color:var(--muted)}
+.river.is-down .river-name span{color:var(--stopped)}
+.river path{fill:none}
+.river .river-band{fill:var(--tone)}
+.river-run{stroke:var(--tone)}
+.river-lost{stroke:var(--stopped)}
+.river-end{stroke:var(--stopped)}
+.river-cursor{stroke:var(--text)}
+.river-times{color:var(--muted)}
+.river-times b{color:var(--text)}
+.way-sign{fill:none;stroke:var(--text)}
+.maint-rows .set-row.is-open{border-bottom:0}
+.maint-rows .set-row.is-open > i{border-color:transparent;color:var(--muted)}
+.maint-rows .maint-panel.set-body{border:0;border-bottom:1px solid var(--line-soft);background:none;box-shadow:none}
+.maint-rows .maint-panel-heading{border:0}
+.nm-grid .nm-cell{border:0!important;background:none;color:transparent}
+.nm-grid .nm-cell::before{background:var(--track)}
+.nm-grid .nm-used{color:#1a1408}
+.nm-grid .nm-used::before{background:var(--tone)}
+.nm-grid .nm-reserved::before{background:var(--muted2)}
+.nm-grid .nm-service::before{background:var(--text)}
+.nm-grid .nm-cell:is(:hover,[aria-current]){background:none;outline:2px solid var(--text)}
+.nm-grid .nm-free:is(:hover,[aria-current]),.nm-grid :is(.nm-reserved,.nm-service):is(:hover,[aria-current]){color:transparent}
+.nm-legend .nm-used{background:var(--tone);border:0!important}
+.nm-legend .nm-free{background:var(--track);border:0}
+.nm-legend .nm-reserved{background:var(--muted2);border:0!important}
+.nm-legend .nm-service{background:var(--text);border:0}
+.cp .client-detail > .card[data-cp]{border:0;background:none;box-shadow:none}
+.mon-flat.mon-flat .mb-card:not(:fullscreen){border:0;background:none;box-shadow:none}
+.mon-flat.mon-flat .mb-card + .mb-card{border-top:1px solid var(--line-soft)}
+.mon-flat.mon-flat .mb-stats > div{border:0}
+.mon-flat.mon-flat :is(.mb-expand,.nx-detail){border:0;border-top:1px solid var(--line-soft)}
+.mon-flat.mon-flat .mb-foot{border:0}
 .lg .an-bar input:not([type=checkbox]){border:1px solid var(--stroke);background:var(--panel-2);color:var(--text)}
 .lg-list{border-top:1px solid var(--stroke)}
 .lg-row{border-bottom:1px solid var(--stroke)}

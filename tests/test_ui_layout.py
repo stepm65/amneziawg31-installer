@@ -104,8 +104,8 @@ def test_maintenance_independent_subpages_and_404(ui):
         assert r.text.count('class="maint-nav-link is-active"')==1
         # 0.39: a group row and the parts of the open group; "system" is now part of the diagnostics.
         part='diagnostics' if tab=='system' else tab
-        assert 'href="/maintenance?tab='+part+'"' in r.text
-        assert r.text.count('class="maint-subtab is-active"')==(0 if tab in ('profiles',) and False else 1)
+        assert 'href="/maintenance?tab='+part+'#part-'+part+'"' in r.text
+        assert r.text.count('class="set-row maint-part is-open"')==1
     b=client.get('/maintenance?tab=backups')
     assert 'Создать полную резервную копию' in b.text
     assert 'action="/maintenance/backup"' in b.text

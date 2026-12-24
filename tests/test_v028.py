@@ -261,7 +261,7 @@ def test_telegram_tab_has_requests_and_messages(ui):
     assert 'Запросы доступа' in page.text and 'name="days" min="0" max="3650" value="30"' in page.text
     broadcast = client.get('/maintenance?tab=telegram-broadcast').text
     assert 'Сообщение владельцам' in broadcast and '(сейчас их 1)' in broadcast
-    assert 'href="/maintenance?tab=telegram-requests"' in client.get('/maintenance?tab=telegram').text
+    assert 'href="/maintenance?tab=telegram-requests#part-telegram-requests"' in client.get('/maintenance?tab=telegram').text
     client.post('/maintenance/telegram/requests', data={'csrf': token(page), 'enabled': '1', 'server': 'awg0', 'days': '7',
                                                         'quota_gb': '10', 'speed': '', 'export': '1'})
     assert [c for c in calls if c[0] == 'telegram-set'][-1] == ('telegram-set', {'enabled': True, 'requests': {

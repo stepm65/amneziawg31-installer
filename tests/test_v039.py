@@ -1,4 +1,4 @@
-"""0.39: Maintenance in seven groups, each with its parts as pills; long pages split into parts.
+"""0.39: Maintenance in groups, each with its parts (rows since 1.26); long pages split into parts.
 0.39.1: restore from a list of archives, client import with a drop zone."""
 import re
 
@@ -12,19 +12,16 @@ def groups(page):
 
 
 def pills(page):
-    if '<nav class="maint-subtabs"' not in page:
-        return []
-    row = page.split('<nav class="maint-subtabs"')[1].split('</nav>')[0]
-    return re.findall(r'class="maint-subtab( is-active)?" href="/maintenance\?tab=([a-z-]+)"', row)
+    return re.findall(r'class="set-row maint-part( is-open)?" id="part-[a-z-]+" href="/maintenance\?tab=([a-z-]+)#part-', page)    # 1.26: rows
 
 
-def test_seven_groups_each_leading_to_its_first_part(ui):
+def test_eight_groups_each_leading_to_its_first_part(ui):
     app, client, calls = ui
     page = client.get('/maintenance').text
     found = groups(page)
-    assert [label for _, _, label in found] == ['Состояние', 'Резервные копии', 'Перенос', 'Маршрутизация', 'Доступ', 'Журналы', 'Обновление']
-    assert [key for _, key, _ in found] == ['diagnostics', 'backups', 'profiles', 'templates', 'security', 'audit', 'update']
-    assert [bool(a) for a, _, _ in found] == [True] + [False] * 6
+    assert [label for _, _, label in found] == ['Состояние', 'Резервные копии', 'Перенос', 'Маршрутизация', 'Доступ', 'Telegram', 'Журналы', 'Обновление']
+    assert [key for _, key, _ in found] == ['diagnostics', 'backups', 'profiles', 'templates', 'security', 'telegram', 'audit', 'update']
+    assert [bool(a) for a, _, _ in found] == [True] + [False] * 7
     assert [key for _, key in pills(page)] == ['diagnostics', 'metrics']
     assert [key for _, key in pills(client.get('/maintenance?tab=lists').text)] == ['templates', 'service-sets', 'lists']   # 0.40
     # Every part opens, marks its group and itself.

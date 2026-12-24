@@ -47,7 +47,7 @@ def test_one_menu_and_maintenance_tabs(ui):
         assert 'class="maint-nav"' not in text
         assert 'class="maint-nav-heading"' not in text
         assert text.count('class="maint-nav-link is-active"')==1
-        assert text.count('class="maint-panel"')==1
+        assert text.count('class="maint-panel set-body"')==1
     css=client.get('/assets/md3.css').text
     assert '.maint-workspace {display:flex!important;flex-direction:column!important' in css
 

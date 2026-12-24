@@ -266,7 +266,7 @@ def test_every_section_has_a_heading_and_layout_holds(pages):
             for path in ('/servers/awg0/settings', '/servers/awg0/network'):                 # 1.26: the name of the server is the heading
                 page.goto('http://panel.test' + path)
                 assert page.locator('.page-heading .server-switch [aria-current]').bounding_box()['height'] > 20, path
-            for view, title in (('overview', 'Overview'), ('incidents', 'Incidents'), ('pairs', 'Sites'), ('sites', 'Network health'), ('rating', 'Reports')):
+            for view, title in (('servers', 'Servers'), ('overview', 'Clients'), ('incidents', 'Incidents'), ('pairs', 'Sites'), ('sites', 'Network health'), ('rating', 'Reports')):
                 page.goto('http://panel.test/monitor?view=' + view)
                 assert page.locator('.page-heading h1').inner_text() == title
                 assert page.locator('.page-heading h1').bounding_box()['height'] > 20, view

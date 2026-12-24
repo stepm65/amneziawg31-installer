@@ -676,11 +676,13 @@ class MonitorView:
             raise HTTPException(404)
         if not self.ic and (view=='policy' or q.get('mode') and view=='work'):
             self.ic = next(iter(servers),'')
-        tabs = ('overview','incidents','policy','work','reports','service','pairs','sites')
+        tabs = ('servers','overview','incidents','pairs','sites','reports','work','policy','service')
         current = dict(MB_PARENT,**dict.fromkeys(AN_VIEWS,'reports')).get(view,view)
         if current not in tabs:
             raise HTTPException(404)
-        nav = nx_tabs([(k,nx_t(self.req)(k) if k in ('pairs','sites') else mt(k),'/monitor?view='+('rating' if k=='reports' else k)) for k in tabs],current)
+        nav = nx_tabs([(k,nx_t(self.req)(k) if k in ('pairs','sites') else tr(self.lang,'nav_servers') if k=='servers' else mt(k),'/monitor?view='+('rating' if k=='reports' else k)) for k in tabs],current)
+        if view=='servers':
+            return rivers_page(self,nav)
         if current=='pairs' and not q.get('id') and not q.get('new'):
             nav += nx_tabs([(k,in_t(self.req)('tab_'+k),'/monitor?view='+k) for k in ('pairs','exchange')],view)
         if current=='incidents':
@@ -763,7 +765,7 @@ class MonitorView:
         msg = self.req.session.pop('mb_message','')
         if msg:
             nav += mb_div('cp-notice',h(msg))
-        return page(self.title(),'<div id="mb-root"><div class="cp">'+nav+body+'</div></div>',self.req)
+        return page(self.title(),'<div id="mb-root" class="mon-flat"><div class="cp">'+nav+once_named(self.title(),body)+'</div></div>',self.req)
 
 
 def mb_work_request(form):

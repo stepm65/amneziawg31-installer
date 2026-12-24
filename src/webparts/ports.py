@@ -213,7 +213,7 @@ def ports_page(request):
                      labels[verdict], 'ports-' + tone))
     stamp = report.get('checked_at')
     checked = (page_when(stamp)+' '+zone_mark(stamp)) if stamp else ''
-    vpn = f'''<section class="card nm-card nm-stack">
+    vpn = ports_way(t, iface, number, live, tone if message == verdict else 'warn') + f'''<section class="card nm-card nm-stack">
         <div class="nm-bar"><h2>{icon('activity')}VPN · {h(iface)}</h2>
         <span class="nm-sub">{h(t('server_uplink'))} · {h(device or '—')}
         {h(' · '+t('fw_checked')+' '+checked) if checked else ''}</span></div>

@@ -197,7 +197,7 @@ def allow_ui(ui, tmp_path, state=None):
 def test_the_access_tab_shows_the_list_and_saves_it(ui, tmp_path):
     app, client, calls, box = allow_ui(ui, tmp_path)
     page = client.get('/maintenance?tab=panel-allow', headers={'X-Real-IP': '203.0.113.7'})
-    assert page.status_code == 200 and 'Адреса панели' in page.text and 'href="/maintenance?tab=panel-allow"' in page.text
+    assert page.status_code == 200 and 'Адреса панели' in page.text and 'href="/maintenance?tab=panel-allow#part-panel-allow"' in page.text
     assert 'value="all" checked' in page.text and 'data-allow-list hidden' in page.text
     assert 'name="vpn"' in page.text and '10.77.10.0/24 (awg0)' in page.text and 'sudo awg31 panel-allow' in page.text
     assert '/sub/' in page.text and 'name="ack"' not in page.text
