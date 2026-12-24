@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Checks who built a release archive (1.23): GitHub Actions of this repository, from the workflow and tag of that release.
 
-    verify-release.py ARCHIVE vX.Y.Z [--bundle FILE] [--repo OWNER/NAME]
+    verify-release.py ARCHIVE vX.Y.Z|dev-N [--bundle FILE] [--repo OWNER/NAME]
 
 GitHub signs every release with a certificate that lives ten minutes and names the workflow (build provenance,
 Sigstore). The SHA256 file lies next to the archive and can be replaced together with it; this signature cannot.
 Checked here, with the Python standard library and openssl only:
   - the certificate comes from the Sigstore authority whose keys are written below;
-  - it was given to .github/workflows/release.yml of this repository, started for exactly this tag, on GitHub's machines;
+  - it was given to .github/workflows/release.yml of this repository, started for exactly this tag, on GitHub's machines
+    (for a build of the dev branch, 1.26: to dev-build.yml, started by that branch; the signed name carries the number);
   - the signature is made with that certificate and names the SHA256 of this archive;
   - the signing is recorded in the public log (Rekor) while the certificate was valid.
 What it does not show: that the person who pushed the tag was the owner. That is what the protection of the account is for.
@@ -51,6 +52,9 @@ LOGS = {  # id of the key -> the key
         'MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE2G2Y+2tabdTV5BcGiBIx0a9fAFwrkBbmLSGtks4L3qX6yYY0zufBnhC8Ur/iy55GhWP/9A/bY2LhC30M9+RY'
         'tw=='),
 }
+
+
+DEV = re.compile(r'dev-[1-9][0-9]{0,6}')
 
 
 class Refused(Exception):
@@ -122,17 +126,20 @@ def check(bundle, digest, repo, tag):
             if openssl('verify', '-attime', when, '-purpose', 'any', '-CAfile', work / 'root', '-untrusted', work / 'middle', work / 'leaf').returncode == 0: break
         else: raise Refused('the certificate does not come from the Sigstore authority')
         # Whom it was given to.
-        workflow = f'https://github.com/{repo}/.github/workflows/release.yml@refs/tags/{tag}'
-        wanted = {8: ISSUER, 9: workflow, 11: 'github-hosted', 12: f'https://github.com/{repo}', 14: f'refs/tags/{tag}', 18: workflow}
+        name, ref = ('dev-build', 'refs/heads/dev') if DEV.fullmatch(tag) else ('release', f'refs/tags/{tag}')
+        workflow = f'https://github.com/{repo}/.github/workflows/{name}.yml@{ref}'
+        wanted = {8: ISSUER, 9: workflow, 11: 'github-hosted', 12: f'https://github.com/{repo}', 14: ref, 18: workflow}
         for number, value in wanted.items():
-            if extension(leaf, number) != value: raise Refused(f'it was not built by the release workflow of {repo} for {tag}')
+            if extension(leaf, number) != value: raise Refused(f'it was not built by the {name} workflow of {repo} for {tag}')
         # The signature itself, and what it is about.
         public = openssl('x509', '-in', work / 'leaf', '-noout', '-pubkey').stdout
         kind = envelope['payloadType'].encode()
         if not signed(work, public, signature, b'DSSEv1 %d %s %d %s' % (len(kind), kind, len(payload), payload)): raise Refused('the signature is wrong')
     statement = json.loads(payload)
     if statement.get('predicateType') != 'https://slsa.dev/provenance/v1': raise Refused('unexpected signature format')
-    if digest not in [s.get('digest', {}).get('sha256') for s in statement['subject']]: raise Refused('the signature is for another file')
+    # Every build of dev has the same workflow and branch: its number is in the signed file name, so an older one cannot pass for it.
+    names = [s.get('name') for s in statement['subject'] if s.get('digest', {}).get('sha256') == digest]
+    if not names or DEV.fullmatch(tag) and f'awg31-console-{tag}.tar.gz' not in names: raise Refused('the signature is for another file')
 
 
 def download(url):
@@ -152,7 +159,8 @@ def bundles(repo, tag, name, digest):
     """The signature lies next to the archive since 1.23; GitHub keeps one for the releases before that."""
     trouble = None
     try:
-        found = download(f'https://github.com/{repo}/releases/download/{tag}/{name}.sigstore.json')
+        page = 'dev-build' if DEV.fullmatch(tag) else tag
+        found = download(f'https://github.com/{repo}/releases/download/{page}/{name}.sigstore.json')
         if found: yield found
     except Unreachable as error: trouble = error
     found = download(f'https://api.github.com/repos/{repo}/attestations/sha256:{digest}')
@@ -162,7 +170,7 @@ def bundles(repo, tag, name, digest):
 
 
 def verify(archive, tag, repo, bundle=None):
-    if not re.fullmatch(r'v\d+\.\d+\.\d+', tag) or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo): raise Refused('invalid version or repository')
+    if not (re.fullmatch(r'v\d+\.\d+\.\d+', tag) or DEV.fullmatch(tag)) or not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo): raise Refused('invalid version or repository')
     digest = hashlib.sha256(Path(archive).read_bytes()).hexdigest()
     reason = 'this release has no signature'
     given = [json.loads(Path(bundle).read_text())] if bundle else bundles(repo, tag, Path(archive).name, digest)

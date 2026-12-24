@@ -3,6 +3,15 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.26.0] — 2026-12-24
+
+- **A new look for the panel.** The overview draws the network as a tree: a server, its clients and the live traffic, with processor, memory and disk load beside it. The menu has moved to the top, and every server has its own colour. Every function is still there.
+- **A client and a server are set up in rows:** each shows its current value, and its form opens in place. A new page lists all clients of all servers, with search and filters.
+- **Monitoring opens with the servers:** a line over the last day for each, wider where there is more traffic. A stopped server shows when it stopped.
+- **Maintenance shows its values at once:** the last backup, the schedule, the number of sessions. Telegram has a tab of its own.
+- **Ports are drawn as a path:** internet, firewall, server. It is clear at once where a packet does not get through.
+- **Update channels.** Maintenance → Update lets you choose where new versions come from: finished releases, or builds of the dev branch as well. A dev build appears only after every automatic check and is signed by GitHub. In the console: `sudo awg31 update dev`.
+
 ## [1.25.0] — 2026-12-24
 
 - **Backups can be sealed with a key instead of a passphrase.** The server keeps a key that can only encrypt, and the file you hold opens the backups. Even somebody who broke into the server cannot read copies kept elsewhere. If the key file is lost, nobody can open the backups.
