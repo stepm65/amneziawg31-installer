@@ -82,6 +82,11 @@ declare -A T_ru=(
   [i_allow]='Кому открыта панель' [allow_text]='Кто может открыть панель через Nginx. Остальные получат ошибку 403. Доступ к подпискам зависит от файрвола. Изменить список позже можно командой sudo awg31 panel-allow.'
   [allow_all]='Всем (вход по паролю)' [allow_list]='Только с этих адресов…' [allow_input]='IPv4-адреса или подсети через запятую, например 203.0.113.7, 198.51.100.0/24%s'
   [allow_yours]='. Ваш адрес сейчас: %s' [allow_bad]='Нужны IPv4-адреса или подсети (CIDR) через запятую.' [v_allow_all]='всем' [v_allow_n]='только %s'
+  [i_backup]='Шифрование копий' [backup_text]='В резервной копии лежат все ключи VPN и данные администратора. Шифровать копии паролем? Пароль создаётся сам и показывается в конце установки: без него копию не восстановить на новом сервере.'
+  [q_backup]='Шифровать резервные копии? В них все ключи VPN; пароль создаётся сам. [Y/n]' [sum_backup]='резервные копии: %s' [v_backup_on]='шифруются' [v_backup_off]='НЕ шифруются'
+  [fin_backup_on]='Резервные копии шифруются' [fin_backup_off]='Резервные копии НЕ шифруются (включить: sudo awg31 backup-encryption on)'
+  [fin_backup_failed]='Шифрование копий не включилось. Повтор: sudo awg31 backup-encryption on'
+  [fin_backup_shown]='Пароль резервных копий (запишите его и храните не на этом сервере):' [fin_backup_file]='Пароль резервных копий: в файле %s (только root). Запишите его и храните не на этом сервере.'
   [i_telegram]='Telegram-бот' [tg_text]='Бот управляет клиентами и серверами из Telegram и присылает уведомления. Входящий порт ему не нужен. Можно подключить и позже: sudo awg31 telegram.'
   [tg_off]='Не подключать' [tg_on]='Подключить…'
   [tg_token]='В Telegram откройте @BotFather, отправьте /newbot и вставьте сюда токен бота (ввод скрыт).'
@@ -238,6 +243,11 @@ declare -A T_en=(
   [i_allow]='Who may open the panel' [allow_text]='Who may open the panel through Nginx. Others get error 403. Subscription access depends on the firewall. Change the list later with sudo awg31 panel-allow.'
   [allow_all]='Everyone (password sign-in)' [allow_list]='Only these addresses…' [allow_input]='IPv4 addresses or subnets separated by commas, e.g. 203.0.113.7, 198.51.100.0/24%s'
   [allow_yours]='. Your address now: %s' [allow_bad]='IPv4 addresses or subnets (CIDR) separated by commas are needed.' [v_allow_all]='everyone' [v_allow_n]='only %s'
+  [i_backup]='Backup encryption' [backup_text]='A backup holds every VPN key and the data of the administrator. Encrypt backups with a passphrase? It is generated and shown at the end: without it a backup cannot be restored on a new server.'
+  [q_backup]='Encrypt backups? They hold every VPN key; the passphrase is generated. [Y/n]' [sum_backup]='backups: %s' [v_backup_on]='encrypted' [v_backup_off]='NOT encrypted'
+  [fin_backup_on]='Backups are encrypted' [fin_backup_off]='Backups are NOT encrypted (turn on: sudo awg31 backup-encryption on)'
+  [fin_backup_failed]='Backup encryption was not turned on. Retry: sudo awg31 backup-encryption on'
+  [fin_backup_shown]='Backup passphrase (write it down and keep it away from this server):' [fin_backup_file]='Backup passphrase: in %s (root only). Write it down and keep it away from this server.'
   [i_telegram]='Telegram bot' [tg_text]='The bot manages clients and servers from Telegram and sends notifications. It needs no inbound port. It can also be connected later: sudo awg31 telegram.'
   [tg_off]='Do not connect' [tg_on]='Connect…'
   [tg_token]='In Telegram open @BotFather, send /newbot and paste the bot token here (hidden).'
@@ -504,7 +514,8 @@ wiz_summary_text() {
         "$(ui_f sum_mode "$([[ "$MODE" == full ]] && ui_t mode_full_short || ui_t mode_split_short)" "$UPLINK" "$MTU")" \
         "$(ui_f sum_panel "$PANEL_PORT" "$ADMIN_NAME" "$pass")" "$(ui_f sum_https "$https")" \
         "$(ui_f sum_client "${FIRST_CLIENT:-$(ui_t v_none)}")" \
-        "$(ui_f sum_tg "$([[ -n "${WIZ_TG_TOKEN:-}" ]] && ui_f v_tg "$WIZ_TG_NAME" "${WIZ_TG_ADMINS//,/, }" || ui_t v_none)")"
+        "$(ui_f sum_tg "$([[ -n "${WIZ_TG_TOKEN:-}" ]] && ui_f v_tg "$WIZ_TG_NAME" "${WIZ_TG_ADMINS//,/, }" || ui_t v_none)")" \
+        "$(ui_f sum_backup "$([[ "${WIZ_BACKUP_ENC:-no}" == yes ]] && ui_t v_backup_on || ui_t v_backup_off)")"
     printf '\n%s\n' "$(ui_t sum_changes)"
     printf '  • %s\n' "$(ui_t sum_c_pkgs)" "$([[ "${WIZ_MODULE_BUILT:-0}" == 1 ]] && ui_t sum_c_module_ready || ui_t sum_c_module)" \
         "$(ui_t sum_c_services)" "$(ui_t sum_c_sysctl)"
@@ -537,6 +548,7 @@ AWG31_FIRST_CLIENT=$(wiz_q "${FIRST_CLIENT:-skip}")
 AWG31_ADMIN_NAME=$(wiz_q "$ADMIN_NAME")
 AWG31_OPEN_FIREWALL=$(wiz_q "${AWG31_OPEN_FIREWALL:-yes}")
 AWG31_PUBLIC_SUBSCRIPTIONS=$(wiz_q "${WIZ_PUBLIC_SUBS:-no}")
+AWG31_BACKUP_ENCRYPTION=$(wiz_q "${WIZ_BACKUP_ENC:-no}")
 AWG31_NGINX_CHOICE=$(wiz_q "$choice")
 EOF
     echo "# This server's own values: detected on another server, or change them."
@@ -563,7 +575,7 @@ EOF
 RESUME_DIR="${AWG31_RESUME_DIR:-/var/lib/awg31-install}"
 WIZ_RESUME_VARS=(WIZ_LANG SUBNET PORT MTU ENDPOINT ENDPOINT_DOMAIN DNS MODE UPLINK PANEL_PORT FIRST_CLIENT ADMIN_NAME
                  NGINX_MODE NGINX_HOST NGINX_HTTPS_PORT NGINX_CERT NGINX_KEY NGINX_ALLOW NGINX_SELINUX_ACK
-                 AWG31_OPEN_FIREWALL WIZ_PUBLIC_SUBS WIZ_PASSWORD WIZ_TG_TOKEN WIZ_TG_ADMINS WIZ_TG_NAME)
+                 AWG31_OPEN_FIREWALL WIZ_PUBLIC_SUBS WIZ_PASSWORD WIZ_TG_TOKEN WIZ_TG_ADMINS WIZ_TG_NAME WIZ_BACKUP_ENC)
 wiz_resume_save() {
     local name
     (umask 077; install -d -m 700 "$RESUME_DIR"
@@ -783,6 +795,7 @@ ui_item() {
         firewall)
             if ui_yesno "$WIZ_FIREWALL" "$(ui_f fw_text "$WIZ_FIREWALL" "$(wiz_fw_ports)")"; then AWG31_OPEN_FIREWALL=yes; else AWG31_OPEN_FIREWALL=no; fi ;;
         telegram) ui_telegram_screen ;;
+        backup) if ui_yesno "$(ui_t i_backup)" "$(ui_t backup_text)"; then WIZ_BACKUP_ENC=yes; else WIZ_BACKUP_ENC=no; fi ;;
     esac
     return 0
 }
@@ -805,7 +818,8 @@ ui_group_items() {
                fi
                printf '%s\n' panel "$(ui_t panel_local): 127.0.0.1:$PANEL_PORT" ;;
         extra) printf '%s\n' client "$(ui_t i_client): ${FIRST_CLIENT:-$(ui_t v_none)}" \
-                              telegram "$(ui_t i_telegram): $([[ -n "${WIZ_TG_TOKEN:-}" ]] && echo "@$WIZ_TG_NAME" || ui_t v_none)"
+                              telegram "$(ui_t i_telegram): $([[ -n "${WIZ_TG_TOKEN:-}" ]] && echo "@$WIZ_TG_NAME" || ui_t v_none)" \
+                              backup "$(ui_t i_backup): $([[ "${WIZ_BACKUP_ENC:-no}" == yes ]] && ui_t v_yes || ui_t v_no)"
                if [[ -n "$WIZ_FIREWALL" ]]; then
                    printf '%s\n' firewall "$(ui_f i_firewall "$WIZ_FIREWALL"): $([[ "$AWG31_OPEN_FIREWALL" == no ]] && ui_t v_no || ui_t v_yes)"
                fi ;;

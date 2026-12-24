@@ -82,7 +82,7 @@ read_answers() {
         case "$key" in
             AWG31_LANG|AWG31_SUBNET|AWG31_RANDOM_SUBNET|AWG31_PORT|AWG31_MTU|AWG31_ENDPOINT|AWG31_ENDPOINT_DOMAIN|AWG31_DNS|\
             AWG31_MODE|AWG31_UPLINK|AWG31_PANEL_PORT|AWG31_FIRST_CLIENT|AWG31_ADMIN_NAME|AWG31_PASSWORD_FILE|\
-            AWG31_OPEN_FIREWALL|AWG31_PUBLIC_SUBSCRIPTIONS|AWG31_NGINX_CHOICE|AWG31_NGINX_HOST|AWG31_NGINX_HTTPS_PORT|AWG31_NGINX_CERT|\
+            AWG31_OPEN_FIREWALL|AWG31_PUBLIC_SUBSCRIPTIONS|AWG31_BACKUP_ENCRYPTION|AWG31_NGINX_CHOICE|AWG31_NGINX_HOST|AWG31_NGINX_HTTPS_PORT|AWG31_NGINX_CERT|\
             AWG31_NGINX_KEY|AWG31_NGINX_ALLOW|AWG31_TELEGRAM_TOKEN|AWG31_TELEGRAM_ADMINS|AWG31_TELEGRAM_LANG|\
             AWG31_TELEGRAM_NOTIFY|AWG31_VERSION) ;;
             *) die "Answers file, line $n: unknown setting $key" ;;
@@ -157,6 +157,8 @@ L(){ if [[ "$AWG31_LANG" == en ]]; then printf '%s' "$2"; else printf '%s' "$1";
 SCRIPT_DIR=''
 if [[ -n "${BASH_SOURCE[0]:-}" && -f "${BASH_SOURCE[0]}" ]]; then
     SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+    # 1.23: a copy of this script in /tmp: what lies beside it can be put there by any user of the server.
+    if [[ -n "$(find "$SCRIPT_DIR" -maxdepth 0 -perm -0002)" ]]; then SCRIPT_DIR=''; fi
 fi
 valid_project(){
     [[ -f "$1/scripts/setup-wizard.sh" && -f "$1/src/awg31ctl" && -f "$1/src/web.py" && -f "$1/scripts/uninstall.sh" &&
@@ -194,6 +196,27 @@ latest_release(){
     if [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then printf '%s\n' "$tag"; fi
 }
 
+# 1.23: who built the archive. The sum lies next to it and could be replaced together with it; the signature is
+# made by GitHub Actions for this repository and this tag. AWG31_ATTESTATION=skip goes on without the check.
+verify_signature(){  # archive tag
+    local tool=/usr/local/libexec/awg31/scripts/verify-release.py status=0 output
+    if [[ "${AWG31_ATTESTATION:-}" == skip ]]; then say 'WARNING: the signature of the release is not checked (AWG31_ATTESTATION=skip)'; return 0; fi
+    # An update checks with the program that is installed already, a first installation with the one from where this script came.
+    if [[ ! -f "$tool" && -n "$SCRIPT_DIR" ]]; then tool="$SCRIPT_DIR/scripts/verify-release.py"; fi
+    if [[ ! -f "$tool" ]]; then
+        tool="$WORK/verify-release.py"
+        fetch "https://raw.githubusercontent.com/$REPO/main/scripts/verify-release.py" "$tool" 60 || die 'Cannot download the program that checks the signature'
+    fi
+    if ! command -v python3 >/dev/null 2>&1 || ! command -v openssl >/dev/null 2>&1; then
+        [[ "${AWG31_ATTESTATION:-}" != require && ! -d /opt/awg31-panel ]] || die 'python3 and openssl are required to check the signature of the release'
+        say 'WARNING: no python3 or openssl here yet, so the signature of the release is not checked; the SHA256 sum is'
+        return 0
+    fi
+    output="$(python3 -I "$tool" "$1" "$2" --repo "$REPO" 2>&1)" || status=$?
+    [[ "$status" == 0 ]] || die "$output. Nothing was installed. To go on without this check: AWG31_ATTESTATION=skip"
+    say "$output"
+}
+
 download_project(){
     local tag="$1" asset url
     for tool in curl tar sha256sum; do
@@ -217,13 +240,7 @@ download_project(){
         grep -Eq "^[0-9a-f]{64}  ${asset//./\\.}\$" "$WORK/$asset.sha256" || die 'Unexpected checksum format'
         (cd "$WORK" && sha256sum --check --status "$asset.sha256") || die 'SHA256 mismatch: the archive is damaged or was replaced. Nothing was installed.'
         say "SHA256 verified: $(cut -c1-16 "$WORK/$asset.sha256")…"
-        # Optional: the GitHub build provenance attestation (0.29+), checked with the GitHub CLI.
-        if [[ "${AWG31_ATTESTATION:-}" == require ]]; then
-            command -v gh >/dev/null 2>&1 || die 'AWG31_ATTESTATION=require needs the GitHub CLI (gh), signed in with gh auth login'
-            gh attestation verify "$WORK/$asset" --repo "$REPO" >/dev/null 2>&1 ||
-                die 'The build attestation of this archive could not be verified. Nothing was installed.'
-            say 'Build provenance attestation verified'
-        fi
+        verify_signature "$WORK/$asset" "$tag"
         tar -xzf "$WORK/$asset" -C "$WORK/project" --strip-components=1 --no-same-owner --no-same-permissions
     fi
     PROJECT="$WORK/project"

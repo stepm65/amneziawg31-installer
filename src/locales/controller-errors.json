@@ -254,6 +254,7 @@
   "Incorrect code": "Неверный код",
   "Incorrect code of the current key": "Неверный код текущего ключа",
   "Incorrect old password": "Неверный старый пароль",
+  "The control helper does not answer. On the server: sudo systemctl restart awg31-helper": "Помощник контроллера не отвечает. На сервере: sudo systemctl restart awg31-helper",
   "Incorrect panel password": "Неверный пароль панели",
   "Too many wrong passwords. Try again in 5 minutes or confirm with a passkey": "Слишком много неверных паролей. Попробуйте через 5 минут или подтвердите ключом доступа",
   "The database of {iface} cannot be used: {reason}": "Базу {iface} нельзя использовать: {reason}",

@@ -31,7 +31,7 @@ OPS = {'status', 'list', 'add', 'add-batch', 'download', 'enable', 'disable', 'd
        'share-set', 'routing-check', 'routing-templates', 'routing-batch', 'client-routing', 'routing-services', 'overview'}
 ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop', 'server-restart', 'server-delete',
          'sample-all','host-history','backup-create','backup-list','backup-export','backup-check','backup-restore','profile-export',
-         'profile-import','profile-preview','profile-apply','profile-undo','profile-undo-info','audit','audit-list','password-change','diagnostics',
+         'profile-import','profile-preview','profile-apply','profile-undo','profile-undo-info','audit','audit-list','password-change','password-strengthen','diagnostics',
          'backup-delete','backup-policy','backup-policy-set','backup-run','password-reset',
          'session-revoke','obfuscation-generate','totp-enable','totp-disable','totp-reset','totp-recovery-new','totp-recovery-use','update-status','update-start','update-check-set','update-found','module-status','module-update-start','panel-allow','panel-allow-set','panel-allow-confirm','panel-allow-revert','panel-allow-timeout','panel-allow-console','panel-allow-refresh',
          'telegram-status','telegram-connect','telegram-disconnect','telegram-set','telegram-test','telegram-quality',
@@ -494,6 +494,7 @@ def main():
     if op=='totp-enable': return admin.totp_enable(data)
     if op=='totp-disable': return admin.totp_disable(data)
     if op=='totp-recovery-new': return admin.totp_recovery_new(data)
+    if op=='password-strengthen': return admin.password_strengthen(data)
     if op=='totp-recovery-use': return admin.totp_recovery_use(data)
     if op=='update-status': return admin.update_status(data)
     if op=='update-check-set': return admin.update_check_set(data)

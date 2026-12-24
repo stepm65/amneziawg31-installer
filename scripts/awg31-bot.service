@@ -20,14 +20,8 @@ UMask=0077
 PrivateTmp=true
 ProtectHome=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
-# Extra limits that leave sudo (the fallback path to awg31mgr) working:
-# NoNewPrivileges and the kernel-tunable/module protections would break it.
-LockPersonality=true
-RestrictRealtime=true
-RestrictSUIDSGID=true
-ProtectHostname=true
-ProtectControlGroups=true
-SystemCallArchitectures=native
+# The other limits (no new privileges, a read-only system and more) are added when the unit is installed:
+# AWG31_SERVICE_LIMITS in scripts/os-support.sh, the same list as for the panel.
 
 [Install]
 WantedBy=multi-user.target

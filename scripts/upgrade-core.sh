@@ -116,8 +116,7 @@ say 'Kernel network settings for VPN routing (/etc/sysctl.d/96-awg31-network.con
 awg31_network_sysctl
 say 'Updating the control helper'
 awg31_install_helper "$DIR" || say 'WARNING: the control helper did not start; the panel keeps working through sudo'
-systemctl restart awg31-panel.service
-awg31_wait_panel "$port" || die 'Panel failed to start after the update'
+awg31_start_limited awg31-panel.service awg31_wait_panel "$port" || die 'Panel failed to start after the update'
 runuser -u awgpanel -- sudo -n "$MGR" servers </dev/null >/dev/null || die 'Panel sudo permission failed'
 completed=1
 trap - EXIT
@@ -134,6 +133,7 @@ install -o root -g root -m 644 "$DIR/scripts/os-support.sh" /usr/local/libexec/a
 install -o root -g root -m 755 "$DIR/scripts/awg31-menu" /usr/local/bin/awg31
 install -o root -g root -m 755 "$DIR/scripts/uninstall.sh" /usr/local/libexec/awg31/scripts/uninstall.sh
 install -o root -g root -m 755 "$DIR/install.sh" /usr/local/libexec/awg31/install.sh
+install -o root -g root -m 755 "$DIR/scripts/verify-release.py" /usr/local/libexec/awg31/scripts/verify-release.py
 install -o root -g root -m 755 "$DIR/scripts/setup-telegram.sh" /usr/local/libexec/awg31/scripts/setup-telegram.sh
 install -o root -g root -m 755 "$DIR/src/awg31bot.py" /usr/local/libexec/awg31/telegram-probe.py
 install -o root -g root -m 644 "$DIR/scripts/sudoers.sh" /usr/local/libexec/awg31/scripts/sudoers.sh
@@ -142,11 +142,9 @@ install -o root -g root -m 644 "$DIR/scripts/awg31-bot.service" /usr/local/libex
 if [[ -f /etc/awg31-bot/telegram.json ]] && id awgbot >/dev/null 2>&1; then
     chmod -R o+rX "$APP/.venv"
     install -o root -g root -m 644 "$DIR/scripts/awg31-bot.service" /etc/systemd/system/awg31-bot.service
-    awg31_unit_compat /etc/systemd/system/awg31-bot.service
     if awg31_install_bot_sudoers; then
-        systemctl daemon-reload
         systemctl enable awg31-bot.service >/dev/null 2>&1 || :
-        systemctl restart awg31-bot.service || say 'WARNING: the Telegram bot did not restart (sudo awg31 telegram status)'
+        awg31_start_limited awg31-bot.service awg31_bot_runs || say 'WARNING: the Telegram bot did not restart (sudo awg31 telegram status)'
     else
         say 'WARNING: could not update the sudo rule of the Telegram bot'
     fi
@@ -163,8 +161,6 @@ install -o root -g root -m 755 "$DIR/scripts/kmod-compat.py" "$DIR/scripts/modul
 for unit in awg31-network.service awg31-sampler.service awg31-sampler.timer awg31-kernel-check.service awg31-kernel-check.timer awg31-backup.service; do
     install -o root -g root -m 644 "$DIR/scripts/$unit" "/etc/systemd/system/$unit"
 done
-awg31_unit_compat /etc/systemd/system/awg31-panel.service
-awg31_panel_limits /etc/systemd/system/awg31-panel.service
 systemctl daemon-reload
 systemctl enable --now awg31-sampler.timer awg31-kernel-check.timer
 systemctl enable awg31-network.service

@@ -281,15 +281,6 @@ def test_owners_get_configs_after_the_bot_own_rotation_and_a_move(obot):
 
 
 # ------------------------------------------------------------------ installer and units
-def test_bot_unit_is_hardened_without_breaking_sudo():
-    unit = (ROOT / 'scripts/awg31-bot.service').read_text()
-    for line in ('LockPersonality=true', 'RestrictRealtime=true', 'RestrictSUIDSGID=true', 'ProtectHostname=true',
-                 'ProtectControlGroups=true', 'SystemCallArchitectures=native', 'PrivateTmp=true', 'ProtectHome=true'):
-        assert line in unit, line
-    for forbidden in ('NoNewPrivileges=', 'ProtectKernelModules=', 'ProtectKernelTunables='):
-        assert forbidden not in unit, forbidden
-
-
 def test_wizard_offers_a_random_subnet():
     out = subprocess.run(['bash', '-c', f'source {ROOT}/scripts/os-support.sh; for i in 1 2 3 4 5 6; do awg31_random_subnet; done'],
                          capture_output=True, text=True, check=True).stdout.split()

@@ -57,9 +57,18 @@ jobs:
       - name: Build archive and checksum
         run: bash scripts/build-release.sh "$GITHUB_REF_NAME" dist
       - name: Attest the archive (build provenance)
+        id: attest
         uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be  # v2
         with:
           subject-path: dist/awg31-console-${{ github.ref_name }}.tar.gz
+      # Servers refuse a release whose signature they cannot check, so the same program checks it here first.
+      - name: Check the signature the way servers do
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          cp -- "$BUNDLE" "dist/awg31-console-$GITHUB_REF_NAME.tar.gz.sigstore.json"
+          python3 scripts/verify-release.py "dist/awg31-console-$GITHUB_REF_NAME.tar.gz" "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --bundle "dist/awg31-console-$GITHUB_REF_NAME.tar.gz.sigstore.json"
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}

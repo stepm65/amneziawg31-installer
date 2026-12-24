@@ -12,7 +12,7 @@ dist="${2:?usage: publish-release.sh vX.Y.Z DIST_DIR}"
 repo="${GITHUB_REPOSITORY:-stepm65/amneziawg31-installer}"
 [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid tag: $tag" >&2; exit 1; }
 asset="awg31-console-$tag.tar.gz"
-[[ -f "$dist/$asset" && -f "$dist/$asset.sha256" ]] || { echo "Missing $asset or its .sha256 in $dist" >&2; exit 1; }
+[[ -f "$dist/$asset" && -f "$dist/$asset.sha256" && -f "$dist/$asset.sigstore.json" ]] || { echo "Missing $asset, its .sha256 or its signature in $dist" >&2; exit 1; }
 title="$tag"
 # Titles that earlier versions of this script wrote, and so may be replaced.
 old_title="AmneziaWG 3.1 Console ${tag#v}"
@@ -37,8 +37,8 @@ bash <(curl -Ls https://raw.githubusercontent.com/$repo/main/install.sh) $tag
 \`\`\`
 
 The installer verifies \`$asset\` against the \`.sha256\` file published here and aborts on a mismatch.
-The archive also has a GitHub build provenance attestation:
-\`gh attestation verify $asset --repo $repo\` (or install with \`AWG31_ATTESTATION=require\`).
+It also checks the signature (\`$asset.sigstore.json\`): the archive was built by GitHub Actions of this repository for this tag.
+By hand: \`gh attestation verify $asset --repo $repo\`.
 NOTES
 } >"$notes"
 
@@ -48,10 +48,10 @@ if gh release view "$tag" >/dev/null 2>&1; then
     # downloads at that moment gets a 404. A half-published pair is replaced whole,
     # so the checksum always belongs to the archive next to it.
     have="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null || :)"
-    if grep -qxF -- "$asset" <<<"$have" && grep -qxF -- "$asset.sha256" <<<"$have"; then
-        echo "The release $tag already has $asset and its checksum; they stay as they are"
+    if grep -qxF -- "$asset" <<<"$have" && grep -qxF -- "$asset.sha256" <<<"$have" && grep -qxF -- "$asset.sigstore.json" <<<"$have"; then
+        echo "The release $tag already has $asset, its checksum and its signature; they stay as they are"
     else
-        gh release upload "$tag" "$dist/$asset" "$dist/$asset.sha256" --clobber
+        gh release upload "$tag" "$dist/$asset" "$dist/$asset.sha256" "$dist/$asset.sigstore.json" --clobber
     fi
     current_title="$(gh release view "$tag" --json name --jq .name)"
     current_notes="$(gh release view "$tag" --json body --jq .body)"
@@ -63,7 +63,7 @@ if gh release view "$tag" >/dev/null 2>&1; then
         gh release edit "$tag" --notes-file "$notes"
     fi
 else
-    gh release create "$tag" "$dist/$asset" "$dist/$asset.sha256" --verify-tag --title "$title" --notes-file "$notes"
+    gh release create "$tag" "$dist/$asset" "$dist/$asset.sha256" "$dist/$asset.sigstore.json" --verify-tag --title "$title" --notes-file "$notes"
 fi
 
 # Earlier releases keep the long title that older versions of this script wrote,

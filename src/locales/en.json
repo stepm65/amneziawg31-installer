@@ -1154,6 +1154,8 @@
  "remote_on": "Every new encrypted backup is uploaded to the remote storage:",
  "remote_off": "No remote storage is set up. Set up: sudo awg31 backup-remote s3 (or sftp)",
  "next_kernel_bad": "A new kernel {version} is installed, but the AmneziaWG module is not built for it: after a reboot the VPN will not start. Before rebooting run on the server: sudo awg31 update",
+ "enc_warn": "Backups are not encrypted",
+ "enc_warn_text": "An archive holds every VPN key and the data of clients and the administrator as plain text. Whoever gets the file gets into the network.",
  "enc_on": "Backup encryption is on: .gpg archives are protected by a passphrase and may be sent to Telegram.",
  "enc_off": "Backups are not encrypted and contain every key in plain text.",
  "enc_restore_note": "Existing .tar.gz archives remain available. If the passphrase was changed or encryption disabled, restore .gpg access with sudo awg31 backup-encryption on.",

@@ -154,8 +154,8 @@ def test_console_password_reset(tmp_path, monkeypatch):
     assert stored['password_hash'] != 'x' and 'a-brand-new-password' not in auth.read_text()
     # The same hash the login form computes.
     import hashlib
-    expected = hashlib.scrypt(b'a-brand-new-password', salt=bytes.fromhex(stored['salt']), n=2**14, r=8, p=1, dklen=32)
-    assert stored['password_hash'] == expected.hex()
+    expected = hashlib.scrypt(b'a-brand-new-password', salt=bytes.fromhex(stored['salt']), n=2**14, r=8, p=5, dklen=32)
+    assert stored['password_hash'] == expected.hex() and stored['password_cost'] == 5
     assert 'console reset' in (tmp_path / 'audit.jsonl').read_text()
 
 

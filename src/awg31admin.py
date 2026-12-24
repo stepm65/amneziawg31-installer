@@ -460,10 +460,41 @@ def account_role(auth, name=''):
     return 'admin' if record is auth else (record.get('role') if record.get('role') in ROLES else 'viewer')
 
 
+PASSWORD_COST=5          # scrypt with 16 MiB, five rounds (1.23); a record without "password_cost" has one
+
+
+def password_cost(record):
+    cost=record.get('password_cost',1)
+    return cost if type(cost) is int and 1<=cost<=16 else 1
+
+
+def _older_version_kept():
+    """A version before 1.23 cannot check the stronger hash: after a rollback nobody could sign in.
+    So while a snapshot of one is kept, passwords stay as that version writes them."""
+    if not SNAPSHOT_TOOL.exists(): return False
+    try:
+        cp=subprocess.run(['python3',str(SNAPSHOT_TOOL),'list','--json'],capture_output=True,text=True,timeout=30,check=True)
+        return any([int(n) for n in str(item['version']).split('.')]<[1,23,0] for item in json.loads(cp.stdout) if item.get('usable'))
+    except (subprocess.SubprocessError,OSError,ValueError,KeyError,TypeError,AttributeError): return True
+
+
 def _hash_password(record, new):
     salt=secrets.token_bytes(16)
+    cost=1 if _older_version_kept() else PASSWORD_COST
     record['salt']=salt.hex()
-    record['password_hash']=hashlib.scrypt(new.encode(),salt=salt,n=2**14,r=8,p=1,dklen=32).hex()
+    record['password_hash']=hashlib.scrypt(new.encode(),salt=salt,n=2**14,r=8,p=cost,dklen=32).hex()
+    if cost>1: record['password_cost']=cost
+    else: record.pop('password_cost',None)
+
+
+def password_strengthen(data):
+    """After a sign-in: the same password with the stronger hash. Sessions go on."""
+    file=auth_file(); auth=json.loads(file.read_text()); password=str(data.get('password',''))
+    record=account_record(auth,str(data.get('account','')))
+    if password_cost(record)>=PASSWORD_COST or _older_version_kept() or not _password_ok(record,password): return {'ok':True,'changed':False}
+    _hash_password(record,password)
+    _save_auth(auth,file,rotate=False)
+    return {'ok':True,'changed':True}
 
 
 def _require_admin_password(auth, data):
@@ -650,9 +681,7 @@ def session_revoke():
 
 def _store_password(auth, new, file):
     """Write a new scrypt hash atomically and expire every issued session."""
-    salt=secrets.token_bytes(16)
-    auth['salt']=salt.hex()
-    auth['password_hash']=hashlib.scrypt(new.encode(),salt=salt,n=2**14,r=8,p=1,dklen=32).hex()
+    _hash_password(auth,new)
     _save_auth(auth,file)
 
 
@@ -710,7 +739,7 @@ def _password_ok(auth, password):
 
 
 def _password_fits(auth, password):
-    check=hashlib.scrypt(str(password).encode(), salt=bytes.fromhex(auth['salt']), n=2**14,r=8,p=1,dklen=32)
+    check=hashlib.scrypt(str(password).encode(), salt=bytes.fromhex(auth['salt']), n=2**14,r=8,p=password_cost(auth),dklen=32)
     return secrets.compare_digest(check.hex(),auth['password_hash'])
 
 

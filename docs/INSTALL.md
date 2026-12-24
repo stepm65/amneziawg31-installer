@@ -38,14 +38,17 @@ curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/in
 | `AWG31_FIRST_CLIENT` | `test-client` (`skip` for none) |
 | `AWG31_PASSWORD_FILE` | none: a password is generated into `/root/awg31-initial-password.txt` |
 | `AWG31_OPEN_FIREWALL` | `yes`: open the UDP port in an active ufw/firewalld |
+| `AWG31_BACKUP_ENCRYPTION` | `no`; `yes`: encrypt backups. The passphrase is generated in `/root/awg31-backup-passphrase.txt` or taken from `AWG31_BACKUP_PASSPHRASE` |
 | `AWG31_NGINX_CHOICE` | `0` (no Nginx); `1` self-signed, `2` your certificate, `3` Let's Encrypt; `1`–`3` also need `AWG31_NGINX_HOST` (a domain for `3`), and `2` needs `AWG31_NGINX_CERT`, `AWG31_NGINX_KEY` |
 | `AWG31_NGINX_ALLOW` | empty: everyone; or IPv4 addresses/CIDRs, comma-separated, allowed to open the panel |
 | `AWG31_TELEGRAM_TOKEN`, `AWG31_TELEGRAM_ADMINS` | none: no bot (see [Telegram bot](TELEGRAM.md)) |
 | `AWG31_LANG` | `ru`; `en` for English messages |
 
-## Checksums and attestation
+## Checksum and signature
 
-Every release is published with a `.sha256` sum next to the archive. Both `install.sh` and `awg31 update` verify the archive against that sum and abort on a mismatch, before anything is unpacked. The sum protects against a damaged or truncated download; it comes from the same release page as the archive. `dev-latest` is not a release and is not checksum-pinned. Since 0.29 the archive also has a **GitHub attestation** — signed proof that this repository's workflow built it from a given commit: `gh attestation verify awg31-console-vX.Y.Z.tar.gz --repo stepm65/amneziawg31-installer`. With `AWG31_ATTESTATION=require` the installer checks it itself (needs a signed-in `gh`) and installs nothing without it.
+Every release is published with a `.sha256` sum and a GitHub signature (`.sigstore.json`, since 1.23). `install.sh` and `awg31 update` check both before unpacking. The sum protects against a damaged download. The signature shows that GitHub Actions of this repository built the archive for this version, so a file replaced on the release page is not installed. For releases from 0.29 to 1.22 the signature is taken from GitHub.
+
+If the signature is wrong or cannot be downloaded, the installation stops. To go on without the check: `sudo env AWG31_ATTESTATION=skip awg31 update`. `dev-latest` is not a release: it has neither a sum nor a signature, and it is refused with `AWG31_ATTESTATION=require`. To check an archive yourself: `gh attestation verify awg31-console-vX.Y.Z.tar.gz --repo stepm65/amneziawg31-installer`.
 
 ## Interrupted installation
 

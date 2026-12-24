@@ -199,12 +199,9 @@ install -o root -g root -m 644 "$DIR/awg31-bot.service" "/etc/systemd/system/$UN
 . "$DIR/os-support.sh"
 # The bot reaches the controller through the helper socket, like the panel.
 if getent group awg31ctl >/dev/null 2>&1; then usermod -a -G awg31ctl awgbot; fi
-awg31_unit_compat "/etc/systemd/system/$UNIT"
 systemctl daemon-reload
 systemctl enable "$UNIT" >/dev/null 2>&1
-systemctl restart "$UNIT"
-sleep 2
-systemctl is-active --quiet "$UNIT" || die "Бот не запустился: journalctl -u $UNIT -n 30"
+awg31_start_limited "$UNIT" awg31_bot_runs || die "Бот не запустился: journalctl -u $UNIT -n 30"
 if "$PY" "$BOT" send-test 2>/dev/null; then
     say 'Готово: бот прислал вам сообщение. Отправьте ему /menu.'
 else

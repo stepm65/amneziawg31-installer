@@ -3257,6 +3257,15 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .session-bar div:last-child {display:flex;gap:10px;margin-left:auto}
 @media(max-width:700px){.access-fields{grid-template-columns:1fr}.session-bar{right:16px;bottom:16px}}
 
+/* 1.23: a warning with its button on the right. */
+.plain-backups {align-items:center}
+.plain-backups > div {flex:1;min-width:0}
+.plain-backups p {margin:4px 0 0;font-size:14px;line-height:1.5}
+.plain-backups .btn {flex:none;margin-left:14px}
+.plain-backups .btn svg {margin-top:0;color:inherit}
+@media (max-width:480px) {.maint-info-block .btn {max-width:100%;padding-inline:14px;font-size:14px}}
+@media (max-width:680px) {.plain-backups {flex-wrap:wrap} .plain-backups > div {flex:1 1 calc(100% - 40px)} .plain-backups .btn {margin-left:auto}}
+
 /* 1.19: the logs. */
 .lg .an-bar input:not([type=checkbox]){height:42px;width:200px;border-radius:10px;border:1px solid var(--stroke);background:var(--panel-2);color:var(--text);font:inherit;font-size:13px;padding:0 14px}
 .lg .an-bar .check-field{margin:0}
@@ -4588,6 +4597,7 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .confirm-or::before,.confirm-or::after{background:var(--stroke)}
 .session-bar{border:1px solid var(--stroke);border-left:4px solid var(--amber);background:var(--panel);box-shadow:0 18px 50px rgba(20,24,30,0.18)}
 .session-bar small{color:var(--muted)}
+.plain-backups .btn svg{color:inherit}
 .lg .an-bar input:not([type=checkbox]){border:1px solid var(--stroke);background:var(--panel-2);color:var(--text)}
 .lg-list{border-top:1px solid var(--stroke)}
 .lg-row{border-bottom:1px solid var(--stroke)}

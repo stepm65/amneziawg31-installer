@@ -47,7 +47,12 @@ if [[ -n "${AWG31_SMOKE_FROM:-}" ]]; then
     step 'Unattended installation (done through the update above)'
 else
     step 'Unattended installation'
-    bash "$ROOT/install.sh"
+    AWG31_BACKUP_ENCRYPTION=yes bash "$ROOT/install.sh"
+    # 1.23: encrypted from the first backup, the passphrase in a file for root only.
+    [[ "$(stat -c '%U %a' /root/awg31-backup-passphrase.txt)" == 'root 600' ]] || fail 'the passphrase file has wrong owner or mode'
+    cmp /root/awg31-backup-passphrase.txt /etc/awg31-panel/backup-passphrase || fail 'the shown passphrase is not the one in use'
+    grep -q 'awg31-backup-passphrase.txt' /root/awg31-install-summary.txt || fail 'the summary does not name the passphrase file'
+    awg31 backup-encryption off >/dev/null
 fi
 
 # 1.1: the pinned AmneziaWG module. A previous release brings an older module: a failed load goes back to
@@ -130,6 +135,11 @@ def post(path, **fields):
 assert post('/login', password='wrong-password-123').geturl().endswith('/login')
 assert json.load(open('/etc/awg31-panel/auth.json')).get('name', 'admin') == 'admin', 'unexpected sign-in name'  # older installs have none
 post('/login', password=password)
+# 1.23: the stronger hash, unless a version that cannot read it is kept for a rollback.
+import glob
+older = [m for m in glob.glob('/var/backups/awg31-upgrade.*/manifest.json') if tuple(map(int, json.load(open(m))['version'].split('.'))) < (1, 23, 0)]
+cost = json.load(open('/etc/awg31-panel/auth.json')).get('password_cost')
+assert cost == (None if older else 5), f'password cost {cost}, older snapshots: {older}'
 page = opener.open(base + '/servers/awg0/clients', timeout=30).read().decode()
 assert 'ci-client' in page, 'first client is not listed'
 token = re.search(r'name="csrf" value="([^"]+)"', page).group(1)
@@ -192,15 +202,27 @@ servers_sudo_ms="$(probe awgpanel sudo servers)"
 servers_helper_ms="$(probe awgpanel helper servers)"
 echo "median of 15 calls: list ${via_sudo_ms} ms via sudo, ${via_helper_ms} ms via helper; servers ${servers_sudo_ms} ms via sudo, ${servers_helper_ms} ms via helper"
 python3 -c "import sys; sys.exit(0 if float('$via_helper_ms') < float('$via_sudo_ms') else 1)" || fail 'the helper is not faster than sudo'
-# 1.20.1: the limits of the panel's service must not take sudo, its way to the controller without the helper, away.
-grep -q '^ProtectControlGroups=true' /etc/systemd/system/awg31-panel.service || fail 'the panel service has no limits'
-panel_pid="$(systemctl show -p MainPID --value awg31-panel.service)"
-grep -q '^NoNewPrivs:[[:space:]]*0' "/proc/$panel_pid/status" || fail 'the panel service cannot use sudo'
+# 1.23: the panel may not gain privileges, holds none and cannot write to the system. The helper is its only way.
+limited(){ # limited UNIT
+    local pid; pid="$(systemctl show -p MainPID --value "$1")"
+    grep -q '^NoNewPrivs:[[:space:]]*1' "/proc/$pid/status" || fail "$1 may gain privileges"
+    grep -Eq '^CapBnd:[[:space:]]*0+$' "/proc/$pid/status" || fail "$1 keeps capabilities"
+    grep -q '^Seccomp:[[:space:]]*2' "/proc/$pid/status" || fail "$1 has no filter of system calls"
+    nsenter -t "$pid" -m sh -c 'findmnt -no OPTIONS / | grep -qE "(^|,)ro(,|$)"' || fail "$1 can write to the system"
+    systemd-analyze security "$1" --no-pager 2>/dev/null | tail -n1 || :
+}
+limited awg31-panel.service
+systemd-analyze security awg31-helper.service --no-pager 2>/dev/null | tail -n1 || :
+nnp(){ runuser -u awgpanel -- setpriv --no-new-privs /opt/awg31-panel/.venv/bin/python3 -c 'import sys; sys.path.insert(0,"/opt/awg31-panel"); import awg31client; sys.exit(awg31client.call("servers")[0])'; }
 systemctl stop awg31-helper.service
 [[ ! -e /run/awg31/control.sock ]] || fail 'socket left behind after stop'
-probe awgpanel sudo list >/dev/null || fail 'sudo path does not work'
-runuser -u awgpanel -- /opt/awg31-panel/.venv/bin/python3 -c 'import sys; sys.path.insert(0,"/opt/awg31-panel"); import awg31client; sys.exit(awg31client.call("servers")[0])' \
-    || fail 'no fallback to sudo while the helper is stopped'
+if out="$(nnp 2>&1)"; then fail 'a service without privileges got through without the helper'; fi
+grep -q 'The control helper does not answer' <<<"$out" || fail "no clear answer while the helper is stopped: $out"
+(sleep 2; systemctl start awg31-helper.service) &
+nnp || fail 'a call did not wait for the helper to come back'
+wait
+systemctl stop awg31-helper.service
+probe awgpanel sudo list >/dev/null || fail 'the sudo rules do not work'
 systemctl start awg31-helper.service
 for _ in $(seq 1 25); do [[ -S /run/awg31/control.sock ]] && break; sleep 0.2; done
 probe awgpanel helper-only servers | grep -q '^0 ' || fail 'helper did not come back'
@@ -1147,6 +1169,7 @@ for forbidden in server-delete backup-restore backup-export password-change sett
     fi
 done
 [[ -f "$CONF" ]] || fail 'a forbidden command went through'
+limited awg31-bot.service
 tg_wait 20 'bot is connected' || fail 'no test message after setup'
 tg_push "$(tg_text '/add tg-client' 4242)"
 tg_wait 40 'filename=\\"tg-client.conf\\"' || fail 'bot did not send the configuration file'

@@ -144,7 +144,10 @@ if [[ "$UNATTENDED" == 1 ]]; then PORT=51820 DNS=1.1.1.1; else PORT="$(wiz_rando
 MTU=1280 ENDPOINT="$DEFAULT_IP" ENDPOINT_DOMAIN="${AWG31_ENDPOINT_DOMAIN:-}" MODE=full UPLINK="${DEFAULT_UPLINK:-eth0}"
 PANEL_PORT=8080 FIRST_CLIENT=test-client ADMIN_NAME="${AWG31_ADMIN_NAME:-admin}"
 NGINX_MODE=none NGINX_HOST='' NGINX_HTTPS_PORT=443 NGINX_CERT='' NGINX_KEY='' NGINX_ALLOW="${AWG31_NGINX_ALLOW:-}"
-WIZ_PASSWORD='' WIZ_TG_TOKEN='' WIZ_TG_ADMINS='' WIZ_TG_NAME='' AWG31_OPEN_FIREWALL="${AWG31_OPEN_FIREWALL:-yes}"
+WIZ_PASSWORD='' WIZ_TG_TOKEN='' WIZ_TG_ADMINS='' WIZ_TG_NAME='' WIZ_BACKUP_ENC='' AWG31_OPEN_FIREWALL="${AWG31_OPEN_FIREWALL:-yes}"
+# Without questions nobody may see the passphrase, so there it is on only when asked for.
+WIZ_BACKUP_ENC="${AWG31_BACKUP_ENCRYPTION:-$([[ "$UNATTENDED" == 1 ]] && echo no || echo yes)}"
+[[ "$WIZ_BACKUP_ENC" == yes || "$WIZ_BACKUP_ENC" == no ]] || die 'AWG31_BACKUP_ENCRYPTION: yes / no'
 if [[ "$RESUME" == 1 ]]; then
     lang_now="$WIZ_LANG"
     wiz_resume_load                  # the answers of the interrupted installation replace the defaults
@@ -261,6 +264,9 @@ text_questions() {  # quick | full
     ADMIN_NAME="${ADMIN_NAME,,}"
     [[ "$UNATTENDED" == 1 ]] || text_password
     text_https
+    if [[ "$UNATTENDED" != 1 ]]; then
+        if confirm "$(ui_t q_backup)" yes_default; then WIZ_BACKUP_ENC=yes; else WIZ_BACKUP_ENC=no; fi
+    fi
     if [[ "$UNATTENDED" != 1 && "$1" == full ]]; then text_telegram; fi
     if [[ "$UNATTENDED" != 1 && -n "$WIZ_FIREWALL" && "$WIZ_FIREWALL" != iptables* ]]; then
         if confirm "$(ui_f q_firewall "$WIZ_FIREWALL")" yes_default; then AWG31_OPEN_FIREWALL=yes; else AWG31_OPEN_FIREWALL=no; fi
@@ -651,7 +657,7 @@ printf '%s' "$PANEL_PASSWORD" | AWG31_ADMIN_NAME="$ADMIN_NAME" python3 -c '
 import hashlib,json,os,secrets,sys
 salt=secrets.token_bytes(16)
 password=sys.stdin.buffer.read()
-cred={"name":os.environ["AWG31_ADMIN_NAME"], "salt":salt.hex(), "password_hash":hashlib.scrypt(password,salt=salt,n=2**14,r=8,p=1,dklen=32).hex(), "session_key":secrets.token_urlsafe(48)}
+cred={"name":os.environ["AWG31_ADMIN_NAME"], "salt":salt.hex(), "password_hash":hashlib.scrypt(password,salt=salt,n=2**14,r=8,p=5,dklen=32).hex(), "password_cost":5, "session_key":secrets.token_urlsafe(48)}
 with open("/etc/awg31-panel/auth.json","w") as f: json.dump(cred,f)
 '
 unset PANEL_PASSWORD
@@ -690,16 +696,13 @@ RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
 [Install]
 WantedBy=multi-user.target
 EOF
-awg31_unit_compat /etc/systemd/system/awg31-panel.service
-awg31_panel_limits /etc/systemd/system/awg31-panel.service
 say "$(L 'Запуск помощника контроллера (быстрый доступ панели к VPN без sudo на каждый запрос)' 'Starting the controller helper (fast panel access to the VPN without sudo per request)')"
 awg31_install_helper "$DIR" || echo "[AWG31 WARNING] $(L 'Помощник контроллера не запустился: панель работает через sudo, только медленнее' 'The controller helper did not start: the panel works through sudo, only slower')" >&2
 systemctl daemon-reload
 systemctl enable awg31-panel.service
-# restart, not start: a panel left running by an earlier attempt must pick up this unit.
-systemctl restart awg31-panel.service
 step 82 panel
-awg31_wait_panel "$PANEL_PORT" || die "$(L 'Панель не ответила на /health. VPN awg0 создан и работает; повторный запуск команды установки завершит настройку.' 'The panel did not answer /health. The awg0 VPN is created and works; running the installation command again finishes the setup.')"
+# A restart, not a start: a panel left running by an earlier attempt must pick up this unit.
+awg31_start_limited awg31-panel.service awg31_wait_panel "$PANEL_PORT" || die "$(L 'Панель не ответила на /health. VPN awg0 создан и работает; повторный запуск команды установки завершит настройку.' 'The panel did not answer /health. The awg0 VPN is created and works; running the installation command again finishes the setup.')"
 
 step 88 timers
 # Keep optional Nginx wizard installed even if user skips it initially.
@@ -712,6 +715,7 @@ install -o root -g root -m 644 "$DIR/scripts/os-support.sh" /usr/local/libexec/a
 install -o root -g root -m 755 "$DIR/scripts/awg31-menu" /usr/local/bin/awg31
 install -o root -g root -m 755 "$DIR/scripts/uninstall.sh" /usr/local/libexec/awg31/scripts/uninstall.sh
 install -o root -g root -m 755 "$DIR/install.sh" /usr/local/libexec/awg31/install.sh
+install -o root -g root -m 755 "$DIR/scripts/verify-release.py" /usr/local/libexec/awg31/scripts/verify-release.py
 install -o root -g root -m 755 "$DIR/scripts/setup-telegram.sh" /usr/local/libexec/awg31/scripts/setup-telegram.sh
 install -o root -g root -m 755 "$DIR/src/awg31bot.py" /usr/local/libexec/awg31/telegram-probe.py
 install -o root -g root -m 644 "$DIR/scripts/sudoers.sh" /usr/local/libexec/awg31/scripts/sudoers.sh
@@ -832,6 +836,21 @@ elif [[ -n "${AWG31_TELEGRAM_TOKEN:-}" && -n "${AWG31_TELEGRAM_ADMINS:-}" ]]; th
     fi
 fi
 unset WIZ_TG_TOKEN AWG31_TELEGRAM_TOKEN
+# 1.23: backups hold every key, so they are encrypted from the first one. The generated passphrase goes to a
+# root-only file, like the password; an own one comes in AWG31_BACKUP_PASSPHRASE.
+BACKUP_FILE=/root/awg31-backup-passphrase.txt BACKUP_RESULT=off
+if [[ "$WIZ_BACKUP_ENC" == yes ]]; then
+    if [[ -f /etc/awg31-panel/backup-passphrase ]]; then BACKUP_RESULT=on
+    elif (umask 077; python3 -c 'import json,os; print(json.dumps({"passphrase": os.environ.get("AWG31_BACKUP_PASSPHRASE","")}))' \
+            | /usr/local/sbin/awg31mgr backup-encryption-set \
+            | python3 -c 'import json,sys; made=json.load(sys.stdin).get("passphrase"); made and open(sys.argv[1],"w").write(made+"\n")' "$BACKUP_FILE"); then BACKUP_RESULT=on
+    else
+        BACKUP_RESULT=failed
+        echo "[AWG31 WARNING] $(ui_t fin_backup_failed)" >&2
+    fi
+    [[ -f "$BACKUP_FILE" ]] || BACKUP_FILE=''
+fi
+unset AWG31_BACKUP_PASSPHRASE
 
 if [[ "$UI" == whiptail ]]; then
     ui_progress 100 'done'
@@ -863,6 +882,11 @@ final_lines() {   # $1 = no: the sign-in name is already on the screen, above (w
         failed)  echo "$(L 'Telegram: бот НЕ подключён (повтор: sudo awg31 telegram)' 'Telegram: the bot is NOT connected (retry: sudo awg31 telegram)')" ;;
         skipped) echo "$(L 'Telegram: управление и уведомления через бота — sudo awg31 telegram' 'Telegram: management and notifications through a bot: sudo awg31 telegram')" ;;
     esac
+    case "$BACKUP_RESULT" in
+        on)     echo "$(ui_t fin_backup_on)" ;;
+        off)    echo "$(ui_t fin_backup_off)" ;;
+        failed) echo "$(ui_t fin_backup_failed)" ;;
+    esac
     echo "$(ui_t fin_menu)"
     echo
     echo "$FIREWALL_NOTE"
@@ -881,6 +905,7 @@ password_note() {
         echo "$(ui_t fin_pass_own)"
     fi
     echo "$(L 'Сменить пароль: sudo awg31 reset-password' 'Change the password: sudo awg31 reset-password')"
+    if [[ "$BACKUP_RESULT" == on && -n "$BACKUP_FILE" ]]; then echo "$(ui_f fin_backup_file "$BACKUP_FILE")"; fi
 }
 (umask 077; { final_head; echo; final_lines; password_note; } > "$SUMMARY_FILE") || :
 chmod 600 "$SUMMARY_FILE" 2>/dev/null || :
@@ -900,6 +925,12 @@ if [[ "$UI" == whiptail ]]; then
             echo "$(ui_f fin_pass_file "$PASSWORD_FILE")"
         else
             echo "$(ui_f fin_login "$ADMIN_NAME") · $(ui_t fin_pass_own)"
+        fi
+        if [[ "$BACKUP_RESULT" == on && -n "$BACKUP_FILE" ]]; then
+            IFS= read -r shown < "$BACKUP_FILE" || :
+            printf '%s\n    %s\n' "$(ui_t fin_backup_shown)" "$shown"
+            unset shown
+            echo "$(ui_f fin_pass_file "$BACKUP_FILE")"
         fi
         echo
         final_lines no

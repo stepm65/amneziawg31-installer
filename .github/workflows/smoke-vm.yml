@@ -111,12 +111,14 @@ jobs:
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "updating from: ${tag:-none}"
       - name: Install, exercise and purge
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -eu
           tar --exclude=.git --exclude=disk.img --exclude=seed.img --exclude=vmkey --exclude=serial.log -c . | ./vm 'mkdir -p /root/src && tar -x -C /root/src'
           # No automatic package updates during the test: a kernel installed halfway made the new-kernel check flaky (1.0.5).
           ./vm 'systemctl disable --now apt-daily.timer apt-daily-upgrade.timer unattended-upgrades.service dnf-makecache.timer 2>/dev/null || true'
-          ./vm "cd /root/src && CI=true AWG31_SMOKE_NGINX=${{ matrix.nginx }} AWG31_SMOKE_FROM=${{ steps.previous.outputs.tag }} bash tests/smoke/check_install.sh"
+          ./vm "cd /root/src && CI=true GITHUB_TOKEN=$GITHUB_TOKEN AWG31_SMOKE_NGINX=${{ matrix.nginx }} AWG31_SMOKE_FROM=${{ steps.previous.outputs.tag }} bash tests/smoke/check_install.sh"
       - name: Logs on failure
         if: failure()
         run: |

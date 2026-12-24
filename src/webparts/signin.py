@@ -152,6 +152,11 @@ def login_get(request: Request, next: str = '/'):
     return RedirectResponse(target, status_code=303) if logged(request) else login_form(request, next_path=target)
 
 
+def hash_cost(record):
+    cost = record.get('password_cost', 1) if isinstance(record, dict) else 1
+    return cost if type(cost) is int and 1 <= cost <= 16 else 1
+
+
 @app.post('/login')
 def login_post(request: Request, password: str = Form(...), next: str = Form('/'), code: str = Form(''), username: str = Form('')):
     lang = lang_of(request)
@@ -180,8 +185,12 @@ def login_post(request: Request, password: str = Form(...), next: str = Form('/'
         try: record=account_record(auth,name) if name else None
         except ValueError: record=None
         # An unknown name costs the same scrypt round as a wrong password.
+        # Accounts with an older hash (1.23) do the missing rounds for nothing, so the time tells nothing either.
         salt=bytes.fromhex(record['salt']) if record else b'awg31-no-such-account'
-        candidate=hashlib.scrypt(password.encode('utf-8'),salt=salt,n=2**14,r=8,p=1,dklen=32)
+        most=max(hash_cost(r) for r in (auth, *(auth.get('users') or {}).values()))
+        cost=hash_cost(record) if record else most
+        candidate=hashlib.scrypt(password.encode('utf-8'),salt=salt,n=2**14,r=8,p=cost,dklen=32)
+        if cost<most: hashlib.scrypt(b'',salt=salt,n=2**14,r=8,p=most-cost,dklen=32)
         valid=bool(record) and hmac.compare_digest(candidate.hex(),record['password_hash'])
         if valid and record.get('totp_secret'):
             primary = record is auth
@@ -205,6 +214,9 @@ def login_post(request: Request, password: str = Form(...), next: str = Form('/'
     FAMILIAR.add((wanted, address))
     while len(FAMILIAR) > 1000: FAMILIAR.pop()
     begin_session(request, name, auth, address)
+    if hash_cost(record)<5:
+        try: ctl('password-strengthen', {'account': name, 'password': password})
+        except RuntimeError: pass                    # next time
     return RedirectResponse(target, status_code=303)
 
 

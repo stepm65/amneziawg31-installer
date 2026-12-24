@@ -153,6 +153,7 @@ case "$url" in
   https://api.github.com/*/releases/latest) file="$FAKE_GITHUB/latest.json" ;;
   'https://api.github.com/'*'/releases?per_page='*) file="$FAKE_GITHUB/releases.json" ;;
   https://github.com/*/releases/download/*) file="$FAKE_GITHUB/assets/${url##*/}" ;;
+  https://raw.githubusercontent.com/*/main/scripts/verify-release.py) file="$FAKE_GITHUB/verify-release.py" ;;
   https://github.com/*/archive/refs/heads/main.tar.gz) file="$FAKE_GITHUB/main.tar.gz" ;;
   *) exit 22 ;;
 esac
@@ -187,6 +188,9 @@ def github(tmp_path):
     bin_dir = tmp_path / 'bin'
     bin_dir.mkdir()
     (bin_dir / 'curl').write_text(FAKE_CURL)
+    # The signature program answers as told: its own tests are in test_v1230.py. An installed copy would come first.
+    (fake / 'verify-release.py').write_text(f'import os, sys\nassert sys.argv[2:] == [{tag!r}, "--repo", "stepm65/amneziawg31-installer"] or sys.argv[2] != {tag!r}\n'
+                                            'print(os.environ.get("FAKE_SIGNATURE", "Signature verified"))\nsys.exit("FAKE_SIGNATURE" in os.environ)\n')
     (bin_dir / 'curl').chmod(0o755)
     env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'FAKE_GITHUB': str(fake)}
     env.pop('AWG31_VERSION', None)
@@ -197,6 +201,7 @@ def github(tmp_path):
     def run(*args):
         return subprocess.run(['bash', str(script), '--doctor', *args], capture_output=True, text=True,
                               env=env, timeout=180, cwd=tmp_path)
+    run.env = env
     return fake, tag, run
 
 
@@ -260,6 +265,19 @@ def test_tampered_archive_is_rejected_and_not_unpacked(github):
     result = run(tag)
     assert result.returncode == 1 and 'SHA256 mismatch' in result.stderr
     assert '== OS / kernel ==' not in result.stdout
+
+
+@pytest.mark.skipif(Path('/usr/local/libexec/awg31').exists(), reason='AWG31 is installed here')
+def test_a_release_without_a_good_signature_is_not_installed(github, monkeypatch):
+    fake, tag, run = github
+    result = run(tag)
+    assert 'Signature verified' in result.stdout and any(u.endswith('/verify-release.py') for u in requests(fake))
+    run.env['FAKE_SIGNATURE'] = 'The signature of the release is not accepted: forged'
+    result = run(tag)
+    assert result.returncode == 1 and 'forged. Nothing was installed' in result.stderr and '== OS / kernel ==' not in result.stdout
+    run.env['AWG31_ATTESTATION'] = 'skip'
+    result = run(tag)
+    assert result.returncode == 0 and 'signature of the release is not checked' in result.stdout
 
 
 def test_missing_checksum_file_is_refused(github):
@@ -358,6 +376,7 @@ def publish(tmp_path, *, exists, name='', body='', keep_state=False):
     dist = tmp_path / 'dist'
     dist.mkdir()
     (dist / 'awg31-console-v1.2.3.tar.gz').write_bytes(b'x')
+    (dist / 'awg31-console-v1.2.3.tar.gz.sigstore.json').write_text('{}')
     (dist / 'awg31-console-v1.2.3.tar.gz.sha256').write_text('0' * 64 + '  awg31-console-v1.2.3.tar.gz\n')
     env = {**os.environ, 'PATH': f'{bin_dir}:{os.environ["PATH"]}', 'GH_STATE': str(state),
            'GITHUB_REPOSITORY': 'stepm65/amneziawg31-installer'}
@@ -429,7 +448,7 @@ def test_published_files_are_not_replaced_by_a_second_run(tmp_path):
     """The tag and the release each start the workflow; the second run keeps the files in place."""
     state = tmp_path / 'gh'
     state.mkdir()
-    (state / 'assets').write_text('awg31-console-v1.2.3.tar.gz\nawg31-console-v1.2.3.tar.gz.sha256\n')
+    (state / 'assets').write_text('awg31-console-v1.2.3.tar.gz\nawg31-console-v1.2.3.tar.gz.sha256\nawg31-console-v1.2.3.tar.gz.sigstore.json\n')
     result, calls, _, _ = publish(tmp_path, exists=True, name='v1.2.3', body='notes', keep_state=True)
     assert result.returncode == 0 and 'already has' in result.stdout
     assert not any(line.startswith('release upload') for line in calls.splitlines())
@@ -441,4 +460,4 @@ def test_published_files_are_not_replaced_by_a_second_run(tmp_path):
         shutil.rmtree(tmp_path / leftover)
     result, calls, _, _ = publish(tmp_path, exists=True, name='v1.2.3', body='notes', keep_state=True)
     upload = [line for line in calls.splitlines() if line.startswith('release upload')]
-    assert len(upload) == 1 and upload[0].endswith('.tar.gz.sha256 --clobber')
+    assert len(upload) == 1 and upload[0].endswith('.tar.gz.sigstore.json --clobber')

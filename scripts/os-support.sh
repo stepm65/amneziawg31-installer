@@ -121,26 +121,54 @@ awg31_wait_panel() {
   return 1
 }
 
-# systemd older than 254 (Rocky Linux 9, Ubuntu 22.04, Debian 12) turns on
-# "no new privileges" for a non-root service that uses RestrictAddressFamilies,
-# and sudo then refuses to run. The panel and the bot cannot work without sudo,
-# so on those systems the unit goes without that one restriction.
-# 1.20.1: the panel's service gets the limits the bot has had, at an installation and at an update.
-awg31_panel_limits() {
-    local unit="$1" line version
+# 1.23: what the panel and the bot may not do. They reach the controller through the helper's socket,
+# so they need neither sudo nor any privilege, and may write only to their own state directory.
+AWG31_SERVICE_LIMITS=(
+    NoNewPrivileges=true CapabilityBoundingSet= AmbientCapabilities=
+    ProtectSystem=strict PrivateDevices=true
+    ProtectKernelTunables=true ProtectKernelModules=true ProtectKernelLogs=true ProtectControlGroups=true
+    ProtectClock=true ProtectHostname=true LockPersonality=true RestrictRealtime=true RestrictSUIDSGID=true
+    RestrictNamespaces=true RemoveIPC=true SystemCallArchitectures=native
+    SystemCallFilter=@system-service SystemCallErrorNumber=EPERM
+    'RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK'
+)
+# awg31_service_limits UNIT: writes them; without a running helper the unit keeps its way through sudo.
+awg31_service_limits() {
+    local unit="$1" line
     [[ -f "$unit" ]] || return 0
-    version="$(systemctl --version 2>/dev/null | awk 'NR==1 {print $2}')"
-    [[ "$version" =~ ^[0-9]+$ ]] || version=0
-    # Before systemd 254 most of these also forbid sudo, the panel's way to the controller while the helper is down.
-    local -a lines=(ProtectControlGroups=true)
-    if (( version >= 254 )); then
-        lines+=(ProtectHostname=true LockPersonality=true RestrictRealtime=true RestrictSUIDSGID=true SystemCallArchitectures=native)
-    fi
-    for line in "${lines[@]}"; do
+    if [[ ! -S "${AWG31_HELPER_SOCKET:-/run/awg31/control.sock}" ]]; then awg31_service_limits_off "$unit"; return 0; fi
+    for line in "${AWG31_SERVICE_LIMITS[@]}"; do
         grep -q "^${line%%=*}=" "$unit" || sed -i "/^ProtectHome=true\$/a $line" "$unit"
     done
 }
+# Back to a service that can use sudo: where the limits do not work (some containers) or the helper does not start.
+awg31_service_limits_off() {
+    local unit="$1" line
+    [[ -f "$unit" ]] || return 0
+    for line in "${AWG31_SERVICE_LIMITS[@]}"; do
+        [[ "$line" == RestrictAddressFamilies=* ]] || sed -i "/^${line%%=*}=/d" "$unit"
+    done
+    sed -i '/^ProtectHome=true$/a ProtectControlGroups=true' "$unit"
+    awg31_unit_compat "$unit"
+}
+# awg31_start_limited UNIT CHECK...: (re)starts the service with the limits, and without them if CHECK fails.
+awg31_start_limited() {
+    local unit="$1"; shift
+    awg31_service_limits "/etc/systemd/system/$unit"
+    systemctl daemon-reload
+    if systemctl restart "$unit" && "$@"; then return 0; fi
+    grep -q '^NoNewPrivileges=true' "/etc/systemd/system/$unit" || return 1
+    echo "[AWG31 WARNING] $unit does not start with the new limits here; it goes on without them" >&2
+    awg31_service_limits_off "/etc/systemd/system/$unit"
+    systemctl daemon-reload
+    systemctl reset-failed "$unit" 2>/dev/null || :
+    systemctl restart "$unit" && "$@"
+}
 
+awg31_bot_runs() { sleep 2; systemctl is-active --quiet awg31-bot.service; }
+
+# systemd older than 254 (Rocky Linux 9, Ubuntu 22.04, Debian 12) turns on "no new privileges" for a
+# non-root service that uses RestrictAddressFamilies. A service that needs sudo goes without it there.
 awg31_unit_compat() {
     local unit="$1" version
     version="$(systemctl --version 2>/dev/null | awk 'NR==1 {print $2}')"

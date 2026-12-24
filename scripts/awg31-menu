@@ -102,18 +102,19 @@ if not r.get("changed") and not r.get("failed"): print("No clients with their ow
     # with the installed (already verified) release, not a script from main.
     shift || true
     installer=/usr/local/libexec/awg31/install.sh
+    # A directory of root's own: beside a script in /tmp any user could put a "project" for it to install (1.23).
+    work="$(mktemp -d /tmp/awg31-update.XXXXXXXX)"
+    trap 'rm -rf -- "$work"' EXIT
     if [[ ! -f "$installer" ]]; then
-        installer="$(mktemp /tmp/awg31-install.XXXXXXXX)"
-        trap 'rm -f -- "$installer"' EXIT
+        installer="$work/downloaded.sh"
         curl -fsSL --retry 2 --connect-timeout 8 --max-time 60 \
           https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/install.sh -o "$installer" \
           || { echo 'Cannot download the installer from GitHub' >&2; exit 1; }
     fi
     # Run a private copy: the update replaces the installed file while it runs.
-    runner="$(mktemp /tmp/awg31-update.XXXXXXXX)"
+    runner="$work/install.sh"
     cp -- "$installer" "$runner"
     bash "$runner" --upgrade "$@"; status=$?
-    rm -f -- "$runner"
     exit "$status"
     ;;
   rollback)

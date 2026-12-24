@@ -38,14 +38,17 @@ curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/in
 | `AWG31_FIRST_CLIENT` | `test-client` (`skip` — не создавать) |
 | `AWG31_PASSWORD_FILE` | нет: пароль генерируется в `/root/awg31-initial-password.txt` |
 | `AWG31_OPEN_FIREWALL` | `yes`: открыть UDP-порт в активном ufw/firewalld |
+| `AWG31_BACKUP_ENCRYPTION` | `no`; `yes` — шифровать резервные копии. Пароль создаётся в `/root/awg31-backup-passphrase.txt` или берётся из `AWG31_BACKUP_PASSPHRASE` |
 | `AWG31_NGINX_CHOICE` | `0` (без Nginx); `1` — самоподписанный, `2` — свой сертификат, `3` — Let's Encrypt; для `1`–`3` нужен ещё `AWG31_NGINX_HOST` (для `3` — домен), для `2` — `AWG31_NGINX_CERT`, `AWG31_NGINX_KEY` |
 | `AWG31_NGINX_ALLOW` | пусто — всем; или IPv4-адреса/подсети через запятую, которым открыта панель |
 | `AWG31_TELEGRAM_TOKEN`, `AWG31_TELEGRAM_ADMINS` | не заданы: без бота (см. [Telegram-бот](TELEGRAM.ru.md)) |
 | `AWG31_LANG` | `ru`; `en` — сообщения на английском |
 
-## Контрольные суммы и аттестация
+## Контрольная сумма и подпись
 
-Каждый релиз публикуется вместе с файлом `.sha256`. И `install.sh`, и `awg31 update` сверяют архив с этой суммой и прерываются при несовпадении, до распаковки. Сумма защищает от повреждённой или оборванной загрузки; она берётся с той же страницы релиза, что и архив. `dev-latest` не является релизом и по сумме не проверяется. Начиная с 0.29 у архива есть и **аттестация GitHub** — подписанное доказательство, что он собран workflow этого репозитория из конкретного коммита: `gh attestation verify awg31-console-vX.Y.Z.tar.gz --repo stepm65/amneziawg31-installer`. С `AWG31_ATTESTATION=require` установщик проверяет её сам (нужен `gh`, выполнивший вход) и без неё ничего не ставит.
+Каждый релиз публикуется вместе с файлом `.sha256` и подписью GitHub (`.sigstore.json`, с 1.23). `install.sh` и `awg31 update` проверяют и то и другое до распаковки. Сумма защищает от повреждённой загрузки. Подпись показывает, что архив собран GitHub Actions этого репозитория для этой версии, поэтому подменённый файл на странице релиза не установится. У релизов с 0.29 до 1.22 подпись берётся из GitHub.
+
+Если подпись неверна или не скачалась, установка прерывается. Продолжить без проверки: `sudo env AWG31_ATTESTATION=skip awg31 update`. `dev-latest` не является релизом: у неё нет ни суммы, ни подписи, и с `AWG31_ATTESTATION=require` она не ставится. Проверить архив самому: `gh attestation verify awg31-console-vX.Y.Z.tar.gz --repo stepm65/amneziawg31-installer`.
 
 ## Прерванная установка
 

@@ -70,20 +70,6 @@ def test_a_rule_above_the_ones_of_the_clients_is_noticed(db, monkeypatch, settin
     assert ctl.access_live(db)['switches']['client_to_client'] == want
 
 
-@pytest.mark.parametrize('version,count', [(252, 1), (255, 6)])
-def test_limits_of_the_panel_service(tmp_path, version, count):
-    unit = tmp_path / 'panel.service'
-    unit.write_text('[Service]\nUser=awgpanel\nPrivateTmp=true\nProtectHome=true\n\n[Install]\nWantedBy=multi-user.target\n')
-    fake = tmp_path / 'systemctl'
-    fake.write_text(f'#!/bin/sh\necho "systemd {version}"\n')
-    fake.chmod(0o755)
-    script = f'PATH={tmp_path}:$PATH; source {ROOT}/scripts/os-support.sh; awg31_panel_limits {unit}; awg31_panel_limits {unit}'
-    subprocess.run(['bash', '-c', script], check=True, capture_output=True)
-    text = unit.read_text()
-    added = text.split('ProtectHome=true\n')[1].split('\n\n')[0].splitlines()
-    assert len(added) == count == len(set(added)) and 'ProtectControlGroups=true' in added and text.endswith('[Install]\nWantedBy=multi-user.target\n')
-
-
 def test_workflows_are_pinned_and_narrow():
     for path in (ROOT / '.github/workflows').glob('*.yml'):
         text = path.read_text()

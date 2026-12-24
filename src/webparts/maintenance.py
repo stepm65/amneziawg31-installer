@@ -227,7 +227,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
 
                    {remote_storage_panel(request,t,remote,enc_enabled)}
                   <!--part:schedule-->{verify_card}
-                  <!--part:copies-->{backup_bulk_bar(request,t,len(backups))}<div class="backup-list">{cards or '<p class="empty-state">'+h(t('maint_no_backups'))+'</p>'}</div>
+                  <!--part:copies-->{'' if enc_enabled else plain_backups_note(t)}{backup_bulk_bar(request,t,len(backups))}<div class="backup-list">{cards or '<p class="empty-state">'+h(t('maint_no_backups'))+'</p>'}</div>
                   <!--part:schedule--><section class="backup-policy-card"><div class="section-title"><h3>{icon('clock',20)}{h(t('backup_policy_title'))}</h3></div>
                    <p class="info-line">{h(t('backup_policy_note'))}</p>
                    <form method="post" action="/maintenance/backup/policy">{csrf(request)}
@@ -448,6 +448,12 @@ async def make_backup(request: Request):
     try: ctl('backup-create',{})
     except RuntimeError as exc: return error_page(request,tr(lang_of(request),'maintenance_error'),exc)
     return RedirectResponse('/maintenance?tab=backups',status_code=303)
+
+
+def plain_backups_note(t):
+    """1.23: backups that are not encrypted hold every key as plain text."""
+    return (f'<div class="bulk-notice is-warn plain-backups" role="status">{icon("info",18)}<div><strong>{h(t("enc_warn"))}</strong><p>{h(t("enc_warn_text"))}</p></div>'
+            f'<a class="btn btn-primary btn-small" href="/maintenance?tab=backup-encryption">{icon("lock",16)}{h(t("enc_enable"))}</a></div>')
 
 
 def backup_bulk_bar(request, t, count):

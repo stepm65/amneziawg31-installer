@@ -535,6 +535,8 @@ def ctl(command, data=None):
         code, stdout, stderr = awg31client.call(command, json.dumps(data) if data is not None else None, 90)
     except (OSError, ConnectionError, subprocess.TimeoutExpired) as exc:
         raise BotError(type(exc).__name__) from None
+    except RuntimeError as exc:
+        raise BotError(str(exc)) from None
     if code:
         try:
             message = json.loads(stderr).get('error', 'controller error')

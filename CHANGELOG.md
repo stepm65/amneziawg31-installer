@@ -3,6 +3,16 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.23.0] — 2026-12-24
+
+**A security release.** Update if the server has other users: a flaw that could give them root during `sudo awg31 update` is fixed.
+
+- **The signature is checked at every update.** The checksum lies next to the archive and could be replaced together with it. The signature made by GitHub shows that the archive was built in this repository for this version. If it is wrong or cannot be downloaded, the update stops and nothing on the server changes. This works from the next update on: this release is still installed by the previous installer.
+- **Fixed: `sudo awg31 update` without a version number could run files of another user from `/tmp` as root.** An attacker needed an ordinary account on the server. The panel and the network were not affected.
+- **The panel and the bot are isolated more strictly:** they cannot gain privileges, change the system or reach devices. They talk to the controller only through the helper, and `sudo` is closed to them. Where these limits do not work, the service starts without them and the installer says so.
+- **The password hash is 5 times more expensive to guess.** The password stays the same: the new hash appears at the next sign-in. While a snapshot of a version before 1.23 is kept, the hash stays as it was, otherwise nobody could sign in after a rollback.
+- **The setup wizard offers to encrypt backups** and shows the generated passphrase. The backups page warns when they are not encrypted.
+
 ## [1.22.1] — 2026-12-23
 
 **A security release.** Update if the panel is open to the internet or if you restore backups that come from others.
