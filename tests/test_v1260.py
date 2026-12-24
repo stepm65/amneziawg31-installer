@@ -173,6 +173,18 @@ def test_every_server_is_a_line_over_the_last_day(fleet):  # noqa: F811
     assert 'href="/monitor?view=servers"' in web.get('/').text
 
 
+@pytest.mark.parametrize('passed,speed', [(20, 1.0), (1200, 1.5)])
+def test_a_line_has_no_peak_at_the_start_of_a_half_hour(fleet, monkeypatch, passed, speed):  # noqa: F811
+    app, _, _ = fleet
+    half = 1_800_000_000 - 1_800_000_000 % 1800
+    late = 1820 * 125_000 - 225_000_000 if passed == 20 else 225_000_000
+    with_overview(app, awg0=dict(points=[dict(ts=half - 1800, rx=225_000_000, tx=0), dict(ts=half, rx=late, tx=0)]))
+    view = type('V', (), dict(req=None, lang='en', now=half + passed))
+    monkeypatch.setattr(app, 'page', lambda title, body, request: body); monkeypatch.setattr(app, 'csrf', lambda request: '')
+    page = app.rivers_page(view, '')
+    assert json.loads(html.unescape(re.search(r'data-speeds="([^"]*)"', page)[1]))[-2:] == [1.0, speed]
+
+
 def test_when_a_server_stopped_is_asked_from_systemd(monkeypatch):
     from test_controller import ctl
     uptime = float(open('/proc/uptime').read().split()[0])

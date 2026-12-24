@@ -11,11 +11,13 @@ def rivers_page(view, nav):
         if not SERVER_RE.fullmatch(server.get('interface', '')): continue
         try: data = ctl('overview', {'interface': server['interface']})
         except RuntimeError: data = None
-        speeds = [0.0] * bins
+        amounts, passed = [0] * bins, now - since - (bins - 1) * bucket
         for p in (data or {}).get('points') or []:
             n = (int(p.get('ts') or 0) - since) // bucket
-            # The last part is still being measured: its speed is over the time that has passed.
-            if 0 <= n < bins: speeds[n] = (int(p.get('rx') or 0) + int(p.get('tx') or 0)) * 8 / max(60, min(bucket, now - since - n * bucket)) / 1e6
+            if 0 <= n < bins: amounts[n] += int(p.get('rx') or 0) + int(p.get('tx') or 0)
+        speeds = [amount * 8 / bucket / 1e6 for amount in amounts]
+        # The last part is still being measured. While it is young, a reading may cover more time than it has: it is taken with the part before.
+        speeds[-1] = amounts[-1] * 8 / passed / 1e6 if passed >= 900 else (amounts[-2] + amounts[-1]) * 8 / (bucket + passed) / 1e6
         lanes.append((server, data, speeds))
     if not lanes: return page(t('nav_servers'), nav + f'<div class="infra-empty"><p>{h(t("home_empty"))}</p></div>', request)
     top = max([0.1] + [v for _, _, speeds in lanes for v in speeds])
