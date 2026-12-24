@@ -130,7 +130,7 @@ def test_map_in_a_browser(net):
         page.on('dialog', lambda d: d.accept())
         page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
         page.goto('http://panel.test/servers/awg0/network')
-        rows, lines = page.locator('.tm-row:visible'), page.locator('.tm-lines path')
+        rows, lines = page.locator('.tm-row:visible'), page.locator('.tm-lines path.tm-l')
         assert rows.count() == 5 and lines.count() == 5 + 2 + 1 and page.locator('.tm-pair').count() == 1
         # A device behind a client is found by its address.
         page.fill('[data-tm-search]', '192.0.2.18')

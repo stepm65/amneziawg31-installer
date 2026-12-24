@@ -231,7 +231,7 @@ def tm_map(request, state, model, tt, route):
             f'{tool("minus", "−")}<output data-tm-scale>100 %</output>{tool("plus", "+")}{tool("fit", icon("network",16))}'
             f'<button type="button" class="btn btn-secondary btn-small" data-tm-full>{h(tr(lang_of(request), "map_fullscreen"))}</button></div></div>')
     side = (f'<div data-tm-panel="info">{tm_summary(state, model, tt)}</div>' + (f'<div data-tm-panel="route" hidden>{tm_route(request, state, model, tt)}</div>' if is_admin(request) else ''))
-    return (f'<section class="card mb-card tm" id="tm" data-tm data-fold="{TM_FOLD}" data-picked="{h(picked)}" data-route="{int(route)}" data-pairs="{h(json.dumps(tm_pairs(request, model), ensure_ascii=False))}" '
+    return (f'<section class="card mb-card tm {tone(state["interface"])}" id="tm" data-tm data-fold="{TM_FOLD}" data-picked="{h(picked)}" data-route="{int(route)}" data-pairs="{h(json.dumps(tm_pairs(request, model), ensure_ascii=False))}" '
             f'data-shown="{h(tt("shown"))}">{tm_tools(request, state, model, tt, "map")}<div class="tm-wrap"><div class="tm-pan">{tm_board(request, state, model, tt)}</div>'
             f'<aside class="tm-side" aria-live="polite">{side}</aside></div>{foot}<div data-tm-cards hidden>{cards}</div><template data-tm-summary>{tm_summary(state, model, tt)}</template></section>')
 

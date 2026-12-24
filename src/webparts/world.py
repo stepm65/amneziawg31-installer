@@ -58,6 +58,9 @@ def wm_filter(request, servers):
     return shown, True
 
 
+def wm_hue(iface): return tone(iface)           # the colour of a server; in wm_board "tone" is the state of a group
+
+
 def wm_tone(found):
     return 'down' if any(x['status'] == 'down' for x in found) else 'poor' if any(x['status'] in TM_TROUBLE for x in found) else 'ok' if any(x['status'] in ('ok', 'online') for x in found) else 'unknown'
 
@@ -115,7 +118,7 @@ def wm_board(request, servers, clashes, hot, stop, wt, tt):
         middle = top + (y - 14 - top - height) // 2 if s['groups'] and not opened else top
         code, lit = 's:' + s['iface'], s['iface'] in on
         status = 'stopped' if not s['running'] else 'nodata' if s['failed'] and not s['items'] else 'runs'
-        cards += (f'<a href="{h(wm_url(request, pick=code))}#wm" class="wm-card {"is-on" if lit or pick == code else "is-off" if not s["running"] else ""} {"is-dim" if hot and not lit else ""}"><rect x="176" y="{middle}" width="190" height="{height}" rx="13"/>'
+        cards += (f'<a href="{h(wm_url(request, pick=code))}#wm" class="wm-card wm-server {wm_hue(s["iface"])} {"is-on" if lit or pick == code else "is-off" if not s["running"] else ""} {"is-dim" if hot and not lit else ""}"><rect x="176" y="{middle}" width="190" height="{height}" rx="13"/>'
                   + text(190, middle + 25, s['iface'], 'wm-name') + f'<circle cx="{190 + len(s["iface"]) * 10 + 8}" cy="{middle + 20}" r="4" class="wm-{"ok" if status == "runs" else "unknown"}"/>' + text(352, middle + 25, wt(status), '', True)
                   + text(190, middle + 49, s['subnet']) + text(190, middle + 70, wt('clients', n=len(s['items'])))
                   + (text(190, middle + 93, wt('apart' if s['isolated'] else 'open'), 'wm-warn' if s['isolated'] else 'wm-info') if s['running'] else '') + '</a>')

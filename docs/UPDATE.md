@@ -18,9 +18,9 @@ Before every update a **snapshot** of the program is saved in `/var/backups/awg3
 Since 1.26, Maintenance → Update lets you choose where new versions come from:
 
 - **Main channel:** the releases, `vX.Y.Z`. This is the setting from the start.
-- **Dev channel:** builds of the development branch as well: `dev-57`, `dev-58` and so on. New things come earlier, and so may mistakes.
+- **Development channel:** builds of the development branch as well: `dev-57`, `dev-58` and so on. New things come earlier, and so may mistakes.
 
-A dev build appears only when every automatic check of that commit has passed, including installations on Ubuntu and Rocky Linux. It is signed by GitHub, and the server checks the signature as it does for a release. When a release is newer than the last build, the dev channel offers the release. `sudo awg31 update` without a version follows the chosen channel.
+A dev build appears only when every automatic check of that commit has passed, including installations on Ubuntu and Rocky Linux. It is signed by GitHub, and the server checks the signature as it does for a release. When a release is newer than the last build, the development channel offers the release. `sudo awg31 update` without a version follows the chosen channel.
 
 Versions before 1.26 know no channels. Go to dev for the first time in the console, as root:
 
@@ -28,7 +28,7 @@ Versions before 1.26 know no channels. Go to dev for the first time in the conso
 bash <(curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/dev/install.sh) dev
 ```
 
-Then choose the dev channel in the panel. **To go back to the main channel**, choose it at any time: the panel moves to a release of the same or a newer version when that comes out. To go back at once, roll back to the snapshot taken before the move.
+Then choose the development channel in the panel. **To go back to the main channel**, choose it at any time: the panel moves to a release of the same or a newer version when that comes out. To go back at once, roll back to the snapshot taken before the move.
 
 ## Updating from the panel
 

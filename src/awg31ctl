@@ -309,6 +309,11 @@ def get_conn(create=False):
                        'sub_device': "TEXT NOT NULL DEFAULT ''",
                        'sub_other_at': "TEXT NOT NULL DEFAULT ''",
                        'sub_other_addr': "TEXT NOT NULL DEFAULT ''",
+                       # 1.26: what that router says about itself (name, model, system, program), when it was tied,
+                       # and what the refused device said: JSON made by sub_about.
+                       'sub_about': "TEXT NOT NULL DEFAULT ''",
+                       'sub_bound_at': "TEXT NOT NULL DEFAULT ''",
+                       'sub_other_about': "TEXT NOT NULL DEFAULT ''",
                        # 1.2: the links themselves, so that the panel can show them again (this database keeps the
                        # clients' private keys too, root only); a link made before 1.2 has its digest only.
                        'sub_token': "TEXT NOT NULL DEFAULT ''",
@@ -3021,7 +3026,8 @@ def clients_action(con, which):
                         and datetime.fromisoformat(row['once_expires']) > datetime.now(timezone.utc) else {}),
                 'subscription':{'active':bool(row['sub_hash']),'created':row['sub_created'],'last_fetch':row['sub_last_fetch'],
                                 'last_addr':row['sub_last_addr'],'fetches':row['sub_fetches'],'bound':bool(row['sub_device']),
-                                'other_at':row['sub_other_at'],'other_addr':row['sub_other_addr'],'showable':bool(row['sub_token'])},
+                                'other_at':row['sub_other_at'],'other_addr':row['sub_other_addr'],'device':row['sub_device'][:8],'bound_at':row['sub_bound_at'],
+                                'about':sub_known(row['sub_about']),'other_about':sub_known(row['sub_other_about']),'showable':bool(row['sub_token'])},
                 'shared':{'at':row['shared_at'],'note':shared_note(row['shared_note']),'trusted':bool(row['share_ok'])},
                 'speed_limit_mbit':row['speed_limit_mbit'], 'speed_up_mbit':row['speed_up_mbit'], 'quota_period':row['quota_period'],
                 'group_name':row['group_name'], 'owner_id':row['owner_id'], 'schedule':row['schedule'],
@@ -3435,7 +3441,8 @@ def subscription_token(con):
     if not NAME_RE.fullmatch(name): raise ValueError('Неверное имя клиента')
     if not con.execute('SELECT 1 FROM clients WHERE name=?', (name,)).fetchone(): raise ValueError('Клиент не найден')
     if data.get('action') == 'revoke':
-        con.execute("UPDATE clients SET sub_hash='', sub_token='', sub_created='', sub_device='', sub_other_at='', sub_other_addr='' WHERE name=?", (name,))
+        con.execute("UPDATE clients SET sub_hash='', sub_token='', sub_created='', sub_device='', sub_other_at='', sub_other_addr='', "
+                    "sub_about='', sub_bound_at='', sub_other_about='' WHERE name=?", (name,))
         con.commit()
         return {'ok': True, 'name': name}
     if data.get('action') == 'show':
@@ -3444,12 +3451,12 @@ def subscription_token(con):
         return {'ok': True, 'name': name, 'active': bool(row['sub_hash']), 'token': token, 'created': row['sub_created']}
     if data.get('action') == 'unbind':
         # The next router to fetch the link becomes the only one.
-        con.execute("UPDATE clients SET sub_device='', sub_other_at='', sub_other_addr='' WHERE name=?", (name,))
+        con.execute("UPDATE clients SET sub_device='', sub_other_at='', sub_other_addr='', sub_about='', sub_bound_at='', sub_other_about='' WHERE name=?", (name,))
         con.commit()
         return {'ok': True, 'name': name, 'unbound': True}
     token = secrets.token_urlsafe(32)                    # 43 characters, 256 bits
     con.execute("UPDATE clients SET sub_hash=?, sub_token=?, sub_created=?, sub_last_fetch='', sub_last_addr='', sub_fetches=0, "
-                "sub_device='', sub_other_at='', sub_other_addr='' WHERE name=?",
+                "sub_device='', sub_other_at='', sub_other_addr='', sub_about='', sub_bound_at='', sub_other_about='' WHERE name=?",
                 (sub_digest(token), token, datetime.now(timezone.utc).isoformat(timespec='seconds'), name))
     con.commit()
     return {'ok': True, 'name': name, 'token': token}
@@ -3535,6 +3542,22 @@ def sub_usage(row):
             'owner_id': row.get('owner_id') or '', 'reason': reason}
 
 
+SUB_ABOUT = ('host', 'model', 'os', 'kernel', 'agent')
+
+
+def sub_known(text):
+    try: found = json.loads(text or '{}')
+    except ValueError: return {}
+    return {k: found[k] for k in SUB_ABOUT if isinstance(found.get(k), str) and found[k]} if isinstance(found, dict) else {}
+
+
+def sub_about(data):
+    """1.26: what a router says about itself. It is only shown to the administrator: short printable text, nothing else."""
+    said = data.get('about') if isinstance(data.get('about'), dict) else {}
+    clean = {k: ''.join(c for c in str(said.get(k) or '') if c.isprintable())[:64].strip() for k in SUB_ABOUT}
+    return json.dumps({k: v for k, v in clean.items() if v}, ensure_ascii=False)
+
+
 def subscription_fetch(con):
     """A router asks for its configuration: the current .conf (with its extra lines) and its fingerprint.
     With info set (1.3) only the traffic card's figures: nothing is bound, counted or marked as fetched."""
@@ -3556,13 +3579,13 @@ def subscription_fetch(con):
         try: last = datetime.fromisoformat(row['sub_other_at']) if row['sub_other_at'] else None
         except ValueError: last = None
         alert = last is None or (now - last).total_seconds() >= SUB_ALERT_SECONDS
-        con.execute('UPDATE clients SET sub_other_at=?, sub_other_addr=? WHERE name=?',
-                    (now.isoformat(timespec='seconds'), address, row['name']))
+        con.execute('UPDATE clients SET sub_other_at=?, sub_other_addr=?, sub_other_about=? WHERE name=?',
+                    (now.isoformat(timespec='seconds'), address, sub_about(data), row['name']))
         con.commit()
         return {'found': True, 'other_device': True, 'name': row['name'], 'alert': alert, 'addr': address,
                 'unknown': not device}
     if device and not row['sub_device']:
-        con.execute('UPDATE clients SET sub_device=? WHERE name=?', (device, row['name']))
+        con.execute('UPDATE clients SET sub_device=?, sub_bound_at=?, sub_about=? WHERE name=?', (device, now.isoformat(timespec='seconds'), sub_about(data), row['name']))
         con.commit()
     if not row['enabled']:
         return {'found': True, 'enabled': False, 'name': row['name'], 'usage': sub_usage(row)}
@@ -3570,8 +3593,8 @@ def subscription_fetch(con):
     conf = client_config(cfg, row, peer_rows(con))
     fingerprint = config_fingerprint(conf)
     # A router that fetched the configuration has the current one: it is no longer stale.
-    con.execute('UPDATE clients SET sub_last_fetch=?, sub_last_addr=?, sub_fetches=sub_fetches+1, exported_hash=? WHERE name=?',
-                (datetime.now(timezone.utc).isoformat(timespec='seconds'), address, fingerprint, row['name']))
+    con.execute('UPDATE clients SET sub_last_fetch=?, sub_last_addr=?, sub_fetches=sub_fetches+1, exported_hash=?, sub_about=? WHERE name=?',
+                (datetime.now(timezone.utc).isoformat(timespec='seconds'), address, fingerprint, sub_about(data), row['name']))
     con.commit()
     return {'found': True, 'enabled': True, 'name': row['name'], 'config': conf, 'etag': fingerprint[:32],
             'bound': bool(device or row['sub_device']), 'usage': sub_usage(row)}
@@ -3897,7 +3920,7 @@ MOVE_KEEP = ('name', 'address_mask', 'private_key', 'public_key', 'psk', 'enable
              *I_KEYS, 'extra_lines', 'comment', 'expires_at', 'traffic_limit_bytes', 'used_bytes', 'disabled_reason',
              'telegram_id', 'owner_export', 'speed_limit_mbit', 'speed_up_mbit', 'quota_period', 'quota_month',
              'invite_hash', 'invite_expires', 'invite_export', 'group_name', 'sub_hash', 'sub_created', 'sub_last_fetch', 'sub_last_addr', 'sub_fetches', 'once_hash', 'once_expires', 'once_uses', 'sub_token', 'once_token', 'once_multi', 'schedule',
-             'owner_id', 'routing', 'routing_nets', 'shared_at', 'shared_note', 'share_ok', 'sub_device', 'sub_other_at', 'sub_other_addr',
+             'owner_id', 'routing', 'routing_nets', 'shared_at', 'shared_note', 'share_ok', 'sub_device', 'sub_other_at', 'sub_other_addr', 'sub_about', 'sub_bound_at', 'sub_other_about',
              'used_rx_bytes', 'used_tx_bytes', 'monitor', 'monitor_saved')
 
 

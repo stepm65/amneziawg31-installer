@@ -44,11 +44,11 @@ def test_the_map_takes_fresh_numbers_and_keeps_the_place(fleet, engine):  # noqa
             page.route('http://localhost/**', route)
             page.clock.install()
             page.goto('http://localhost/servers?view=map&pick=s:awg0')
-            page.locator('input[type=search]').fill('half')
+            page.locator('#wm input[type=search]').fill('half')
             assert page.locator('.wm-map', has_text='Fresh').count() == 0
             down[:] = ['more']; page.clock.run_for(31000)
             page.locator('.wm-map', has_text='Fresh').wait_for(timeout=6000)
-            assert page.locator('.tm-side h2').inner_text() == 'awg0' and page.locator('input[type=search]').input_value() == 'half'
+            assert page.locator('.tm-side h2').inner_text() == 'awg0' and page.locator('#wm input[type=search]').input_value() == 'half'
             assert marks == ['1'] and page.locator('.wm-stale').inner_text() == ''                    # not taken for somebody working
             down[:] = ['off']; page.clock.run_for(31000)
             page.locator('.wm-stale', has_text='could not be refreshed').wait_for(timeout=6000)

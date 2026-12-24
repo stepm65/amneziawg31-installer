@@ -9,6 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from browsers import ENGINES, launch
+from test_v015 import ctl, db, row  # noqa: F401
 from test_v1210 import client, fleet  # noqa: F401
 from test_v1220 import serve
 from test_workflows import ui  # noqa: F401
@@ -186,7 +187,6 @@ def test_a_line_has_no_peak_at_the_start_of_a_half_hour(fleet, monkeypatch, pass
 
 
 def test_when_a_server_stopped_is_asked_from_systemd(monkeypatch):
-    from test_controller import ctl
     uptime = float(open('/proc/uptime').read().split()[0])
     say = {}
     monkeypatch.setattr(ctl.subprocess, 'run', lambda *a, **k: type('R', (), dict(stdout=say['text'], returncode=0))())
@@ -248,3 +248,96 @@ def test_the_heading_is_not_written_twice(ui):  # noqa: F811
     once = app.once_named('Инциденты', '<a>x</a><h2><svg><path/></svg>Инциденты</h2><h2>Инциденты</h2>')
     assert once == '<a>x</a><h2 class="sr-only">Инциденты</h2><h2>Инциденты</h2>'
     assert app.once_named('A', '<h2><svg></svg>B</h2>') == '<h2><svg></svg>B</h2>'
+
+
+def found_by(app, http): return {(x['t'], x['n']): x for x in http.get('/api/finder').json()['items']}
+
+
+def test_the_search_knows_pages_settings_and_clients(fleet):  # noqa: F811
+    app, http, seen = fleet
+    items = found_by(app, http)
+    words = lambda url: next(x['w'] for x in items.values() if x['u'] == url)  # noqa: E731
+    assert 'mtu' in words('/servers/awg0/settings?part=connect#part-connect') and 'пароль' in words('/maintenance?tab=security#part-security')
+    assert any(x['u'].startswith('/servers/awg0/clients/') for x in items.values())
+    # Every place it leads to is there.
+    for x in items.values():
+        if '/clients/' not in x['u']: assert http.get(x['u'].split('#')[0]).status_code not in (403, 404, 422), x['u']                   # 400: the fixture has no such data
+    seen['admin'] = False
+    left = {x['u'].split('#')[0] for x in found_by(app, http).values()}
+    assert '/servers/awg0/overview' in left and not any('tab=backups' in u or u.startswith('/monitor') or 'part=obf' in u or u.endswith('/ports') for u in left)
+    assert TestClient(app.app).get('/api/finder', follow_redirects=False).status_code == 401 and 'id="finder"' not in TestClient(app.app).get('/login').text
+
+
+@pytest.mark.parametrize('engine', ENGINES)
+def test_ctrl_k_opens_the_search(fleet, engine):  # noqa: F811
+    sync = pytest.importorskip('playwright.sync_api')
+    app, _, _ = fleet
+    web = TestClient(app.app, base_url='http://localhost'); web.post('/login', data={'password': 'correct-test-password'}); web.cookies.set('awg31_lang', 'ru')
+    with sync.sync_playwright() as runtime:
+        browser = launch(runtime, engine)
+        try:
+            page = browser.new_page(viewport=dict(width=1300, height=900)); errors = []
+            page.on('pageerror', lambda e: errors.append(str(e))); page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
+            page.route('http://localhost/**', serve(web, []))
+            page.goto('http://localhost/servers')
+            page.keyboard.press('Control+KeyK')
+            rows, chosen = page.locator('#finder-list li'), page.locator('#finder-list [aria-selected=true] b')
+            rows.first.wait_for()
+            assert rows.count() == 8
+            page.keyboard.type('пароль'); assert chosen.inner_text() == 'Мой вход'
+            page.fill('.finder-input', 'gjhns'); assert chosen.inner_text() == 'Порты'               # «порты» typed in the Latin layout
+            page.keyboard.press('ArrowDown'); assert page.locator('#finder-list li').nth(1).get_attribute('aria-selected') == 'true'
+            page.fill('.finder-input', 'нетТакого'); assert rows.count() == 0 and page.locator('.finder-none').is_visible()
+            page.keyboard.press('Escape'); assert not page.locator('#finder').is_visible()
+            page.click('[data-finder]'); page.fill('.finder-input', 'mtu awg1'); page.keyboard.press('Enter')
+            page.wait_for_url('**/servers/awg1/settings?part=connect*')
+            assert not errors, errors
+        finally:
+            browser.close()
+
+
+def test_the_monitoring_of_a_client_is_set_up_in_rows(ui):  # noqa: F811
+    _, http, _ = ui
+    page = http.get('/servers/awg0/clients/alpha?tab=settings&folder=policy').text
+    box = page.split('id="link-settings"')[1]
+    assert re.findall(r'class="set-row maint-part( is-open)?" href="[^"]*folder=([a-z]+)"', box) == [('', 'checks'), ('', 'hosts'), (' is-open', 'policy'), ('', 'work')]
+    assert box.index('folder=policy') < box.index('name="inherit"') < box.index('folder=work')
+
+
+def test_the_router_of_a_subscription_is_described(db):  # noqa: F811
+    con, call, _ = db
+    token = call(ctl.subscription_token, {'name': 'alpha'})['token']
+    said = dict(host='home-router\n<b>', model='hAP ax' * 30, os='OpenWrt', agent='curl/8.5.0', junk='x')
+    assert call(ctl.subscription_fetch, {'token': token, 'device': 'a' * 64, 'addr': '198.51.100.7', 'about': said})['config']
+    kept = ctl.sub_known(row(con, 'alpha')['sub_about'])
+    assert kept['host'] == 'home-router<b>' and 60 < len(kept['model']) <= 64 and set(kept) == {'host', 'model', 'os', 'agent'} and row(con, 'alpha')['sub_bound_at']
+    assert call(ctl.subscription_fetch, {'token': token, 'device': 'b' * 64, 'about': {'host': 'stranger'}})['other_device']
+    assert ctl.sub_known(row(con, 'alpha')['sub_other_about']) == {'host': 'stranger'} and ctl.sub_known(row(con, 'alpha')['sub_about']) == kept
+    assert call(ctl.subscription_fetch, {'token': token, 'device': 'a' * 64, 'about': ['x']})['config'] and row(con, 'alpha')['sub_about'] == '{}'
+    call(ctl.subscription_token, {'name': 'alpha', 'action': 'unbind'})
+    assert not any(row(con, 'alpha')[k] for k in ('sub_about', 'sub_bound_at', 'sub_other_about', 'sub_device'))
+    assert [ctl.sub_known(x) for x in ('', '[]', '{', '{"host": 1}')] == [{}] * 4
+
+
+def test_the_script_introduces_the_router(ui, tmp_path):  # noqa: F811
+    import subprocess
+    app, _, _ = ui
+    script = app.watchdog_script('https://vpn.example.test/sub/awg0/' + 'T' * 43, '', 'ru')
+    assert script.count('-H "X-AWG31-About: $ABOUT"') == 2
+    body = script.split('about() {')[1].split('\n}')[0]
+    (tmp_path / 'probe.sh').write_text(f'about() {{{body}\n}}\nabout\n')
+    done = subprocess.run(['sh', str(tmp_path / 'probe.sh')], capture_output=True, text=True)
+    assert re.fullmatch(r'host=[^;=]+; model=[^;=]*; os=[^;=]*; kernel=[^;=]+', done.stdout) and not done.stderr
+
+
+def test_the_page_shows_the_router(ui, monkeypatch):  # noqa: F811
+    app, http, calls = ui
+    from fastapi import Request
+    request = Request(dict(type='http', headers=[(b'x-awg31-about', b'host=home; model=hAP ax3; os=; bad; kernel=5.6.3 arm64'), (b'user-agent', b'curl/8.5.0')]))
+    about = {k: v for k, v in app.sub_said(request).items() if v}
+    assert about == dict(host='home', model='hAP ax3', kernel='5.6.3 arm64', agent='curl/8.5.0')
+    t = lambda key: app.tr('ru', key)  # noqa: E731
+    page = app.sub_device(dict(bound=True, device='3f9a12c4', bound_at='2026-12-24T10:00:00+00:00', last_addr='109.0.2.x', about=dict(about, host='<i>home')), t)
+    assert all(x in page for x in ('Привязанное устройство', '&lt;i&gt;home', 'hAP ax3', '3F9A-12C4', '109.0.2.x')) and 'новый скрипт' not in page
+    old = app.sub_device(dict(bound=True, device='3f9a12c4', about=dict(agent='curl/8.5.0')), t)
+    assert 'дата неизвестна' in old and 'новый скрипт' in old and app.sub_device({}, t) == ''

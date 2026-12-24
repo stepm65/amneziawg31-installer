@@ -668,7 +668,7 @@ def page(title, content, request, *, heading_action=''):
     <script defer src="/assets/panel.js?v={asset_version('panel.js')}"></script>
     </head><body data-server-scope="{h(scoped)}"{' class="role-viewer"' if viewer else ''}{access_attributes(request) if authenticated else ''}>
     <header class="topbar"><div class="topbar-left"><a href="/" class="brand"><span class="brand-emblem">{icon('shield',18)}</span><span>AmneziaWG <b>3.1</b></span></a>{main_nav}</div>
-    <div class="topbar-right">{language_picker(request)}{theme_button(request)}{refresh_button}{status_link}</div></header>
+    <div class="topbar-right">{finder_box(request, lang) if authenticated else ""}{language_picker(request)}{theme_button(request)}{refresh_button}{status_link}</div></header>
     <div class="shell {'shell-auth' if not authenticated else ''}"><main class="main {'main-login' if not authenticated else ''}">
     <div class="page-heading"><div>{switch}
     <h1{' class="sr-only"' if switch else ''}>{h(title)}</h1>{f'<p class="heading-subtitle">{h(subtitle)}</p>' if subtitle else ''}{login_intro}</div>{heading_action}</div>
@@ -732,7 +732,7 @@ def javascript():
 
 # 1.0.3: the pages and routes live in webparts/*.py. They run here, in this module's namespace and in
 # this order (routes are matched in the order they are added), exactly as if they were written below.
-PARTS = ('zone', 'telemetry', 'signin', 'access', 'servers', 'home', 'clients', 'workspace', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs', 'rivers')
+PARTS = ('zone', 'telemetry', 'signin', 'access', 'servers', 'home', 'clients', 'workspace', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs', 'rivers', 'finder')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('webparts') / f'{_part}.py'
     exec(compile(_path.read_text(encoding='utf-8'), str(_path), 'exec'), globals())

@@ -250,7 +250,7 @@ def client_forms(request, name, obj, t, lang, opened, warning):
     give = ('<div class="set-rows" data-cp="issue">'
             + row(t('invite_title'), t('row_until').format(when=utc_when(obj['invite_expires'])) if obj.get('invite_expires') else t('row_not_made'), invite_block(request, name, obj, t), 'invite', button='row_open')
             + row(t('once_title'), t('row_until').format(when=utc_when(once.get('expires', ''))) if once else t('row_not_made'), once_block(request, name, obj, t), 'once', button='row_open')
-            + row(t('sub_title'), t('row_sub_bound' if sub.get('bound') else 'row_on') if sub.get('active') else t('row_off'), subscription_block(request, name, obj, t), 'subscription', button='row_open')
+            + row(t('sub_title'), (t('row_sub_name').format(name=sub_name(sub.get('about'))) if sub.get('bound') and (sub.get('about') or {}).get('host') else t('row_sub_bound' if sub.get('bound') else 'row_on')) if sub.get('active') else t('row_off'), subscription_block(request, name, obj, t), 'subscription', button='row_open')
             + '</div>')
     return network + routing + limits + give
 

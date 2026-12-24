@@ -9,6 +9,9 @@ What is new in each release. The release script puts the section of its version 
 - **A client and a server are set up in rows:** each shows its current value, and its form opens in place. A new page lists all clients of all servers, with search and filters.
 - **Monitoring opens with the servers:** a line over the last day for each, wider where there is more traffic. A stopped server shows when it stopped.
 - **Maintenance shows its values at once:** the last backup, the schedule, the number of sessions. Telegram has a tab of its own.
+- **The network map looks like the overview:** a ring for the server, points for the clients, flowing lines. The route, the conflicts, the groups and the list work as before.
+- **Search over the whole panel:** Ctrl+K or the Search button at the top. It finds clients, servers, sections and settings, such as "mtu" or "password", also when a word is typed in the wrong keyboard layout.
+- **You can see which device a subscription is tied to:** its name, model, system and program, when it was tied and from which address it asks. The same is shown about a device that was refused. The name and the model come from the new router script: download it with "Show the link"; the link and the binding stay.
 - **Ports are drawn as a path:** internet, firewall, server. It is clear at once where a packet does not get through.
 - **Update channels.** Maintenance → Update lets you choose where new versions come from: finished releases, or builds of the dev branch as well. A dev build appears only after every automatic check and is signed by GitHub. In the console: `sudo awg31 update dev`.
 

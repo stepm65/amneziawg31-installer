@@ -3356,7 +3356,7 @@ def update_start(data):
     action=str(data.get('action','')); target=str(data.get('target',''))
     if action=='update':
         if not re.fullmatch(r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}|dev-[1-9][0-9]{0,6}',target): raise ValueError('Invalid version')
-        if target.startswith('dev-') and _update_channel()!='dev': raise ValueError('Choose the dev channel first')
+        if target.startswith('dev-') and _update_channel()!='dev': raise ValueError('Choose the development channel first')
         if not _newer(target): raise ValueError('Only a newer release can be installed here; use a rollback to go back')
     elif action=='rollback':
         if not re.fullmatch(r'awg31-upgrade\.[A-Za-z0-9_.-]{4,64}',target): raise ValueError('Invalid snapshot')

@@ -252,9 +252,6 @@ class MonitorView:
         path = scoped_client(self.req,p['name'])
         base = path+'?tab=settings&folder='
         tab = self.q.get('folder','checks')
-        nav = mb_div('mb-pills',*(mb_link(base+key,mt(key),'selected' if key==tab else 'item')
-                                   for key in ('checks','hosts','policy','work')))
-        heading = mb_title(tr(self.lang,'mon_settings'))+nav
         extra = ''
         save = mb_submit(mt('save'))
         cancel = mb_link(base+tab,mt('cancel'),'btn btn-secondary')
@@ -322,7 +319,19 @@ class MonitorView:
             fields += mb_div('mb-box',mb_div('cp-line',mb_link(base+'hosts',mt('hosts')+' · '+str(len(hosts))),
                              mb_link(path+'/diagnostics?view=monitor',mt('history'))),f'<small>{h(p.get("routed_subnets") or "—")}</small>')
             form = self.post_client('checks',fields+mb_div('mb-foot',save,cancel),p,'checks')
-        return '<div class="mb-stack" id="link-settings">'+heading+extra+form+'</div>'
+        # 1.26: four rows, each with what is set now; the open one has its form under it.
+        labels = [v['label'] for v in hosts]
+        brief = {'checks':mt('ms_every').format(n=interval//60) if p.get('monitor') else tr(self.lang,'row_off'),
+                 'hosts':', '.join(labels[:3])+(f' +{len(labels)-3}' if len(labels)>3 else '') if labels else tr(self.lang,'row_none'),
+                 'policy':mt('ms_inherit').format(server=iface) if inherit else mt('ms_own').format(rtt=rules['rtt'],loss=rules['loss']),
+                 'work':mt('ms_work')}
+        rows = ''
+        for key in ('checks','hosts','policy','work'):
+            on = key==tab
+            rows += (f'<a class="set-row maint-part{" is-open" if on else ""}" href="{h(base+key)}" aria-current="{"page" if on else "false"}">'
+                     f'<span>{h(mt("ms_jobs" if key=="work" else key))}</span><b>{h(brief[key])}</b><i>{h(tr(self.lang,"row_opened" if on else "row_open"))}</i></a>')
+            if on: rows += f'<div class="maint-panel set-body mb-stack">{extra}{form}</div>'
+        return f'<div class="set-rows maint-rows" id="link-settings"><h2 class="sr-only">{h(tr(self.lang,"mon_settings"))}</h2>{rows}</div>'
 
     def quick_work(self,iface,p):
         mt = self.mt
