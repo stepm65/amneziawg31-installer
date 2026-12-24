@@ -3571,6 +3571,13 @@ form:not(:has(.set-row[open]:not([hidden]))) > .set-foot {display:none}
 .sub-device {margin:18px 0;padding:16px 0;border-block:1px solid var(--line-soft)} .sub-device h4 {margin:0 0 10px;font-size:17px;font-weight:600}
 .sub-device dl {display:grid;gap:7px;margin:0} .sub-device dl > div {display:grid;grid-template-columns:minmax(130px,220px) minmax(0,1fr);gap:16px;font-size:15px} .sub-device dt {color:var(--muted)} .sub-device dd {margin:0;font-weight:600;overflow-wrap:anywhere} .sub-device .access-hint {margin-top:12px}
 @media (max-width:760px) {.sub-device dl > div {grid-template-columns:120px minmax(0,1fr)}}
+/* Client groups. */
+.group-pick {display:grid;gap:14px;align-content:start} .group-new[hidden] {display:none}
+.group-line {display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px} .group-line .field {flex:1 1 260px;max-width:460px} .group-line > .btn {margin-left:auto} .group-line .info-line {margin:0;flex:1 1 260px;align-self:center}
+.group-line.group-line .field {margin:0} .group-form .table-search {margin-top:16px} .group-list .set-row > span {color:var(--text);font-size:19px;font-weight:600;overflow-wrap:anywhere} .group-list .set-row > b {color:var(--muted);font-size:16px;font-weight:500}
+.group-make {margin:22px 0 28px} .set-body .group-form + .group-form {margin-top:26px;padding-top:24px;border-top:1px solid var(--line-soft)} .group-form h3 {margin:0 0 6px;font-size:18px}
+.group-members {display:grid;gap:20px;max-height:460px;margin:16px 0;overflow:auto;scrollbar-width:thin} .group-members fieldset {display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px 18px;margin:0;padding:0;border:0} .group-members legend {margin-bottom:8px;color:var(--tone);font-size:15px;font-weight:600}
+.group-members .check-field {margin:0} .group-members .check-field[hidden] {display:none} .group-members small {display:block;color:var(--muted);font-size:13px}
 /* Search over the whole panel. */
 .finder-open {display:flex;align-items:center;gap:9px;height:42px;padding:0 12px;border:1px solid var(--stroke);border-radius:11px;background:none;color:var(--muted);font:inherit;font-size:14px;cursor:pointer}
 .finder-open:hover {color:var(--text);background:var(--panel-2)} .finder-open kbd {padding:2px 7px;border-radius:6px;background:var(--panel-2);font:inherit;font-size:12px}
@@ -5083,6 +5090,12 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 }
 .sub-device{border-block:1px solid var(--line-soft)}
 .sub-device dt{color:var(--muted)}
+.group-list .set-row > span{color:var(--text)}
+.group-list .set-row > b{color:var(--muted)}
+.set-body .group-form + .group-form{border-top:1px solid var(--line-soft)}
+.group-members fieldset{border:0}
+.group-members legend{color:var(--tone)}
+.group-members small{color:var(--muted)}
 .finder-open{border:1px solid var(--stroke);background:none;color:var(--muted)}
 .finder-open:hover{color:var(--text);background:var(--panel-2)}
 .finder-open kbd{background:var(--panel-2)}

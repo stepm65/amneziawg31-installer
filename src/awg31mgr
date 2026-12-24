@@ -41,7 +41,7 @@ ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop
          'backup-encryption-change','backup-key-new','backup-key-use','backup-remote','backup-remote-set','backup-remote-test',
          'audit-search','logging-status','logging-set','logs-read','logs-view','logs-text','logs-errors','logs-storage','logs-limits','logs-clean','logs-forward','logs-forward-status','logs-forward-set','telegram-logs','handshake-debug','support-report','port-status',
          'firewall-preview','firewall-apply','firewall-confirm','firewall-revert',
-         'owners','owner-set','owner-delete','owner-device-add','clients-import','snapshot-delete','snapshot-keep','account-set','account-delete','session-save','access-policy-set','confirm-begin','passkey-add','passkey-delete','passkey-used',
+         'owners','groups','group-set','owner-set','owner-delete','owner-device-add','clients-import','snapshot-delete','snapshot-keep','account-set','account-delete','session-save','access-policy-set','confirm-begin','passkey-add','passkey-delete','passkey-used',
          'backup-verify','backup-import','backup-restore-status','db-status','db-vacuum','metrics','metrics-set','telegram-broadcast','routes-refresh','geo-status','geo-refresh'}
 # Ops that may give a client an owner, and ops that must know which owners are blocked.
 OWNER_OPS = {'add', 'client-policy', 'client-batch'}
@@ -490,6 +490,8 @@ def main():
         data.pop('password',None)
     me=sys.modules[__name__]
     if op=='owners': return admin.owners_list(me,data)
+    if op=='groups': return admin.groups_list(me)
+    if op=='group-set': return admin.group_set(me,data)
     if op=='owner-set': return admin.owner_set(me,data)
     if op=='owner-delete': return admin.owner_delete(me,data)
     if op=='owner-device-add': return admin.owner_device_add(me,data)

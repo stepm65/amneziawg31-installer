@@ -153,7 +153,7 @@ def test_list_has_group_chips_filters_and_bulk_group(ui):
 def test_group_field_in_forms_and_csv(ui):
     app, client, calls = grouped(ui)
     detail = client.get('/servers/awg0/clients/alpha')
-    assert 'id="policy-group"' in detail.text and 'list="policy-groups"' in detail.text
+    assert '<select id="policy-group" name="group">' in detail.text and '<option value="+">' in detail.text
     assert 'id="new-group"' in client.get('/servers/awg0/clients').text
     client.post('/servers/awg0/clients/alpha/policy', data={'csrf': token(detail), 'group': 'office', 'quota_gib': '0'})
     assert [d for op, d in calls if op == 'client-policy'][-1]['group'] == 'office'

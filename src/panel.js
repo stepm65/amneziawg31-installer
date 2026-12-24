@@ -4508,7 +4508,11 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
       none.hidden = left > 0;
     };
     search.addEventListener('input', show);
-    for (const pick of picks) pick.addEventListener('change', show);
+    for (const pick of picks) {
+      const asked = new URLSearchParams(location.search).get(pick.dataset.every);              // a link from the groups
+      if (asked && [...pick.options].some((o) => o.value === asked)) pick.value = asked;
+      pick.addEventListener('change', show);
+    }
     for (const button of states) button.addEventListener('click', () => { for (const b of states) b.setAttribute('aria-pressed', String(b === button)); show(); });
     show();
     const cells = new Map([...every.querySelectorAll('[data-rate]')].map((cell) => [cell.dataset.rate, cell])), before = new Map();
@@ -4619,4 +4623,18 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
     });
     list.addEventListener('pointermove', (event) => { const row = event.target.closest('li'); if (row && row.getAttribute('aria-selected') !== 'true') mark([...list.children].indexOf(row)); });
   }
+}
+
+// 1.26: the group of a client: a name field appears for "New group…"; on the groups page a long list of clients is searched.
+for (const box of document.querySelectorAll('[data-group-pick]')) {
+  const pick = box.querySelector('select'), fresh = box.querySelector('.group-new'), input = fresh.querySelector('input');
+  const show = () => { fresh.hidden = pick.value !== '+'; input.required = !fresh.hidden; input.disabled = fresh.hidden; };
+  pick.addEventListener('change', () => { show(); if (!fresh.hidden) input.focus(); });
+  pick.form?.addEventListener('reset', () => setTimeout(show));
+  show();
+}
+for (const search of document.querySelectorAll('[data-group-search]')) {
+  const rows = [...search.closest('form').querySelectorAll('.group-members label')];
+  search.addEventListener('input', () => { const text = search.value.trim().toLowerCase(); for (const row of rows) row.hidden = !row.dataset.text.includes(text); });
+  search.addEventListener('keydown', (event) => { if (event.key === 'Enter') event.preventDefault(); });
 }

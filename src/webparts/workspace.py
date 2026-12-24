@@ -222,11 +222,11 @@ def client_forms(request, name, obj, t, lang, opened, warning):
     owner = next((o['name'] for o in owners if o['id'] == obj.get('owner_id')), '')
     save = f'<div class="set-save"><button class="btn btn-primary" type="submit">{h(t("watch_save"))}</button></div>'
     person = f'''<div class="fields-grid">{owner_select(owners, obj.get('owner_id') or '', 'policy-owner', lang)}
-        {group_field(obj.get('group_name',''), 'policy', lang, known_groups(request))}
+        {group_field(obj.get('group_name',''), 'policy', lang, known_groups([obj.get('group_name','')]))}
         {form_field('comment',obj.get('comment',''),t('comment'),required=False,field_id='policy-comment')}
         <p>Telegram ID · {h(obj.get('telegram_id') or '—')}</p></div>
       <label class="check-field"><input type="checkbox" name="owner_export" value="1"{' checked' if obj.get('owner_export') else ''}><span>{h(t('owner_export'))}</span></label>{save}'''
-    who = ' · '.join(x for x in (owner or t('owner_none').strip('— '), obj.get('group_name'), obj.get('comment')) if x)
+    who = ' · '.join(x for x in (owner or t('owner_none').strip('— '), obj.get('group_name') or t('group_none').lower(), obj.get('comment')) if x)
     quota, down, up = int(obj.get('traffic_limit_bytes') or 0), int(obj.get('speed_limit_mbit') or 0), int(obj.get('speed_up_mbit') or 0)
     used = human_size(obj.get('used_bytes',0))
     mbit = lambda n: f'{n} {t("unit_mbit")}' if n else t('row_free')
@@ -238,7 +238,7 @@ def client_forms(request, name, obj, t, lang, opened, warning):
     guard = ('row_off' if obj.get('share_guard') == 'off' else 'row_trusted' if shared.get('trusted') else 'row_shared' if shared.get('at') else 'row_fine')
     limits = f'''<section class="client-policy" data-cp="profile">
       <form method="post" action="/client/{name_url}/policy" class="set-rows">{csrf(request)}<input type="hidden" name="part" value="profile">
-        {row(t('owner'), who, person, 'owner')}</form>
+        {row(t('owner_and_group'), who, person, 'owner')}</form>
       <form method="post" action="/client/{name_url}/policy" class="set-rows is-next">{csrf(request)}<input type="hidden" name="part" value="limits">
         {row(t('row_expires'), utc_when(obj['expires_at'], 'd') if obj.get('expires_at') else t('row_endless'), '<div class="fields-grid">' + expiry_field(obj.get('expires_at') or '', 'policy-expires', lang) + '</div>' + save, 'limits expires')}
         {row(t('traffic'), f'{used} / {human_size(quota)}' if quota else f'{used}, {t("row_nolimit")}', '<div class="fields-grid">' + form_field('quota_gib',gib_format(quota),t('quota'),required=False,field_id='policy-quota') + '</div>' + monthly + f'<p class="info-line">{h(t("policy_note"))}</p>' + save, 'quota')}
@@ -266,22 +266,22 @@ def every_client(request: Request):
     for server in servers:
         try: found += [(server['interface'], c) for c in ctl('list', {'interface': server['interface']}).get('clients', [])]
         except RuntimeError: lost.append(server['interface'])
-    rows, people = '', set()
+    rows, people, groups = '', set(), set()
     for iface, c in found:
         hs = int((c.get('stats') or {}).get('handshake') or 0)
         state = 'disabled' if not c.get('enabled') else 'online' if hs and now - hs <= 180 else 'offline'
         owner = owners.get(c.get('owner_id') or '', '')
-        people.add(owner)
+        people.add(owner); groups.add(c.get('group_name') or '')
         text = ' '.join(x for x in (c['name'], c.get('ip'), c.get('routed_subnets'), c.get('group_name'), owner, c.get('comment')) if x).lower()
         seen = t('chip_disabled_one') if state == 'disabled' else ago_text(lang, now - hs) if hs else t('never')
         group = '<small>' + h(c['group_name']) + '</small>' if c.get('group_name') else ''
-        rows += (f'<li class="{tone(iface)} is-{state}" data-text="{h(text)}" data-state="{state}" data-server="{h(iface)}" data-owner="{h(owner)}">'
+        rows += (f'<li class="{tone(iface)} is-{state}" data-text="{h(text)}" data-state="{state}" data-server="{h(iface)}" data-owner="{h(owner)}" data-group="{h(c.get("group_name") or "")}">'
                  f'<a href="/servers/{h(iface)}/clients/{quote(c["name"], safe="")}"><i aria-hidden="true"></i><b>{h(c["name"])}{group}</b>'
                  f'<span>{h(owner)}</span><span>{h(iface)}</span><code>{h(c.get("ip", ""))}</code><em data-rate="{h(iface)}/{h(c["name"])}">{h(seen)}</em></a></li>')
     counts = {k: len(found) if k == 'all' else rows.count(' data-state="' + k + '"') for k in ('all', 'online', 'offline', 'disabled')}
-    def pick(name, label, options):
+    def pick(name, label, options, empty='owner_none'):
         return (f'<select data-every="{name}" aria-label="{h(t(label))}"><option value="*">{h(t(label))}</option>'
-                + ''.join(f'<option value="{h(x)}">{h(x or t("owner_none"))}</option>' for x in options) + '</select>')
+                + ''.join(f'<option value="{h(x)}">{h(x or t(empty))}</option>' for x in options) + '</select>')
     chips = ''.join(f'<button type="button" class="filter-chip" data-every-state="{k}" aria-pressed="{"true" if k == "all" else "false"}"><span>{h(t("chip_" + k))}</span>'
                     f'<b>{counts[k]}</b></button>' for k in ('all', 'online', 'offline', 'disabled'))
     add = ''
@@ -293,7 +293,7 @@ def every_client(request: Request):
     note = f'<p class="bulk-notice is-warn">{icon("alert",16)}<span>{h(t("every_lost").format(names=", ".join(lost)))}</span></p>' if lost else ''
     body = (f'{people_tabs("clients", t)}{note}<div class="every-tools"><label class="table-search">{icon("search",16)}<input id="every-search" type="search" placeholder="{h(t("search_clients"))}" '
             f'aria-label="{h(t("search_clients"))}"></label><div class="filter-chips" role="group" aria-label="{h(t("status_filters"))}">{chips}</div>'
-            f'{pick("server", "mb_servers", [s["interface"] for s in servers]) if len(servers) > 1 else ""}{pick("owner", "every_owners", sorted(people, key=lambda x: (not x, x.lower()))) if len(people) > 1 else ""}</div>'
+            f'{pick("server", "mb_servers", [s["interface"] for s in servers]) if len(servers) > 1 else ""}{pick("owner", "every_owners", sorted(people, key=lambda x: (not x, x.lower()))) if len(people) > 1 else ""}{pick("group", "group_all", sorted(groups, key=lambda x: (not x, x.lower())), "group_none") if any(groups) else ""}</div>'
             f'<ul class="every-list" id="every-list" data-mbit="{h(t("unit_mbit"))}" data-gbit="{h(t("unit_gbit"))}">{rows}</ul>'
             f'<p class="every-none" id="every-none"{" hidden" if found else ""}>{h(t("no_clients" if not found else "mb_noresults"))}</p>'
             f'<p class="info-line">{h(t("every_bulk"))}</p>')
@@ -301,5 +301,5 @@ def every_client(request: Request):
 
 
 def people_tabs(view, t):
-    links = ''.join(f'<a class="server-tab{" active" if key == view else ""}" href="/{key}"{" aria-current=page" if key == view else ""}>{h(t(key))}</a>' for key in ('clients', 'owners'))
+    links = ''.join(f'<a class="server-tab{" active" if key == view else ""}" href="/{key}"{" aria-current=page" if key == view else ""}>{h(t(key))}</a>' for key in ('clients', 'groups', 'owners'))
     return f'<nav class="server-tabs" aria-label="{h(t("clients"))}">{links}</nav>'

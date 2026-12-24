@@ -177,6 +177,8 @@ A country list can be longer than apps and QR codes can take: the exact “every
 
 ## Groups, filters, actions on the selected clients and CSV
 
+Since 1.26 groups are managed on **Clients → Groups**: create a group in advance, rename it, delete it and tick who is in it, over all servers at once. A client is in one group only. An empty group stays in the list and goes into the backup. When a group is deleted, its clients go on working without a group. Planned work, the report on link quality and the reminder pause in Telegram follow a rename. A group that the report is about cannot be deleted until another one is chosen there.
+
 A client can have a **group** (“office”, “family”, …): set it in the creation form, on the client page, or for the selected clients with the **Group** button. The group is shown next to the name. Above the list there are the chips All, Online, Offline and Off, a group filter (including “No group”) and a flag filter: expires within 3 days, needs a new configuration, routers with a subscription, with a Telegram owner. The search also looks at the group and the comment. “Select all” selects only the visible rows, so a group can be filtered and then extended, switched off or reconfigured at once.
 
 Select clients in the list and the buttons **Enable**, **Disable**, **Extend**, **Quota**, **Group**, **Extra lines** and **Delete selected** appear above the table. Extending counts from the current expiry, or from today for expired clients; clients without expiry do not change. Clients disabled by expiry or quota come back on their own after an extension or a new quota. A report stays above the list: how many clients changed, who was skipped and why (already in that state, expired, quota used up, no expiry).

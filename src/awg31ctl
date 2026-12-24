@@ -2638,6 +2638,17 @@ def owner_enforce(con, blocked, now=None):
     return off, on
 
 
+def group_move(con):
+    '''1.26, awg31mgr after a group was renamed or deleted: its clients here take the new name, or none.'''
+    data = read_json()
+    old, new = valid_group(data.get('from')), valid_group(data.get('to'))
+    if not old: raise ValueError('Группа не найдена')
+    moved = con.execute('UPDATE clients SET group_name=? WHERE group_name=?', (new, old)).rowcount
+    if new: con.execute("UPDATE monitor_work SET label=? WHERE scope='group' AND label=?", (new, old))
+    con.commit()
+    return {'ok': True, 'moved': moved}
+
+
 def owner_sync(con):
     '''awg31mgr after an owner changed: links, the mirrored Telegram ID, removals and the shared limits.'''
     data = read_json()
@@ -7416,7 +7427,7 @@ def main():
     if len(sys.argv) != 2 or sys.argv[1] not in ('init','status','list','add','download','enable','disable','delete','delete-batch','client-network','client-extra','client-policy','settings','sample','history','add-batch','sessions',
                                                     'client-rename','client-rekey','client-batch','client-invite','invite-redeem',
                                                     'sub-token','sub-fetch','rotate','rotate-schedule','mask-apply','probe',
-                                                    'client-export','client-import','client-adopt','watch-set','owner-sync','import-batch','client-history','analytics','history-clean','access-live','access-apply','insight','world',
+                                                    'client-export','client-import','client-adopt','watch-set','owner-sync','group-move','import-batch','client-history','analytics','history-clean','access-live','access-apply','insight','world',
                                                     'once-link','once-fetch','db-maintain','metrics',
                                                     'client-routing','routing-refresh','share-set','routing-check',
                                                     'routing-templates','routing-batch','routing-services','overview','reserve-ips','monitor-set','client-check','client-mtu','client-network-preview','server-file'):
@@ -7521,6 +7532,7 @@ def main():
                     request = read_json()
                     blocked = request.get('owners_blocked')
                     result = sample_usage(con, owners_blocked=blocked if isinstance(blocked, dict) else None)
+                elif op == 'group-move': result = group_move(con)
                 elif op == 'owner-sync': result = owner_sync(con)
                 elif op == 'import-batch': result = import_batch(con)
                 elif op == 'history': result = traffic_history(con,read_json())

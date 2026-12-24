@@ -8,9 +8,18 @@ LAST_TOTP_STEP = [0]
 LAST_TOTP_STEPS = {}
 
 
-def known_groups(request):
-    try: return [c.get('group_name', '') for c in control(request, 'list').get('clients', [])]
-    except RuntimeError: return []
+def known_groups(used=()):
+    """The groups to choose from: all of them, on every server, and those the page already knows."""
+    return sorted({g for g in (*groups_all().get('groups', []), *used) if g}, key=lambda x: (x.casefold(), x))
+
+
+def chosen_group(form):
+    """1.26: an existing group, none, or ("+") the name written beside the list. An older form sends the name itself."""
+    name = str(form.get('group', ''))
+    if name == '+':
+        name = ' '.join(str(form.get('group_new', '')).split())
+        if not name: raise HTTPException(422, detail='Enter the name of the new group')
+    return ' '.join(name.split())[:64]
 
 
 def policy_extras(form):
@@ -24,14 +33,17 @@ def policy_extras(form):
     upload = mbit('speed_up_mbit') if 'speed_up_mbit' in form else speed
     return {'speed_limit_mbit': speed, 'speed_up_mbit': upload,
             'quota_period': 'monthly' if form.get('quota_monthly') == '1' else '',
-            'group': ' '.join(str(form.get('group', '')).split())[:64]}
+            'group': chosen_group(form)}
 
 
 def group_field(value, prefix, lang, groups=()):
-    options = ''.join(f'<option value="{h(g)}">' for g in sorted(set(groups)) if g)
-    return (f'<label class="field" for="{prefix}-group"><span>{h(tr(lang, "group"))}</span>'
-            f'<input id="{prefix}-group" name="group" value="{h(value)}" maxlength="32" list="{prefix}-groups" autocomplete="off">'
-            f'<datalist id="{prefix}-groups">{options}</datalist><small>{h(tr(lang, "group_hint"))}</small></label>')
+    t = lambda key: h(tr(lang, key))
+    options = ''.join(f'<option value="{h(g)}"{" selected" if g == value else ""}>{h(g)}</option>' for g in sorted({*groups, value} - {''}, key=lambda x: (x.casefold(), x)))
+    return (f'<div class="group-pick" data-group-pick><label class="field" for="{prefix}-group"><span>{t("group")}</span>'
+            f'<select id="{prefix}-group" name="group"><option value="">{t("group_none")}</option>{options}<option value="+">{t("group_new")}</option></select>'
+            f'<small>{t("group_hint")} <a href="/groups">{t("groups_manage")}</a></small></label>'
+            f'<label class="field group-new" for="{prefix}-group-new"><span>{t("group_name")}</span>'
+            f'<input id="{prefix}-group-new" name="group_new" maxlength="32" autocomplete="off"></label></div>')
 
 
 def policy_extra_fields(obj, prefix, include_group=True):
@@ -308,7 +320,8 @@ def server_content(request: Request, section: str = 'overview'):
     running = bool(state['running'])
     state_pill = ('running' if running else 'stopped')
     clients_all = state.get('clients', [])
-    groups_all = [c.get('group_name') or '' for c in clients_all]
+    groups_used = [c.get('group_name') or '' for c in clients_all]
+    groups_known = known_groups(groups_used) if is_admin(request) and section == 'clients' else groups_used
     now = time.time()
     now_ts = int(now)
     soon = datetime.fromtimestamp(now + 3 * 86400, timezone.utc).isoformat()
@@ -486,7 +499,7 @@ def server_content(request: Request, section: str = 'overview'):
         <div class="table-tools"><label class="table-search">{icon('search',16)}<input id="client-search" type="search" placeholder="{h(t('search_clients'))}" aria-label="{h(t('search_clients'))}"></label>
         <div class="filter-chips" role="group" aria-label="{h(t('status_filters'))}">{chips}</div>
         <div class="table-tools-more"><label class="table-filter"><span class="sr-only">{h(t('group'))}</span><select id="client-group-filter" aria-label="{h(t('group'))}">
-          <option value="*">{h(t('group_all'))}</option>{''.join(f'<option value="{h(g)}">{h(g)}</option>' for g in sorted(set(groups_all)) if g)}
+          <option value="*">{h(t('group_all'))}</option>{''.join(f'<option value="{h(g)}">{h(g)}</option>' for g in sorted(set(groups_used)) if g)}
           <option value="">{h(t('group_none'))}</option></select></label>
         <label class="table-filter"><span class="sr-only">{h(t('filter_state'))}</span><select id="client-state-filter" aria-label="{h(t('filter_state'))}">
           {''.join(f'<option value="{key}">{h(t("filter_" + (key or "all")))}</option>' for key in ('', 'expiring', 'stale', 'quota_near', 'quota', 'expired', 'recent', 'sub', 'owner', 'schedule', 'routing', 'shared'))}
@@ -537,7 +550,7 @@ def server_content(request: Request, section: str = 'overview'):
               {expiry_field('', 'new-expires', lang)}
               {form_field('quota_gib','0',t('quota'),required=False,field_id='new-quota')}
               {owner_select(owners_known, '', 'new-owner', lang)}
-              {policy_extra_fields({'_lang':lang, '_groups':groups_all}, 'new')}
+              {policy_extra_fields({'_lang':lang, '_groups':groups_known}, 'new')}
             </div>
             <label class="check-field"><input type="checkbox" name="owner_export" value="1"><span>{h(t('owner_export'))}</span></label>
             {cps_block('new', *mask_defaults(state), lang)}
@@ -583,7 +596,7 @@ def server_content(request: Request, section: str = 'overview'):
           <form class="add-client-form" method="post" action="/servers/{h(state['interface'])}/clients/bulk-action" data-bulk-names>{csrf(request)}
           <input type="hidden" name="action" value="group">
           <p class="bulk-extra-count mono" data-bulk-names-count></p>
-          {group_field('', 'bulk', lang, groups_all)}
+          {group_field('', 'bulk', lang, groups_known)}
           <p class="info-line">{h(t('bulk_group_hint'))}</p>
           <div class="modal-footer"><button class="btn btn-primary" type="submit">{icon('check',16)}{h(t('bulk_apply'))}</button></div>
           </form></div>
@@ -638,7 +651,7 @@ def server_content(request: Request, section: str = 'overview'):
             {form_field('start','1',t('batch_start'),field_id='batch-start')}
             {expiry_field('', 'batch-expires', lang)}
             {form_field('quota_gib','0',t('quota'),required=False,field_id='batch-quota')}
-            {policy_extra_fields({'_lang':lang, '_groups':groups_all}, 'batch')}
+            {policy_extra_fields({'_lang':lang, '_groups':groups_known}, 'batch')}
           </div>
           <div class="modal-footer"><button class="btn btn-primary" type="submit">{icon('download',16)}{h(t('batch_create'))}</button></div>
           </form>

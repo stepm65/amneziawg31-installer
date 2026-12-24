@@ -38,7 +38,7 @@ VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_adde
                'mask_profile_applied', 'subscription_created', 'subscription_revoked', 'once_link_created', 'once_link_revoked', 'once_link_used', 'packet_probe',
                'client_moved', 'server_silent', 'server_back',
                'monitor_changed', 'network_alert', 'mon_down', 'mon_back', 'mon_poor', 'mon_ip',
-               'owner_created', 'owner_changed', 'owner_deleted', 'owner_blocked', 'owner_unblocked', 'clients_imported',
+               'owner_created', 'owner_changed', 'owner_deleted', 'group_created', 'group_renamed', 'group_deleted', 'group_members_changed', 'owner_blocked', 'owner_unblocked', 'clients_imported',
                'access_policy_changed', 'action_confirmed', 'confirm_blocked',
                'snapshot_deleted', 'account_created', 'account_changed', 'account_deleted', 'session_ended',
                'passkey_added', 'passkey_deleted', 'backup_verified', 'backup_verify_failed', 'databases_compacted',
@@ -3726,6 +3726,8 @@ def _owners_open():
     if fresh: os.chmod(path,0o600)
     con.execute(_OWNERS_SCHEMA)
     con.execute('CREATE UNIQUE INDEX IF NOT EXISTS owners_name ON owners(name COLLATE NOCASE)')
+    # 1.26: groups an administrator made; they stay while they have no clients. Here, so that every backup has them.
+    con.execute("CREATE TABLE IF NOT EXISTS client_groups(name TEXT PRIMARY KEY, created_at TEXT NOT NULL DEFAULT '')")
     return con, fresh
 
 
@@ -3963,6 +3965,108 @@ def owner_delete(manager, data):
     audit({'event':'owner_deleted','target':f'{row["name"]} ({owner_id})'[:120]})
     _owner_audit_changes(results)
     return {'ok':True,'id':owner_id}
+
+
+# ------------------------------------------------------------------ 1.26: client groups
+GROUPS_MAX=200
+
+
+def _group_name(raw):
+    """The same rules as in awg31ctl (valid_group); "+" is the forms' own word for "a new group"."""
+    name=' '.join(str(raw or '').split())
+    if not 1<=len(name)<=32 or name=='+' or any(ord(c)<32 or c in '<>"\'`;' for c in name):
+        raise ValueError('Имя группы: от 1 до 32 символов, без < > " \' ` ;')
+    return name
+
+
+def _group_clients(manager):
+    found=[]
+    for iface in manager.interfaces():
+        try:
+            with sqlite3.connect(f'file:{manager.db_path(iface)}?mode=ro',uri=True,timeout=10) as con:
+                if 'group_name' not in {row[1] for row in con.execute('PRAGMA table_info(clients)')}: continue
+                found+=[{'interface':iface,'name':name,'group':group,'enabled':bool(enabled),'last_handshake':int(seen or 0)}
+                        for name,group,enabled,seen in con.execute('SELECT name,group_name,enabled,last_handshake FROM clients ORDER BY created_at,name')]
+        except sqlite3.Error:
+            continue
+    return found
+
+
+def _groups_made():
+    if not owners_db().exists(): return set()
+    con,_=_owners_open()
+    try: return {row['name'] for row in con.execute('SELECT name FROM client_groups')}
+    finally: con.close()
+
+
+def groups_list(manager):
+    """Every group: the ones made here, with or without clients, and any name that a client carries."""
+    clients=_group_clients(manager)
+    names=_groups_made()|{c['group'] for c in clients if c['group']}
+    return {'groups':sorted(names,key=lambda x:(x.casefold(),x)),'clients':clients}
+
+
+def _group_in_bot(old, new=''):
+    """The bot's report and pause name a group: they follow a rename. Returns whether the report is about this group."""
+    file=bot_config_file()
+    try: config=json.loads(file.read_text())
+    except (OSError,ValueError): return False
+    report=config.get('quality') if isinstance(config.get('quality'),dict) else {}
+    pause=(config.get('monitor_options') or {}).get('mute') or {}
+    used=report.get('group')==old
+    paused=pause.get('scope')=='group' and pause.get('name')==old
+    if new and (used or paused):
+        if used: report['group']=new
+        if paused: pause['name']=new
+        _bot_config_write(file,config)
+        subprocess.run(['systemctl','try-restart','awg31-bot.service'],capture_output=True,timeout=30,check=False)
+    return used
+
+
+def group_set(manager, data):
+    """create, rename, delete, or members (add and remove: clients as {"interface","name"})."""
+    action=data.get('action'); name=_group_name(data.get('name'))
+    if action not in ('create','rename','delete','members'): raise ValueError('Invalid group action')
+    with _OwnersLock():
+        clients=_group_clients(manager); made=_groups_made()
+        known=made|{c['group'] for c in clients if c['group']}
+        if action!='create' and name not in known: raise ValueError('Группа не найдена')
+        new=_group_name(data.get('new_name')) if action=='rename' else name
+        if action=='create' or new!=name:
+            if any(new.casefold()==g.casefold() and not (action=='rename' and g==name) for g in known): raise ValueError('Группа с таким именем уже есть')
+            if action=='create' and len(known)>=GROUPS_MAX: raise ValueError('Слишком много групп')
+        if action=='delete' and _group_in_bot(name): raise ValueError('По этой группе приходит отчёт о качестве связи. Сначала выберите в нём другую группу')
+        add,remove=[],[]
+        if action=='members':
+            here={(c['interface'],c['name']):c['group'] for c in clients}
+            def chosen(key):
+                rows=data.get(key) or []
+                if not isinstance(rows,list) or len(rows)>5000: raise ValueError('Invalid client selection')
+                return [(str(r.get('interface','')),str(r.get('name',''))) for r in rows if isinstance(r,dict)]
+            # What somebody else changed meanwhile stays: only clients that are still there, and still in this group, are touched.
+            add=[x for x in dict.fromkeys(chosen('add')) if x in here and here[x]!=name]
+            remove=[x for x in dict.fromkeys(chosen('remove')) if here.get(x)==name]
+        con,_=_owners_open()
+        try:
+            now=datetime.now(timezone.utc).isoformat(timespec='seconds')
+            if action=='delete': con.execute('DELETE FROM client_groups WHERE name=?',(name,))
+            else:
+                if action=='rename': con.execute('DELETE FROM client_groups WHERE name=?',(name,))
+                con.execute('INSERT OR IGNORE INTO client_groups VALUES (?,?)',(new,now))      # a group somebody takes care of stays when it is empty
+            con.commit()
+        finally: con.close()
+        if action=='delete' or new!=name:
+            for iface in manager.interfaces(): manager.child(iface,'group-move',{'from':name,'to':'' if action=='delete' else new})
+        for picked,group in ((add,name),(remove,'')):
+            for iface in dict.fromkeys(i for i,_ in picked):
+                names=[n for i,n in picked if i==iface]
+                for start in range(0,len(names),256): manager.child(iface,'client-batch',{'names':names[start:start+256],'action':'group','group':group})
+        if new!=name: _group_in_bot(name,new)
+    if action=='create': audit({'event':'group_created','target':name})
+    elif action=='rename' and new!=name: audit({'event':'group_renamed','target':f'{name} -> {new}'})
+    elif action=='delete': audit({'event':'group_deleted','target':name})
+    elif add or remove: audit({'event':'group_members_changed','target':f'{name}: +{len(add)} -{len(remove)}'})
+    return {'ok':True,'name':new,'added':len(add),'removed':len(remove)}
 
 
 def owner_get(owner_id):

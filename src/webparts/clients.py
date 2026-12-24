@@ -195,9 +195,9 @@ async def policy_update(request: Request, name: str, interface: str = ''):
     if part != 'limits':
         payload.update(comment=str(form.get('comment','')), **owner_choice(form),
                        owner_export=form.get('owner_export')=='1',
-                       group=' '.join(str(form.get('group','')).split())[:64])
+                       group=chosen_group(form))
     if part != 'profile':
-        limits = policy_extras(form)
+        limits = policy_extras({k:v for k,v in form.items() if k not in ('group','group_new')})
         limits.pop('group')
         payload.update(expires_at=str(form.get('expires_at','')),
                        traffic_limit_bytes=gib_bytes(form.get('quota_gib','0')), **limits)
@@ -471,7 +471,7 @@ async def clients_bulk_action(request: Request, interface: str = ''):
     if action == 'limit':
         payload['traffic_limit_bytes'] = gib_bytes(form.get('quota_gib', '0'))
     if action == 'group':
-        payload['group'] = ' '.join(str(form.get('group', '')).split())[:64]
+        payload['group'] = chosen_group(form)
     if action == 'owner':
         payload.update(owner_choice({'owner_id': form.get('owner_id', '')}))
     try: result = control(request, 'client-batch', payload)

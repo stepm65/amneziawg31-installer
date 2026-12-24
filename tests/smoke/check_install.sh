@@ -755,6 +755,14 @@ panel_mgr owners </dev/null | python3 -c 'import json,sys; o=json.load(sys.stdin
 echo "{\"id\":\"$owner\"}" | panel_mgr owner-delete >/dev/null
 "$MGR" list <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; c={x["name"]:x for x in json.load(sys.stdin)["clients"]}["own-a"]; assert c["owner_id"]=="" and c["enabled"], c'
 echo '{"interface":"awg0","name":"own-a"}' | "$MGR" delete >/dev/null
+# Client groups (1.26): made empty, filled, renamed and deleted by the panel's user.
+echo '{"action":"create","name":"Smoke office"}' | panel_mgr group-set >/dev/null || fail 'a group was not created'
+echo '{"action":"members","name":"Smoke office","add":[{"interface":"awg0","name":"team-03"}]}' | panel_mgr group-set >/dev/null
+echo '{"action":"rename","name":"Smoke office","new_name":"Smoke home"}' | panel_mgr group-set >/dev/null
+panel_mgr groups </dev/null | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["groups"]==["Smoke home"] and [c["name"] for c in r["clients"] if c["group"]=="Smoke home"]==["team-03"], r' \
+  || fail 'the group did not keep its client after a rename'
+echo '{"action":"delete","name":"Smoke home"}' | panel_mgr group-set >/dev/null
+panel_mgr groups </dev/null | grep -q '"groups": \[\]' || fail 'the group was not deleted'
 # Clients from another panel (0.21): a wg-easy 14 file and a plain .conf, from the console.
 imp_dir="$(mktemp -d)"
 imp_priv="$(awg genkey)"; imp_pub="$(printf '%s' "$imp_priv" | awg pubkey)"

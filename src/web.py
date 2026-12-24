@@ -218,7 +218,7 @@ TG_EVENT_GROUPS = (
 TG_THRESHOLD_EVENTS = ('cpu', 'memory', 'disk')
 TG_SCHEDULES = (('0 * * * *', 'tg_s_hourly'), ('0 */6 * * *', 'tg_s_6h'), ('0 */12 * * *', 'tg_s_12h'),
                 ('0 9 * * *', 'tg_s_daily9'), ('0 21 * * *', 'tg_s_daily21'), ('0 9 * * 1', 'tg_s_weekly'))
-READ_ONLY_OPS = frozenset({'servers', 'list', 'owners', 'status', 'diagnostics', 'history', 'host-history', 'backup-list',
+READ_ONLY_OPS = frozenset({'servers', 'list', 'owners', 'groups', 'status', 'diagnostics', 'history', 'host-history', 'backup-list',
                            'backup-policy', 'backup-encryption', 'backup-remote', 'telegram-status', 'audit-list',
                            'audit-search', 'logging-status', 'logs-read', 'sessions', 'db-status', 'metrics',
                            'geo-status', 'profile-undo-info', 'client-check', 'client-network-preview', 'port-status', 'analytics', 'access-live', 'insight', 'world',
@@ -592,7 +592,7 @@ def page(title, content, request, *, heading_action=''):
         active = ((href == '/' and path == '/') or (nav_key == 'servers' and path.startswith(('/servers','/server/')) and '/clients/' not in path)
                   or (nav_key == 'maintenance' and path.startswith('/maintenance'))
                   or (nav_key == 'monitor' and path == '/monitor') or
-                  (nav_key == 'clients' and (path.startswith(('/owners','/client')) or '/clients/' in path)))
+                  (nav_key == 'clients' and (path.startswith(('/owners','/client','/groups')) or '/clients/' in path)))
         # 1.24: a dot for a new version, now on the section that installs it.
         news = f' data-has-news aria-label="{h(label)}: {h(t("nav_news"))}"' if nav_key == 'maintenance' and is_admin(request) and newer_release() else ''
         return (f'<a class="side-link{" side-active" if active else ""}" href="{h(href)}" '
@@ -732,7 +732,7 @@ def javascript():
 
 # 1.0.3: the pages and routes live in webparts/*.py. They run here, in this module's namespace and in
 # this order (routes are matched in the order they are added), exactly as if they were written below.
-PARTS = ('zone', 'telemetry', 'signin', 'access', 'servers', 'home', 'clients', 'workspace', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs', 'rivers', 'finder')
+PARTS = ('zone', 'telemetry', 'signin', 'access', 'servers', 'home', 'clients', 'workspace', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs', 'rivers', 'finder', 'groups')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('webparts') / f'{_part}.py'
     exec(compile(_path.read_text(encoding='utf-8'), str(_path), 'exec'), globals())

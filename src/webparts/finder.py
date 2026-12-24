@@ -40,6 +40,8 @@ def finder_items(request):
     named('home_load', t('nav_overview'), '/?view=load', 'fd_w_load')
     named('wm_title', t('nav_servers'), '/servers?view=map')
     named('owners', '', '/owners')
+    named('groups', '', '/groups')
+    for name in groups_all().get('groups', []): add(name, t('group').lower(), '/clients?group=' + quote(name, safe=''))
     if admin:
         for key in ('overview', 'incidents', 'pairs', 'sites', 'reports', 'work', 'policy', 'service'):
             named('nx_' + key if key in ('pairs', 'sites') else 'mb_' + key, t('nav_monitoring'), '/monitor?view=' + key, 'fd_w_policy' if key == 'policy' else '')
