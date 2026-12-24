@@ -739,6 +739,14 @@ def server_content(request: Request, section: str = 'overview'):
     return page(section_titles[section], section_html, request)
 
 
+def servers_text(n, ru):
+    """«1 сервер», «4 сервера», «11 серверов»; "1 server", "4 servers"."""
+    if not ru:
+        return f'{n} server' + ('' if n == 1 else 's')
+    few = n % 10 in (2, 3, 4) and n % 100 not in (12, 13, 14)
+    return f'{n} ' + ('сервер' if n % 10 == 1 and n % 100 != 11 else 'сервера' if few else 'серверов')
+
+
 @app.get('/servers')
 def servers_page(request: Request):
     require_auth(request)
@@ -922,7 +930,7 @@ def infrastructure_overview(request: Request):
     if not servers:instance_cards.append('<div class="infra-empty">'+h('Серверов пока нет' if ru else 'No servers yet')+'</div>')
     content=f'''<div class="infrastructure-dashboard" data-dashboard="host">
        {host}<div class="infra-section-head instances-title"><div><h2>{'Экземпляры AWG' if ru else 'AWG instances'}</h2>
-         <span>{len(servers)} {'серверов' if ru else 'servers'}</span></div>
+         <span>{servers_text(len(servers), ru)}</span></div>
          <a class="quiet-link" href="/servers">{'Управление серверами' if ru else 'Manage servers'}{icon('chevron-right',16)}</a></div>
        <div class="instance-dash-grid">{''.join(instance_cards)}</div>
        </div>'''
