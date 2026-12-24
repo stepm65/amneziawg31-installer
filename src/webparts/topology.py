@@ -6,6 +6,12 @@ TM_ORDER = ('down', 'lan', 'poor', 'unknown', 'work', 'ok', 'online', 'offline',
 TM_TROUBLE = ('down', 'lan', 'poor')
 
 
+def tm_refresh(tt, mark):
+    """How often a map asks for fresh numbers; panel.js keeps the choice for both maps."""
+    options = ''.join(f'<option value="{n}"{" selected" if n == 30 else ""}>{h(tt("off") if not n else tt("sec").format(n=n))}</option>' for n in (0, 15, 30, 60, 300))
+    return f'<label>{h(tt("refresh"))}<select {mark}>{options}</select></label>'
+
+
 def tm_t(request):
     return lambda key: tr(lang_of(request), 'tm_' + key).replace('{tz}', zone_mark())
 
@@ -220,9 +226,8 @@ def tm_map(request, state, model, tt, route):
     cards = ''.join(f'<template data-tm-card="{h(x["name"])}">{tm_card(request, x, model, tt)}</template>' for x in keep)
     picked = request.query_params.get('client', '')[:32]
     legend = ''.join(f'<span><i class="tm-b-{tone}"></i>{h(tt("l_" + tone))}</span>' for tone in ('ok', 'poor', 'down', 'unknown', *(['pair'] if model['pairs'] else [])))
-    refresh = ''.join(f'<option value="{n}"{" selected" if n == 30 else ""}>{h(tt("off") if not n else f"{n} s")}</option>' for n in (0, 15, 30, 60, 300))
     def tool(key, label): return f'<button type="button" class="icon-btn" data-tm-zoom="{key}" aria-label="{h(tt("z_" + key))}" title="{h(tt("z_" + key))}">{label}</button>'
-    foot = (f'<div class="tm-foot"><div class="tm-legend">{legend}</div><div class="tm-right"><label>{h(tt("refresh"))}<select data-tm-refresh>{refresh}</select></label>'
+    foot = (f'<div class="tm-foot"><div class="tm-legend">{legend}</div><div class="tm-right">{tm_refresh(tt, "data-tm-refresh")}'
             f'{tool("minus", "−")}<output data-tm-scale>100 %</output>{tool("plus", "+")}{tool("fit", icon("network",16))}'
             f'<button type="button" class="btn btn-secondary btn-small" data-tm-full>{h(tr(lang_of(request), "map_fullscreen"))}</button></div></div>')
     side = (f'<div data-tm-panel="info">{tm_summary(state, model, tt)}</div>' + (f'<div data-tm-panel="route" hidden>{tm_route(request, state, model, tt)}</div>' if is_admin(request) else ''))

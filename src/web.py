@@ -599,8 +599,9 @@ def page(title, content, request, *, heading_action=''):
     active_metadata = None
     if authenticated:
         t = lambda key: tr(lang,key)
-        nav_toggle = (f'<button type="button" id="mobile-nav-toggle" class="icon-btn mobile-menu-toggle" '
-                      f'aria-label="{h(t("nav_toggle"))}" aria-expanded="false" '
+        news = bool(newer_release())                                  # 1.24: a dot, as the sidebar is folded away on a phone
+        nav_toggle = (f'<button type="button" id="mobile-nav-toggle" class="icon-btn mobile-menu-toggle{" has-news" if news else ""}" '
+                      f'aria-label="{h(t("nav_toggle_news" if news else "nav_toggle"))}" data-news="{h(t("nav_toggle_news"))}" aria-expanded="false" '
                       f'aria-controls="app-sidebar">{icon("menu",22)}</button>')
         available = server_list()
         for server in available:

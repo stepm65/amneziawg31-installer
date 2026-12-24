@@ -3,6 +3,11 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.24.0] — 2026-12-24
+
+- **The map of all servers refreshes itself:** every 30 seconds or at another interval, or by hand. The picked server, the scroll position and a half-typed search stay. The map does not change while a route is being looked for. The choice is shared with the map of one server.
+- **A phone shows that a new version is out:** the menu button gets a dot. Before, only a line inside the menu said so.
+
 ## [1.23.0] — 2026-12-24
 
 **A security release.** Update if the server has other users: a flaw that could give them root during `sudo awg31 update` is fixed.

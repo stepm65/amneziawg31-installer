@@ -309,8 +309,9 @@ def wm_map(request, servers, wt, tt):
     failed = [s['iface'] for s in servers if s['failed']]
     note = mb_div('cp-notice cp-error', h(wt('nodatafrom', names=', '.join(failed)))) if failed else ''
     board = wm_board(request, shown, clashes, hot, stop, wt, tt) if shown else mb_div('wm-pan mb-box', h(wt('nothing') if filtered else tt('none')))
-    return note + (f'<section class="card mb-card tm an" id="wm"><div class="an-bar">{form}{mb_div("nx-actions", right)}</div>'
-                   f'<div class="tm-wrap">{board}<aside class="tm-side"><div class="mb-stack">{side}</div></aside></div>{legend}</section>')
+    return f'<div data-wm-note>{note}</div>' + (f'<section class="card mb-card tm an" id="wm"><div class="an-bar">{form}{mb_div("nx-actions", right)}</div>'
+                   f'<div class="tm-wrap">{board}<aside class="tm-side"><div class="mb-stack">{side}</div></aside></div>'
+                   f'<div class="tm-foot">{legend}<div class="tm-right"><span class="wm-stale" role="status" data-wm-stale="{h(wt("stale"))}"></span>{"" if routing else tm_refresh(tt, "data-wm-refresh")}</div></div></section>')
 
 
 def wm_access(request, servers, wt):

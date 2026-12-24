@@ -4170,6 +4170,33 @@ const awgChart = {
   if (root.dataset.route === '1' && route) { toggleRoute(true); }
 })();
 
+// 1.24: the map of every server takes fresh numbers by itself; the place, the choice and a half-typed search stay.
+{
+  const root = document.getElementById('wm'), every = root?.querySelector('[data-wm-refresh]');
+  if (every) {
+    const key = 'awg31.map.refresh', stale = root.querySelector('[data-wm-stale]');
+    let timer = 0, busy = false;
+    const reload = async () => {
+      if (busy || document.hidden || document.querySelector('dialog[open]') || root.querySelector('.tm-wrap :focus-visible')) return;
+      busy = true;
+      try {
+        const reply = await fetch(location.href, {cache: 'no-store', automatic: true});
+        const next = new DOMParser().parseFromString(await reply.text(), 'text/html');
+        if (!reply.ok || !next.querySelector('#wm .tm-wrap')) throw new Error();
+        if (root.querySelector('.tm-wrap :focus-visible')) return;
+        const spots = ['.wm-pan', '.tm-side'].map((s) => [s, root.querySelector(s).scrollLeft, root.querySelector(s).scrollTop]);
+        for (const part of ['#wm .tm-wrap', '#wm .tm-legend', '[data-wm-note]']) document.querySelector(part).replaceWith(document.adoptNode(next.querySelector(part)));
+        for (const [s, x, y] of spots) root.querySelector(s).scrollTo(x, y);
+        stale.textContent = '';
+      } catch { stale.textContent = stale.dataset.wmStale; } finally { busy = false; }
+    };
+    const start = () => { clearInterval(timer); if (Number(every.value)) timer = setInterval(reload, Number(every.value) * 1000); };
+    try { const kept = localStorage.getItem(key); if (kept && [...every.options].some((o) => o.value === kept)) every.value = kept; } catch { /* default */ }
+    every.addEventListener('change', () => { try { localStorage.setItem(key, every.value); } catch { /* not kept */ } start(); });
+    start();
+  }
+}
+
 // 1.19: filters of the analytics pages apply as soon as they change.
 for (const form of document.querySelectorAll('form[data-auto]')) form.addEventListener('change', (event) => { if (!event.target.matches('[data-logs-auto]')) form.requestSubmit(); });
 
@@ -4187,6 +4214,8 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
       if (data.html) {
         foot.prepend(...new DOMParser().parseFromString(data.html, 'text/html').body.childNodes);
         foot.classList.add('has-update');
+        const menu = document.getElementById('mobile-nav-toggle');
+        if (menu) { menu.classList.add('has-news'); menu.setAttribute('aria-label', menu.dataset.news); }
       } else if (data.busy && ++tries < 12) setTimeout(ask, 2000);
     } catch { /* the next page asks again */ }
   };
