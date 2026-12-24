@@ -3,6 +3,14 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.25.0] — 2026-12-24
+
+- **Backups can be sealed with a key instead of a passphrase.** The server keeps a key that can only encrypt, and the file you hold opens the backups. Even somebody who broke into the server cannot read copies kept elsewhere. If the key file is lost, nobody can open the backups.
+- It is turned on in two steps in Maintenance → Backups → Encryption and off-site: download the key, then choose the saved file. This shows the panel that you have it. Backups on the server are sealed again, and the passphrase is removed from it.
+- To check, upload or restore such a backup, the panel asks for the key file. It is used once and does not stay on the server. The backup also opens without the panel, with plain gpg.
+- From the console: `sudo awg31 backup-encryption key`, and `--key FILE` for `restore-check` and `restore`.
+- Encryption with a passphrase stays and works as before.
+
 ## [1.24.0] — 2026-12-24
 
 - **The map of all servers refreshes itself:** every 30 seconds or at another interval, or by hand. The picked server, the scroll position and a half-typed search stay. The map does not change while a route is being looked for. The choice is shared with the map of one server.

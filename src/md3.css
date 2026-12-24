@@ -3272,6 +3272,22 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .wm-stale {color:#f3a08f}
 [data-wm-note]:empty {display:none}
 
+/* 1.25: a key for the backups, in two steps with their buttons on the right. */
+.backup-key-panel .info-line {margin:0 0 14px}
+.backup-key-steps {margin:0;padding:0;list-style:none;counter-reset:step;display:grid;gap:12px}
+.backup-key-steps > li {counter-increment:step;display:flex;align-items:center;gap:16px;padding:16px;border:1px solid #2a3038;border-radius:14px}
+.backup-key-steps > li::before {content:counter(step);flex:none;width:30px;height:30px;display:grid;place-items:center;border-radius:50%;background:rgba(248,180,68,.14);color:#f8b444;font-weight:700}
+.backup-key-steps div {flex:1;min-width:0}
+.backup-key-steps p {margin:4px 0 0;font-size:14px;line-height:1.5;color:#aeb6bf}
+.backup-key-steps form {margin:0;display:flex;align-items:center;gap:16px}
+.backup-key-steps li:last-child form {flex:1;min-width:0}
+.backup-key-steps .btn {flex:none}
+.key-drop {display:flex;align-items:center;justify-content:flex-start;gap:10px;padding:12px 14px;border-radius:12px}
+.backup-key-steps .key-drop {margin-top:12px}
+.restore-key {margin:14px 0;display:grid;gap:7px}
+.restore-key small {color:#aeb6bf;font-size:13px;overflow-wrap:anywhere}
+@media (max-width:680px) {.backup-key-steps {grid-template-columns:minmax(0,1fr)} .backup-key-steps > li {flex-wrap:wrap;align-items:flex-start;gap:12px;padding:14px} .backup-key-steps > li > div {flex-basis:calc(100% - 42px)} .backup-key-steps form {flex-wrap:wrap;gap:12px} .backup-key-steps > li:first-child form {margin-left:auto} .backup-key-steps li:last-child form {flex-basis:calc(100% - 42px)} .backup-key-steps form > div {flex-basis:100%} .backup-key-steps .btn {margin-left:auto}}
+
 /* 1.19: the logs. */
 .lg .an-bar input:not([type=checkbox]){height:42px;width:200px;border-radius:10px;border:1px solid var(--stroke);background:var(--panel-2);color:var(--text);font:inherit;font-size:13px;padding:0 14px}
 .lg .an-bar .check-field{margin:0}
@@ -4606,6 +4622,10 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .plain-backups .btn svg{color:inherit}
 .mobile-menu-toggle.has-news::after{background:#f8b444;border:2px solid #e7ecf1}
 .wm-stale{color:#8d4032}
+.backup-key-steps > li{border:1px solid #d7dfe9}
+.backup-key-steps > li::before{background:rgba(248,180,68,.14);color:#785312}
+.backup-key-steps p{color:#373d45}
+.restore-key small{color:#373d45}
 .lg .an-bar input:not([type=checkbox]){border:1px solid var(--stroke);background:var(--panel-2);color:var(--text)}
 .lg-list{border-top:1px solid var(--stroke)}
 .lg-row{border-bottom:1px solid var(--stroke)}

@@ -897,6 +897,52 @@ grep -q 'Incorrect panel password' <<<"$sudo_reply" || fail "the sudo path ran w
 reply="$(PW="$panel_password" python3 -c 'import json,os; print(json.dumps({"passphrase": "smoke NEW passphrase 2027", "password": os.environ["PW"]}))')"
 panel_call backup-encryption-change "$reply" | grep -q '^0 ' || fail 'the panel cannot change the passphrase with its password'
 opens 'smoke NEW passphrase 2027' || fail 'the archive does not open after the change from the panel'
+
+# 1.25: a key instead of the passphrase, all of it as the panel asks for it.
+FULL=/var/backups/awg31-panel/full
+rm -rf /root/full.keep; cp -a "$FULL" /root/full.keep; cp -a /etc/awg31-panel/backup-passphrase /root/passphrase.keep
+cat >/tmp/awg31-key-call.py <<'PY'
+import json, sys
+sys.path.insert(0, '/opt/awg31-panel')
+import awg31client
+data = json.load(sys.stdin)
+code, out, err = awg31client.call(sys.argv[1], json.dumps(data), 120)
+print(out if code == 0 else 'REFUSED ' + err)
+PY
+chmod 644 /tmp/awg31-key-call.py
+key_call(){ # key_call OP [FIELD VALUE]...
+    PW="$panel_password" python3 -c 'import json,os,sys; a=sys.argv[1:]; print(json.dumps({"password": os.environ["PW"], **dict(zip(a[::2],a[1::2]))}))' "${@:2}" \
+        | runuser -u awgpanel -- /opt/awg31-panel/.venv/bin/python3 /tmp/awg31-key-call.py "$1"
+}
+field(){ python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+made="$(key_call backup-key-new)"
+private="$(field private <<<"$made")"; key_id="$(field key <<<"$made")"
+[[ -f /etc/awg31-panel/backup-passphrase ]] || fail 'a new key changed something before it was turned on'
+key_call backup-key-use key 'not a key' | grep -q REFUSED || fail 'a wrong key file was accepted'
+key_call backup-key-use key "$private" | grep -q '"reencrypted"' || fail 'the key was not turned on'
+[[ ! -e /etc/awg31-panel/backup-passphrase ]] || fail 'the passphrase stayed on the server'
+echo '{"interface":"awg0","name":"by-key"}' | "$MGR" add >/dev/null
+by_key="$("$MGR" backup-create | field name)"
+if awg31 restore-check "$by_key" 2>/tmp/key-error; then fail 'the server opened a backup sealed with a key'; fi
+grep -q "awg31-backup-key-$key_id.asc" /tmp/key-error || fail 'the refusal does not name the key'
+awg31 backup-verify "$by_key" || fail 'a fresh sealed backup does not pass the check'
+if grep -rlqs -- 'PRIVATE KEY BLOCK' /etc/awg31-panel /var/backups/awg31-panel /var/lib/awg31-panel /var/log/awg31-panel /run/awg31* 2>/dev/null; then fail 'the private key stayed on the server'; fi
+(umask 077; printf '%s\n' "$private" > /root/key.asc)
+mkdir -m 700 /root/gpg-key; gpg --homedir /root/gpg-key --batch --quiet --import /root/key.asc
+gpg --homedir /root/gpg-key --batch --quiet -d "$FULL/$by_key" | tar tz | grep -qx manifest.json || fail 'stock gpg does not open the backup with the key'
+gpgconf --homedir /root/gpg-key --kill all; rm -rf /root/gpg-key
+awg31 restore-check "$by_key" --key /root/key.asc || fail 'restore-check does not take the key'
+echo '{"interface":"awg0","name":"by-key"}' | "$MGR" delete >/dev/null
+key_call backup-restore name "$by_key" key "$private" | grep -q '"scheduled"' || fail 'the restore with a key did not start'
+for _ in $(seq 1 60); do "$MGR" list <<<'{"interface":"awg0"}' 2>/dev/null | grep -q '"by-key"' && break; sleep 1; done
+"$MGR" list <<<'{"interface":"awg0"}' | grep -q '"by-key"' || fail 'the restore with a key brought nothing back'
+for _ in $(seq 1 30); do panel 18081 2>/dev/null && systemctl is-active --quiet awg31-panel.service && break; sleep 1; done
+sleep 3
+if compgen -G '/run/awg31-*key-*' >/dev/null; then fail 'the key was left in /run'; fi
+echo '{"interface":"awg0","name":"by-key"}' | "$MGR" delete >/dev/null
+printf '%s' 'smoke NEW passphrase 2027' > /tmp/phrase; AWG31_BACKUP_PASSPHRASE="$(cat /tmp/phrase)" awg31 backup-encryption on >/dev/null; rm -f /tmp/phrase
+[[ ! -e /etc/awg31-panel/backup-recipient.asc ]] || fail 'the key stayed on after the return to a passphrase'
+rm -rf -- "$FULL"; mv /root/full.keep "$FULL"; rm -f /root/key.asc /root/passphrase.keep /tmp/awg31-key-call.py /tmp/key-error
 # 0.24: accounts. A viewer is created with the administrator's password, cannot pass a panel-password check
 # with its own, and the audit log names who acted.
 reply="$(PW="$panel_password" python3 -c 'import json,os; print(json.dumps({"create": True, "name": "smoke-viewer", "role": "viewer", "new_password": "viewer-password-1", "actor": "admin", "password": os.environ["PW"], "_actor": "admin"}))')"

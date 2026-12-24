@@ -11,7 +11,7 @@ def backup_verify_card(request, t, state, has_backups):
         if state.get('ok'):
             remote = {'ok': t('bverify_remote_ok'), 'skipped': t('bverify_remote_skipped')}.get(state.get('remote'), '')
             line = (f'<span class="tg-state is-on">{h(t("bverify_ok").format(when=when))}</span>'
-                    f'<small>{h(state.get("name", ""))} · {h(remote)}</small>')
+                    f'<small>{h(state.get("name", ""))} · {h(remote)}{h(" · " + t("bverify_sealed")) if state.get("sealed") else ""}</small>')
         else:
             line = (f'<span class="tg-state is-off">{h(t("bverify_failed").format(when=when))}</span>'
                     f'<small>{h(state.get("name", ""))}: {h(controller_message(lang_of(request), state.get("error", "")))}</small>')

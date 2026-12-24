@@ -59,8 +59,8 @@ if s.get("pending"): print("A change from the panel waits for its confirmation:"
     printf '{"name":"%s"}\n' "$2" | /usr/local/sbin/awg31mgr backup-delete
     ;;
   restore-check)
-    [[ $# -eq 2 ]] || { echo 'Usage: awg31 restore-check BACKUP_NAME' >&2; exit 2; }
-    python3 /usr/local/libexec/awg31/scripts/restore-backup.py --check "$2" ;;
+    [[ $# -eq 2 || ( $# -eq 4 && "$3" == --key ) ]] || { echo 'Usage: awg31 restore-check BACKUP_NAME [--key FILE]' >&2; exit 2; }
+    python3 /usr/local/libexec/awg31/scripts/restore-backup.py --check "$2" "${@:3}" ;;
   backup-verify)
     # The newest backup (or the named one), and the copy in the remote storage when there is one.
     [[ $# -le 2 ]] || { echo 'Usage: awg31 backup-verify [BACKUP_NAME]' >&2; exit 2; }
@@ -87,12 +87,12 @@ for iface,names in sorted((r.get("changed") or {}).items()):
 for line in r.get("failed",[]): print("Problem: %s" % line)
 if not r.get("changed") and not r.get("failed"): print("No clients with their own routing")' ;;
   restore)
-    [[ $# -eq 2 ]] || { echo 'Usage: awg31 restore BACKUP_NAME' >&2; exit 2; }
-    python3 /usr/local/libexec/awg31/scripts/restore-backup.py --check "$2"
+    [[ $# -eq 2 || ( $# -eq 4 && "$3" == --key ) ]] || { echo 'Usage: awg31 restore BACKUP_NAME [--key FILE]' >&2; exit 2; }
+    python3 /usr/local/libexec/awg31/scripts/restore-backup.py --check "$2" "${@:3}"
     echo 'Restoring will replace VPN configs, databases and panel auth and restart services.'
     read -r -p 'Type RESTORE to proceed: ' answer
     [[ "$answer" == RESTORE ]] || { echo 'Canceled'; exit 1; }
-    python3 /usr/local/libexec/awg31/scripts/restore-backup.py --apply "$2" ;;
+    python3 /usr/local/libexec/awg31/scripts/restore-backup.py --apply "$2" "${@:3}" ;;
   version)
     cat /opt/awg31-panel/VERSION 2>/dev/null || echo 'unknown: installed before version tracking'
     ;;
@@ -264,7 +264,31 @@ if r.get("passphrase"):
     print("\n  Passphrase:  " + r["passphrase"] + "\n\nWrite it down NOW and keep it away from this server. It is not shown again.")
 print("Copies already sent to Telegram or a remote storage keep the OLD passphrase.")'
         ;;
-      *) echo 'Usage: awg31 backup-encryption [status|on|off|change]' >&2; exit 2 ;;
+      key)
+        # 1.25: the server keeps only the half that encrypts. The other half is made here once and has to be taken away.
+        if [[ -z "${3:-}" ]]; then
+            (umask 077; echo '{}' | /usr/local/sbin/awg31mgr backup-key-new | python3 -c '
+import json, sys
+made = json.load(sys.stdin)
+path = "/root/" + made["name"]
+open(path, "w").write(made["private"])
+print("The new key:  " + path + "\n\n1. Copy this file away from the server, better to two places. Without it no backup can be opened.")
+print("2. Then turn it on:  sudo awg31 backup-encryption key " + path)')
+        else
+            [[ -f "$3" ]] || { echo "No such file: $3" >&2; exit 1; }
+            python3 -c 'import json,sys; print(json.dumps({"key": open(sys.argv[1]).read(20001)}))' "$3" \
+                | /usr/local/sbin/awg31mgr backup-key-use | python3 -c '
+import json, sys
+r = json.load(sys.stdin)
+print("Backups are sealed with the key", r["key"] + "; copies on this server sealed again:", r["reencrypted"])
+if r["skipped"]:
+    print("NOT sealed again (they need their earlier key or passphrase):")
+    for name in r["skipped"]: print("  " + name)
+print("The passphrase is removed from the server. Copies kept elsewhere still open with it.")'
+            echo "Once the key is safe elsewhere, remove it from here:  rm $3"
+        fi
+        ;;
+      *) echo 'Usage: awg31 backup-encryption [status|on|off|change|key [FILE]]' >&2; exit 2 ;;
     esac
     ;;
   backup-remote)
@@ -396,6 +420,7 @@ AmneziaWG 3.1 local management
   sudo awg31 reset-password  Set a new panel password and sign-in name (forgotten password)
   sudo awg31 totp-off        Turn off two-factor sign-in (lost authenticator)
   sudo awg31 backup-encryption on|off|status|change  Encrypt backups with a passphrase
+  sudo awg31 backup-encryption key [FILE]  Seal backups with a key that is kept away from the server
   sudo awg31 backup-remote s3|sftp|test|status|off  Upload every new backup to S3 or SFTP
   sudo awg31 port NEW_PORT   Change the local TCP port of the panel
   sudo awg31 uninstall       Remove the console (add --purge to delete VPN data too)

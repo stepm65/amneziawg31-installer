@@ -74,6 +74,7 @@ def test_monitoring_navigation_and_device_save(ui,monkeypatch,engine):
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth+1')
         page.goto('http://panel.test/servers/awg0/clients/alpha?tab=settings&folder=hosts')
         page.locator('#link-settings a[href*="mode=add"]').click()
+        page.wait_for_url('**mode=add**',wait_until='load')        # the script is there: before it the form is sent as a page
         page.locator('#cp-monitor-host').fill('192.0.2.10')
         page.locator('#link-settings [name=label]').fill('File server')
         page.locator('#link-settings [type=submit]').click()

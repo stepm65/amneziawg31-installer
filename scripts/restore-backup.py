@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import sqlite3
 import subprocess
 import sys
@@ -48,20 +49,43 @@ def server_file(iface,db):
     return json.loads(done.stdout)['config'].encode()
 
 
-def validate(name):
+def key_number(head):
+    """The id of the key an archive is sealed with (1.25), '' for a passphrase."""
+    at={0x84:2,0x85:3,0xc1:2}.get(head[0] if head else 0)
+    return head[at+1:at+9].hex().upper() if at and len(head)>at+9 and head[at]==3 else ''
+
+
+def open_with_key(path,number,key):
+    if not key:raise ValueError(f'This backup is sealed with a key. Add the key file awg31-backup-key-{number}.asc')
+    home=tempfile.mkdtemp(prefix='awg31-key-',dir='/run' if os.access('/run',os.W_OK) else None)      # in memory
+    try:
+        gpg=['gpg','--homedir',home,'--batch','--quiet','--no-tty','--pinentry-mode','loopback','--passphrase','']
+        subprocess.run([*gpg,'--import'],input=key,capture_output=True,timeout=60)
+        return subprocess.run([*gpg,'--decrypt',str(path)],capture_output=True,timeout=120)
+    finally:
+        subprocess.run(['gpgconf','--homedir',home,'--kill','all'],capture_output=True,timeout=20)
+        shutil.rmtree(home,ignore_errors=True)
+
+
+def validate(name,secret=None):
     if not VALID_NAME.fullmatch(name):raise ValueError('Invalid backup name')
     path=BACKUP_DIR/name
     if path.is_symlink() or not path.is_file() or path.stat().st_size>MAX_ARCHIVE:
         raise ValueError('Backup missing or oversized')
     source={'name':str(path)}
     if name.endswith('.gpg'):
-        # Encrypted with the passphrase from `sudo awg31 backup-encryption on`.
-        key=Path(os.environ.get('AWG31_BACKUP_KEY','/etc/awg31-panel/backup-passphrase'))
-        if not key.is_file():
-            raise ValueError('This backup is encrypted. Enter its passphrase first: sudo awg31 backup-encryption on')
-        with tempfile.TemporaryDirectory(prefix='awg31-gpg-') as home:
-            cp=subprocess.run(['gpg','--homedir',home,'--batch','--quiet','--no-tty','--pinentry-mode','loopback',
-                               '--passphrase-file',str(key),'--decrypt',str(path)],capture_output=True,timeout=120)
+        with open(path,'rb') as file:number=key_number(file.read(16))
+        if number:
+            cp=open_with_key(path,number,secret)
+            if cp.returncode:raise ValueError(f'The key does not open this backup. It needs the file awg31-backup-key-{number}.asc')
+        else:
+            # Encrypted with the passphrase from `sudo awg31 backup-encryption on`.
+            key=Path(os.environ.get('AWG31_BACKUP_KEY','/etc/awg31-panel/backup-passphrase'))
+            if not key.is_file():
+                raise ValueError('This backup is encrypted. Enter its passphrase first: sudo awg31 backup-encryption on')
+            with tempfile.TemporaryDirectory(prefix='awg31-gpg-') as home:
+                cp=subprocess.run(['gpg','--homedir',home,'--batch','--quiet','--no-tty','--pinentry-mode','loopback',
+                                   '--passphrase-file',str(key),'--decrypt',str(path)],capture_output=True,timeout=120)
         if cp.returncode or len(cp.stdout)>MAX_ARCHIVE:
             raise ValueError('Cannot decrypt the backup: wrong passphrase or damaged file')
         source={'fileobj':io.BytesIO(cp.stdout)}
@@ -157,8 +181,8 @@ def atomic_write(path,data,mode,owner=None):
         Path(temp).unlink(missing_ok=True)
 
 
-def apply(name):
-    manifest,raw=validate(name)
+def apply(name,secret=None):
+    manifest,raw=validate(name,secret)
     ifaces=manifest['interfaces']
     desired=target_files(ifaces,OWNERS in raw,LIBRARY in raw)
     # An old archive must not bring back an old administrator password or
@@ -246,12 +270,16 @@ def main():
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--check',metavar='NAME')
     modes.add_argument('--apply',metavar='NAME')
+    parser.add_argument('--key',metavar='FILE',help='the private key of a sealed backup')
+    parser.add_argument('--forget-key',action='store_true',help=argparse.SUPPRESS)
     args=parser.parse_args()
     name=args.check or args.apply
+    secret=Path(args.key).read_bytes() if args.key else None
+    if args.key and args.forget_key:Path(args.key).unlink(missing_ok=True)
     if args.check:
-        man,_=validate(name)
+        man,_=validate(name,secret)
         print(json.dumps({'ok':True,'name':name,'interfaces':man['interfaces'],'created_at':man['created_at']}))
-    else:apply(name)
+    else:apply(name,secret)
 
 if __name__=='__main__':
     try:main()

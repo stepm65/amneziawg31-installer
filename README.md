@@ -133,6 +133,7 @@ sudo awg31 restore N        restore a backup (VPN restarts)
 sudo awg31 reset-password   set a new panel password (and, if you like, the sign-in name)
 sudo awg31 totp-off         turn off two-factor sign-in (lost authenticator)
 sudo awg31 backup-encryption on|off|status|change   encrypt backups with a passphrase
+sudo awg31 backup-encryption key [FILE]              seal backups with a key kept away from the server
 sudo awg31 backup-remote s3|sftp|test|status|off    upload every new backup to S3 or SFTP
 sudo awg31 port N           change the local TCP port of the panel
 sudo awg31 uninstall        remove the console; --purge also deletes VPN data

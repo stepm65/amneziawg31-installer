@@ -236,7 +236,7 @@ def ctl(command, data=None):
 
 
 def _ctl_call(command, data=None):
-    timeout = 200 if command in ('telegram-connect', 'backup-verify', 'client-routing', 'routes-refresh', 'geo-refresh') else 120 if command == 'db-vacuum' else \
+    timeout = 200 if command in ('telegram-connect', 'backup-verify', 'backup-key-new', 'backup-key-use', 'client-routing', 'routes-refresh', 'geo-refresh') else 120 if command == 'db-vacuum' else \
         90 if command in ('server-create','backup-create','backup-export','backup-restore','backup-check','backup-import') else \
         72 if command == 'client-mtu' and (data or {}).get('path')=='observe' else 35
     who = ACTOR.get()

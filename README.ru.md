@@ -133,6 +133,7 @@ sudo awg31 restore N        восстановить архив (VPN перез�
 sudo awg31 reset-password   задать новый пароль панели (и при желании имя для входа)
 sudo awg31 totp-off         отключить двухфакторный вход (потерян аутентификатор)
 sudo awg31 backup-encryption on|off|status|change   шифровать копии паролем
+sudo awg31 backup-encryption key [ФАЙЛ]              шифровать копии ключом, который хранится не на сервере
 sudo awg31 backup-remote s3|sftp|test|status|off    отправлять каждую новую копию в S3 или по SFTP
 sudo awg31 port N           сменить локальный TCP-порт панели
 sudo awg31 uninstall        удалить консоль; с --purge удаляются и данные VPN

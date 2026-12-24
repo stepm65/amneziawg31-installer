@@ -105,7 +105,7 @@ The AmneziaWG module is built by DKMS for each kernel. The console checks a new 
 
 1. On the old server (if reachable), make a fresh backup with `sudo awg31 backup`. If it is not reachable, take the latest copy from the remote storage (S3/SFTP) or one downloaded from the panel.
 2. Install the console on the new server, the same version or newer.
-3. Put the archive into `/var/backups/awg31-panel/full/`. An encrypted copy needs its passphrase: `sudo awg31 backup-encryption on`.
+3. Put the archive into `/var/backups/awg31-panel/full/`. An encrypted copy needs its passphrase: `sudo awg31 backup-encryption on`. A backup sealed with a key needs the key file: add `--key FILE` to the commands below.
 4. Run `sudo awg31 restore-check NAME`, then `sudo awg31 restore NAME`.
 5. Set the new address in the server settings (the Endpoint field). If clients connect by a domain, change its A record instead: the configurations stay the same.
 6. The bot sends owners their new configurations where allowed. You can also send a Message to owners with the My connections button.

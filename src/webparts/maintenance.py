@@ -194,11 +194,12 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                             else ('Mon','Tue','Wed','Thu','Fri','Sat','Sun'))
                 weekday_opts=''.join(f'<option value="{i}" {"selected" if int(policy["weekday"])==i else ""}>{h(day)}</option>'
                                      for i,day in enumerate(weekdays))
-                enc_enabled = ctl('backup-encryption',{}).get('enabled', False)
+                enc_state = ctl('backup-encryption',{})
+                enc_enabled, enc_key = enc_state.get('enabled', False), str(enc_state.get('key') or '')
                 enc_class = 'encryption-enabled' if enc_enabled else 'encryption-disabled'
                 enc_icon = 'lock' if enc_enabled else 'info'
-                enc_text = t('enc_on') if enc_enabled else t('enc_off')
-                enc_change_form = '' if not enc_enabled else f'''<details class="cps-details"><summary>{h(t('enc_change'))}</summary>
+                enc_text = t('enc_key_on').format(key=enc_key) if enc_key else t('enc_on') if enc_enabled else t('enc_off')
+                enc_change_form = '' if not enc_enabled or enc_key else f'''<details class="cps-details"><summary>{h(t('enc_change'))}</summary>
                      <p class="info-line">{h(t('enc_change_hint'))}</p>
                      <form method="post" action="/maintenance/backup/encryption/change" data-confirm-op="backup-encryption-change">{csrf(request)}
                      <div class="fields-grid"><label class="field"><span>{h(t('enc_passphrase_new'))}</span><input type="password" name="passphrase" required minlength="16" maxlength="200" autocomplete="new-password"></label>
@@ -218,12 +219,13 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                      {enc_fields}
                      <div class="fields-grid"><label class="field"><span>{h(t('panel_password'))}</span><input type="password" name="password" required autocomplete="current-password"></label></div>
                      <button class="btn {'btn-danger' if enc_enabled else 'btn-primary'}" type="submit"
-                       {'data-confirm="'+h(t('enc_disable_confirm'))+'"' if enc_enabled else ''}>
+                       {'data-confirm="'+h(t('enc_key_disable_confirm' if enc_key else 'enc_disable_confirm'))+'"' if enc_enabled else ''}>
                        {icon('lock',16)}{h(t('enc_disable' if enc_enabled else 'enc_enable'))}
                      </button></form>
                      {enc_change_form}
-                     <p class="info-line">{h(t('enc_restore_note'))}</p>
+                     <p class="info-line">{h(t('enc_key_restore' if enc_key else 'enc_restore_note'))}</p>
                    </section>
+                   {backup_key_panel(request,t,enc_key)}
 
                    {remote_storage_panel(request,t,remote,enc_enabled)}
                   <!--part:schedule-->{verify_card}
@@ -450,6 +452,69 @@ async def make_backup(request: Request):
     return RedirectResponse('/maintenance?tab=backups',status_code=303)
 
 
+def backup_key_panel(request, t, number):
+    """1.25: a key instead of a passphrase. The server keeps the half that encrypts, the owner the half that opens."""
+    done = request.query_params.get('key') == 'on' and number
+    notice = f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(t("enc_key_done"))}</span></p>' if done else ''
+    return (f'<section class="backup-encryption-panel backup-key-panel"><h3>{icon("key",18)}{h(t("enc_key_new_title" if number else "enc_key_title"))}</h3>{notice}'
+            f'<p class="info-line">{h(t("enc_key_new_hint" if number else "enc_key_hint"))}</p>'
+            f'<ol class="backup-key-steps"><li><div><strong>{h(t("enc_key_step1"))}</strong><p>{h(t("enc_key_step1_hint"))}</p></div>'
+            f'<form method="post" action="/maintenance/backup/key/new" data-confirm-op="backup-key-new">{csrf(request)}{confirm_field(t)}'
+            f'<button class="btn btn-secondary" type="submit">{icon("download",16)}{h(t("enc_key_download"))}</button></form></li>'
+            f'<li><form method="post" action="/maintenance/backup/key/use" enctype="multipart/form-data" data-confirm-op="backup-key-use">{csrf(request)}{confirm_field(t)}'
+            f'<div><strong>{h(t("enc_key_step2"))}</strong><p>{h(t("enc_key_step2_hint"))}</p>'
+            f'{key_drop(t, True)}</div>'
+            f'<button class="btn btn-primary" type="submit">{icon("lock",16)}{h(t("enc_key_use"))}</button></form></li></ol></section>')
+
+
+def key_drop(t, needed=False):
+    """A place for the key file with the words of the panel: the native field speaks the language of the browser."""
+    return (f'<label class="profile-drop key-drop" data-file-drop><input type="file" name="key"{" required" if needed else ""} data-file-input accept=".asc,.txt,.key,application/pgp-keys,text/plain">'
+            f'{icon("key",18)}<strong data-file-label data-many="{{n}}">{h(t("enc_key_file"))}</strong></label>')
+
+
+async def key_text(form):
+    """The key file of a form, '' without one."""
+    item = form.get('key')
+    if not hasattr(item, 'read'): return ''
+    return (await item.read(20001)).decode('utf-8', 'replace')
+
+
+@app.post('/maintenance/backup/key/new')
+async def backup_key_new(request: Request):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    try: made = ctl('backup-key-new', {'password': str(form.get('password', ''))})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'maintenance_error'), exc, back='/maintenance?tab=backup-encryption')
+    name = re.sub(r'[^A-Za-z0-9.-]', '', str(made['name']))[:80]
+    return Response(made['private'], media_type='application/octet-stream',
+                    headers={'Content-Disposition': f'attachment; filename="{name}"', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
+
+
+@app.post('/maintenance/backup/key/use')
+async def backup_key_use(request: Request):
+    form = await request.form(max_files=1, max_fields=8); require_csrf(request, form.get('csrf', ''))
+    lang = lang_of(request); back = '/maintenance?tab=backup-encryption'
+    try: reply = ctl('backup-key-use', {'password': str(form.get('password', '')), 'key': await key_text(form)})
+    except RuntimeError as exc: return error_page(request, tr(lang, 'maintenance_error'), exc, back=back)
+    if reply.get('skipped'): return skipped_page(request, lang, reply, 'enc_key_use', 'enc_key_skipped', back + '&key=on')
+    return RedirectResponse(back + '&key=on', status_code=303)
+
+
+def skipped_page(request, lang, reply, title, why, back):
+    body = (f'<section class="card message-card"><h2>{icon("lock",20)} {h(tr(lang,title))}</h2>'
+            f'<p>{h(tr(lang,"enc_reencrypted").format(count=reply.get("reencrypted",0)))}</p>'
+            f'<p class="info-line">{h(tr(lang,why))}</p><ul>'
+            + ''.join(f'<li class="mono">{h(name)}</li>' for name in reply['skipped'])
+            + f'</ul><a class="btn btn-primary" href="{h(back)}">{h(tr(lang,"back"))}</a></section>')
+    return page(tr(lang, title), body, request)
+
+
+def restore_key_field(t, numbers):
+    """Where a backup is sealed with a key, the owner brings the key; it is used once and not kept."""
+    names = ', '.join(f'awg31-backup-key-{n}.asc' for n in numbers[:3])
+    return f'<div class="restore-key">{key_drop(t)}<small>{h(t("restore_key_hint"))}{h(" " + names) if names else ""}</small></div>'
+
+
 def plain_backups_note(t):
     """1.23: backups that are not encrypted hold every key as plain text."""
     return (f'<div class="bulk-notice is-warn plain-backups" role="status">{icon("info",18)}<div><strong>{h(t("enc_warn"))}</strong><p>{h(t("enc_warn_text"))}</p></div>'
@@ -604,13 +669,7 @@ async def backup_encryption_change(request: Request, action: str):
             ctl('backup-encryption-set', {'enabled': False, 'password': password})
     except RuntimeError as exc: return error_page(request,tr(lang_of(request),'maintenance_error'),exc)
     if reply.get('skipped'):
-        lang = lang_of(request)
-        body = (f'<section class="card message-card"><h2>{icon("lock",20)} {h(tr(lang,"enc_change"))}</h2>'
-                f'<p>{h(tr(lang,"enc_reencrypted").format(count=reply.get("reencrypted",0)))}</p>'
-                f'<p class="info-line">{h(tr(lang,"enc_skipped"))}</p><ul>'
-                + ''.join(f'<li class="mono">{h(name)}</li>' for name in reply['skipped'])
-                + f'</ul><a class="btn btn-primary" href="/maintenance?tab=backup-encryption">{h(tr(lang,"back"))}</a></section>')
-        return page(tr(lang, 'enc_change'), body, request)
+        return skipped_page(request, lang_of(request), reply, 'enc_change', 'enc_skipped', '/maintenance?tab=backup-encryption')
     return RedirectResponse('/maintenance?tab=backup-encryption',status_code=303)
 
 
@@ -631,6 +690,7 @@ def backup_upload_panel(request, t):
           <input type="file" name="file" required data-file-input accept=".gz,.gpg,application/gzip,application/pgp-encrypted,application/octet-stream">
           {icon('upload',24)}<strong data-file-label data-many="{{n}}">{h(t('backup_upload_drop'))}</strong>
           <small>awg31-YYYYMMDDTHHMMSSZ-….tar.gz[.gpg]</small></label>
+        {restore_key_field(t,[])}
         <div class="backup-upload-footer"><p class="info-line">{icon('info',14)}<span>{h(t('backup_upload_note'))}</span></p>
           <button class="btn btn-primary" type="submit" data-busy-text="{h(t('backup_upload_busy'))}">{icon('upload',16)}{h(t('backup_upload_button'))}</button></div>
       </form></section>'''
@@ -679,6 +739,7 @@ def restore_panel(request, t, lang, backups):
         said = t('backup_uploaded_ok') if request.query_params.get('uploaded') == '1' else t('backup_check_good')
         notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(said)}: '
                   f'<span class="mono">{h(checked)}</span></span></p>')
+    keys = list(dict.fromkeys(str(item['key']) for item in backups if item.get('key')))
     chosen = checked if notice else backups[0]['name']
     items = ''
     for item in backups:
@@ -687,6 +748,7 @@ def restore_panel(request, t, lang, backups):
                 if item.get('encrypted') or item['name'].endswith('.gpg') else '')
         good = (f'<span class="restore-tag is-good">{icon("check",13)}{h(t("restore_verified"))}</span>'
                 if notice and item['name'] == checked else '')
+        if item.get('key'): lock = f'<span class="restore-tag is-locked">{icon("key",13)}{h(t("restore_by_key"))}</span>'
         items += (f'<label class="restore-item"><input type="radio" name="name" value="{h(item["name"])}"'
                   f'{" checked" if item["name"] == chosen else ""} required>'
                   f'<span class="restore-item-main"><strong>{h(when)}</strong><small class="mono">{h(item["name"])}</small></span>'
@@ -694,8 +756,9 @@ def restore_panel(request, t, lang, backups):
     return (warning + notice + f'''<section class="maint-form-panel restore-panel">
       <div class="restore-head"><h3>{icon('archive',19)}{h(t('backup_select'))}</h3><span class="info-chip">{h(t('maint_backup_count'))}: {len(backups)}</span></div>
       <p class="info-line">{h(t('backup_global_note'))}</p>
-      <form method="post" action="/maintenance/restore" class="restore-picker" data-restore-form data-confirm-op="backup-restore">{csrf(request)}{confirm_field(t)}
+      <form method="post" action="/maintenance/restore" class="restore-picker" {'enctype="multipart/form-data" ' if keys else ''}data-restore-form data-confirm-op="backup-restore">{csrf(request)}{confirm_field(t)}
         <fieldset class="restore-list"><legend class="sr-only">{h(t('backup_select'))}</legend>{items}</fieldset>
+        {restore_key_field(t,keys) if keys else ''}
         <div class="restore-actions">
           <label class="field restore-word"><span>{h(t('restore_confirm'))}</span>
             <input type="text" name="confirmation" autocomplete="off" required placeholder="{word}" data-restore-word="{word}"></label>
@@ -713,18 +776,19 @@ BACKUP_UPLOAD_LIMIT = 20 * 1024 * 1024
 async def upload_backup(request: Request):
     require_admin(request)
     lang = lang_of(request); t = lambda key: tr(lang, key)
-    form = await request.form(max_files=1, max_fields=8, max_part_size=BACKUP_UPLOAD_LIMIT + 1024 * 1024)
+    form = await request.form(max_files=2, max_fields=8, max_part_size=BACKUP_UPLOAD_LIMIT + 1024 * 1024)
     require_csrf(request, form.get('csrf', ''))
     item = form.get('file')
     if not hasattr(item, 'read'): raise HTTPException(422)
     data = await item.read(BACKUP_UPLOAD_LIMIT + 1)
     if not data: raise HTTPException(422)
-    back = '/maintenance?tab=restore'
+    back, key = '/maintenance?tab=restore', await key_text(form)
     if len(data) > BACKUP_UPLOAD_LIMIT:
         return error_page(request, t('backup_upload_error'), RuntimeError(t('backup_upload_big')), back=back)
     try:
         result = ctl('backup-import', {'name': str(getattr(item, 'filename', '') or '')[:200],
-                                       'content': base64.b64encode(data).decode(), 'password': str(form.get('password', ''))})
+                                       'content': base64.b64encode(data).decode(), 'password': str(form.get('password', '')),
+                                       **({'key': key} if key else {})})
     except RuntimeError as exc:
         # "Not a usable backup: ERROR: <why>" from the check: the reason in the panel's language.
         reason = re.sub(r'^Not a usable backup:\s*(?:ERROR:\s*)?', '', str(exc)).strip()
@@ -738,8 +802,9 @@ async def verify_backup(request: Request):
     name=str(form.get('name',''))
     if not re.fullmatch(r'awg31-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.tar\.gz(?:\.gpg)?',name):
         raise HTTPException(400)
-    try: ctl('backup-check',{'name':name})
-    except RuntimeError as exc: return error_page(request,tr(lang_of(request),'maintenance_error'),exc)
+    key = await key_text(form)
+    try: ctl('backup-check',{'name':name, **({'key':key} if key else {})})
+    except RuntimeError as exc: return error_page(request,tr(lang_of(request),'maintenance_error'),exc,back='/maintenance?tab=restore')
     return RedirectResponse(f'/maintenance?tab=restore&checked={quote(name)}',status_code=303)
 
 
@@ -754,8 +819,9 @@ async def restore_backup(request: Request):
     if not re.fullmatch(r'awg31-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.tar\.gz(?:\.gpg)?',name):
         raise HTTPException(400,detail='Invalid backup name')
     try:
-        ctl('backup-check',{'name':name})
-        result=ctl('backup-restore',{'name':name,'password':str(form.get('password',''))})
+        key = await key_text(form); extra = {'key':key} if key else {}
+        ctl('backup-check',{'name':name,**extra})
+        result=ctl('backup-restore',{'name':name,'password':str(form.get('password','')),**extra})
     except RuntimeError as exc:
         return error_page(request,tr(lang,'maintenance_error'),exc,back='/maintenance?tab=restore')
     # 0.47.1: back to the tab (a refresh cannot send the form again), which waits for the restart.
