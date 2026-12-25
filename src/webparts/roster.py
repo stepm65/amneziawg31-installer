@@ -158,7 +158,7 @@ def client_table(request, states, t, lang, everywhere=False):
                  + f'<td><code class="ip-pill">{h(c["ip"])}</code>'
                  f'<small class="peer-routes-compact">{h(c.get("routed_subnets", ""))}</small></td>'
                  + presence_cell + (monitor_cell(c,base,now_ts,t,lang) if is_admin(request) else '<td>—</td>') + access_cell +
-                 f'<td class="client-traffic"><b data-rate="{h(server)}/{name}">{"0 " + h(t("unit_mbit")) if is_online else "—"}</b><span class="traffic mono">↓ {h(human_size(st.get("received",0)))} <span class="traffic-divider"></span> '
+                 f'<td class="client-traffic"><b data-rate="{h(server)}/{name}">{"0 " + h(t("unit_kbit")) if is_online else "—"}</b><span class="traffic mono">↓ {h(human_size(st.get("received",0)))} <span class="traffic-divider"></span> '
                  f'↑ {h(human_size(st.get("sent",0)))}</span></td>'
                  f'<td class="actions-cell">{actions}</td></tr>')
 
@@ -196,7 +196,7 @@ def client_table(request, states, t, lang, everywhere=False):
         <button type="button" class="btn btn-secondary" data-modal-open="batch-client-modal">{icon('users',16)}{h(t('batch_title'))}</button>
         <button type="button" class="btn btn-primary" data-modal-open="add-client-modal">{icon('plus',16)}{h(t('add_client'))}</button>
         </div></div>'''
-    page_html = f'''<section class="card clients-card {tone(state['interface'])}{" is-many" if many else ""}" id="clients" data-mbit="{h(t('unit_mbit'))}" data-gbit="{h(t('unit_gbit'))}">{title}
+    page_html = f'''<section class="card clients-card {tone(state['interface'])}{" is-many" if many else ""}" id="clients" data-kbit="{h(t('unit_kbit'))}" data-mbit="{h(t('unit_mbit'))}" data-gbit="{h(t('unit_gbit'))}">{title}
         <div class="table-tools"><label class="table-search">{icon('search',16)}<input id="client-search" type="search" placeholder="{h(t('search_clients'))}" aria-label="{h(t('search_clients'))}"></label>
         <div class="filter-chips" role="group" aria-label="{h(t('status_filters'))}">{chips}</div>
         <div class="table-tools-more">{picks}<label class="table-filter"><span class="sr-only">{h(t('group'))}</span><select id="client-group-filter" aria-label="{h(t('group'))}">

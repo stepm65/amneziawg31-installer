@@ -129,14 +129,14 @@ def client_path(request, peer, state, t, delay, up):
             parts.append(f'<text x="{tx}" y="{ty}" text-anchor="{anchor}" font-size="{22 if tall else 25}" class="path-name">{h(clip(points[i][0], 17 if tall else 26))}</text>'
                          f'<text x="{tx}" y="{ty + 25}" text-anchor="{anchor}" font-size="{16 if tall else 17}" class="net-soft">{h(points[i][1])}</text>')
         parts.append(f'<text x="{x1}" y="{y1 + 4}" text-anchor="middle" class="path-rate" font-size="{27 if tall else 36}" data-path-rate>—</text>'
-                     f'<text x="{x1}" y="{y1 + (24 if tall else 30)}" text-anchor="middle" class="net-soft" font-size="{14 if tall else 16}" data-path-unit>{h(t("unit_mbit"))}</text>')
+                     f'<text x="{x1}" y="{y1 + (24 if tall else 30)}" text-anchor="middle" class="net-soft" font-size="{14 if tall else 16}" data-path-unit>{h(t("unit_kbit"))}</text>')
         note = delay or ('' if up else t('path_lost'))
         if note:
             nx, ny, anchor = (106, 152, 'start') if tall else ((x0 + x1) / 2 - 11, y0 - 30, 'middle')
             parts.append(f'<text x="{nx}" y="{ny}" text-anchor="{anchor}" class="path-name" font-size="{20 if tall else 30}">{h(note)}</text>')
         return f'<svg class="path-{"tall" if tall else "wide"}" viewBox="0 0 {"354 500" if tall else "1328 290"}" aria-hidden="true">{"".join(parts)}</svg>'
     return (f'<div class="net-tree net-path is-live" data-client-path="{h(name)}" data-url="/servers/{h(server)}/api/traffic?client={quote(name, safe="")}" '
-            f'data-mbit="{h(t("unit_mbit"))}" data-gbit="{h(t("unit_gbit"))}">{draw(False)}{draw(True)}'
+            f'data-kbit="{h(t("unit_kbit"))}" data-mbit="{h(t("unit_mbit"))}" data-gbit="{h(t("unit_gbit"))}">{draw(False)}{draw(True)}'
             f'<p class="sr-only">{h(" → ".join(p[0] for p in points))}</p></div>')
 
 

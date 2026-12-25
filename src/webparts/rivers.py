@@ -45,12 +45,12 @@ def rivers_page(view, nav):
         elif up: note = t('home_up')
         else: note = t('river_stopped').format(when=page_when(stopped, 'dt')) if stopped else t('home_down')
         start = (f'<form method="post" action="/server/{h(name)}/start">{csrf(request)}<button type="submit" class="btn btn-primary">{h(t("home_start"))}</button></form>' if not up else '')
-        rows += (f'<li class="river {tone(name)}{"" if up else " is-down"}" data-speeds="{h(json.dumps([round(v, 2) for v in speeds[:end]]))}">'
+        rows += (f'<li class="river {tone(name)}{"" if up else " is-down"}" data-speeds="{h(json.dumps([round(v, 5) for v in speeds[:end]]))}">'
                  f'<div class="river-name"><a href="/servers/{h(name)}/monitoring">{h(name)}</a><span data-river-note>{h(note)}</span></div>'
                  f'<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="{h(name)}: {h(note)}">{parts}<path class="river-cursor" d="" vector-effect="non-scaling-stroke"/></svg>{start}</li>')
     marks = ''.join(f'<span>{h(clock(since + i * 6 * bucket))}</span>' for i in range(8))
     times = [clock(since + i * bucket) for i in range(bins)]
-    body = (f'{nav}<ul class="rivers" id="rivers" data-times="{h(json.dumps(times))}" data-mbit="{h(t("unit_mbit"))}" data-gbit="{h(t("unit_gbit"))}">{rows}</ul>'
+    body = (f'{nav}<ul class="rivers" id="rivers" data-times="{h(json.dumps(times))}" data-kbit="{h(t("unit_kbit"))}" data-mbit="{h(t("unit_mbit"))}" data-gbit="{h(t("unit_gbit"))}">{rows}</ul>'
             f'<div class="river-times" aria-hidden="true"><b data-river-time></b><div>{marks}</div></div>'
             f'<p class="info-line">{h(t("river_hint").format(tz=zone_mark()))}</p>')
     return page(t('nav_servers'), body, request)

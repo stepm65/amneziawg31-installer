@@ -162,6 +162,36 @@ def test_actions_for_clients_of_several_servers(fleet):  # noqa: F811
     assert listing.text.lstrip('\ufeff').startswith('server,name,ip') and '\r\nawg1,laptop,' in listing.text and 'clients-all-' in listing.headers['content-disposition']
 
 
+@pytest.mark.parametrize('engine', ENGINES)
+def test_a_ping_is_seen_in_the_overview(fleet, engine):  # noqa: F811
+    """A ping is about 1 Kbit/s: it used to be written as 0 Mbit/s, and nothing moved."""
+    sync = pytest.importorskip('playwright.sync_api')
+    app, _, _ = fleet
+    old, start = app.ctl, time.time()
+    def ctl(op, data=None):
+        got = old(op, data)
+        if op == 'list' and data['interface'] == 'awg0':
+            got = {**got, 'clients': [dict(c, enabled=True, stats=dict(handshake=int(time.time()), received=10**6 + int((time.time() - start) * 150) * (not i), sent=10**6 + int((time.time() - start) * 150) * (not i)))
+                                      for i, c in enumerate(got['clients'])]}
+        return got
+    app.ctl = ctl
+    web = TestClient(app.app, base_url='http://localhost'); web.post('/login', data={'password': 'correct-test-password'}); web.cookies.set('awg31_lang', 'en')
+    with sync.sync_playwright() as runtime:
+        browser = launch(runtime, engine)
+        try:
+            page = browser.new_page(viewport=dict(width=1300, height=900)); page.route('http://localhost/**', serve(web, []))
+            for url, total in (('/', '.net-total'), ('/servers/awg0/overview', '.path-rate')):
+                page.goto('http://localhost' + url)
+                page.wait_for_function("s => { const n = document.querySelector(s); return n && !['0', '—'].includes(n.textContent); }", arg=total, timeout=15000)
+                assert 1 < float(page.locator(total).text_content()) < 5
+                assert 'kbit/s' in page.locator('.net-client').first.text_content()
+                paces = page.eval_on_selector_all('.net-run', 'all => all.map(x => x.dataset.pace)')
+                assert '1' in paces and '0' in paces                       # the one that pings moves, a silent one stands still
+            assert page.evaluate("[awgSpeed(0, {kbit: 'K'}), awgSpeed(.0014, {kbit: 'K'}), awgSpeed(9.6, {mbit: 'M'}), awgSpeed(1500, {gbit: 'G'})]") == [['0', 'K'], ['1.4', 'K'], ['9.6', 'M'], ['1.5', 'G']]
+        finally:
+            browser.close()
+
+
 def test_former_addresses_of_a_client_open_the_right_row(ui):  # noqa: F811
     _, http, _ = ui
     base = '/servers/awg0/clients/alpha'

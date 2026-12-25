@@ -67,7 +67,7 @@ def tree_box(request, servers, t, only=''):
                      f'{h(t("home_up" if s.get("running") else "home_down"))}</li>' for s in servers)
     starts = ''.join(f'<form method="post" action="/server/{h(s["interface"])}/start" data-tree-start="{h(s["interface"])}" hidden>{csrf(request)}'
                      f'<button type="submit" class="btn btn-primary">{h(t("home_start"))}</button></form>' for s in servers) if is_admin(request) else ''
-    words = {'cpu': 'home_cpu', 'ram': 'home_ram', 'disk': 'home_disk', 'more': 'home_more', 'mbit': 'unit_mbit', 'gbit': 'unit_gbit',
+    words = {'cpu': 'home_cpu', 'ram': 'home_ram', 'disk': 'home_disk', 'more': 'home_more', 'kbit': 'unit_kbit', 'mbit': 'unit_mbit', 'gbit': 'unit_gbit',
              'lost': 'home_lost', 'label': 'home_tree_label', 'off': 'path_lost', 'down': 'home_down', 'none': 'no_clients'}
     data = ' '.join(f'data-{key}="{h(t(word))}"' for key, word in words.items())
     return (f'<div class="net-tree{" is-single" if only else ""}" id="net-tree" data-only="{h(only)}" {data}>'

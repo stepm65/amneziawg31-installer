@@ -4204,12 +4204,21 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
   }
 }
 
+// 1.26: a speed with the unit that suits it: ["1,4", "Кбит/с"], ["9,6", "Мбит/с"]. A ping is about 1 Kbit/s and must be seen.
+// like: the speed whose unit is taken, for numbers that stand together.
+function awgSpeed(mbit, words, like = mbit) {
+  const [scale, unit] = like >= 1000 ? [.001, words.gbit] : like >= 1 ? [1, words.mbit] : [1000, words.kbit], value = mbit * scale;
+  return [value.toLocaleString(document.documentElement.lang === 'ru' ? 'ru' : 'en', { maximumFractionDigits: value < 100 && value >= .05 ? 1 : 0 }), unit];
+}
+// How fast the light runs along a line; it stands still only when nothing passes.
+const awgPace = (mbit) => mbit < .00005 ? 0 : mbit < 1 ? 1 : mbit < 5 ? 2 : mbit < 25 ? 3 : 4;
+
 // 1.26: the network as a tree. The machine is in the middle with its load as three rings, the servers are around it,
 // the clients at the ends. Width, size and speed show the traffic between two readings; nothing here is made up.
 {
   const box = document.getElementById('net-tree');
   if (box) {
-    const NS = 'http://www.w3.org/2000/svg', words = box.dataset, ru = document.documentElement.lang === 'ru';
+    const NS = 'http://www.w3.org/2000/svg', words = box.dataset;
     const narrow = matchMedia('(max-width:760px)'), calm = matchMedia('(prefers-reduced-motion:reduce)');
     const svg = document.createElementNS(NS, 'svg');
     svg.setAttribute('role', 'group'); svg.setAttribute('aria-label', words.label);
@@ -4223,27 +4232,26 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
       return node;
     };
     const tone = (name) => 'tone-' + (Number(name.replace(/\D/g, '')) || 0) % 6;
-    const speed = (mbit) => {                                            // "9,6", "24", and the unit apart
-      const big = mbit >= 1000, value = big ? mbit / 1000 : mbit;
-      return [value.toLocaleString(ru ? 'ru' : 'en', { maximumFractionDigits: value < 100 && value >= .05 ? 1 : 0 }), big ? words.gbit : words.mbit];
-    };
+    const speed = (mbit, like) => awgSpeed(mbit, words, like);
     const thick = (mbit) => 2 + Math.min(16, 3.2 * Math.log2(1 + mbit));
     const size = (mbit) => 9 + Math.min(27, 6 * Math.log2(1 + mbit));
-    const pace = (mbit) => mbit < .02 ? 0 : mbit < 1 ? 1 : mbit < 5 ? 2 : mbit < 25 ? 3 : 4;
     const cut = (name, length) => name.length > length ? name.slice(0, length - 1) + '…' : name;
     let before = null, data = null, drawn = '', parts = null, picked = {}, pickedAt = 0, misses = 0, busy = false;
+
+    const sum = (items, key) => items.reduce((all, item) => all + item[key], 0);
 
     // Traffic of every client and server between this reading and the one before it, in Mbit/s.
     function rates(next) {
       const now = performance.now() / 1000, seconds = before ? now - before.at : 0, count = new Map();
-      for (const s of next.instances) for (const [name, rx, tx] of s.list || []) count.set(s.interface + '/' + name, rx + tx);
-      const rate = (key) => {
-        const old = before?.count.get(key), value = count.get(key);
+      for (const s of next.instances) for (const [name, rx, tx] of s.list || []) count.set(s.interface + '/' + name, [rx, tx]);
+      const rate = (key, way) => {
+        const old = before?.count.get(key)?.[way], value = count.get(key)[way];
         return seconds > .5 && old !== undefined && value >= old ? (value - old) * 8 / seconds / 1e6 : 0;
       };
       const servers = next.instances.map((s) => {
-        const clients = (s.list || []).map(([name, , , state]) => ({ name, state: s.running ? state : Math.min(state, 1), rate: rate(s.interface + '/' + name) }));
-        return { name: s.interface, up: s.running, clients, rate: clients.reduce((sum, c) => sum + c.rate, 0) };
+        const clients = (s.list || []).map(([name, , , state]) => ({ name, state: s.running ? state : Math.min(state, 1), rx: rate(s.interface + '/' + name, 0), tx: rate(s.interface + '/' + name, 1) }));
+        for (const c of clients) c.rate = c.rx + c.tx;
+        return { name: s.interface, up: s.running, clients, rate: sum(clients, 'rate'), rx: sum(clients, 'rx'), tx: sum(clients, 'tx') };
       });
       let cpu = data?.cpu ?? null;
       if (before && next.cpu_total > before.cpu_total) cpu = 100 * (1 - (next.cpu_idle - before.cpu_idle) / (next.cpu_total - before.cpu_total));
@@ -4268,7 +4276,7 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
     function ends(s, room) {
       const shown = picked[s.name].map((name) => s.clients.find((c) => c.name === name)), rest = s.clients.filter((c) => !picked[s.name].includes(c.name));
       if (rest.length === 1) return [...shown, rest[0]];
-      return rest.length ? [...shown, { more: rest.length, state: Math.max(...rest.map((c) => c.state)), rate: rest.reduce((sum, c) => sum + c.rate, 0) }] : shown;
+      return rest.length ? [...shown, { more: rest.length, state: Math.max(...rest.map((c) => c.state)), rate: sum(rest, 'rate') }] : shown;
     }
 
     const url = (s, c) => c && !c.more ? `/servers/${s.name}/clients/${encodeURIComponent(c.name)}` : `/servers/${s.name}/${c ? 'clients' : 'overview'}`;
@@ -4279,7 +4287,7 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
     function flow(line, mbit, on, most = 18) {
       line.g.classList.toggle('is-off', !on);
       line.band.setAttribute('stroke-width', on ? Math.min(most, thick(mbit)).toFixed(1) : 3);
-      const p = String(on ? pace(mbit) : 0);
+      const p = String(on ? awgPace(mbit) : 0);
       if (line.run.dataset.pace !== p) line.run.dataset.pace = p;
     }
     function rings(cx, cy, scale) {
@@ -4295,7 +4303,8 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
         result[key] = { arc, value, length };
       });
       result.total = el('text', { y: 12, 'text-anchor': 'middle', class: 'net-total' }, link, '0');
-      result.unit = el('text', { y: 36, 'text-anchor': 'middle', class: 'net-soft', 'font-size': 16 }, link, words.mbit);
+      result.unit = el('text', { y: 36, 'text-anchor': 'middle', class: 'net-soft', 'font-size': 16 }, link, words.kbit);
+      result.ways = el('text', { y: 60, 'text-anchor': 'middle', class: 'net-soft', 'font-size': 15 }, link);
       return result;
     }
     function clientNode(layer, s, c, x, y, side, limit, small) {
@@ -4304,14 +4313,14 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
       el('title', {}, a, full);
       const dot = el('circle', { cx: x, cy: y, r: 9 }, a);
       const label = el('text', { y: y + 6, 'text-anchor': side < 0 ? 'end' : 'start', 'font-size': 17 }, a, cut(full, limit));
-      const rate = small ? null : el('text', { y: y + 24, 'text-anchor': side < 0 ? 'end' : 'start', class: 'net-soft', 'font-size': 14 }, a);
+      const rate = el('text', { y: y + 24, 'text-anchor': side < 0 ? 'end' : 'start', class: 'net-soft', 'font-size': 14 }, a);
       return { a, dot, label, rate, x, y, side, small };
     }
-    function serverNode(layer, s, x, y, r) {
+    function serverNode(layer, s, x, y, r, rated) {
       const a = el('a', { href: url(s), class: 'net-server' }, layer);
       el('circle', { cx: x, cy: y, r }, a);
-      el('text', { x, y: y + r / 6, 'text-anchor': 'middle', 'font-size': r / 2 }, a, s.name);
-      return a;
+      el('text', { x, y: y + (rated ? 1 : r / 6), 'text-anchor': 'middle', 'font-size': r / 2 }, a, s.name);
+      return rated ? el('text', { x, y: y + r * .42, 'text-anchor': 'middle', class: 'net-soft', 'font-size': r * .26 }, a) : null;
     }
     const spots = new Map();
     function place(s, x, y) { spots.set(s.name, [x, y]); }                  // the button under a stopped server
@@ -4329,27 +4338,27 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
 
     function wide(room) {
       const n = data.servers.length, alone = n === 1, rows = Math.ceil(n / 2), step = rows > 2 ? 290 : 350;
-      const H = Math.max(480, rows * step + 40), cx = alone ? 520 : 720, cy = H / 2 + 4, lines = el('g'), nodes = el('g');
+      const crowd = alone && ends(data.servers[0], room).length > 5, H = Math.max(crowd ? 560 : 480, rows * step + 40), cx = alone ? 520 : 720, cy = H / 2 + 4, lines = el('g'), nodes = el('g');
       svg.setAttribute('viewBox', `100 0 1240 ${H}`);
       svg.classList.toggle('is-long', rows > 2);
       const result = { servers: [], host: null };
       data.servers.forEach((s, i) => {
         const side = alone || i % 2 ? 1 : -1, inSide = alone ? 1 : side > 0 ? Math.floor(n / 2) : Math.ceil(n / 2), row = alone ? 0 : Math.floor(i / 2);
-        const x = alone ? 950 : cx + side * 350, y = H / 2 + (row - (inSide - 1) / 2) * step;
+        const x = alone ? crowd ? 920 : 950 : cx + side * 350, y = H / 2 + (row - (inSide - 1) / 2) * step;
         // The upper left quarter of the rings holds their names, so the branches to the left start below it.
         const spread = inSide === 1 ? .2 : side < 0 ? .12 + .62 * row / (inSide - 1) : -.55 + 1.1 * row / (inSide - 1);
         const ex = cx + side * 196 * Math.cos(spread), ey = cy + 196 * Math.sin(spread), mx = (x + ex) / 2;
         const g = el('g', { class: `${tone(s.name)}${s.up ? '' : ' is-down'}` }, lines), top = el('g', { class: g.getAttribute('class') }, nodes);
         const trunk = branch(g, `M${ex} ${ey}C${mx} ${ey} ${mx} ${y} ${x} ${y}`);
-        const list = ends(s, room), fan = Math.min(2.2, .56 * (list.length - 1)), R = step > 300 ? 165 : 130;
+        const list = ends(s, room), fan = Math.min(crowd ? 2.4 : 2.2, .56 * (list.length - 1)), R = crowd ? 240 : step > 300 ? 165 : 130;
         const clients = list.map((c, j) => {
           const angle = list.length > 1 ? (j / (list.length - 1) - .5) * fan : 0;
           const px = x + side * Math.cos(angle) * R, py = y + Math.sin(angle) * R * .94;
           return { line: branch(g, `M${x} ${y}L${px} ${py}`), node: clientNode(top, s, c, px, py, side, 15) };
         });
-        serverNode(top, s, x, y, 42);
+        const said = serverNode(top, s, x, y, 42, !alone && s.up);
         place(s, x - side * 62, y + 54);
-        result.servers.push({ trunk, clients });
+        result.servers.push({ trunk, clients, said });
       });
       result.host = rings(cx, cy, 1);
       return result;
@@ -4387,16 +4396,15 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
       const clients = list.map((c, j) => {
         const py = y + (j - (list.length - 1) / 2) * step;
         const line = branch(g, `M${x} ${y}C${(x + dot) / 2 + r / 3} ${y} ${(x + dot) / 2} ${py} ${dot} ${py}`);
-        const node = clientNode(g, s, c, dot, py, 1, phone ? 15 : 40);
+        const node = clientNode(g, s, c, dot, py, 1, phone ? 19 : 40);
         node.row = phone ? 172 : 490; node.end = W; node.small = phone;
-        node.rate ||= el('text', {}, node.a);
         node.label.setAttribute('font-size', phone ? 17 : 21);
         return { line, node };
       });
       if (!list.length) el('text', { x: dot, y: y + 7, class: 'net-soft', 'font-size': phone ? 15 : 19 }, g, words.none);
       el('circle', { cx: x, cy: y, r, class: 'path-node' }, g);
       result.total = el('text', { x, y: y + (phone ? 5 : 6), 'text-anchor': 'middle', class: 'net-total', 'font-size': phone ? 22 : 38 }, g, '0');
-      result.unit = el('text', { x, y: y + (phone ? 21 : 32), 'text-anchor': 'middle', class: 'net-soft', 'font-size': phone ? 12 : 16 }, g, words.mbit);
+      result.unit = el('text', { x, y: y + (phone ? 21 : 32), 'text-anchor': 'middle', class: 'net-soft', 'font-size': phone ? 12 : 16 }, g, words.kbit);
       result.total.classList.remove('net-total'); result.total.classList.add('path-rate');
       place(s, x, y + r + 12);
       result.servers.push({ trunk: null, clients });
@@ -4419,6 +4427,7 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
       }
       data.servers.forEach((s, i) => {
         const part = parts.servers[i];
+        if (part.said) part.said.textContent = speed(s.rate).join(' ');
         if (part.trunk) flow(part.trunk, s.rate, s.up, phone ? 7 : 18);
         lists[i].forEach((c, j) => {
           const { line, node } = part.clients[j], on = c.state === 2;
@@ -4427,20 +4436,23 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
           if (node.row) {
             node.dot.setAttribute('r', (on ? size(c.rate) * (phone ? .55 : .8) : 8).toFixed(1));
             node.label.setAttribute('x', node.row);
-            node.rate.setAttribute('x', node.end); node.rate.setAttribute('y', node.y + 7); node.rate.setAttribute('text-anchor', 'end'); node.rate.setAttribute('font-size', phone ? (on ? 19 : 14) : 21);
-            node.rate.textContent = !on ? words.off : phone ? speed(c.rate)[0] : speed(c.rate).join(' ');
+            // Beside a long name on a phone there is no room for the speed: it stands under the name.
+            node.label.setAttribute('y', node.y + (phone ? 0 : 6));
+            node.rate.setAttribute('x', phone ? node.row : node.end); node.rate.setAttribute('y', node.y + (phone ? 19 : 7)); node.rate.setAttribute('text-anchor', phone ? 'start' : 'end'); node.rate.setAttribute('font-size', phone ? 14 : 21);
+            node.rate.classList.toggle('net-soft', phone);
+            node.rate.textContent = on ? speed(c.rate).join(' ') : words.off;
             if (c.more) node.label.textContent = words.more.replace('{n}', c.more);
             return;
           }
-          const r = on ? size(c.rate) * (node.small ? .62 : 1) : 8, said = !node.small && on && c.rate >= .1;
+          const r = on ? size(c.rate) * (node.small ? .62 : 1) : 8, at = node.small ? node.x + 28 : node.x + node.side * (r + 12);
           node.dot.setAttribute('r', r.toFixed(1));
-          node.label.setAttribute('x', node.small ? node.x + 28 : node.x + node.side * (r + 12));
-          node.label.setAttribute('y', node.y + (said ? 0 : 6));
+          node.label.setAttribute('x', at);
+          node.label.setAttribute('y', node.y + (on ? 0 : 6));
           if (c.more) node.label.textContent = words.more.replace('{n}', c.more);
-          if (node.rate) { node.rate.setAttribute('x', node.x + node.side * (r + 12)); node.rate.setAttribute('y', node.y + 19); node.rate.textContent = said ? speed(c.rate).join(' ') : ''; }
+          node.rate.setAttribute('x', at); node.rate.setAttribute('y', node.y + 19); node.rate.textContent = on ? speed(c.rate).join(' ') : '';
         });
       });
-      const [number, unit] = speed(data.servers.reduce((sum, s) => sum + s.rate, 0));
+      const all = sum(data.servers, 'rate'), [number, unit] = speed(all);
       if (!parts.host) { parts.total.textContent = data.servers[0].up ? number : '—'; parts.unit.textContent = data.servers[0].up ? unit : words.down; return; }
       for (const key of ['cpu', 'ram', 'disk']) {
         const ring = parts.host[key], value = data[key];
@@ -4450,6 +4462,7 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
         ring.arc.dataset.level = ring.value.dataset.level = value >= 90 ? 'crit' : value >= 70 ? 'warn' : 'ok';
       }
       parts.host.total.textContent = number; parts.host.unit.textContent = unit;
+      parts.host.ways.textContent = `↓ ${speed(sum(data.servers, 'rx'), all)[0]}  ↑ ${speed(sum(data.servers, 'tx'), all)[0]}`;
     }
 
     async function read() {
@@ -4485,11 +4498,7 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
 
 // 1.26: the way of one client's traffic on its page, and the speed of every client in the table.
 {
-  const path = document.querySelector('[data-client-path]'), every = document.getElementById('clients'), ru = document.documentElement.lang === 'ru';
-  const say = (mbit, words) => {
-    const big = mbit >= 1000, value = big ? mbit / 1000 : mbit;
-    return [value.toLocaleString(ru ? 'ru' : 'en', { maximumFractionDigits: value < 100 && value >= .05 ? 1 : 0 }), big ? words.gbit : words.mbit];
-  };
+  const path = document.querySelector('[data-client-path]'), every = document.getElementById('clients');
   const watch = (url, take) => {
     let busy = false;
     const read = async () => {
@@ -4509,12 +4518,12 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
       if (!data.client) return;
       const sum = data.client[0] + data.client[1], on = data.client[2] === 2 && data.running;
       const mbit = before && sum >= before.sum && now - before.now > .5 ? (sum - before.sum) * 8 / (now - before.now) / 1e6 : 0;
-      const [number, unit] = say(mbit, path.dataset);
+      const [number, unit] = awgSpeed(mbit, path.dataset);
       for (const node of path.querySelectorAll('[data-path-rate]')) node.textContent = on ? number : '—';
       for (const node of path.querySelectorAll('[data-path-unit]')) node.textContent = unit;
       for (const line of path.querySelectorAll('[data-path-line]')) {
         line.classList.toggle('is-off', !on);
-        line.querySelector('.net-run').dataset.pace = !on || mbit < .02 ? 0 : mbit < 1 ? 1 : mbit < 5 ? 2 : mbit < 25 ? 3 : 4;
+        line.querySelector('.net-run').dataset.pace = on ? awgPace(mbit) : 0;
       }
       before = { sum, now };
     });
@@ -4524,7 +4533,7 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
     watch('/api/overview/telemetry?tree=1', (data, now) => {
       for (const server of data.instances) for (const [name, rx, tx, state] of server.list || []) {
         const key = `${server.interface}/${name}`, old = before.get(key), cell = cells.get(key);
-        if (cell && state === 2 && server.running && old && rx + tx >= old.sum && now - old.now > .5) cell.textContent = say((rx + tx - old.sum) * 8 / (now - old.now) / 1e6, every.dataset).join(' ');
+        if (cell && state === 2 && server.running && old && rx + tx >= old.sum && now - old.now > .5) cell.textContent = awgSpeed((rx + tx - old.sum) * 8 / (now - old.now) / 1e6, every.dataset).join(' ');
         before.set(key, { sum: rx + tx, now });
       }
     });
@@ -4535,7 +4544,7 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
 {
   const box = document.getElementById('rivers');
   if (box) {
-    const times = JSON.parse(box.dataset.times), time = document.querySelector('[data-river-time]'), ru = document.documentElement.lang === 'ru';
+    const times = JSON.parse(box.dataset.times), time = document.querySelector('[data-river-time]');
     const lanes = [...box.children].map((row) => ({ svg: row.querySelector('svg'), cursor: row.querySelector('.river-cursor'), note: row.querySelector('[data-river-note]'), speeds: JSON.parse(row.dataset.speeds) }));
     for (const lane of lanes) lane.was = lane.note.textContent;
     const show = (event) => {
@@ -4544,8 +4553,8 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
       time.textContent = times[n];
       for (const lane of lanes) {
         lane.cursor.setAttribute('d', `M${1000 * n / (times.length - 1)} 0V100`);
-        const value = lane.speeds[n], big = value >= 1000;
-        lane.note.textContent = value === undefined ? lane.was : `${(big ? value / 1000 : value).toLocaleString(ru ? 'ru' : 'en', { maximumFractionDigits: 1 })} ${big ? box.dataset.gbit : box.dataset.mbit}`;
+        const value = lane.speeds[n];
+        lane.note.textContent = value === undefined ? lane.was : awgSpeed(value, box.dataset).join(' ');
       }
     };
     const hide = () => { time.textContent = ''; for (const lane of lanes) { lane.cursor.setAttribute('d', ''); lane.note.textContent = lane.was; } };
