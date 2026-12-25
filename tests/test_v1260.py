@@ -341,3 +341,14 @@ def test_the_page_shows_the_router(ui, monkeypatch):  # noqa: F811
     assert all(x in page for x in ('Привязанное устройство', '&lt;i&gt;home', 'hAP ax3', '3F9A-12C4', '109.0.2.x')) and 'новый скрипт' not in page
     old = app.sub_device(dict(bound=True, device='3f9a12c4', about=dict(agent='curl/8.5.0')), t)
     assert 'дата неизвестна' in old and 'новый скрипт' in old and app.sub_device({}, t) == ''
+
+
+def test_every_maintenance_tab_has_its_own_heading(ui, monkeypatch):  # noqa: F811
+    """The loop over the bot's event groups used to replace the heading of its tab with one letter."""
+    app, http, _ = ui
+    http.cookies.set('awg31_lang', 'en')
+    old = app.ctl
+    app.ctl = lambda op, data=None: dict(configured=True, enabled=True, active='active', username='demo_bot', admins=[1], viewers=[], lang='en') if op == 'telegram-status' else old(op, data)
+    for tab, title in dict(system='Health', backups='Backups', security='Access', telegram='Telegram', logs='Logs', update='Update').items():
+        page = http.get('/maintenance?tab=' + tab).text
+        assert re.search(r'<h1[^>]*>([^<]*)</h1>', page).group(1) == title, tab

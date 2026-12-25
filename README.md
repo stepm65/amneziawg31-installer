@@ -10,6 +10,10 @@ Stable since 1.0 ([what that means](docs/STABILITY.md)) · latest release on the
 
 ![Availability monitoring](docs/screenshots/en-monitor.png)
 
+![Network map](docs/screenshots/en-map.png)
+
+More screenshots are in the [panel guide](docs/PANEL.md).
+
 ## What you get
 
 - **AmneziaWG 3.1 only.** The wizard builds the official kernel module (pinned commit) and tools (pinned tag) and refuses to continue with any other version.

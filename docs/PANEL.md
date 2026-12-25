@@ -79,6 +79,18 @@ All servers → Map (since 1.21) shows every `awgN` of this machine together. Ot
 |---|---|
 | ![Logs](screenshots/en-logs.png) | ![Connection history](screenshots/en-sessions.png) |
 
+| Network map | Client groups |
+|---|---|
+| ![Network map](screenshots/en-map.png) | ![Client groups](screenshots/en-groups.png) |
+
+| Search (Ctrl+K) | Router subscription |
+|---|---|
+| ![Search (Ctrl+K)](screenshots/en-search.png) | ![Router subscription](screenshots/en-subscription.png) |
+
+| Update channels | On a phone |
+|---|---|
+| ![Update channels](screenshots/en-update.png) | <img src="screenshots/en-phone.png" alt="On a phone" width="280"> |
+
 Screenshots show demo data.
 
 ## IP addresses, network map and client diagnostics

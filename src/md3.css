@@ -3568,6 +3568,8 @@ form:not(:has(.set-row[open]:not([hidden]))) > .set-foot {display:none}
 @media (max-width:1180px) {#wm .tm-side {padding:20px 0 0;border-left:0;border-top:1px solid var(--line-soft)}}
 #wm .tm-l:not(.wm-clash) {stroke-width:6;stroke-linecap:round;opacity:.35} #wm .tm-l.tm-l-on {opacity:1} #wm .tm-l.tm-l-dim {opacity:.1} #wm .tm-l.tm-l-unknown {stroke-width:3;stroke-dasharray:1 9}
 /* The router of a subscription. */
+.access-body > .sub-device {flex:1 1 100%;width:100%}
+.set-body .access-body.access-body > .access-row {flex:1 1 100%;justify-content:flex-end;margin-top:0} .access-body .access-row form.inline > .btn {margin:0}
 .sub-device {margin:18px 0;padding:16px 0;border-block:1px solid var(--line-soft)} .sub-device h4 {margin:0 0 10px;font-size:17px;font-weight:600}
 .sub-device dl {display:grid;gap:7px;margin:0} .sub-device dl > div {display:grid;grid-template-columns:minmax(130px,220px) minmax(0,1fr);gap:16px;font-size:15px} .sub-device dt {color:var(--muted)} .sub-device dd {margin:0;font-weight:600;overflow-wrap:anywhere} .sub-device .access-hint {margin-top:12px}
 @media (max-width:760px) {.sub-device dl > div {grid-template-columns:120px minmax(0,1fr)}}

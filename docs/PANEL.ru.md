@@ -79,6 +79,18 @@
 |---|---|
 | ![Журналы](screenshots/ru-logs.png) | ![История подключений](screenshots/ru-sessions.png) |
 
+| Карта сети | Группы клиентов |
+|---|---|
+| ![Карта сети](screenshots/ru-map.png) | ![Группы клиентов](screenshots/ru-groups.png) |
+
+| Поиск (Ctrl+K) | Подписка роутера |
+|---|---|
+| ![Поиск (Ctrl+K)](screenshots/ru-search.png) | ![Подписка роутера](screenshots/ru-subscription.png) |
+
+| Каналы обновлений | На телефоне |
+|---|---|
+| ![Каналы обновлений](screenshots/ru-update.png) | <img src="screenshots/ru-phone.png" alt="На телефоне" width="280"> |
+
 На скриншотах демонстрационные данные.
 
 ## IP-адреса, карта сети и диагностика клиента

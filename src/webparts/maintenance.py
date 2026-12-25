@@ -117,6 +117,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
     allowed=lambda key: is_admin(request) or key in VIEWER_TABS
     if not allowed(tab): raise HTTPException(status_code=403,detail=t('viewer_denied'))
     group=next(g for g in MAINT_GROUPS if tab in {k for k,_ in g[3]})
+    page_title=t(group[1])
     parts=[(k,label) for k,label in group[3] if allowed(k)]
     if group[0]=='telegram' and is_admin(request):
         # Requests and broadcast exist once the bot is connected.
@@ -464,7 +465,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
     if part and page_tab in ('backups','security','telegram'):
         body=body[:start]+pick_part(body[start:],part,MAINT_FIRST[page_tab])
     body+=f'</div>{after}</div></div>'
-    return page(t(group[1]),body,request)
+    return page(page_title,body,request)
 
 
 @app.post('/maintenance/backup')
