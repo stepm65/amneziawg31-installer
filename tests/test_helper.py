@@ -201,7 +201,10 @@ def test_malformed_requests_get_nothing(running):
 @needs_root
 def test_socket_is_private_to_the_group(running):
     tmp_path, env, _ = running
-    info = os.stat(env['AWG31_HELPER_SOCKET'])
+    for _ in range(40):                      # the socket exists (closed to all but root) a moment before it gets its rights
+        info = os.stat(env['AWG31_HELPER_SOCKET'])
+        if stat.S_IMODE(info.st_mode) != 0o600: break
+        time.sleep(.05)
     assert stat.S_ISSOCK(info.st_mode) and stat.S_IMODE(info.st_mode) == 0o660 and info.st_uid == 0 and info.st_gid == 0
 
 

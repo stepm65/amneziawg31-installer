@@ -18,10 +18,15 @@ def test_every_package_is_pinned_with_hashes():
     assert len(blocks) == len(re.findall(r'^[a-z0-9_.-]+[=<>~!]', lock, re.M))              # every requirement is pinned and hashed
     for name, version, marker, hashes in blocks:
         assert '==' not in version and hashes.count('--hash=sha256:') >= 1, name
-    # Every supported Python gets FastAPI, Starlette, Uvicorn and Pillow: 3.9 (Rocky 9) up to 3.14 (Ubuntu 26.04).
-    for package in ('fastapi', 'starlette', 'uvicorn', 'pillow', 'pydantic-core'):
-        markers = [m for n, _, m, _ in blocks if n == package]
-        assert markers and (any('< \'3.10\'' in m for m in markers) or any(not m.strip() for m in markers)), package
+    # 1.26: one pin of each package, for Python 3.11 and newer; nothing for the versions that get no more fixes.
+    assert len(pinned) == len(blocks) and 'python_full_version' not in lock
+    assert {'fastapi', 'starlette', 'uvicorn', 'pillow', 'pydantic-core'} <= pinned
+
+
+def test_no_installation_without_a_new_enough_python():
+    wizard = (ROOT / 'scripts/setup-wizard.sh').read_text()
+    check = wizard.index('PANEL_PY="$(awg31_panel_python)" || die ')
+    assert wizard.index('\nstep 25 deps') < check < wizard.index('\nstep 30 module') < wizard.index('"$PANEL_PY" -m venv')
 
 
 def test_installs_and_ci_use_the_lock_alone():

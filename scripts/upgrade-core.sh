@@ -102,7 +102,7 @@ if ! "$APP/.venv/bin/python3" -c 'import sys; sys.exit(sys.version_info < (3, 11
             say 'WARNING: the new Python environment could not be built; the panel keeps the old one'
         fi
     else
-        say 'WARNING: no Python 3.11 or newer here; the panel keeps an older Python with older packages'
+        say 'WARNING: no Python 3.11 or newer here; the panel keeps its old Python, whose packages get no more fixes. Install python3.12 and update again'
     fi
 fi
 say 'Installing the tested Python packages (exact versions, checked by hash)'
