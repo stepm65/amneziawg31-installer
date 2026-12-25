@@ -527,6 +527,10 @@ else
 fi
 step 25 deps
 awg31_install_packages
+# 0.38: Python 3.11+ for the panel (on Rocky Linux 9 python3.12 from AppStream; the system 3.9 stays as it is).
+# 1.26: there are no packages for an older one, so the installation stops here, before the files of the panel and awg0 are made.
+PANEL_PY="$(awg31_panel_python)" || die "$(L 'Панели нужен Python 3.11 или новее, а здесь только' 'The panel needs Python 3.11 or newer; this system has only') $("$PANEL_PY" -V 2>&1). $(L 'Установите python3.12 и запустите установку снова' 'Install python3.12 and start the installation again')"
+
 step 30 module
 command -v dkms >/dev/null || die "$(L 'Отсутствует DKMS' 'DKMS is missing')"
 command -v awg >/dev/null || die "$(L 'Отсутствует awg (требуется amneziawg-tools 3.1)' 'awg is missing (amneziawg-tools 3.1 is needed)')"
@@ -579,8 +583,6 @@ install -o root -g root -m 644 "$DIR/VERSION" /opt/awg31-panel/VERSION
 if [[ -f "$DIR/BUILD" ]]; then install -o root -g root -m 644 "$DIR/BUILD" /opt/awg31-panel/BUILD; else rm -f /opt/awg31-panel/BUILD; fi
 
 step 40 venv
-# 0.38: Python 3.11+ for the panel (on Rocky Linux 9 python3.12 from AppStream; the system 3.9 stays as it is).
-PANEL_PY="$(awg31_panel_python)" || say "$(L 'ВНИМАНИЕ: нет Python 3.11 или новее; панель будет работать на' 'WARNING: no Python 3.11 or newer; the panel runs on') $("$PANEL_PY" -V 2>&1) $(L 'со старыми версиями пакетов' 'with older package versions')"
 "$PANEL_PY" -m venv /opt/awg31-panel/.venv
 /opt/awg31-panel/.venv/bin/pip install --disable-pip-version-check -r /opt/awg31-panel/requirements.txt
 

@@ -11,6 +11,7 @@ What is new in each release. The release script puts the section of its version 
 - **Maintenance shows its values at once:** the last backup, the schedule, the number of sessions. Telegram has a tab of its own.
 - **Ports are drawn as a path:** internet, firewall, server. It is clear at once where a packet does not get through.
 - **Update channels.** Maintenance → Update lets you choose where new versions come from: finished releases, or builds of the dev branch as well. A dev build appears only after every automatic check and is signed by GitHub. In the console: `sudo awg31 update dev`.
+- **The package list no longer has old versions for Python 3.10 and below.** The panel has long run on Python 3.11 or newer, so nothing changes on servers: the same versions, the same Pillow 13.0.0 for QR codes. A new installation without Python 3.11 now stops and says why instead of installing packages with known vulnerabilities.
 
 ## [1.25.0] — 2026-12-24
 
