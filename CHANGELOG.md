@@ -6,7 +6,7 @@ What is new in each release. The release script puts the section of its version 
 ## [1.26.0] — 2026-12-24
 
 - **A new look for the panel.** The overview draws the network as a tree: a server, its clients and the live traffic, with processor, memory and disk load beside it. The menu has moved to the top, and every server has its own colour. Every function is still there.
-- **A client and a server are set up in rows:** each shows its current value, and its form opens in place. A new page lists all clients of all servers, with search and filters.
+- **A client and a server are set up in rows:** each shows its current value, and its form opens in place. Clients is one table for all servers: connection, access, limit, current speed, search, filters, CSV export and actions for several clients at once, even from different servers.
 - **Monitoring opens with the servers:** a line over the last day for each, wider where there is more traffic. A stopped server shows when it stopped.
 - **Maintenance shows its values at once:** the last backup, the schedule, the number of sessions. Telegram has a tab of its own.
 - **The network map looks like the overview:** a ring for the server, points for the clients, flowing lines. The route, the conflicts, the groups and the list work as before.

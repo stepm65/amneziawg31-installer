@@ -257,47 +257,26 @@ def client_forms(request, name, obj, t, lang, opened, warning):
 
 @app.get('/clients')
 def every_client(request: Request):
-    """The clients of every server in one list. What is done with several at once stays on the page of their server."""
+    """The clients of every server in one table, with everything the page of a server does with them."""
     require_auth(request)
     lang = lang_of(request); t = lambda key: tr(lang, key)
-    now, owners = int(time.time()), {o['id']: o['name'] for o in owners_all()}
-    servers = [s for s in server_list() if SERVER_RE.fullmatch(s.get('interface', ''))]
-    found, lost = [], []
+    servers = [s['interface'] for s in server_list() if SERVER_RE.fullmatch(s.get('interface', ''))]
+    states, lost = [], []
     for server in servers:
-        try: found += [(server['interface'], c) for c in ctl('list', {'interface': server['interface']}).get('clients', [])]
-        except RuntimeError: lost.append(server['interface'])
-    rows, people, groups = '', set(), set()
-    for iface, c in found:
-        hs = int((c.get('stats') or {}).get('handshake') or 0)
-        state = 'disabled' if not c.get('enabled') else 'online' if hs and now - hs <= 180 else 'offline'
-        owner = owners.get(c.get('owner_id') or '', '')
-        people.add(owner); groups.add(c.get('group_name') or '')
-        text = ' '.join(x for x in (c['name'], c.get('ip'), c.get('routed_subnets'), c.get('group_name'), owner, c.get('comment')) if x).lower()
-        seen = t('chip_disabled_one') if state == 'disabled' else ago_text(lang, now - hs) if hs else t('never')
-        group = '<small>' + h(c['group_name']) + '</small>' if c.get('group_name') else ''
-        rows += (f'<li class="{tone(iface)} is-{state}" data-text="{h(text)}" data-state="{state}" data-server="{h(iface)}" data-owner="{h(owner)}" data-group="{h(c.get("group_name") or "")}">'
-                 f'<a href="/servers/{h(iface)}/clients/{quote(c["name"], safe="")}"><i aria-hidden="true"></i><b>{h(c["name"])}{group}</b>'
-                 f'<span>{h(owner)}</span><span>{h(iface)}</span><code>{h(c.get("ip", ""))}</code><em data-rate="{h(iface)}/{h(c["name"])}">{h(seen)}</em></a></li>')
-    counts = {k: len(found) if k == 'all' else rows.count(' data-state="' + k + '"') for k in ('all', 'online', 'offline', 'disabled')}
-    def pick(name, label, options, empty='owner_none'):
-        return (f'<select data-every="{name}" aria-label="{h(t(label))}"><option value="*">{h(t(label))}</option>'
-                + ''.join(f'<option value="{h(x)}">{h(x or t(empty))}</option>' for x in options) + '</select>')
-    chips = ''.join(f'<button type="button" class="filter-chip" data-every-state="{k}" aria-pressed="{"true" if k == "all" else "false"}"><span>{h(t("chip_" + k))}</span>'
-                    f'<b>{counts[k]}</b></button>' for k in ('all', 'online', 'offline', 'disabled'))
+        try: states.append({'interface': server, **ctl('list', {'interface': server})})
+        except RuntimeError: lost.append(server)
     add = ''
-    if is_admin(request) and servers:
-        link = lambda s, label, style='': f'<a{style} href="/servers/{h(s)}/clients?new_ip=">{h(label)}</a>'
-        add = (link(servers[0]['interface'], t('add_client'), ' class="btn btn-primary"') if len(servers) == 1 else
-               f'<details class="row-menu cp-actions"><summary class="btn btn-primary">{h(t("add_client"))}</summary><div class="row-menu-list">'
-               + ''.join(link(s['interface'], t('every_on').format(name=s['interface'])) for s in servers) + '</div></details>')
+    if is_admin(request) and states:
+        if len(servers) == 1:
+            add = (f'<div class="heading-actions"><button type="button" class="btn btn-secondary" data-modal-open="batch-client-modal">{icon("users",16)}{h(t("batch_title"))}</button>'
+                   f'<button type="button" class="btn btn-primary" data-modal-open="add-client-modal">{icon("plus",16)}{h(t("add_client"))}</button></div>')
+        else:
+            menu = lambda label, sign, query, style: (f'<details class="row-menu cp-actions"><summary class="btn {style}">{icon(sign,16)}{h(t(label))}</summary><div class="row-menu-list">'
+                + ''.join(f'<a href="/servers/{h(s)}/clients?{query}">{h(t("every_on").format(name=s))}</a>' for s in servers) + '</div></details>')
+            add = '<div class="heading-actions">' + menu('batch_title', 'users', 'open=batch-client-modal', 'btn-secondary') + menu('add_client', 'plus', 'new_ip=', 'btn-primary') + '</div>'
     note = f'<p class="bulk-notice is-warn">{icon("alert",16)}<span>{h(t("every_lost").format(names=", ".join(lost)))}</span></p>' if lost else ''
-    body = (f'{people_tabs("clients", t)}{note}<div class="every-tools"><label class="table-search">{icon("search",16)}<input id="every-search" type="search" placeholder="{h(t("search_clients"))}" '
-            f'aria-label="{h(t("search_clients"))}"></label><div class="filter-chips" role="group" aria-label="{h(t("status_filters"))}">{chips}</div>'
-            f'{pick("server", "mb_servers", [s["interface"] for s in servers]) if len(servers) > 1 else ""}{pick("owner", "every_owners", sorted(people, key=lambda x: (not x, x.lower()))) if len(people) > 1 else ""}{pick("group", "group_all", sorted(groups, key=lambda x: (not x, x.lower())), "group_none") if any(groups) else ""}</div>'
-            f'<ul class="every-list" id="every-list" data-mbit="{h(t("unit_mbit"))}" data-gbit="{h(t("unit_gbit"))}">{rows}</ul>'
-            f'<p class="every-none" id="every-none"{" hidden" if found else ""}>{h(t("no_clients" if not found else "mb_noresults"))}</p>'
-            f'<p class="info-line">{h(t("every_bulk"))}</p>')
-    return page(t('clients'), body, request, heading_action=add)
+    table = client_table(request, states, t, lang, True) if states else '' if lost else f'<p class="every-none">{h(t("no_clients"))}</p>'
+    return page(t('clients'), people_tabs('clients', t) + note + table, request, heading_action=add)
 
 
 def people_tabs(view, t):

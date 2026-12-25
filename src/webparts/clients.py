@@ -294,7 +294,7 @@ async def clients_bulk_delete(request: Request, interface: str = ''):
             audit_event('client_deleted', f'{selected_server(request)}/{name}')
     except RuntimeError as exc:
         return error_page(request, tr(lang_of(request), 'error'), exc)
-    return RedirectResponse(scoped_prefix(request)+'/clients' if scoped_prefix(request) else '/servers/'+selected_server(request)+'/clients', status_code=303)
+    return RedirectResponse(clients_url(request), status_code=303)
 
 
 @app.post('/servers/{interface}/clients/bulk-extra')
@@ -313,7 +313,7 @@ async def clients_bulk_extra(request: Request, interface: str = ''):
             audit_event('client_modified', f'{selected_server(request)}/{name}')
     except RuntimeError as exc:
         return error_page(request, tr(lang_of(request), 'error'), exc)
-    return RedirectResponse(scoped_prefix(request)+'/clients' if scoped_prefix(request) else '/servers/'+selected_server(request)+'/clients', status_code=303)
+    return RedirectResponse(clients_url(request), status_code=303)
 
 
 # ---------------------------------------------------------------- 0.15: access
@@ -330,6 +330,7 @@ def form_names(form):
 
 
 def clients_url(request):
+    if request.query_params.get('from') == 'all': return '/clients'          # asked from the list of every server
     return scoped_prefix(request) + '/clients' if scoped_prefix(request) else '/servers/' + selected_server(request) + '/clients'
 
 
@@ -359,13 +360,13 @@ def invite_block(request, name, obj, t):
             f'<p class="access-hint">{h(t("invite_hint"))}</p></div><div class="access-body">{invite}</div></div>')
 
 
-def rename_dialog(request, iface, t):
+def rename_dialog(request, iface, t, tail=''):
     return f"""<dialog id="rename-client-modal" class="awg-modal awg-modal-small" aria-labelledby="rename-heading">
       <div class="modal-header"><h2 id="rename-heading">{icon('pencil',18)}{h(t('rename_heading'))}</h2>
       <button type="button" class="icon-btn modal-close" aria-label="{h(t('close_window'))}">{icon('x',20)}</button></div>
-      <div class="modal-body"><form class="add-client-form" method="post" action="/servers/{h(iface)}/clients/rename">
+      <div class="modal-body"><form class="add-client-form" method="post" action="/servers/{h(iface)}/clients/rename{tail}">
         {csrf(request)}<input type="hidden" name="name"><input type="hidden" name="identity">
-        <p class="info-line"><strong id="rename-current"></strong> · <span id="rename-ip"></span> · {h(iface)}</p>
+        <p class="info-line"><strong id="rename-current"></strong> · <span id="rename-ip"></span> · <span id="rename-server">{h(iface)}</span></p>
         <label class="field"><span>{h(t('rename_new'))}</span>
         <input name="new_name" type="text" required maxlength="32" autocomplete="off" spellcheck="false"
                pattern="[A-Za-z0-9][A-Za-z0-9_\\-]*">
@@ -457,14 +458,10 @@ async def client_invite_create(request: Request, name: str, interface: str = '')
 BULK_ACTIONS = ('enable', 'disable', 'extend', 'limit', 'group', 'owner', 'routing')
 
 
-@app.post('/servers/{interface}/clients/bulk-action')
-async def clients_bulk_action(request: Request, interface: str = ''):
-    form = await request.form()
-    require_csrf(request, form.get('csrf', ''))
-    names = form_names(form)
+def bulk_payload(form):
     action = str(form.get('action', ''))
     if action not in BULK_ACTIONS: raise HTTPException(422)
-    payload = {'names': names, 'action': action}
+    payload = {'action': action}
     if action == 'extend':
         try: payload['days'] = int(form.get('days', 0))
         except (TypeError, ValueError): raise HTTPException(422) from None
@@ -474,20 +471,74 @@ async def clients_bulk_action(request: Request, interface: str = ''):
         payload['group'] = chosen_group(form)
     if action == 'owner':
         payload.update(owner_choice({'owner_id': form.get('owner_id', '')}))
-    try: result = control(request, 'client-batch', payload)
-    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
-    server = selected_server(request)
+    return payload
+
+
+def bulk_run(server, names, payload):
+    result = ctl('client-batch', {**payload, 'names': names, 'interface': server})
     for name in result.get('enabled', []): audit_event('client_enabled', f'{server}/{name}')
     for name in result.get('disabled', []): audit_event('client_disabled', f'{server}/{name}')
     for name in set(result.get('changed', [])) - set(result.get('enabled', [])) - set(result.get('disabled', [])):
         audit_event('client_modified', f'{server}/{name}')
-    # The outcome travels in the address: the list shows who changed and who was skipped and why.
-    skipped = ','.join(f'{n}:{r}' for n, r in sorted((result.get('skipped') or {}).items()))[:1500]
-    query = f'?bulk={action}&changed={len(result.get("changed", []))}' + (f'&skipped={quote(skipped)}' if skipped else '')
-    return RedirectResponse(clients_url(request) + query, status_code=303)
+    return result
 
 
-def bulk_routing_modal(request, state, t):
+def bulk_outcome(action, changed, skipped):
+    """The outcome travels in the address: the list shows who changed and who was skipped and why."""
+    text = ','.join(f'{n}:{r}' for n, r in sorted(skipped.items()))[:1500]
+    return f'?bulk={action}&changed={changed}' + (f'&skipped={quote(text)}' if text else '')
+
+
+@app.post('/servers/{interface}/clients/bulk-action')
+async def clients_bulk_action(request: Request, interface: str = ''):
+    form = await request.form()
+    require_csrf(request, form.get('csrf', ''))
+    names, payload = form_names(form), bulk_payload(form)
+    try: result = bulk_run(selected_server(request), names, payload)
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
+    return RedirectResponse(clients_url(request) + bulk_outcome(payload['action'], len(result.get('changed', [])), result.get('skipped') or {}), status_code=303)
+
+
+@app.post('/clients/many/{what}')
+async def clients_many(request: Request, what: str):
+    """The same actions for clients of several servers, each written as "awg1/name"."""
+    form = await request.form()
+    require_csrf(request, form.get('csrf', ''))
+    if what not in ('action', 'extra', 'delete'): raise HTTPException(404)
+    chosen, known = {}, {s['interface'] for s in server_list()}
+    picked = form.getlist('names')
+    if not 1 <= len(picked) <= 1024 or len(set(picked)) != len(picked): raise HTTPException(422, detail='Invalid client selection')
+    for item in picked:
+        server, _, name = str(item).partition('/')
+        if server not in known or not CLIENT_NAME_RE.fullmatch(name): raise HTTPException(422, detail='Invalid client selection')
+        chosen.setdefault(server, []).append(name)
+    if any(len(names) > 256 for names in chosen.values()): raise HTTPException(422, detail='Invalid client selection')
+    payload = bulk_payload(form) if what == 'action' else {}
+    mode = str(form.get('mode', 'replace'))
+    if mode not in ('replace', 'append'): raise HTTPException(422)
+    changed, skipped, failed = 0, {}, []
+    for server, names in chosen.items():
+        try:
+            if what == 'action':
+                result = bulk_run(server, names, payload)
+                changed += len(result.get('changed', []))
+                skipped.update({f'{server}/{n}': r for n, r in (result.get('skipped') or {}).items()})
+            elif what == 'extra':
+                result = ctl('client-extra', {'interface': server, 'names': names, 'mode': mode, 'extra_lines': str(form.get('extra_lines', ''))})
+                for name in result.get('updated', []): audit_event('client_modified', f'{server}/{name}')
+            else:
+                ctl('delete-batch', {'interface': server, 'names': names})
+                for name in names: audit_event('client_deleted', f'{server}/{name}')
+        except RuntimeError as exc: failed.append((server, controller_message(lang_of(request), exc)))
+    if failed:
+        # What went through on the other servers stays; the page says where it did not.
+        done = [s for s in chosen if s not in dict(failed)]
+        text = '; '.join(f'{s}: {m}' for s, m in failed) + (f'. {tr(lang_of(request), "every_partly").format(names=", ".join(done))}' if done else '')
+        return error_page(request, tr(lang_of(request), 'error'), text, back='/clients')
+    return RedirectResponse('/clients' + (bulk_outcome(payload['action'], changed, skipped) if what == 'action' else ''), status_code=303)
+
+
+def bulk_routing_modal(request, state, t, tail=''):
     if state.get('mode') != 'full': return ''
     templates = ''.join(f'<option value="template:{h(x["id"])}">{h(template_name(x, t))}</option>' for x in state.get('routing_templates') or [])
     clients = ''.join(f'<option value="client:{h(c["name"])}">{h(c["name"])}</option>' for c in state.get('clients', []) if c.get('routing'))
@@ -498,7 +549,7 @@ def bulk_routing_modal(request, state, t):
           <div class="modal-header"><h2>{icon('route',20)}{h(t('bulk_routing_title'))}</h2>
           <button type="button" class="icon-btn modal-close" aria-label="{h(t('close_window'))}">{icon('x',20)}</button></div>
           <div class="modal-body">
-          <form class="add-client-form" method="post" action="/servers/{h(state['interface'])}/clients/bulk-routing" data-bulk-names>{csrf(request)}
+          <form class="add-client-form" method="post" action="/servers/{h(state['interface'])}/clients/bulk-routing{tail}" data-bulk-names>{csrf(request)}
           <p class="bulk-extra-count mono" data-bulk-names-count></p>
           <label class="field"><span>{h(t('bulk_routing_source'))}</span><select name="source" required>{choice}</select></label>
           <p class="info-line">{h(t('bulk_routing_hint'))}</p>
@@ -515,7 +566,7 @@ def bulk_notice(request, t):
     groups = {}
     for item in request.query_params.get('skipped', '').split(','):
         name, _, reason = item.partition(':')
-        if CLIENT_NAME_RE.fullmatch(name) and reason in ('already', 'expired', 'quota', 'routes', 'no_expiry', 'owner'):
+        if CLIENT_NAME_RE.fullmatch(name.rpartition('/')[2]) and SERVER_RE.fullmatch(name.rpartition('/')[0] or 'awg0') and reason in ('already', 'expired', 'quota', 'routes', 'no_expiry', 'owner'):
             groups.setdefault(reason, []).append(name)
     lines = ''.join(f'<li>{h(t("bulk_skip_" + reason))}: <span class="mono">{h(", ".join(names))}</span></li>'
                     for reason, names in groups.items())
@@ -523,21 +574,24 @@ def bulk_notice(request, t):
             + (f'<ul>{lines}</ul>' if lines else '') + '</div></div>')
 
 
+@app.get('/clients/export.csv')
 @app.get('/servers/{interface}/export/clients.csv')
 def clients_csv(request: Request, interface: str = ''):
     require_auth(request)
-    try: state = control(request, 'list', {})
+    everywhere = not interface
+    names = [s['interface'] for s in server_list()] if everywhere else [selected_server(request)]
+    try: found = [(n, c) for n in names for c in ctl('list', {'interface': n}).get('clients', [])]
     except RuntimeError: raise HTTPException(404) from None
     out = io.StringIO()
     writer = csv.writer(out)
-    writer.writerow(['name', 'ip', 'enabled', 'disabled_reason', 'comment', 'created_at', 'expires_at',
+    writer.writerow([*(['server'] if everywhere else []), 'name', 'ip', 'enabled', 'disabled_reason', 'comment', 'created_at', 'expires_at',
                      'traffic_limit_gib', 'quota_period', 'used_gib', 'received_bytes', 'sent_bytes',
                      'last_handshake_utc', 'speed_down_mbit', 'speed_up_mbit', 'telegram_id', 'owner_export', 'routed_subnets', 'config_stale', 'group', 'owner'])
     owner_names = {o['id']: o['name'] for o in owners_all()}
-    for c in state.get('clients', []):
+    for server, c in found:
         st = c.get('stats') or {}
         handshake = int(st.get('handshake') or c.get('last_handshake') or 0)
-        writer.writerow([csv_cell(x) for x in (
+        writer.writerow([csv_cell(x) for x in (*([server] if everywhere else []),
             c.get('name'), c.get('ip'), int(bool(c.get('enabled'))), c.get('disabled_reason', ''), c.get('comment', ''),
             c.get('created_at', ''), c.get('expires_at', ''),
             gib_format(c.get('traffic_limit_bytes', 0)), c.get('quota_period', ''), gib_format(c.get('used_bytes', 0)),
@@ -546,11 +600,11 @@ def clients_csv(request: Request, interface: str = ''):
             int(c.get('speed_limit_mbit') or 0), int(c.get('speed_up_mbit') or 0), c.get('telegram_id', ''), int(bool(c.get('owner_export'))),
             c.get('routed_subnets', ''), int(bool(c.get('config_stale'))), c.get('group_name', ''),
             owner_names.get(c.get('owner_id') or '', ''))])
-    audit_event('clients_exported', f'{selected_server(request)} ({len(state.get("clients", []))})')
+    audit_event('clients_exported', f'{", ".join(names)} ({len(found)})')
     stamp = datetime.now(timezone.utc).strftime('%Y%m%d-%H%M')
     # A BOM lets Excel open the Cyrillic comments as UTF-8.
     return Response('﻿' + out.getvalue(), media_type='text/csv; charset=utf-8', headers={
-        'Content-Disposition': f'attachment; filename="clients-{selected_server(request)}-{stamp}.csv"',
+        'Content-Disposition': f'attachment; filename="clients-{"all" if everywhere else names[0]}-{stamp}.csv"',
         'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff'})
 
 

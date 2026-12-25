@@ -576,4 +576,4 @@ def client_operation(request: Request, name: str, action: str, csrf: str = Form(
         audit_event({'enable':'client_enabled','disable':'client_disabled','delete':'client_deleted'}[action],f'{selected_server(request)}/{name}')
     except RuntimeError as exc:
         return error_page(request, tr(lang_of(request), 'error'), exc)
-    return RedirectResponse(scoped_prefix(request)+'/clients' if scoped_prefix(request) else '/', status_code=303)
+    return RedirectResponse(clients_url(request) if scoped_prefix(request) else '/', status_code=303)

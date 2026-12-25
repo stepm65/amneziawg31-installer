@@ -12,7 +12,7 @@ from browsers import ENGINES, launch
 from test_v015 import ctl, db, row  # noqa: F401
 from test_v1210 import client, fleet  # noqa: F401
 from test_v1220 import serve
-from test_workflows import ui  # noqa: F401
+from test_workflows import token, ui  # noqa: F401
 
 
 def test_the_front_page_has_the_tree_and_the_load_beside_it(fleet):  # noqa: F811
@@ -106,20 +106,60 @@ def test_the_tree_shows_measured_traffic(fleet, engine):  # noqa: F811
             browser.close()
 
 
-def test_every_client_in_one_list(fleet):  # noqa: F811
+def test_every_client_in_one_table(fleet):  # noqa: F811
     app, http, seen = fleet
     page = http.get('/clients').text
-    assert page.count('<li class="tone-') == 6 and 'href="/servers/awg1/clients/evil%3Cb%3E"' in page and 'evil<b>' not in page and 'style=' not in page
+    assert page.count('<tr class="client-row tone-') == 6 and 'href="/servers/awg1/clients/evil%3Cb%3E"' in page and 'evil<b>' not in page and 'style=' not in page
     assert 'href="/owners"' in page and 'aria-current=page' in page and page.count('/clients?new_ip=') == 4 and '<option value="awg2">' in page
+    # Everything the page of a server does: the columns, the menu of a client, the actions for several.
+    for part in ('data-sort-column="server"', 'data-sort-column="presence"', 'data-sort-column="traffic"', 'data-rate="awg0/', 'class="access-pill', 'value="awg0/laptop"',
+                 'action="/clients/many/action?from=all"', 'action="/clients/many/extra?from=all"', 'action="/clients/many/delete?from=all"', 'data-on-server="bulk-routing-modal"', 'data-on-server="mon-batch"',
+                 'action="/servers/awg0/clients/laptop/disable?from=all"', 'href="/servers/awg0/clients/laptop/download"', 'href="/clients/export.csv"', 'id="bulk-group-modal"', 'id="rename-client-modal"'):
+        assert part in page, part
+    assert 'id="add-client-modal"' not in page
     old = app.ctl
     def broken(op, data=None):
         if op == 'list' and data['interface'] == 'awg1': raise RuntimeError('gone')
         return old(op, data)
     app.ctl = broken
     assert 'Could not get the clients: awg1' in http.get('/clients').text
+    app.ctl = lambda op, data=None: {'servers': old(op, data)['servers'][:1]} if op == 'servers' else old(op, data)
+    page = http.get('/clients').text                              # one server: its dialogs are here, nothing to choose
+    assert 'id="add-client-modal"' in page and 'action="/servers/awg0/clients/bulk-action?from=all"' in page and 'data-sort-column="server"' not in page and 'data-modal-open="mon-batch"' in page
+    app.ctl = old
     seen['admin'] = False
     assert 'new_ip' not in http.get('/clients').text
     assert TestClient(app.app).get('/clients', follow_redirects=False).status_code == 303
+
+
+def test_actions_for_clients_of_several_servers(fleet):  # noqa: F811
+    app, http, _ = fleet
+    old, calls = app.ctl, []
+    def ctl(op, data=None):
+        if op in ('client-batch', 'client-extra', 'delete-batch', 'disable'):
+            calls.append((op, data))
+            if data['interface'] == 'awg2': raise RuntimeError('gone')
+            return {'changed': data.get('names', [])[:1], 'updated': [], 'skipped': {n: 'already' for n in data.get('names', [])[1:]}}
+        return old(op, data)
+    app.ctl = ctl
+    page = http.get('/clients'); csrf = token(page)
+    def send(what, names, **more): return http.post('/clients/many/' + what, data={'csrf': csrf, 'names': names, **more}, follow_redirects=False)
+    done = send('action', ['awg0/laptop', 'awg0/phone', 'awg1/laptop'], action='extend', days='7')
+    assert calls == [('client-batch', {'action': 'extend', 'days': 7, 'names': ['laptop', 'phone'], 'interface': 'awg0'}), ('client-batch', {'action': 'extend', 'days': 7, 'names': ['laptop'], 'interface': 'awg1'})]
+    assert done.headers['location'] == '/clients?bulk=extend&changed=2&skipped=awg0/phone%3Aalready' and 'awg0/phone' in http.get(done.headers['location']).text.split('bulk-notice')[1]
+    calls.clear()
+    assert send('delete', ['awg1/laptop']).headers['location'] == '/clients' and calls == [('delete-batch', {'interface': 'awg1', 'names': ['laptop']})]
+    send('extra', ['awg1/laptop'], mode='append', extra_lines='Table = off'); assert calls[-1][1]['mode'] == 'append'
+    partly = send('action', ['awg0/laptop', 'awg2/x'], action='enable').text
+    assert 'awg2: gone' in partly and 'Done on the other servers: awg0' in partly
+    calls.clear()
+    for names in ([], ['laptop'], ['awg9/laptop'], ['awg0/a b'], ['awg0/laptop'] * 2): assert send('action', names, action='enable').status_code == 422
+    assert send('action', ['awg0/laptop'], action='routing2').status_code == 422 and send('else', ['awg0/laptop']).status_code == 404
+    assert http.post('/clients/many/delete', data={'names': ['awg0/laptop']}).status_code == 403 and not calls
+    one = http.post('/servers/awg0/clients/laptop/disable?from=all', data={'csrf': csrf}, follow_redirects=False)
+    assert one.headers['location'] == '/clients'
+    listing = http.get('/clients/export.csv')
+    assert listing.text.lstrip('\ufeff').startswith('server,name,ip') and '\r\nawg1,laptop,' in listing.text and 'clients-all-' in listing.headers['content-disposition']
 
 
 def test_former_addresses_of_a_client_open_the_right_row(ui):  # noqa: F811
@@ -226,11 +266,21 @@ def test_rows_and_filters_in_a_browser(fleet, engine):  # noqa: F811
             page.on('pageerror', lambda e: errors.append(str(e))); page.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
             page.route('http://localhost/**', serve(web, []))
             page.goto('http://localhost/clients')
-            shown = page.locator('#every-list li:visible')
+            shown = page.locator('tr.client-row:visible')
             assert shown.count() == 6
-            page.fill('#every-search', 'laptop'); assert shown.count() == 2
-            page.select_option('[data-every=server]', 'awg1'); assert shown.count() == 1
-            page.fill('#every-search', 'zzz'); assert shown.count() == 0 and page.locator('#every-none').is_visible()
+            page.fill('#client-search', 'laptop'); assert shown.count() == 2
+            page.select_option('[data-client-pick=server]', 'awg1'); assert shown.count() == 1
+            page.fill('#client-search', 'zzz'); assert shown.count() == 0 and page.locator('#client-none').is_visible()
+            page.fill('#client-search', ''); page.select_option('[data-client-pick=server]', '*')
+            monitoring = page.locator('[data-on-server=mon-batch]')
+            page.check('[value="awg0/laptop"]'); assert monitoring.is_enabled()
+            page.check('[value="awg1/laptop"]'); assert monitoring.is_disabled() and page.locator('[form=bulk-enable-form]').is_enabled()
+            page.uncheck('[value="awg0/laptop"]'); monitoring.click()
+            page.wait_for_selector('#mon-batch[open]')
+            assert page.url.endswith('/servers/awg1/clients') and page.locator('#mon-peers').inner_text() == 'laptop'
+            page.set_viewport_size(dict(width=390, height=800)); page.goto('http://localhost/clients')
+            assert page.evaluate("document.querySelector('#clients .table-scroll').scrollWidth <= innerWidth && document.documentElement.scrollWidth <= innerWidth")
+            page.set_viewport_size(dict(width=1300, height=900))
             page.goto('http://localhost/servers/awg0/overview')
             page.wait_for_selector('#net-tree.is-live .net-client')
             assert page.locator('.net-client').count() == 2 and page.locator('.path-rate').text_content() == '0'

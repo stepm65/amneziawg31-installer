@@ -294,7 +294,7 @@ async def clients_bulk_routing(request: Request, interface: str):
         else: raise HTTPException(422)
         result = routing_apply(request, names, routing)
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'error'), exc)
-    return RedirectResponse(f'/servers/{interface}/clients?bulk=routing&changed={len(result.get("names", []))}', status_code=303)
+    return RedirectResponse(f'{clients_url(request)}?bulk=routing&changed={len(result.get("names", []))}', status_code=303)
 
 
 def library_server():

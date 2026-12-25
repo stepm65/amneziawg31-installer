@@ -757,6 +757,9 @@ const awgChart = {
     if (bulkBar) bulkBar.hidden = selected === 0;
     if (bulkButton) bulkButton.disabled = selected === 0;
     for (const button of document.querySelectorAll('[data-needs-selection]')) button.disabled = selected === 0;
+    // On the page of every server some actions belong to one of them.
+    const servers = new Set(peerCheckboxes.filter(x => x.checked).map(x => x.value.split('/')[0]));
+    for (const button of document.querySelectorAll('[data-on-server]')) button.disabled = servers.size !== 1;
     if (bulkCount) bulkCount.textContent = (isRu ? 'Выбрано: ' : 'Selected: ') + selected;
     if (allPeers) {
       allPeers.checked = peerCheckboxes.length > 0 && selected === peerCheckboxes.length;
@@ -771,6 +774,10 @@ const awgChart = {
     updatePeerSelection();
   });
   peerCheckboxes.forEach(x => x.addEventListener('change', updatePeerSelection));
+  for (const button of document.querySelectorAll('[data-on-server]')) button.addEventListener('click', () => {
+    const picked = peerCheckboxes.filter(x => x.checked).map(x => x.value.split('/'));
+    if (picked.length) location.assign(`/servers/${picked[0][0]}/clients?open=${button.dataset.onServer}&pick=${picked.map(x => x[1]).join(',')}`);
+  });
   byId('bulk-clear')?.addEventListener('click', () => {
     peerCheckboxes.forEach(x => { x.checked = false; });
     updatePeerSelection();
@@ -781,6 +788,8 @@ const awgChart = {
   const statusFilters = [...document.querySelectorAll('[data-client-status]')];
   const groupFilter = byId('client-group-filter');
   const stateFilter = byId('client-state-filter');
+  const pickFilters = [...document.querySelectorAll('[data-client-pick]')];
+  const noneFound = byId('client-none');
   const chips = [...document.querySelectorAll('[data-client-chip]')];
   const clientCount = byId('client-count');
   let chip = 'all';
@@ -796,7 +805,8 @@ const awgChart = {
       const matches = (!text || row.dataset.name?.includes(text) || row.dataset.ip?.includes(text) || row.dataset.text?.includes(text)) &&
         (!statusFilters.length || statuses.includes(row.dataset.enabled)) &&
         (group === '*' || (row.dataset.group || '') === group) &&
-        (!flag || (row.dataset.flags || '').split(' ').includes(flag)) && chipMatch(row);
+        (!flag || (row.dataset.flags || '').split(' ').includes(flag)) && chipMatch(row) &&
+        pickFilters.every(x => x.value === '*' || row.dataset[x.dataset.clientPick] === x.value);
       row.classList.toggle('hidden-by-filter', !matches);
     }
     if (clientCount) {
@@ -804,6 +814,7 @@ const awgChart = {
       const shown = document.querySelectorAll('tr.client-row:not(.hidden-by-filter)').length;
       clientCount.textContent = shown === total ? `${total} ${isRu ? 'клиентов' : 'peers'}`
         : (isRu ? `${shown} из ${total} клиентов` : `${shown} of ${total} peers`);
+      if (noneFound) noneFound.hidden = shown > 0 || total === 0;
     }
   }
   chips.forEach(button => button.addEventListener('click', () => {
@@ -815,11 +826,17 @@ const awgChart = {
   statusFilters.forEach(input => input.addEventListener('change', applyFilter));
   groupFilter?.addEventListener('change', applyFilter);
   stateFilter?.addEventListener('change', applyFilter);
+  pickFilters.forEach(select => select.addEventListener('change', applyFilter));
   // 0.42: the Status card of the server links here with ?chip= or ?flag= to open the list already filtered.
   const asked = new URLSearchParams(window.location.search);
   const askedChip = chips.find(x => x.dataset.clientChip === asked.get('chip'));
   if (askedChip) { chip = askedChip.dataset.clientChip; chips.forEach(x => x.setAttribute('aria-pressed', String(x === askedChip))); }
   if (stateFilter && [...stateFilter.options].some(o => o.value && o.value === asked.get('flag'))) stateFilter.value = asked.get('flag');
+  for (const [select, key] of [[groupFilter, 'group'], ...pickFilters.map(x => [x, x.dataset.clientPick])]) {      // a link from the groups
+    if (select && asked.get(key) && [...select.options].some(o => o.value === asked.get(key))) select.value = asked.get(key);
+  }
+  const picked = new Set((asked.get('pick') || '').split(',').filter(Boolean));                                      // from the page of every server
+  if (picked.size) { peerCheckboxes.forEach(x => { x.checked = picked.has(x.value); }); updatePeerSelection(); }
   applyFilter();
 
   // Row menus: a fixed list, so the table's own scroll area never clips it; it flips up near the bottom edge.
@@ -1847,6 +1864,8 @@ const awgChart = {
           form.elements.new_name.value = btn.dataset.name;
           dialog.querySelector('#rename-current').textContent = btn.dataset.name;
           dialog.querySelector('#rename-ip').textContent = btn.dataset.ip;
+          dialog.querySelector('#rename-server').textContent = btn.dataset.server;
+          form.action = form.getAttribute('action').replace(/^\/servers\/[^/]+/, '/servers/' + btn.dataset.server);
         }
         btn.closest('details')?.removeAttribute('open');      // a menu item: the menu closes behind the dialog
         dialog.showModal();
@@ -1858,6 +1877,10 @@ const awgChart = {
   const params = new URLSearchParams(location.search);
   if (params.has('new_ip') && modals['add-client-modal'] && !document.body.classList.contains('role-viewer')) {
     document.querySelector('[data-modal-open="add-client-modal"]')?.click();
+  }
+  if (['batch-client-modal', 'bulk-routing-modal', 'mon-batch'].includes(params.get('open')) && modals[params.get('open')] && !document.body.classList.contains('role-viewer')) {
+    // After every other script: the dialogs read the picked clients when their button is pressed.
+    window.addEventListener('load', () => { document.querySelector(`[data-modal-open="${params.get('open')}"]`)?.click(); history.replaceState(null, '', location.pathname); });
   }
   // Close on backdrop click and close button
   for (const dialog of Object.values(modals)) {
@@ -1978,6 +2001,7 @@ const awgChart = {
   const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   const value = {
     name: (row) => row.dataset.name || '',
+    server: (row) => row.dataset.server || '',
     ip: (row) => ipValue(row.dataset.ip),
     presence: (row) => Number(row.dataset.handshake || 0),
     // Enabled before disabled, then the most recent handshake first.
@@ -2012,7 +2036,7 @@ const awgChart = {
       const cell = button.closest('th');
       const key = button.dataset.sortKey;
       // Names and addresses start A→Z; presence, access and traffic start with the busiest.
-      const first = key === 'name' || key === 'ip' ? 'asc' : 'desc';
+      const first = ['name', 'server', 'ip'].includes(key) ? 'asc' : 'desc';
       const direction = cell.classList.contains('is-sorted') ? (cell.classList.contains('is-desc') ? 'asc' : 'desc') : first;
       apply(key, direction, true);
     });
@@ -4459,9 +4483,9 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
   }
 }
 
-// 1.26: the way of one client's traffic on its page, and the speed of every client in the list of all of them.
+// 1.26: the way of one client's traffic on its page, and the speed of every client in the table.
 {
-  const path = document.querySelector('[data-client-path]'), every = document.getElementById('every-list'), ru = document.documentElement.lang === 'ru';
+  const path = document.querySelector('[data-client-path]'), every = document.getElementById('clients'), ru = document.documentElement.lang === 'ru';
   const say = (mbit, words) => {
     const big = mbit >= 1000, value = big ? mbit / 1000 : mbit;
     return [value.toLocaleString(ru ? 'ru' : 'en', { maximumFractionDigits: value < 100 && value >= .05 ? 1 : 0 }), big ? words.gbit : words.mbit];
@@ -4496,25 +4520,6 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
     });
   }
   if (every) {
-    const search = document.getElementById('every-search'), none = document.getElementById('every-none'), picks = [...document.querySelectorAll('[data-every]')];
-    const states = [...document.querySelectorAll('[data-every-state]')], rows = [...every.children];
-    const show = () => {
-      const text = search.value.trim().toLowerCase(), state = states.find((b) => b.getAttribute('aria-pressed') === 'true').dataset.everyState;
-      let left = 0;
-      for (const row of rows) {
-        const fits = row.dataset.text.includes(text) && (state === 'all' || row.dataset.state === state) && picks.every((p) => p.value === '*' || row.dataset[p.dataset.every] === p.value);
-        row.hidden = !fits; left += fits;
-      }
-      none.hidden = left > 0;
-    };
-    search.addEventListener('input', show);
-    for (const pick of picks) {
-      const asked = new URLSearchParams(location.search).get(pick.dataset.every);              // a link from the groups
-      if (asked && [...pick.options].some((o) => o.value === asked)) pick.value = asked;
-      pick.addEventListener('change', show);
-    }
-    for (const button of states) button.addEventListener('click', () => { for (const b of states) b.setAttribute('aria-pressed', String(b === button)); show(); });
-    show();
     const cells = new Map([...every.querySelectorAll('[data-rate]')].map((cell) => [cell.dataset.rate, cell])), before = new Map();
     watch('/api/overview/telemetry?tree=1', (data, now) => {
       for (const server of data.instances) for (const [name, rx, tx, state] of server.list || []) {

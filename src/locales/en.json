@@ -3533,8 +3533,6 @@
  "every_on": "On server {name}",
  "every_owners": "All owners",
  "every_lost": "Could not get the clients: {names}",
- "every_bulk": "To change several clients at once, open the page of their server, the Clients tab.",
- "chip_disabled_one": "disabled",
  "path_your": "Your server",
  "conf_next": "next change {when}",
  "conf_watch": "After {n} min of silence",
@@ -3663,5 +3661,8 @@
  "group_done_rename": "The group is renamed.",
  "group_done_members": "The clients of the group are saved.",
  "group_done_delete": "The group is deleted, its clients stay.",
- "owner_and_group": "Owner and group"
+ "owner_and_group": "Owner and group",
+ "every_one_server": "Opens on the page of the server. Pick clients of one server",
+ "every_partly": "Done on the other servers: {names}",
+ "every_server": "Server"
 }

@@ -3444,26 +3444,40 @@ form:not(:has(.set-row[open]:not([hidden]))) > .set-foot {display:none}
 .net-tree .path-rate {font-weight:700}
 .net-line.is-off .net-band {stroke-width:4}
 .net-tree.is-single {max-width:none;margin-bottom:34px}
-/* Every client. */
-.every-tools {display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:18px}
-.every-tools .table-search {flex:1 1 240px;max-width:380px}
-.every-tools select {width:auto;min-width:170px;height:44px;padding:0 34px 0 14px;border:1px solid var(--stroke);border-radius:10px;background-color:var(--panel);color:var(--text);font-size:15px}
-.every-list {margin:0;padding:0;list-style:none}
-.every-list li {border-bottom:1px solid var(--line-soft)}
-.every-list li[hidden] {display:none}
-.every-list a {display:grid;grid-template-columns:22px minmax(150px,1.4fr) 1fr 90px 130px minmax(120px,auto);align-items:center;gap:18px;min-height:62px;color:var(--text)}
-.every-list a:hover b {text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
-.every-list i {width:16px;height:16px;border-radius:50%;background:var(--tone)}
-.every-list :is(.is-offline,.is-disabled) i {background:none;border:2px solid var(--muted2)}
-.every-list b {font-size:19px;font-weight:600;overflow-wrap:anywhere} .every-list b small {margin-left:12px;font-size:14px;font-weight:400;color:var(--muted)}
-.every-list :is(span,code) {color:var(--muted);font-size:15px;background:none}
-.every-list em {font-style:normal;font-weight:600;font-size:17px;text-align:right} .every-list li:not(.is-online) em {font-weight:400;font-size:15px;color:var(--muted)}
 /* The clients of a server: the same look for the table with its checkboxes and menus. */
 .card.clients-card.clients-card {border:0;padding:0;background:none;box-shadow:none}
 .clients-card .table-scroll {border:0;border-radius:0;background:none}
 .clients-card thead {background:none} .clients-card td {height:64px}
 .clients-card .client-name {font-size:17px} .clients-card .client-name > svg,.clients-card .client-name .client-icon svg {color:var(--tone)}
-.clients-card .filter-chip,.every-tools .filter-chip {border-radius:10px}
+.clients-card .filter-chip {border-radius:10px}
+.clients-card .client-name.client-name {max-width:300px;padding-block:12px} .clients-card .client-link {color:var(--text);font-weight:650;overflow-wrap:anywhere}
+.clients-card .client-link:hover {text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:1px}
+.clients-card .client-note {display:block;margin:3px 0 0 27px;color:var(--muted);font-size:13px;font-weight:400;overflow-wrap:anywhere}
+.clients-card .client-server a {display:inline-flex;align-items:center;gap:9px;color:var(--text);font-size:15px} .clients-card .client-server a::before {content:"";width:11px;height:11px;border-radius:50%;background:var(--tone)}
+.clients-card .client-server a:hover {text-decoration:underline;text-underline-offset:4px}
+.clients-card .client-traffic b {display:block;font-size:16px;font-weight:650;font-variant-numeric:tabular-nums;white-space:nowrap}
+#clients .client-traffic .traffic {display:flex;gap:10px;margin-top:4px;color:var(--muted);font-size:12px} #clients .client-traffic .traffic-divider {display:none}
+#clients .client-name {max-width:300px}
+@media (min-width:761px) and (max-width:1500px) {#bulk-toolbar {gap:6px} #bulk-toolbar .btn-small {padding-inline:9px} #bulk-toolbar .bulk-clear {margin-left:auto}}
+@media (max-width:760px) {
+  /* A client is a block of its own: nothing to push sideways. */
+  #clients .table-scroll {overflow:visible} #clients table,#clients tbody {display:block;min-width:0;width:100%}
+  #clients thead {display:block;overflow-x:auto;scrollbar-width:none} #clients thead tr {display:flex;align-items:center;gap:4px} #clients thead th {display:block;width:auto;padding:4px 6px;white-space:nowrap} #clients thead th:not([data-sort-column]):not(:first-child) {display:none}
+  #clients tr.client-row {display:grid;grid-template-columns:34px minmax(0,1fr) auto;gap:8px 12px;padding:16px 0;border-bottom:1px solid var(--line-soft)}
+  #clients tr.client-row.hidden-by-filter {display:none}
+  #clients tr.client-row > td {display:block;height:auto;width:auto;max-width:none;min-width:0;padding:0;border:0;text-align:left}
+  #clients tr.client-row > td:first-child {grid-area:1/1;padding-top:10px} #clients tr.client-row > .client-name {grid-area:1/2;align-self:center}
+  #clients tr.client-row > td:nth-last-child(1) {grid-area:1/3;justify-self:end} #clients tr.client-row > td:nth-last-child(6) {grid-area:2/2} #clients tr.client-row > .client-server {grid-area:2/3;justify-self:end}
+  #clients tr.client-row > td:nth-last-child(5) {grid-area:3/2} #clients tr.client-row > td:nth-last-child(4) {grid-area:3/3;justify-self:end}
+  #clients tr.client-row > td:nth-last-child(2) {grid-area:4/2} #clients tr.client-row > td:nth-last-child(3) {grid-area:4/3;justify-self:end;text-align:right}
+  #clients .link-signal {max-width:none}
+  .clients-card .table-tools-more {width:100%} .clients-card .table-tools-more .table-filter {flex:1 1 44%} .clients-card .table-tools-more select {width:100%;max-width:none}
+  .heading-actions {width:100%;margin-left:0} .heading-actions > * {flex:1 1 auto} .heading-actions .btn {width:100%;justify-content:center}
+}
+.clients-card .table-tools-more select {max-width:210px}
+.every-none {padding:34px 0;color:var(--muted);text-align:center}
+.heading-actions {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:10px;margin-left:auto}
+.page-heading:has(> .heading-actions) {display:flex;flex-wrap:wrap;align-items:center;gap:14px}
 .conf.set-rows {display:block;gap:0}
 .conf .set-row.is-open {border-bottom:0}
 .conf .set-body {border-bottom:1px solid var(--line-soft)}
@@ -3479,8 +3493,6 @@ form:not(:has(.set-row[open]:not([hidden]))) > .set-foot {display:none}
   .nm-tools {justify-content:flex-end}
   .cp-tabs.cp-sub.cp-sub {max-width:100%;flex-wrap:nowrap;overflow-x:auto} .cp-tabs.cp-sub.cp-sub :is(a,button) {white-space:nowrap}
   .net-path .path-tall {display:block} .net-path .path-wide {display:none}
-  .every-list a {grid-template-columns:20px minmax(0,1fr) auto;gap:12px} .every-list :is(span,code) {display:none}
-  .every-tools :is(.table-search,select) {flex:1 1 100%;max-width:none}
 }
 
 /* 1.26: the servers over a day, one line each. */
@@ -5004,18 +5016,20 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .path-node{fill:var(--panel);stroke:var(--tone)}
 .path-node.is-client{fill:var(--tone)}
 .is-down .path-node{stroke:var(--stopped)}
-.every-tools select{border:1px solid var(--stroke);background-color:var(--panel);color:var(--text)}
-.every-list li{border-bottom:1px solid var(--line-soft)}
-.every-list a{color:var(--text)}
-.every-list i{background:var(--tone)}
-.every-list :is(.is-offline,.is-disabled) i{background:none;border:2px solid var(--muted2)}
-.every-list b small{color:var(--muted)}
-.every-list :is(span,code){color:var(--muted);background:none}
-.every-list li:not(.is-online) em{color:var(--muted)}
 .card.clients-card.clients-card{border:0;background:none;box-shadow:none}
 .clients-card .table-scroll{border:0;background:none}
 .clients-card thead{background:none}
 .clients-card .client-name > svg,.clients-card .client-name .client-icon svg{color:var(--tone)}
+.clients-card .client-link{color:var(--text)}
+.clients-card .client-note{color:var(--muted)}
+.clients-card .client-server a{color:var(--text)}
+.clients-card .client-server a::before{background:var(--tone)}
+#clients .client-traffic .traffic{color:var(--muted)}
+@media (max-width:760px){
+#clients tr.client-row{border-bottom:1px solid var(--line-soft)}
+#clients tr.client-row > td{border:0}
+}
+.every-none{color:var(--muted)}
 .conf .set-row.is-open{border-bottom:0}
 .conf .set-body{border-bottom:1px solid var(--line-soft)}
 .river-name a{color:var(--text)}
