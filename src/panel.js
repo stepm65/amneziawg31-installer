@@ -2369,7 +2369,7 @@ const awgChart = {
   }
 })();
 
-// 0.33.2: the client traffic bars. The tip follows the bar under the pointer; the text was rendered by the server.
+// 0.33.2: the client traffic. The tip and the line follow the pointer; the text was rendered by the server.
 (() => {
   for (const chart of document.querySelectorAll('[data-ct]')) {
     const svg = chart.querySelector('svg'), tip = chart.querySelector('[data-ct-tip]');
@@ -2382,11 +2382,12 @@ const awgChart = {
       const bar = bars[index];
       if (bar !== last) { last?.classList.remove('is-hover'); bar.classList.add('is-hover'); last = bar; }
       tip.textContent = bar.dataset.tip || '';
-      const centre = (index + 0.5) / bars.length;
-      tip.style.left = `${Math.max(12, Math.min(88, centre * 100)).toFixed(2)}%`;
       tip.hidden = false;
+      const half = Math.min(tip.offsetWidth, rect.width) / 2, centre = (index + 0.5) / bars.length * rect.width;
+      tip.style.left = `${Math.max(half, Math.min(rect.width - half, centre)).toFixed(1)}px`;
     };
     svg.addEventListener('pointermove', show);
+    svg.addEventListener('pointerdown', show);
     svg.addEventListener('pointerleave', () => { tip.hidden = true; last?.classList.remove('is-hover'); last = null; });
   }
 })();

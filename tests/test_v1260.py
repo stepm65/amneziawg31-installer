@@ -192,6 +192,56 @@ def test_a_ping_is_seen_in_the_overview(fleet, engine):  # noqa: F811
             browser.close()
 
 
+@pytest.mark.parametrize('engine', ENGINES)
+def test_every_menu_opens_under_its_button(fleet, engine):  # noqa: F811
+    """The menu "Actions" of a client was as wide as half the window, with its items at the right edge."""
+    sync = pytest.importorskip('playwright.sync_api')
+    app, _, _ = fleet
+    web = TestClient(app.app, base_url='http://localhost'); web.post('/login', data={'password': 'correct-test-password'}); web.cookies.set('awg31_lang', 'ru')
+    menus = 0
+    with sync.sync_playwright() as runtime:
+        browser = launch(runtime, engine)
+        try:
+            for width in (2000, 1300, 390):
+                page = browser.new_page(viewport=dict(width=width, height=900)); page.route('http://localhost/**', serve(web, []))
+                for url in ('/servers/awg0/clients/laptop', '/clients', '/servers/awg0/clients', '/servers', '/?view=load'):
+                    page.goto('http://localhost' + url)
+                    for summary in page.locator('details:is(.row-menu, .instance-action-menu) > summary:visible').all()[:3]:
+                        summary.scroll_into_view_if_needed(); summary.click()
+                        page.evaluate('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))')
+                        seen = summary.evaluate("""s => { const list = s.nextElementSibling, box = list.getBoundingClientRect(), button = s.getBoundingClientRect();
+                            return { left: box.left, right: box.right, width: box.width, gap: Math.max(box.top - button.bottom, button.top - box.bottom), beside: box.right < button.left || box.left > button.right,
+                                     starts: [...list.querySelectorAll('a, button')].map(x => Math.round(x.getBoundingClientRect().left)), wide: [...list.querySelectorAll('a, button')].every(x => x.getBoundingClientRect().width > box.width * .8) }; }""")
+                        where = (width, url, seen)
+                        assert seen['width'] <= 360 and seen['left'] >= 0 and seen['right'] <= width and 0 <= seen['gap'] <= 14 and not seen['beside'], where
+                        assert len(set(seen['starts'])) == 1 and seen['wide'], where
+                        menus += 1
+                        summary.click()
+                page.close()
+        finally:
+            browser.close()
+    assert menus > 20
+
+
+def test_the_unfinished_hour_of_a_client_is_no_drop(ui, monkeypatch):  # noqa: F811
+    app, _, _ = ui
+    hour = 1_800_000_000
+    words = lambda key: app.tr('en', key)
+    points = [dict(t=hour + n * 3600, rx=450_000, tx=900_000) for n in range(23)] + [dict(t=hour + 23 * 3600, rx=225_000, tx=450_000)]
+    monkeypatch.setattr(app.time, 'time', lambda: hour + 23.5 * 3600)
+    art = app.client_traffic_svg(points, 3600, 'en', words)
+    tips = re.findall(r'data-tip="([^"]*)"', art)
+    assert len(tips) == 24 and all('(2 kbit/s)' in x and '(1 kbit/s)' in x for x in tips)
+    edge = [float(y) for y in re.findall(r'[ ,](-?[0-9.]+)(?=C|$)', re.search(r'class="ct-tx ct-edge" d="([^"]*)"', art)[1])]
+    assert max(edge) - min(edge) < .1
+    points[-1].update(rx=0, tx=0); monkeypatch.setattr(app.time, 'time', lambda: hour + 23 * 3600 + 60)
+    assert '(2 kbit/s)' in re.findall(r'data-tip="([^"]*)"', app.client_traffic_svg(points, 3600, 'en', words))[-1]
+    # A smooth line never leaves the range of what was measured.
+    assert min(float(y) for y in re.findall(r' (-?[0-9.]+)', app.smooth_edge([(0, 0), (10, 0), (20, 9), (30, 0), (40, 0)]))) >= 0
+    assert app.client_traffic_svg([], 3600, 'en', words)
+    assert [' '.join(app.speed_words(v, 'ru', lambda k: app.tr('ru', k))) for v in (0, .0014, 9.6, 24, 1500)] == ['0 Кбит/с', '1,4 Кбит/с', '9,6 Мбит/с', '24 Мбит/с', '1,5 Гбит/с']
+
+
 def test_former_addresses_of_a_client_open_the_right_row(ui):  # noqa: F811
     _, http, _ = ui
     base = '/servers/awg0/clients/alpha'

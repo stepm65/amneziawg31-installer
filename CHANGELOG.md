@@ -11,6 +11,7 @@ What is new in each release. The release script puts the section of its version 
 - **Maintenance shows its values at once:** the last backup, the schedule, the number of sessions. Telegram has a tab of its own.
 - **The network map looks like the overview:** a ring for the server, points for the clients, flowing lines. The route, the conflicts, the groups and the list work as before.
 - **You make and keep client groups yourself.** Clients → Groups creates, renames and deletes a group, and you tick its clients from all servers at once. In a client's settings the group is chosen from a list, which also has "New group…". An empty group is kept and goes into the backup.
+- **The traffic of a client is drawn as two streams:** download above the line, upload below it, instead of bars. It shows the average speed, with the volume under the pointer and the time in your own time zone.
 - **Search over the whole panel:** Ctrl+K or the Search button at the top. It finds clients, servers, sections and settings, such as "mtu" or "password", also when a word is typed in the wrong keyboard layout.
 - **You can see which device a subscription is tied to:** its name, model, system and program, when it was tied and from which address it asks. The same is shown about a device that was refused. The name and the model come from the new router script: download it with "Show the link"; the link and the binding stay.
 - **Ports are drawn as a path:** internet, firewall, server. It is clear at once where a packet does not get through.

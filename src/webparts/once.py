@@ -8,45 +8,88 @@
 CLIENT_WINDOWS = ('24h', '7d', '30d')
 
 
+def speed_words(mbit, lang, t, like=None):
+    """1,4 Кбит/с, 9.6 Mbit/s: as panel.js writes a speed. like: the speed whose unit is taken."""
+    like = mbit if like is None else like
+    scale, unit = (.001, 'unit_gbit') if like >= 1000 else (1, 'unit_mbit') if like >= 1 else (1000, 'unit_kbit')
+    value = mbit * scale
+    text = f'{value:.1f}' if .05 <= value < 100 else f'{value:.0f}'
+    text = text[:-2] if text.endswith('.0') else text
+    return (text.replace('.', ',') if lang == 'ru' else text), t(unit)
+
+
+def smooth_edge(points):
+    """A curve through every point that never rises above or falls below its neighbours (Fritsch and Carlson)."""
+    slopes = [(b[1] - a[1]) / (b[0] - a[0]) for a, b in zip(points, points[1:])]
+    lean = [slopes[0], *(0 if a * b <= 0 else 2 * a * b / (a + b) for a, b in zip(slopes, slopes[1:])), slopes[-1]]
+    path = ''
+    for (x0, y0), (x1, y1), m0, m1 in zip(points, points[1:], lean, lean[1:]):
+        third = (x1 - x0) / 3
+        path += f'C{x0 + third:.2f} {y0 + m0 * third:.2f} {x1 - third:.2f} {y1 - m1 * third:.2f} {x1:.2f} {y1:.2f}'
+    return path
+
+
 def client_traffic_svg(points, bucket, lang, t):
-    """Bars in an SVG that stretches, labels in HTML that do not: the text keeps its size at any width."""
+    """Two streams from one line: to the client above it, from the client below. The SVG stretches; the labels
+    are HTML and keep their size at any width."""
     n = max(len(points), 1)
-    unit, size, step, rows = traffic_scale(max((p['rx'] + p['tx'] for p in points), default=0))
-    top = rows * step * size
+    now = time.time()
+    # Average speeds. The last part is not over yet: only the time that has passed counts, and while that is short,
+    # it is taken together with the part before. A drop at the end would not be true.
+    spans = [min(bucket, max(1, now - p['t'])) for p in points]
+    def speeds(way):
+        values = [p[way] * 8 / span / 1e6 for p, span in zip(points, spans)]
+        if n > 1 and spans[-1] < bucket / 3: values[-1] = (points[-2][way] + points[-1][way]) * 8 / (bucket + spans[-1]) / 1e6
+        return values
+    down, up = speeds('tx'), speeds('rx')
+    peak = max([*down, *up, 1e-6])
+    size = 10 ** math.floor(math.log10(peak / 2))
+    step = next(size * k for k in (1, 2, 2.5, 5, 10) if peak <= 2 * size * k * 1.0001)
+    # Each side takes as many steps as it needs: little upload leaves the room to the download.
+    above, below = (max(1, math.ceil(max([0, *side]) / step - 1e-4)) for side in (down, up))
+    tall = 100 / (above + below)
+    base = above * tall
+    grid = ''.join(f'<line class="ct-grid" x1="0" x2="{n * 10}" y1="{y:.2f}" y2="{y:.2f}"/>' for y in (min(99.5, max(.5, k * tall)) for k in range(above + below + 1)))
+    end = n * 10 - 10 * (1 - spans[-1] / bucket) if points else 0
+    def stream(values, sign, css):
+        edge = [(0, values[0]), *((i * 10 + 5, v) for i, v in enumerate(values[:-1])), (max(end - 2, n * 10 - 9), values[-1])]
+        if end > edge[-1][0] + .1: edge.append((end, values[-1]))
+        edge = [(x, base - sign * .98 * tall * v / step) for x, v in edge]
+        line = f'M0 {edge[0][1]:.2f}{smooth_edge(edge)}'
+        return f'<path class="{css}" d="{line}V{base:.2f}H0Z"/><path class="{css} ct-edge" d="{line}" vector-effect="non-scaling-stroke"/>'
+    art = (stream(down, 1, 'ct-tx') + stream(up, -1, 'ct-rx')
+           + f'<path class="ct-run" d="M0 {base:.2f}H{end:.1f}" vector-effect="non-scaling-stroke"/>') if points else ''
     days = ('пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс') if lang == 'ru' else ('Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun')
-    grid = ''.join(f'<line class="ct-grid" x1="0" x2="{n * 10}" y1="{min(99.5, max(0.5, 100 * k / rows)):.2f}" '
-                   f'y2="{min(99.5, max(0.5, 100 * k / rows)):.2f}"/>' for k in range(rows + 1))
+    # Parts of a day are shown in the zone of the browser; whole days are counted in UTC and stay in it.
+    whole = bucket >= 86400
+    at = (lambda ts: datetime.fromtimestamp(ts, timezone.utc)) if whole else page_time
     bars, xs, skip = '', '', 0
     for i, p in enumerate(points):
-        start = datetime.fromtimestamp(p['t'], timezone.utc)
-        finish = datetime.fromtimestamp(p['t'] + bucket, timezone.utc)
-        when = (f'{nice_moment(start, lang, "dt")}–{nice_moment(finish, lang, "t")}' if bucket < 86400 else nice_moment(start, lang, 'd'))
-        tip = f'{when} UTC · ↓ {human_size(p["tx"])} · ↑ {human_size(p["rx"])}'
-        down, up = 100 * p['tx'] / top, 100 * p['rx'] / top
-        x = i * 10 + 1.5
-        current = ' is-current' if i == len(points) - 1 else ''
-        bars += (f'<g class="ct-bar{current}" data-tip="{h(tip)}"><rect class="ct-hit" x="{i * 10}" y="0" width="10" height="100"/>'
-                 + (f'<rect class="ct-tx" x="{x}" y="{100 - down:.2f}" width="7" height="{down:.2f}"/>' if down >= 0.05 else '')
-                 + (f'<rect class="ct-rx" x="{x}" y="{100 - down - up:.2f}" width="7" height="{up:.2f}"/>' if up >= 0.05 else '')
-                 + '</g>')
+        start = at(p['t'])
+        when = nice_moment(start, lang, 'd') if whole else f'{nice_moment(start, lang, "dt")}–{nice_moment(at(p["t"] + bucket), lang, "t")}'
+        said = lambda way, speed: f'{human_size(p[way])} ({" ".join(speed_words(speed[i], lang, t))})'
+        tip = f'{when} · ↓ {said("tx", down)} · ↑ {said("rx", up)}'
+        bars += (f'<g class="ct-bar{" is-current" if i == n - 1 else ""}" data-tip="{h(tip)}"><rect class="ct-hit" x="{i * 10}" y="0" width="10" height="100"/>'
+                 f'<path class="ct-cursor" d="M{i * 10 + 5} 0V100" vector-effect="non-scaling-stroke"/></g>')
         if skip:
             skip -= 1
         elif bucket < 21600:
             xs += f'<span>{h(nice_moment(start, lang, "t") if start.hour % 3 == 0 else "")}</span>'
-        elif bucket < 86400 and start.hour == 0:
-            # A day's label sits under the middle of its four bars.
-            width = min(86400 // bucket, len(points) - i)
-            xs += f'<span class="ct-span-{width}">{h(days[start.weekday()] + " " + nice_moment(start, lang, "d"))}</span>'
+        elif not whole and i and start.date() == at(points[i - 1]['t']).date():
+            xs += '<span></span>'                                 # the rest of a day that began before the chart
+        elif not whole:
+            # A day's label sits under the middle of its parts.
+            width = sum(1 for q in points[i:i + 4] if at(q['t']).date() == start.date())
+            xs += (f'<span class="ct-span-{width}">' if width > 1 else '<span>') + (h(days[start.weekday()] + " " + nice_moment(start, lang, "d")) if width > 2 else '') + '</span>'
             skip = width - 1
-        elif bucket < 86400:
-            xs += '<span></span>'
         else:
             xs += f'<span>{h(nice_moment(start, lang, "d") if (n - 1 - i) % 5 == 0 else "")}</span>'
-    ys = ''.join(f'<span>{h(traffic_label(round(step * k, 2), unit))}</span>' for k in range(rows, -1, -1))
+    label = lambda v: '0' if not v else ' '.join(speed_words(v, lang, t, step * 2 if above + below > 2 else step))
+    ys = ''.join(f'<span>{h(label(v))}</span>' for v in (abs(above - k) * step for k in range(above + below + 1)))
     return (f'<div class="ct-chart ct-cols-{n}" data-ct>'
             f'<div class="ct-yaxis" aria-hidden="true">{ys}</div>'
             f'<div class="ct-plot"><svg class="client-traffic-chart" viewBox="0 0 {n * 10} 100" preserveAspectRatio="none" role="img" '
-            f'aria-label="{h(t("client_traffic_title"))}">{grid}{bars}</svg><div class="ct-tip" data-ct-tip hidden></div></div>'
+            f'aria-label="{h(t("client_traffic_title"))}">{grid}{art}{bars}</svg><div class="ct-tip" data-ct-tip hidden></div></div>'
             f'<div class="ct-xaxis" aria-hidden="true">{xs}</div></div>')
 
 
@@ -66,16 +109,15 @@ def client_traffic_section(request, name, t, lang):
     peak = ''
     if busiest and busiest['rx'] + busiest['tx'] and len(points) > 1:
         bucket = int(data.get('bucket') or 3600)
-        moment = datetime.fromtimestamp(busiest['t'], timezone.utc)
-        when = nice_moment(moment, lang, 'dt' if bucket < 86400 else 'd')
+        when = page_when(busiest['t'], 'dt') if bucket < 86400 else utc_when(busiest['t'], 'd')
         peak = f'<span class="ct-peak">{h(t("client_traffic_peak"))}: <strong>{h(human_size(busiest["rx"] + busiest["tx"]))}</strong> · {h(when)}</span>'
     per = t('client_traffic_per_hour' if int(data.get('bucket') or 3600) == 3600 else
             'client_traffic_per_6h' if int(data.get('bucket') or 0) == 21600 else 'client_traffic_per_day')
     return f"""<section class="card detail-card client-traffic" id="client-traffic">
       <div class="section-title"><h2>{icon('activity', 20)}{h(t('client_traffic_title'))}</h2><nav class="ct-tabs">{tabs}</nav></div>
-      <p class="ct-totals"><span><i class="legend-tx"></i>{h(t('client_traffic_down'))}: <strong>{h(human_size(total_tx))}</strong></span>
-        <span><i class="legend-rx"></i>{h(t('client_traffic_up'))}: <strong>{h(human_size(total_rx))}</strong></span>
-        {peak}<small>{h(per)} · UTC</small></p>
+      <p class="ct-totals"><span><i class="legend-tx"></i>↓ {h(t('client_traffic_down'))}: <strong>{h(human_size(total_tx))}</strong></span>
+        <span><i class="legend-rx"></i>↑ {h(t('client_traffic_up'))}: <strong>{h(human_size(total_rx))}</strong></span>
+        {peak}<small>{h(per)} · {h(zone_mark() if int(data.get('bucket') or 3600) < 86400 else 'UTC')}</small></p>
       {body}</section>"""
 
 
