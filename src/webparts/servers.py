@@ -536,7 +536,7 @@ def _dashboard_plot(name, title, subtitle='', height=144, ru=True, toolbar=True)
           <path data-line="tx" class="dash-line dash-line-tx"/>
           <line data-cursor x1="0" x2="0" y1="8" y2="{height-12}" class="dash-cursor" visibility="hidden"/>
         </svg>
-        <div class="dash-chart-empty" data-chart-empty>{'Сбор данных…' if subtitle!='Traffic history' else 'Collecting data…'}</div>
+        <div class="dash-chart-empty" data-chart-empty>{'Сбор данных…' if ru else 'Collecting data…'}</div>
         <div class="dash-chart-tip" data-chart-tip hidden></div>
       </div>
       <div class="dash-chart-foot"><span data-time-left>{'−15м' if ru else '−15m'}</span><span data-chart-peak>{'Пик' if ru else 'Peak'}: —</span><span data-time-right>{'Сейчас' if ru else 'Now'}</span></div>
@@ -548,9 +548,9 @@ def infrastructure_overview(request: Request, view: str = ''):
     if not logged(request): return RedirectResponse('/login')
     lang=lang_of(request);t=lambda k:tr(lang,k)
     ru=lang=='ru'
-    if view not in ('','load'): raise HTTPException(404)
+    if view not in ('','load','network'): raise HTTPException(404)
     servers=[x for x in server_list() if SERVER_RE.fullmatch(x.get('interface',''))]
-    if not view: return home_tree(request,servers,t,lang)
+    if view=='network': return home_tree(request,servers,t,lang)
     online=sum(bool(x.get('running')) for x in servers)
     total_clients=sum(int(x.get('clients',0)) for x in servers)
     tx_label='Отправлено' if ru else 'Sent'
@@ -678,7 +678,8 @@ def infrastructure_overview(request: Request, view: str = ''):
          <a class="quiet-link" href="/servers">{'Управление серверами' if ru else 'Manage servers'}{icon('chevron-right',16)}</a></div>
        <div class="instance-dash-grid">{''.join(instance_cards)}</div>
        </div>'''
-    return page(t('nav_overview'),home_tabs('load',t)+content,request)
+    action,dialog=home_attention(request,servers,t,lang)
+    return page(t('nav_overview'),home_tabs('load',t)+content+dialog,request,heading_action=action)
 
 
 @app.post('/client')

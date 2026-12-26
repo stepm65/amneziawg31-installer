@@ -37,7 +37,8 @@ def finder_items(request):
     try: servers = [s for s in server_list() if SERVER_RE.fullmatch(s.get('interface', ''))]
     except RuntimeError: servers = []
     for s in servers: add(s['interface'], t('fd_server'), f'/servers/{s["interface"]}/overview', s.get('subnet'), s.get('port'), TEXT['ru']['fd_server'], TEXT['en']['fd_server'])
-    named('home_load', t('nav_overview'), '/?view=load', 'fd_w_load')
+    named('home_load', t('nav_overview'), '/', 'fd_w_load')
+    named('home_tree', t('nav_overview'), '/?view=network')
     named('wm_title', t('nav_servers'), '/servers?view=map')
     named('owners', '', '/owners')
     named('groups', '', '/groups')

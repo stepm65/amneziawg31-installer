@@ -71,9 +71,8 @@ def token(page):return page.text.split('name="csrf" value="')[1].split('"')[0]
 
 def test_fleet_home_and_server_pages_are_separate(ui):
     _,c,calls=ui
+    assert 'id="net-tree"' in c.get('/?view=network').text
     root=c.get('/'); assert root.status_code==200
-    assert 'id="net-tree"' in root.text
-    root=c.get('/?view=load')
     assert root.text.count('class="instance-dashboard"')==2
     assert 'class="host-kpi-grid"' in root.text and 'class="instance-dash-grid"' in root.text
     assert 'action="/client"' not in root.text

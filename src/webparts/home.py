@@ -1,4 +1,4 @@
-# 1.26: the front page. The network as a tree: this machine in the middle, its servers around it and their clients
+# 1.26: the second view of the overview (/?view=network; the first one, the load, is in servers.py). The network as a tree: this machine in the middle, its servers around it and their clients
 # at the ends. panel.js draws it from /api/overview/telemetry?tree=1; here are the frame, the links that work
 # without it and the list of what needs attention.
 
@@ -57,7 +57,7 @@ def count_word(n, lang, key):
 
 def home_tabs(view, t):
     links = ''.join(f'<a class="server-tab{" active" if key == view else ""}" href="{url}"{" aria-current=page" if key == view else ""}>{h(t(label))}</a>'
-                    for key, url, label in (('tree', '/', 'home_tree'), ('load', '/?view=load', 'home_load')))
+                    for key, url, label in (('load', '/', 'home_load'), ('tree', '/?view=network', 'home_tree')))
     return f'<nav class="server-tabs" aria-label="{h(t("nav_overview"))}">{links}</nav>'
 
 
@@ -74,7 +74,8 @@ def tree_box(request, servers, t, only=''):
             f'<ul class="net-list">{listed}</ul>{starts}<p class="net-lost" role="status"></p></div>')
 
 
-def home_tree(request, servers, t, lang):
+def home_attention(request, servers, t, lang):
+    """The button with the number of notices, for the heading of both views, and its dialog."""
     notices = home_notices(request, servers, t, lang)
     rows = ''.join(f'<li><div><h3>{h(title)}</h3><p>{h(text)}</p></div>{button}</li>' for title, text, button in notices)
     action = (f'<button type="button" class="btn btn-secondary home-notices-open" data-modal-open="home-notices">{h(count_word(len(notices), lang, "home_notices_n"))}</button>'
@@ -82,6 +83,11 @@ def home_tree(request, servers, t, lang):
     dialog = (f'<dialog class="awg-modal home-notices" id="home-notices" aria-labelledby="home-notices-title"><div class="modal-header">'
               f'<h2 id="home-notices-title">{h(t("home_notices"))}</h2><button type="button" class="icon-btn modal-close" aria-label="{h(t("close_window"))}">{icon("x",20)}</button></div>'
               f'<div class="modal-body"><ul>{rows}</ul></div></dialog>' if notices else '')
+    return action, dialog
+
+
+def home_tree(request, servers, t, lang):
+    action, dialog = home_attention(request, servers, t, lang)
     if not servers:
         body = (f'<div class="infra-empty"><p>{h(t("home_empty"))}</p>'
                 f'<a class="btn btn-primary" href="/servers">{h(t("home_empty_do"))}</a></div>')

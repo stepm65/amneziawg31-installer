@@ -8,6 +8,8 @@ Stable since 1.0 ([what that means](docs/STABILITY.md)) · latest release on the
 
 ![Infrastructure overview](docs/screenshots/en-dashboard.png)
 
+![The network and its live traffic](docs/screenshots/en-network.png)
+
 ![Availability monitoring](docs/screenshots/en-monitor.png)
 
 ![Network map](docs/screenshots/en-map.png)

@@ -4293,7 +4293,7 @@ const awgPace = (mbit) => mbit < .00005 ? 0 : mbit < 1 ? 1 : mbit < 5 ? 2 : mbit
     }
     function rings(cx, cy, scale) {
       const g = el('g', { class: 'net-host', transform: `translate(${cx} ${cy}) scale(${scale})` });
-      const link = el('a', { href: '/?view=load', 'aria-label': [words.cpu, words.ram, words.disk].join(', ') }, g);
+      const link = el('a', { href: '/', 'aria-label': [words.cpu, words.ram, words.disk].join(', ') }, g);
       const result = {};
       ['cpu', 'ram', 'disk'].forEach((key, i) => {
         const r = 176 - i * 38, d = `M0 ${-r}A${r} ${r} 0 1 1 ${-r} 0`, length = 1.5 * Math.PI * r;

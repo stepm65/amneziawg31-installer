@@ -8,6 +8,8 @@
 
 ![Обзор инфраструктуры](docs/screenshots/ru-dashboard.png)
 
+![Сеть и живой трафик](docs/screenshots/ru-network.png)
+
 ![Мониторинг доступности](docs/screenshots/ru-monitor.png)
 
 ![Карта сети](docs/screenshots/ru-map.png)

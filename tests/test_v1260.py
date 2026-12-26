@@ -17,10 +17,13 @@ from test_workflows import token, ui  # noqa: F401
 
 def test_the_front_page_has_the_tree_and_the_load_beside_it(fleet):  # noqa: F811
     _, http, _ = fleet
-    page = http.get('/').text
+    page = http.get('/?view=network').text
     assert 'id="net-tree"' in page and 'class="host-kpi"' not in page and 'style=' not in page
     assert page.count('data-tree-start=') == 4                                    # shown by the script for a stopped server only
-    assert re.search(r'<a class="server-tab" href="/\?view=load"', page) and http.get('/?view=load').text.count('class="host-kpi"') == 4
+    first = http.get('/').text                                                    # the load comes first, as it always did
+    assert first.count('class="host-kpi"') == 4 and 'id="net-tree"' not in first and '/?view=load' not in page and 'Collecting data…' in first and 'Сбор' not in first
+    assert re.search(r'<a class="server-tab active" href="/" aria-current=page>Load</a><a class="server-tab" href="/\?view=network">', first)
+    assert http.get('/?view=load').status_code == 200 and all('id="home-notices"' in x for x in (first, page))
     assert http.get('/?view=other').status_code == 404
 
 
@@ -33,10 +36,10 @@ def test_what_needs_attention(fleet, monkeypatch):  # noqa: F811
     app.ctl = lambda op, data=None: {'enabled': False} if op == 'backup-encryption' else old(op, data)
     assert 'Backups are not encrypted' in http.get('/').text
     seen['admin'] = False                                                         # a viewer is told, but has nothing to press
-    page = http.get('/').text
+    page = http.get('/?view=network').text
     assert '1 notice<' in page and 'awg3 is stopped' in page and 'action="/server/' not in page and 'Version 99' not in page
     app.ctl = lambda op, data=None: {'servers': []} if op == 'servers' else old(op, data)
-    page = http.get('/').text
+    page = http.get('/?view=network').text
     assert 'All good' in page and 'Create a server' in page and 'net-tree' not in page
 
 
@@ -78,7 +81,7 @@ def test_the_tree_shows_measured_traffic(fleet, engine):  # noqa: F811
                 page.on('pageerror', lambda e: errors.append(str(e)))
                 page.on('console', lambda m: errors.append(m.text) if m.type == 'error' and '503' not in m.text else None)
                 page.route('http://localhost/**', lambda r: answer(r) if urlsplit(r.request.url).path == '/api/overview/telemetry' else base(r))
-                page.goto('http://localhost/')
+                page.goto('http://localhost/?view=network')
                 page.wait_for_selector('.net-run:not([data-pace="0"])', state='attached')
                 assert page.locator('.net-total').text_content() != '0'
                 assert page.locator('.net-value').all_text_contents() == ['25%', '80%', '95%']
@@ -98,7 +101,7 @@ def test_the_tree_shows_measured_traffic(fleet, engine):  # noqa: F811
                 page.close()
             broken.append(1)
             page = browser.new_page(); page.route('http://localhost/**', lambda r: answer(r) if '/api/overview' in r.request.url else base(r))
-            page.goto('http://localhost/')
+            page.goto('http://localhost/?view=network')
             page.evaluate("for (let i = 0; i < 2; i++) setTimeout(() => document.dispatchEvent(new Event('visibilitychange')), 300 + i * 300)")
             page.wait_for_selector('.net-tree.is-lost', timeout=15000)
             assert 'No connection' in page.locator('.net-lost').inner_text() and page.locator('.net-list a').count() == 4
@@ -180,7 +183,7 @@ def test_a_ping_is_seen_in_the_overview(fleet, engine):  # noqa: F811
         browser = launch(runtime, engine)
         try:
             page = browser.new_page(viewport=dict(width=1300, height=900)); page.route('http://localhost/**', serve(web, []))
-            for url, total in (('/', '.net-total'), ('/servers/awg0/overview', '.path-rate')):
+            for url, total in (('/?view=network', '.net-total'), ('/servers/awg0/overview', '.path-rate')):
                 page.goto('http://localhost' + url)
                 page.wait_for_function("s => { const n = document.querySelector(s); return n && !['0', '—'].includes(n.textContent); }", arg=total, timeout=15000)
                 assert 1 < float(page.locator(total).text_content()) < 5
@@ -204,7 +207,7 @@ def test_every_menu_opens_under_its_button(fleet, engine):  # noqa: F811
         try:
             for width in (2000, 1300, 390):
                 page = browser.new_page(viewport=dict(width=width, height=900)); page.route('http://localhost/**', serve(web, []))
-                for url in ('/servers/awg0/clients/laptop', '/clients', '/servers/awg0/clients', '/servers', '/?view=load'):
+                for url in ('/servers/awg0/clients/laptop', '/clients', '/servers/awg0/clients', '/servers', '/'):
                     page.goto('http://localhost' + url)
                     for summary in page.locator('details:is(.row-menu, .instance-action-menu) > summary:visible').all()[:3]:
                         summary.scroll_into_view_if_needed(); summary.click()
