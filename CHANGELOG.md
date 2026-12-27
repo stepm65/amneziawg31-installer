@@ -3,24 +3,30 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
-## [1.26.0] — 2026-12-24
+## [1.27.0] — 2026-12-27
 
-- **Ads, tracking and dangerous sites are blocked on the server.** The new tab “DNS” of a server: one button, and it works for every device of the clients at once, with no new configurations. Two levels, and each client can have its own or none. The page shows what was stopped and for whom, and any address can be allowed.
-- **Block lists of your own:** up to ten, by link (renewed daily) or as a file. The formats hosts, AdBlock and dnsmasq work.
-- It is off by default. The first time, the server installs Unbound from the repository of the system. When Unbound or the DNS behind it stops answering, the requests of the clients go to their usual DNS at once and the bot sends a message. From the console: `sudo awg31 dns on|off`.
 - **A new look for the panel.** The overview opens with the load of the server, and its tab Network draws a tree: a server, its clients and the live traffic. The menu has moved to the top, and every server has its own colour. Every function is still there.
 - **A client and a server are set up in rows:** each shows its current value, and its form opens in place. Clients is one table for all servers: connection, access, limit, current speed, search, filters, CSV export and actions for several clients at once, even from different servers.
 - **Monitoring opens with the servers:** a line over the last day for each, wider where there is more traffic. A stopped server shows when it stopped.
 - **Maintenance shows its values at once:** the last backup, the schedule, the number of sessions. Telegram has a tab of its own.
 - **The network map looks like the overview:** a ring for the server, points for the clients, flowing lines. The route, the conflicts, the groups and the list work as before.
-- **You make and keep client groups yourself.** Clients → Groups creates, renames and deletes a group, and you tick its clients from all servers at once. In a client's settings the group is chosen from a list, which also has "New group…". An empty group is kept and goes into the backup.
 - **The traffic of a client is drawn as two streams:** download above the line, upload below it, instead of bars. It shows the average speed, with the volume under the pointer and the time in your own time zone.
 - **Speeds are in kbit/s, Mbit/s and Gbit/s everywhere,** also on the load page, which used KiB/s. Volumes of traffic are still in MiB and GiB.
-- **Pings and losses have a colour:** green, yellow, red. Red begins at the latency threshold of the client, yellow at half of it (usually 200 and 100 ms), so a colour never contradicts a warning. It is chosen by the mean of three checks and named in words in the tip. The latency chart marks both bounds with lines.
 - **A long name of a client fits its picture** on the page of the client, on a phone too. It used to reach the edge of the screen or was cut.
-- **Search over the whole panel:** Ctrl+K or the Search button at the top. It finds clients, servers, sections and settings, such as "mtu" or "password", also when a word is typed in the wrong keyboard layout.
-- **You can see which device a subscription is tied to:** its name, model, system and program, when it was tied and from which address it asks. The same is shown about a device that was refused. The name and the model come from the new router script: download it with "Show the link"; the link and the binding stay.
 - **Ports are drawn as a path:** internet, firewall, server. It is clear at once where a packet does not get through.
+- **Groups moved to Clients → Groups,** and the ad blocking of a client to Limits → Ads and tracking.
+
+## [1.26.0] — 2026-12-27
+
+**The panel looks as before; this release adds functions.**
+
+- **Ads, tracking and dangerous sites are blocked on the server.** The new tab “DNS” of a server: one button, and it works for every device of the clients at once, with no new configurations. Two levels, and each client can have its own or none. The page shows what was stopped and for whom, and any address can be allowed.
+- **Block lists of your own:** up to ten, by link (renewed daily) or as a file. The formats hosts, AdBlock and dnsmasq work.
+- It is off by default. The first time, the server installs Unbound from the repository of the system. When Unbound or the DNS behind it stops answering, the requests of the clients go to their usual DNS at once and the bot sends a message. From the console: `sudo awg31 dns on|off`.
+- **You make and keep client groups yourself.** The new page Groups creates, renames and deletes a group, and you tick its clients from all servers at once. In a client's settings the group is chosen from a list, which also has "New group…". An empty group is kept and goes into the backup.
+- **You can see which device a subscription is tied to:** its name, model, system and program, when it was tied and from which address it asks. The same is shown about a device that was refused. The name and the model come from the new router script: download it with "Show the link"; the link and the binding stay.
+- **Pings and losses have a colour:** green, yellow, red. Red begins at the latency threshold of the client, yellow at half of it (usually 200 and 100 ms), so a colour never contradicts a warning. It is chosen by the mean of three checks and named in words in the tip. The latency chart marks both bounds with lines.
+- **Search over the whole panel:** Ctrl+K or the Search button at the top. It finds clients, servers, sections and settings, such as "mtu" or "password", also when a word is typed in the wrong keyboard layout.
 - **Update channels.** Maintenance → Update lets you choose where new versions come from: finished releases, or builds of the dev branch as well. A dev build appears only after every automatic check and is signed by GitHub. In the console: `sudo awg31 update dev`.
 - **The package list no longer has old versions for Python 3.10 and below.** The panel has long run on Python 3.11 or newer, so nothing changes on servers: the same versions, the same Pillow 13.0.0 for QR codes. A new installation without Python 3.11 now stops and says why instead of installing packages with known vulnerabilities.
 

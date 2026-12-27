@@ -3190,7 +3190,7 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .restore-key small {color:#aeb6bf;font-size:13px;overflow-wrap:anywhere}
 @media (max-width:680px) {.backup-key-steps {grid-template-columns:minmax(0,1fr)} .backup-key-steps > li {flex-wrap:wrap;align-items:flex-start;gap:12px;padding:14px} .backup-key-steps > li > div {flex-basis:calc(100% - 42px)} .backup-key-steps form {flex-wrap:wrap;gap:12px} .backup-key-steps > li:first-child form {margin-left:auto} .backup-key-steps li:last-child form {flex-basis:calc(100% - 42px)} .backup-key-steps form > div {flex-basis:100%} .backup-key-steps .btn {margin-left:auto}}
 
-/* 1.26: the new look. The sections are in the top bar (at the bottom of a phone), the name of a server is the heading of
+/* 1.27: the new look. The sections are in the top bar (at the bottom of a phone), the name of a server is the heading of
    its pages, the rows of sections are plain words with a line, buttons have straight sides. */
 :root {--tone-0:#f8b444;--tone-1:#7ba4ff;--tone-2:#4fc79a;--tone-3:#c493f5;--tone-4:#5fcfe4;--tone-5:#f08cc0;--track:#272d34;--stopped:#ff8a73;
   --md-sys-color-surface:#15181c;--panel:#1b1f24;--panel-2:#232930}
