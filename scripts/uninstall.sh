@@ -53,12 +53,14 @@ fi
 say 'Stopping services'
 # One unit per call: with several names systemctl gives up on the first unit
 # that does not exist (the backup timer is optional) and leaves the rest running.
-for unit in awg31-dns.service awg31-panel.service awg31-bot.service awg31-network.service awg31-sampler.timer awg31-kernel-check.timer awg31-backup.timer awg31-helper.service; do
+for unit in awg31-panel.service awg31-bot.service awg31-network.service awg31-sampler.timer awg31-kernel-check.timer awg31-backup.timer awg31-helper.service; do
     systemctl disable --now "$unit" >/dev/null 2>&1 || :
 done
 for unit in awg31-panel.service awg31-sampler.service awg31-kernel-check.service awg31-backup.service; do
     systemctl stop "$unit" >/dev/null 2>&1 || :
 done
+# 1.26: after the sampler, which starts it again while the settings say so.
+systemctl disable --now awg31-dns.service >/dev/null 2>&1 || :
 for name in "${interfaces[@]}"; do
     # PostDown in the configuration removes this server's firewall rules and NAT.
     systemctl disable --now "awg-quick@$name.service" >/dev/null 2>&1 || :

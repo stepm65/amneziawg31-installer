@@ -1389,7 +1389,7 @@ ip netns del dnscl; rm -f /tmp/dnscl0.conf
 
 step 'Uninstall with purge'
 bash /usr/local/libexec/awg31/scripts/uninstall.sh --purge --yes
-if iptables-save | grep -qi 'awg31-dns' || pgrep -x unbound >/dev/null || [[ -e /var/lib/unbound/awg31 ]]; then fail 'uninstall left the DNS of the clients behind'; fi
+if iptables-save | grep -qi 'awg31-dns' || pgrep -x unbound >/dev/null || [[ -e /var/lib/unbound/awg31 ]]; then iptables-save | grep -i awg31; pgrep -ax unbound; ls -la /var/lib/unbound; systemctl status awg31-dns.service --no-pager; fail 'uninstall left the DNS of the clients behind'; fi
 if ip link show awg0 >/dev/null 2>&1; then fail 'awg0 still exists'; fi
 if systemctl is-active --quiet awg31-panel.service; then fail 'panel service is still running'; fi
 if ss -H -ltn 'sport = :18081' | grep -q .; then fail 'something still listens on the panel port'; fi

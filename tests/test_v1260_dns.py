@@ -253,6 +253,20 @@ def test_a_firewall_in_between_is_noticed(running):
     assert running.step(60)[1] == 'firewall' and running.step(1800) == ('run', '', True)
 
 
+def test_a_package_that_cannot_be_installed_says_why(monkeypatch):
+    said = {'text': 'E: Unable to locate package unbound', 'there': None}
+    monkeypatch.setattr(dns.shutil, 'which', lambda name: said['there'])
+    def run(args, **k):
+        assert '--pipe' not in args                                                          # refused by SELinux on Rocky Linux
+        return subprocess.CompletedProcess(args, 100, said['text'] if args[0] == 'journalctl' else '', '')
+    monkeypatch.setattr(dns.subprocess, 'run', run)
+    assert dns.install_package() == 'universe'
+    said['text'] = 'Could not get lock'
+    assert dns.install_package() == 'Could not get lock'
+    said['there'] = '/usr/sbin/unbound'
+    assert dns.install_package() == ''
+
+
 def test_the_rules_are_put_in_and_taken_away(monkeypatch):
     done = []
     answer = {'nat': '-N AWG31-DNS-awg0\n-A PREROUTING -i awg0 -p udp -m udp --dport 53 -m comment --comment awg31-dns -j AWG31-DNS-awg0\n-A PREROUTING -j DOCKER\n-A AWG31-DNS-awg0 -j DNAT --to-destination 10.9.0.1\n',

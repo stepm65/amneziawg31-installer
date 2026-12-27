@@ -718,10 +718,13 @@ exit $code
 
 def install_package():
     """In a unit of its own: turning the filter off must not cut the package manager in half."""
-    done = subprocess.run(['systemd-run', '--quiet', '--wait', '--pipe', '--collect', '--unit', 'awg31-dns-install', '/bin/sh', '-c', INSTALL],
+    since = int(time.time())
+    done = subprocess.run(['systemd-run', '--quiet', '--wait', '--collect', '--unit', 'awg31-dns-install', '/bin/sh', '-c', INSTALL],
                           capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=900)
     if shutil.which('unbound'): return ''
-    text = ' '.join((done.stderr or done.stdout or '').split())
+    # Its words are in the journal: SELinux lets nobody hand the service manager a pipe for them.
+    said = subprocess.run(['journalctl', '-u', 'awg31-dns-install', '--since', f'@{since}', '-o', 'cat', '--no-pager', '-n', '30'], capture_output=True, text=True, timeout=30)
+    text = ' '.join(f'{done.stderr} {said.stdout}'.split())
     if 'Unable to locate package' in text or 'has no installation candidate' in text or 'No match for argument' in text: return 'universe'
     return text[-200:] or 'install'
 
