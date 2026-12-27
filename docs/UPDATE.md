@@ -5,12 +5,30 @@
 ```bash
 sudo awg31 update            # latest release
 sudo awg31 update v0.9.6     # a specific release
+sudo awg31 update dev        # the newest signed build of the dev branch (dev-57: that one)
 sudo awg31 update dev-latest # rolling build from main
 ```
 
 Running the [Quick Start](../README.md#quick-start) command again on a server that already has the console does the same thing. `awg31 update` uses the installer that came with the installed release, and refuses to install an older version unless `--allow-downgrade` is given. The update replaces the panel, the controller, fonts and the `sudo` allowlist, and refreshes the Python packages within the supported version ranges. Interfaces, keys, clients and firewall rules are left as they are.
 
 Before every update a **snapshot** of the program is saved in `/var/backups/awg31-upgrade.*`: the panel (without its Python packages), the controller, the helper, the menu, the scripts, the `sudo` rules and the systemd units; next to it, as material for a manual recovery, the databases and server configurations. If an update fails, the program returns from the snapshot at once. `sudo awg31 rollback` returns to the version before the last update later: the snapshot is restored, the panel, the helper and the bot restart, the VPN keeps running. Clients, servers and settings made after the update stay: only the program goes back, not the data. The state before a rollback is saved as well, so a second `sudo awg31 rollback` goes forward again. `sudo awg31 rollback list` shows the snapshots. The five newest are kept by default; set another number (1 to 20) in **Maintenance → Update → Rollback and snapshots** or with `sudo awg31 rollback keep N`, and the extra ones go at the next update. Remove one you do not need with `sudo awg31 rollback delete NAME` or the bin button in **Maintenance → Update → Rollback and snapshots**; **Delete several…** there removes the ticked snapshots at once. A rollback does not change the panel’s port.
+
+## Update channels
+
+Since 1.26, Maintenance → Update lets you choose where new versions come from:
+
+- **Main channel:** the releases, `vX.Y.Z`. This is the setting from the start.
+- **Development channel:** builds of the development branch as well: `dev-57`, `dev-58` and so on. New things come earlier, and so may mistakes.
+
+A dev build appears only when every automatic check of that commit has passed, including installations on Ubuntu and Rocky Linux. It is signed by GitHub, and the server checks the signature as it does for a release. When a release is newer than the last build, the development channel offers the release. `sudo awg31 update` without a version follows the chosen channel.
+
+Versions before 1.26 know no channels. Go to dev for the first time in the console, as root:
+
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/dev/install.sh) dev
+```
+
+Then choose the development channel in the panel. **To go back to the main channel**, choose it at any time: the panel moves to a release of the same or a newer version when that comes out. To go back at once, roll back to the snapshot taken before the move.
 
 ## Updating from the panel
 

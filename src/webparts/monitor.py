@@ -90,34 +90,37 @@ def monitor_cell(c,base,now,t,lang):
     cfg = c.get('monitor') or {}
     state = c.get('monitor_state') or {}
     vpn = state.get(c['ip'],{})
-    lan = state.get(cfg.get('host'),{})
+    hosts = mb_hosts(cfg)
+    lan = state.get(hosts[0]['ip'],{}) if len(hosts)==1 else {}
     def label(result):
         if result.get('avg') is None:
-            return t('mon_down' if result.get('status')=='down' else 'mon_unknown')
-        return f'{round(result["avg"])} {t("quality_ms")} · {result["loss"]} %'
+            return h(t('mon_down' if result.get('status')=='down' else 'mon_unknown'))
+        return (lat_mark('avg',result,cfg,lang,f'{round(result["avg"])} {t("quality_ms")}')+' · '
+                +lat_mark('loss',result,cfg,lang,f'{result["loss"]} %'))
     tone,extra = '', ''
     if not cfg:
-        title = t('mon_off')
+        title = h(t('mon_off'))
     elif not c['enabled']:
-        title = t('disabled')
+        title = h(t('disabled'))
     elif not vpn or now-state.get('at',0)>cfg['interval']*2+30:
-        title = t('mon_pending' if not vpn else 'mon_stale')
+        title = h(t('mon_pending' if not vpn else 'mon_stale'))
     else:
         title = label(vpn)
         tone = monitor_status(c,now)
-        hosts = mb_hosts(cfg)
         if len(hosts)>1:
             replies = sum(mb_alarm(state.get(item['ip'],{}),now,cfg['interval']) in ('ok','poor') for item in hosts)
             extra = f'LAN · {replies} / {len(hosts)}'
         elif lan:
             extra = 'LAN · '+label(lan)
         elif tone=='poor':
-            extra = t('mon_poor')
+            extra = h(t('mon_poor'))
         elif tone=='down':
             extra = f'{vpn.get("count",0)} ×'
+    # The dot says the same as the numbers beside it, unless something does not answer at all.
+    dot = f'lat-{lat_worst(vpn,cfg)}' if tone in ('ok','poor') and lat_worst(vpn,cfg) else f'link-{tone}'
     url = base+('/diagnostics?view=monitor#quality' if cfg else '#link-settings')
-    return (f'<td><a class="link-signal link-{tone}" href="{h(url)}"><i></i>{h(title)}'
-            f'<small>{h(extra)}</small></a></td>')
+    return (f'<td><a class="link-signal {dot}" href="{h(url)}"><i></i>{title}'
+            f'<small>{extra}</small></a></td>')
 
 
 def link_tabs(path,view,choices,current,target=""):
@@ -137,7 +140,7 @@ def link_stamp(ts,form='dt'):
     return page_time(ts).strftime(form) if '%' in form else page_when(ts,form)
 
 
-def link_plot(data,t):
+def link_plot(data,t,cfg=None):
     start,end,bucket = (data[k] for k in ('start','end','bucket'))
     series = list(data['targets'].values())
     peak = max([20]+[p[1] or 0 for s in series for p in s['points']])
@@ -152,6 +155,11 @@ def link_plot(data,t):
         stamp = link_stamp(start+(end-start)*i//4,'t' if end-start<=86400 else 'd')
         plot.append(f'<text x="{36+160*i}" y="218" text-anchor="middle">{stamp}</text>')
     plot.append('<rect x="36" y="181" width="640" height="14" rx="4" fill="var(--panel-2)"/><text x="17" y="193">%</text>')
+    # Where yellow and red begin, when that is within the scale.
+    for level,limit in zip(('poor','down'),lat_bounds('avg',cfg)):
+        if limit<=top:
+            y = 168-152*limit/top
+            plot.append(f'<path class="lat-line lat-{level}" d="M36 {y:.1f}H676"><title>{h(t("lat_from_"+level))} {limit:g} {h(t("quality_ms"))}</title></path>')
     for addr,s in data['targets'].items():
         color = 'var(--info-ink,var(--info))' if addr!=data.get('vpn',addr) else 'var(--warn-ink,var(--warn))'
         previous = None
@@ -223,6 +231,7 @@ def link_quality(data,peer,t,lang,lines,outages_only=False,period_pref='24h'):
     if not any(d['summary'][0] for d in data['targets'].values()):
         lines.append(t('mon_empty'))
         return f'<p>{h(t("mon_empty"))}</p>'
+    cfg = peer.get('monitor') or peer.get('monitor_saved') or {}
     period = link_stamp(data['start'])+' – '+link_stamp(data['end'])+(' '+zone_mark())
     lines.append(period)
     legend,metrics,outages = [],[],[]
@@ -254,6 +263,9 @@ def link_quality(data,peer,t,lang,lines,outages_only=False,period_pref='24h'):
         plot_stats = [(t('mon_average'),quality_value('avg',avg,t,lang)),
                       (t('mon_jitter'),quality_value('jitter',jitter,t,lang)),
                       (t('mon_losses'),quality_number(loss,lang)+' %')]
+        whole = dict(avg=avg,loss=loss)
+        colored = {t('mon_average'):lat_mark('avg',whole,cfg,lang,quality_value('avg',avg,t,lang)),
+                   t('mon_losses'):lat_mark('loss',whole,cfg,lang,quality_number(loss,lang)+' %')}
         if d.get('p95') is not None:
             plot_stats.extend((title,quality_value('avg',d[key],t,lang)) for title,key in
                               [(t('mb_low'),'minimum'),(t('mb_high'),'maximum'),('P95','p95')])
@@ -271,7 +283,7 @@ def link_quality(data,peer,t,lang,lines,outages_only=False,period_pref='24h'):
         if d['total']:
             metrics.append(f'<small>{h(t("mon_closed"))}</small>')
         if not outages_only:
-            metrics.append('<div class="link-row">'+''.join(f'<span class="{"mx-outside" if a==t("mb_outside") else "mx-stat"}">{h(a)} · <b>{h(b)}</b></span>' for a,b in plot_stats)+'</div>')
+            metrics.append('<div class="link-row">'+''.join(f'<span class="{"mx-outside" if a==t("mb_outside") else "mx-stat"}">{h(a)} · <b>{colored.get(a) or h(b)}</b></span>' for a,b in plot_stats)+'</div>')
         elif d.get('planned'):
             metrics.append(mb_div('link-row mb-work',h(t('mb_plannedtime')),h(duration(sum(w['seconds'] for w in d['planned'])))))
         outages.append(f'<b>{h(label)} · {h(t("mon_outages"))} — {int(d["total"])}</b>')
@@ -303,7 +315,7 @@ def link_quality(data,peer,t,lang,lines,outages_only=False,period_pref='24h'):
                      mb_check('gaps',t('mb_interrupt'),True),mb_check('work',t('mb_work'),True))
     return result+mb_div('mx-chart',mb_div('link-row',f'<b>{h(t("mon_plot"))}</b>',
         '<details class="mb-expand"><summary>'+h(t('mb_plotopts'))+'</summary>'+options+'</details>'),
-        mb_div('link-row',*legend),link_plot(data,t),'<output>'+h(t('mb_tooltip'))+'</output>',
+        mb_div('link-row',*legend),link_plot(data,t,cfg),'<output>'+h(t('mb_tooltip'))+'</output>',
         '<small>P95 · '+h(t('mb_p95tip'))+'</small>')
 
 

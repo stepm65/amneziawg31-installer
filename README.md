@@ -22,6 +22,7 @@ Stable since 1.0 ([what that means](docs/STABILITY.md)) · latest release on the
 - **Extra [Interface] lines** for clients on a router, in a container or on a Linux gateway: `PostUp`, `PostDown`, `Table` and the like go into the `.conf`, its QR code and the bot, but not into the `vpn://` link. Ready-made templates and applying them to several clients at once.
 - **Monitoring:** host CPU, RAM, swap, disk and uplink traffic, per-server traffic charts, 30 days of history collected by a systemd timer.
 - **Availability monitoring:** the server checks clients and up to eight LAN devices behind each on a schedule. Round-trip time, loss and jitter for 30 days, incidents, thresholds, maintenance windows, CSV reports, Telegram messages; times in the browser's time zone.
+- **Blocking ads and tracking:** the DNS of the clients through the server, with ready lists and your own, a level for each client; when something breaks, the clients are back on their usual DNS at once.
 - **Diagnostics and network map:** link quality, MTU tuning, a path check between clients, a network diagram, subnet conflicts, traffic between sites, a log of network changes with restore.
 - **Ports and firewall:** checks iptables, UFW and firewalld and adds the missing rules, with an automatic rollback after 3 minutes.
 - **Backups:** full archives with checksums, download, schedule (daily or weekly), retention, restore with a safety snapshot (also from a backup file uploaded from your computer, e.g. one taken on another server), scheduled checks (the remote copy too); optional passphrase encryption (OpenPGP), after which the bot delivers every new backup to Telegram.
@@ -115,10 +116,11 @@ Prefer to read the code first? Clone the repository and run `sudo bash install.s
 
 ```text
 sudo awg31 status           panel and VPN instances
-sudo awg31 update [VER]     update to the latest release, vX.Y.Z or dev-latest
+sudo awg31 update [VER]     update to the latest release, vX.Y.Z, dev or dev-latest
 sudo awg31 rollback         return to the version before the last update (list: snapshots, delete NAME: remove one, --yes: no question)
 sudo awg31 version          installed version
 sudo awg31 servers          configured interfaces
+sudo awg31 dns [on|off]     blocking ads through DNS: state, on, off (awgN at the end: another server)
 sudo awg31 doctor           kernel, DKMS and interface checks
 sudo awg31 firewall --check preview IPv4 INPUT changes without applying them
 sudo awg31 firewall         review and enable AWG31 iptables rules and boot restore
@@ -161,6 +163,7 @@ After upgrading, run `sudo awg31 firewall --check`. Verify each VPN UDP port and
 ```bash
 sudo awg31 update            # latest release
 sudo awg31 update v0.9.6     # a specific release
+sudo awg31 update dev        # newest build of the dev branch (see Update channels)
 sudo awg31 update dev-latest # rolling build from main
 ```
 

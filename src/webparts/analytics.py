@@ -73,7 +73,7 @@ def an_rating(view, clients, at, bar):
         n = c['now']
         why = ', '.join(f'{at("w_" + k)} −{v}' for k, v in sorted(c['off'].items(), key=lambda x: -x[1])) or at('nothing')
         change = '—' if c['former'] is None else an_change(c['score'], c['former'], lang, '', 0, True) or f'<small>{h(at("same"))}</small>'
-        rows.append([an_client(view, c), an_bar(c['score']), f'<small>{h(why)}</small>', number(n['up'], lang, 2, '%'), number(n['avg'], lang, 0, at_ms(lang)),
+        rows.append([an_client(view, c), an_bar(c['score']), f'<small>{h(why)}</small>', number(n['up'], lang, 2, '%'), lat_mark('avg', n, {'rtt': c['limit']}, lang, quality_figure(n['avg'], lang, 0, at_ms(lang))),
                      number(n['loss'], lang, 1, '%'), h(str(n['breaks'])), change])
     rest = [c['name'] for c in clients if c['score'] is None]
     note = at('unrated', names=', '.join(rest[:12]) + (at('more', n=len(rest) - 12) if len(rest) > 12 else '')) if rest else ''

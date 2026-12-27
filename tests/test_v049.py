@@ -8,7 +8,7 @@ import controller_messages
 from websource import web_source
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = ('src/awg31ctl', 'src/awg31mgr', 'src/awg31admin.py', 'scripts/restore-backup.py')
+SOURCES = ('src/awg31ctl', 'src/awg31mgr', 'src/awg31admin.py', 'src/awg31dns.py', 'scripts/restore-backup.py')
 
 
 def test_controller_errors_are_messages_the_controller_really_sends():
@@ -29,7 +29,7 @@ def test_controller_errors_are_messages_the_controller_really_sends():
 
 
 # A message that only repeats another program's words: nothing to translate.
-UNTRANSLATED = {'journalctl: {detail}'}
+UNTRANSLATED = {'journalctl: {detail}', 'iptables: {detail}'}
 
 
 def test_every_controller_message_has_a_translation():

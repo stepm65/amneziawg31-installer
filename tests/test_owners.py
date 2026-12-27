@@ -25,6 +25,7 @@ def farm(tmp_path, monkeypatch):
     mgr = SourceFileLoader('awg31_owners_mgr', str(ROOT / 'src/awg31mgr')).load_module()
     admin = mgr.load_source('awg31admin_owners', ROOT / 'src/awg31admin.py')
     monkeypatch.setattr(mgr, 'load_source', lambda *a: admin)
+    monkeypatch.setattr(admin, 'ensure', lambda: None, raising=False)      # the DNS part (awg31dns.py) is not on trial here
     monkeypatch.setattr(mgr.os, 'geteuid', lambda: 0)
     monkeypatch.setattr(ctl.os, 'geteuid', lambda: 0)
     monkeypatch.setattr(ctl, 'LOCK', tmp_path / 'control.lock')

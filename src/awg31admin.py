@@ -33,19 +33,20 @@ VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_adde
                'backup_remote_changed', 'logging_changed', 'debug_changed', 'support_report',
                'client_rekeyed', 'client_invite_created', 'client_invite_used', 'totp_recovery_used',
                'totp_recovery_new', 'clients_exported', 'panel_update_started', 'panel_updated',
-               'panel_update_failed', 'panel_rolled_back', 'panel_release_found', 'update_check_changed', 'module_update_started', 'subscription_viewed', 'once_link_viewed', 'panel_allow_changed', 'panel_allow_reverted', 'panel_allow_confirmed', 'server_rotated', 'server_rotate_failed',
+               'panel_update_failed', 'panel_rolled_back', 'panel_release_found', 'update_check_changed', 'update_channel_changed', 'module_update_started', 'subscription_viewed', 'once_link_viewed', 'panel_allow_changed', 'panel_allow_reverted', 'panel_allow_confirmed', 'server_rotated', 'server_rotate_failed',
                'server_settings_trial', 'server_settings_reverted', 'server_settings_revert_failed',
                'mask_profile_applied', 'subscription_created', 'subscription_revoked', 'once_link_created', 'once_link_revoked', 'once_link_used', 'packet_probe',
                'client_moved', 'server_silent', 'server_back',
                'monitor_changed', 'network_alert', 'mon_down', 'mon_back', 'mon_poor', 'mon_ip',
-               'owner_created', 'owner_changed', 'owner_deleted', 'owner_blocked', 'owner_unblocked', 'clients_imported',
+               'owner_created', 'owner_changed', 'owner_deleted', 'group_created', 'group_renamed', 'group_deleted', 'group_members_changed', 'owner_blocked', 'owner_unblocked', 'clients_imported',
                'access_policy_changed', 'action_confirmed', 'confirm_blocked',
                'snapshot_deleted', 'account_created', 'account_changed', 'account_deleted', 'session_ended',
                'passkey_added', 'passkey_deleted', 'backup_verified', 'backup_verify_failed', 'databases_compacted',
                'metrics_changed', 'access_request_granted', 'access_request_refused', 'owners_broadcast', 'quality_report', 'logs_cleaned', 'logs_sent',
                'client_routes_updated', 'country_lists_failed',
                'config_shared', 'routing_template_changed', 'share_guard_changed', 'share_mark_changed', 'subscription_other_device', 'subscription_unbound',
-               'routing_lists_refreshed', 'routing_services_changed', 'profile_undone', 'snapshot_keep_changed'}
+               'routing_lists_refreshed', 'routing_services_changed', 'profile_undone', 'snapshot_keep_changed',
+               'dns_changed', 'dns_failed', 'dns_back', 'client_dns_changed'}
 ACCOUNT_RE=re.compile(r'^[a-z][a-z0-9_.-]{1,31}$')
 ROLES=('admin','viewer')
 MAX_ACCOUNTS=20
@@ -1028,7 +1029,7 @@ TELEGRAM_EVENTS={
     'server_state':'server','module':'server','kernel':'server','panel':'server',
     'client_auto':'clients','client_expiring':'clients','client_quota':'clients',
     'login':'security','login_failed':'security','password':'security','owner_export':'security',
-    'totp_recovery':'security','invite':'clients','owner_limit':'clients','shared':'clients','update':'server','rotation':'server','blocking':'server',
+    'totp_recovery':'security','invite':'clients','owner_limit':'clients','shared':'clients','update':'server','rotation':'server','blocking':'server','dns':'server',
     'backup_created':'backups','backup_failed':'backups','upload_failed':'backups','verify_failed':'backups',
     'cpu':'system','memory':'system','disk':'system',
     'allow_missing':'ports','udp_diff':'ports','fw_undo':'ports',
@@ -2238,6 +2239,8 @@ def _collect(manager):
     base=getattr(manager,'BASE',None)
     library=Path(base)/'routing-library.json' if base else None
     if library and library.is_file() and not library.is_symlink(): sources['routing/library.json']=library   # 0.40: shared by every server
+    dns=Path(base)/'dns.json' if base else None
+    if dns and dns.is_file() and not dns.is_symlink(): sources['dns/settings.json']=dns            # 1.26: the lists are downloaded again
     return sources
 
 
@@ -3206,6 +3209,13 @@ def _installed_version():
     return text if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',text) else ''
 
 
+def _installed_build():
+    """1.26: the number of an installed build of the dev branch, 0 for a release."""
+    try: found=re.match(r'dev-([1-9][0-9]{0,6})(?:\s|$)',APP_VERSION.with_name('BUILD').read_text())
+    except OSError: return 0
+    return int(found.group(1)) if found else 0
+
+
 def _version_key(text):
     found=re.fullmatch(r'v?([0-9]+)\.([0-9]+)\.([0-9]+)',str(text or ''))
     return tuple(int(x) for x in found.groups()) if found else None
@@ -3285,15 +3295,22 @@ def update_status(data=None):
         tail=''
     lines=tail.splitlines()[-200:]
     return {'state':state,'running':running,'log':redact('\n'.join(lines)),
-            'version':_installed_version(),'snapshots':_snapshot_list(),'keep':_snapshot_keep(),
+            'version':_installed_version(),'build':_installed_build(),'snapshots':_snapshot_list(),'keep':_snapshot_keep(),
             'available':UPDATE_RUNNER.exists() and SNAPSHOT_TOOL.exists()}
 
 
 UPDATE_CHECK=Path(os.environ.get('AWG31_UPDATE_SETTINGS','/etc/awg31-panel/update-check.json'))
 
 
+def _update_channel():
+    try: known=json.loads(UPDATE_CHECK.read_text()).get('channel')
+    except (OSError,ValueError,AttributeError): return 'stable'
+    return known if known=='dev' else 'stable'
+
+
 def update_check_set(data):
-    """1.21.1: when the panel looks for a new release. The panel's user reads this file and cannot write it."""
+    """1.21.1: when the panel looks for a new release. The panel's user reads this file and cannot write it.
+    1.26: and where: the releases ("stable") or the builds of the dev branch; without "channel" it stays as it is."""
     settings={}
     for key in ('login','telegram'):
         if type(data.get(key)) is not bool: raise ValueError('Invalid update check settings')
@@ -3303,17 +3320,29 @@ def update_check_set(data):
         settings[key]=data[key]
     if data.get('schedule') not in ('off','hourly','6h','12h','daily','weekly'): raise ValueError('Invalid update check settings')
     settings['schedule']=data['schedule']
+    before=_update_channel(); channel=data.get('channel',before)
+    if channel not in ('stable','dev'): raise ValueError('Invalid update check settings')
+    if channel=='dev': settings['channel']='dev'
     UPDATE_CHECK.parent.mkdir(parents=True,exist_ok=True)
     _atomic_private_file(UPDATE_CHECK,json.dumps(settings,indent=1)+'\n',mode=0o644)
     audit({'event':'update_check_changed','target':settings['schedule']+(' login' if settings['login'] else '')+(' telegram' if settings['telegram'] else '')})
+    if channel!=before: audit({'event':'update_channel_changed','target':f'{before} -> {channel}'})
     return {'ok':True}
+
+
+def _newer(tag):
+    """Is this release or build of dev (dev-57) newer than what is installed? A release follows the builds of its own version."""
+    built=re.fullmatch(r'dev-([1-9][0-9]{0,6})',tag)
+    if built: return int(built.group(1))>_installed_build()
+    if not re.fullmatch(r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}',tag): return False
+    wanted,current=_version_key(tag),_version_key(_installed_version())
+    return not current or wanted>current or wanted==current and _installed_build()>0
 
 
 def update_found(data):
     """The panel has seen a newer release: written to the audit log once, from where the bot takes it."""
     tag=str(data.get('tag',''))
-    wanted,current=_version_key(tag),_version_key(_installed_version())
-    if not re.fullmatch(r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}',tag) or current and wanted<=current: raise ValueError('Invalid version')
+    if not _newer(tag): raise ValueError('Invalid version')
     told=UPDATE_STATE.with_name('update-found')
     try: known=told.read_text().strip()
     except OSError: known=''
@@ -3325,13 +3354,13 @@ def update_found(data):
 
 def update_start(data):
     """Start an update to a newer release, or a rollback to a snapshot, in a transient unit.
-    Releases come only from this project's GitHub page and are checked against their SHA256 by the installer."""
+    Releases and builds of dev come only from this project's GitHub page; the installer checks their SHA256 and signature."""
     require_admin(data)
     action=str(data.get('action','')); target=str(data.get('target',''))
     if action=='update':
-        wanted,current=_version_key(target),_version_key(_installed_version())
-        if not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+',target) or not wanted: raise ValueError('Invalid version')
-        if current and wanted<=current: raise ValueError('Only a newer release can be installed here; use a rollback to go back')
+        if not re.fullmatch(r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}|dev-[1-9][0-9]{0,6}',target): raise ValueError('Invalid version')
+        if target.startswith('dev-') and _update_channel()!='dev': raise ValueError('Choose the development channel first')
+        if not _newer(target): raise ValueError('Only a newer release can be installed here; use a rollback to go back')
     elif action=='rollback':
         if not re.fullmatch(r'awg31-upgrade\.[A-Za-z0-9_.-]{4,64}',target): raise ValueError('Invalid snapshot')
         if not any(x.get('name')==target and x.get('usable') for x in _snapshot_list()): raise ValueError('No such snapshot')
@@ -3700,6 +3729,8 @@ def _owners_open():
     if fresh: os.chmod(path,0o600)
     con.execute(_OWNERS_SCHEMA)
     con.execute('CREATE UNIQUE INDEX IF NOT EXISTS owners_name ON owners(name COLLATE NOCASE)')
+    # 1.26: groups an administrator made; they stay while they have no clients. Here, so that every backup has them.
+    con.execute("CREATE TABLE IF NOT EXISTS client_groups(name TEXT PRIMARY KEY, created_at TEXT NOT NULL DEFAULT '')")
     return con, fresh
 
 
@@ -3937,6 +3968,108 @@ def owner_delete(manager, data):
     audit({'event':'owner_deleted','target':f'{row["name"]} ({owner_id})'[:120]})
     _owner_audit_changes(results)
     return {'ok':True,'id':owner_id}
+
+
+# ------------------------------------------------------------------ 1.26: client groups
+GROUPS_MAX=200
+
+
+def _group_name(raw):
+    """The same rules as in awg31ctl (valid_group); "+" is the forms' own word for "a new group"."""
+    name=' '.join(str(raw or '').split())
+    if not 1<=len(name)<=32 or name=='+' or any(ord(c)<32 or c in '<>"\'`;' for c in name):
+        raise ValueError('Имя группы: от 1 до 32 символов, без < > " \' ` ;')
+    return name
+
+
+def _group_clients(manager):
+    found=[]
+    for iface in manager.interfaces():
+        try:
+            with sqlite3.connect(f'file:{manager.db_path(iface)}?mode=ro',uri=True,timeout=10) as con:
+                if 'group_name' not in {row[1] for row in con.execute('PRAGMA table_info(clients)')}: continue
+                found+=[{'interface':iface,'name':name,'group':group,'enabled':bool(enabled),'last_handshake':int(seen or 0)}
+                        for name,group,enabled,seen in con.execute('SELECT name,group_name,enabled,last_handshake FROM clients ORDER BY created_at,name')]
+        except sqlite3.Error:
+            continue
+    return found
+
+
+def _groups_made():
+    if not owners_db().exists(): return set()
+    con,_=_owners_open()
+    try: return {row['name'] for row in con.execute('SELECT name FROM client_groups')}
+    finally: con.close()
+
+
+def groups_list(manager):
+    """Every group: the ones made here, with or without clients, and any name that a client carries."""
+    clients=_group_clients(manager)
+    names=_groups_made()|{c['group'] for c in clients if c['group']}
+    return {'groups':sorted(names,key=lambda x:(x.casefold(),x)),'clients':clients}
+
+
+def _group_in_bot(old, new=''):
+    """The bot's report and pause name a group: they follow a rename. Returns whether the report is about this group."""
+    file=bot_config_file()
+    try: config=json.loads(file.read_text())
+    except (OSError,ValueError): return False
+    report=config.get('quality') if isinstance(config.get('quality'),dict) else {}
+    pause=(config.get('monitor_options') or {}).get('mute') or {}
+    used=report.get('group')==old
+    paused=pause.get('scope')=='group' and pause.get('name')==old
+    if new and (used or paused):
+        if used: report['group']=new
+        if paused: pause['name']=new
+        _bot_config_write(file,config)
+        subprocess.run(['systemctl','try-restart','awg31-bot.service'],capture_output=True,timeout=30,check=False)
+    return used
+
+
+def group_set(manager, data):
+    """create, rename, delete, or members (add and remove: clients as {"interface","name"})."""
+    action=data.get('action'); name=_group_name(data.get('name'))
+    if action not in ('create','rename','delete','members'): raise ValueError('Invalid group action')
+    with _OwnersLock():
+        clients=_group_clients(manager); made=_groups_made()
+        known=made|{c['group'] for c in clients if c['group']}
+        if action!='create' and name not in known: raise ValueError('Группа не найдена')
+        new=_group_name(data.get('new_name')) if action=='rename' else name
+        if action=='create' or new!=name:
+            if any(new.casefold()==g.casefold() and not (action=='rename' and g==name) for g in known): raise ValueError('Группа с таким именем уже есть')
+            if action=='create' and len(known)>=GROUPS_MAX: raise ValueError('Слишком много групп')
+        if action=='delete' and _group_in_bot(name): raise ValueError('По этой группе приходит отчёт о качестве связи. Сначала выберите в нём другую группу')
+        add,remove=[],[]
+        if action=='members':
+            here={(c['interface'],c['name']):c['group'] for c in clients}
+            def chosen(key):
+                rows=data.get(key) or []
+                if not isinstance(rows,list) or len(rows)>5000: raise ValueError('Invalid client selection')
+                return [(str(r.get('interface','')),str(r.get('name',''))) for r in rows if isinstance(r,dict)]
+            # What somebody else changed meanwhile stays: only clients that are still there, and still in this group, are touched.
+            add=[x for x in dict.fromkeys(chosen('add')) if x in here and here[x]!=name]
+            remove=[x for x in dict.fromkeys(chosen('remove')) if here.get(x)==name]
+        con,_=_owners_open()
+        try:
+            now=datetime.now(timezone.utc).isoformat(timespec='seconds')
+            if action=='delete': con.execute('DELETE FROM client_groups WHERE name=?',(name,))
+            else:
+                if action=='rename': con.execute('DELETE FROM client_groups WHERE name=?',(name,))
+                con.execute('INSERT OR IGNORE INTO client_groups VALUES (?,?)',(new,now))      # a group somebody takes care of stays when it is empty
+            con.commit()
+        finally: con.close()
+        if action=='delete' or new!=name:
+            for iface in manager.interfaces(): manager.child(iface,'group-move',{'from':name,'to':'' if action=='delete' else new})
+        for picked,group in ((add,name),(remove,'')):
+            for iface in dict.fromkeys(i for i,_ in picked):
+                names=[n for i,n in picked if i==iface]
+                for start in range(0,len(names),256): manager.child(iface,'client-batch',{'names':names[start:start+256],'action':'group','group':group})
+        if new!=name: _group_in_bot(name,new)
+    if action=='create': audit({'event':'group_created','target':name})
+    elif action=='rename' and new!=name: audit({'event':'group_renamed','target':f'{name} -> {new}'})
+    elif action=='delete': audit({'event':'group_deleted','target':name})
+    elif add or remove: audit({'event':'group_members_changed','target':f'{name}: +{len(add)} -{len(remove)}'})
+    return {'ok':True,'name':new,'added':len(add),'removed':len(remove)}
 
 
 def owner_get(owner_id):

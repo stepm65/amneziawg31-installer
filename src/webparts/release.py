@@ -1,8 +1,9 @@
 # 1.21.1: when the panel asks GitHub about a new release: at a sign-in, by a schedule, by the button.
 RELEASE_FILE = Path(os.environ.get('AWG31_UPDATE_SETTINGS', '/etc/awg31-panel/update-check.json'))
-RELEASE_DEFAULTS = dict(login=True, schedule='hourly', hour=9, minute=0, weekday=0, telegram=False)
+RELEASE_DEFAULTS = dict(login=True, schedule='hourly', hour=9, minute=0, weekday=0, telegram=False, channel='stable')
 RELEASE_EVERY = {'hourly': 3600, '6h': 6 * 3600, '12h': 12 * 3600}
 RELEASE_MODES = ('off', *RELEASE_EVERY, 'daily', 'weekly')
+RELEASE_CHANNELS = ('stable', 'dev')            # 1.26: releases, or signed builds of the dev branch as well
 RELEASE_RETRY = 600                            # seconds until the next try when GitHub did not answer
 
 
@@ -20,6 +21,7 @@ def release_settings():
         for key, value in data.items():
             if key in result and type(value) is type(result[key]): result[key] = value
     if result['schedule'] not in RELEASE_MODES: result['schedule'] = 'hourly'
+    if result['channel'] not in RELEASE_CHANNELS: result['channel'] = 'stable'
     if not (0 <= result['hour'] <= 23 and 0 <= result['minute'] <= 59 and 0 <= result['weekday'] <= 6): result.update(hour=9, minute=0, weekday=0)
     return result
 
@@ -57,10 +59,49 @@ def release_signed_in():
 
 
 def newer_release():
-    """A newer published release, if one is known."""
+    """What this server can go to: a newer published release or, on the dev channel, a newer build of that branch."""
     if not release_allowed(): return ''
-    installed, latest = _version_tuple(panel_version()), _version_tuple(_latest['tag'])
-    return _latest['tag'] if installed and latest and latest > installed else ''
+    installed, latest, build = _version_tuple(panel_version()), _version_tuple(_latest['tag']), panel_build()
+    if not installed: return ''
+    dev = _latest.get('dev') if release_settings()['channel'] == 'dev' else None
+    # The builds of a version come before its release; on the dev channel that release brings nothing more.
+    release = _latest['tag'] if latest and (latest > installed or latest == installed and build and dev is None) else ''
+    if dev and dev['version'] >= installed and dev['number'] > build and (not latest or dev['version'] >= latest): return dev['tag']
+    return release
+
+
+def release_dev_fetch():
+    """1.26: the newest build of the dev branch; all of them lie on one page of GitHub marked as a pre-release."""
+    import urllib.error
+    import urllib.request
+    if release_settings()['channel'] != 'dev':
+        _latest['dev'] = None
+        return True
+    request = urllib.request.Request(f'https://api.github.com/repos/{REPOSITORY}/releases/tags/dev-build',
+                                     headers={'Accept': 'application/vnd.github+json', 'User-Agent': 'awg31-console'})
+    try:
+        with urllib.request.urlopen(request, timeout=8) as reply: item = json.loads(reply.read(1 << 20))
+    except urllib.error.HTTPError as exc:
+        if exc.code != 404: return False
+        item = {}                               # nothing is built yet
+    except (OSError, ValueError): return False
+    if not isinstance(item, dict): return False
+    named = re.fullmatch(r'dev-([1-9][0-9]{0,6}) \(([0-9]+\.[0-9]+\.[0-9]+)\)', str(item.get('name') or ''))
+    files = {a.get('name'): a for a in item.get('assets') or [] if isinstance(a, dict)}
+    archive = files.get(f'awg31-console-dev-{named[1]}.tar.gz') if named else None
+    _latest['dev'] = dict(tag=f'dev-{named[1]}', number=int(named[1]), version=_version_tuple(named[2]), body=str(item.get('body') or '')[:65536],
+                          date=str(archive.get('created_at') or '')[:10], url=f'https://github.com/{REPOSITORY}/releases/tag/dev-build') if archive else None
+    return True
+
+
+def version_label(version, build=None):
+    """v1.26.0, or v1.26.0 · dev-57 for a build of the dev branch."""
+    build = panel_build() if build is None else build
+    return f'v{version}' + (f' · dev-{build}' if build else '')
+
+
+def release_page(version):
+    return f'https://github.com/{REPOSITORY}/releases/tag/' + ('dev-build' if panel_build() else f'v{h(version)}')
 
 
 def release_tick(told):
@@ -85,6 +126,29 @@ def release_start():
             except Exception: pass              # the next minute tries again
             time.sleep(30)
     if release_allowed(): threading.Thread(target=loop, name='release-schedule', daemon=True).start()
+
+
+def channel_form(request, t):
+    """Maintenance -> Update: where new versions come from."""
+    chosen = release_settings()['channel']
+    cards = ''.join(f'<label class="allow-mode"><input type="radio" name="channel" value="{key}"{" checked" if key == chosen else ""}>'
+                    f'<span><strong>{h(t("ch_" + key))}</strong><small>{h(t("ch_" + key + "_hint"))}</small></span></label>' for key in RELEASE_CHANNELS)
+    return (f'<section class="maint-form-panel" id="release-channel"><h3>{icon("download",18)}{h(t("ch_title"))}</h3>'
+            f'<form method="post" action="/maintenance/update/channel">{csrf(request)}<div class="allow-modes" role="radiogroup" aria-label="{h(t("ch_title"))}">{cards}</div>'
+            f'<div class="release-save"><button class="btn btn-primary" type="submit">{icon("check",16)}{h(t("save"))}</button></div></form></section>')
+
+
+@app.post('/maintenance/update/channel')
+async def release_channel(request: Request):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    channel = str(form.get('channel', ''))
+    if channel not in RELEASE_CHANNELS: raise HTTPException(422)
+    try: ctl('update-check-set', dict(release_settings(), channel=channel))
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'maintenance_error'), exc, back='/maintenance?tab=update')
+    from starlette.concurrency import run_in_threadpool
+    ok = await run_in_threadpool(_fetch_latest_release, force=True)          # what the new channel has, at once
+    _latest['tried'] = time.time()
+    return RedirectResponse('/maintenance?tab=update&channel=' + (channel if ok else 'unknown'), status_code=303)
 
 
 def release_form(request, t):

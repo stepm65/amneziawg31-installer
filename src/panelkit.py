@@ -184,13 +184,24 @@ device() {{  # this router's ID for the link: the first router to fetch it becom
 }}
 DEVICE="$(device)"
 
+about() {{  # what the panel shows its administrator about this router: name, model, system
+    clean() {{ tr -d '\\000' | tr '\\n' ' ' | tr -cd ' -~' | tr -d ';="' | cut -c1-64 | sed 's/^ *//; s/ *$//'; }}
+    model=''
+    for file in /tmp/sysinfo/model /sys/firmware/devicetree/base/model /sys/class/dmi/id/product_name; do
+        [ -z "$model" ] && [ -r "$file" ] && model="$(clean < "$file" 2>/dev/null)"
+    done
+    system="$(sed -n 's/^PRETTY_NAME=//p' /etc/os-release 2>/dev/null | head -n 1 | clean)"
+    printf 'host=%s; model=%s; os=%s; kernel=%s' "$(uname -n | clean)" "$model" "$system" "$(uname -rm | clean)"
+}}
+ABOUT="$(about)"
+
 fetch() {{  # $1 = file; prints the HTTP status
     etag=''; [ -f "$CONF.etag" ] && etag="$(cat "$CONF.etag")"
     if command -v curl >/dev/null 2>&1; then
         if [ -n "$PIN" ]; then
-            curl -sS --max-time 25 -k --pinnedpubkey "$PIN" -H "If-None-Match: $etag" -H "X-AWG31-Device: $DEVICE" -D "$1.h" -o "$1" -w '%{{http_code}}' "$URL" 2>/dev/null || echo 000
+            curl -sS --max-time 25 -k --pinnedpubkey "$PIN" -H "If-None-Match: $etag" -H "X-AWG31-Device: $DEVICE" -H "X-AWG31-About: $ABOUT" -D "$1.h" -o "$1" -w '%{{http_code}}' "$URL" 2>/dev/null || echo 000
         else
-            curl -sS --max-time 25 -H "If-None-Match: $etag" -H "X-AWG31-Device: $DEVICE" -D "$1.h" -o "$1" -w '%{{http_code}}' "$URL" 2>/dev/null || echo 000
+            curl -sS --max-time 25 -H "If-None-Match: $etag" -H "X-AWG31-Device: $DEVICE" -H "X-AWG31-About: $ABOUT" -D "$1.h" -o "$1" -w '%{{http_code}}' "$URL" 2>/dev/null || echo 000
         fi
     elif [ -z "$PIN" ] && wget -q -T 25 -O "$1" "$URL"; then
         echo 200

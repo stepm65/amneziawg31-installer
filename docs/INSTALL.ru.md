@@ -48,7 +48,7 @@ curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/in
 
 Каждый релиз публикуется вместе с файлом `.sha256` и подписью GitHub (`.sigstore.json`, с 1.23). `install.sh` и `awg31 update` проверяют и то и другое до распаковки. Сумма защищает от повреждённой загрузки. Подпись показывает, что архив собран GitHub Actions этого репозитория для этой версии, поэтому подменённый файл на странице релиза не установится. У релизов с 0.29 до 1.22 подпись берётся из GitHub.
 
-Если подпись неверна или не скачалась, установка прерывается. Продолжить без проверки: `sudo env AWG31_ATTESTATION=skip awg31 update`. `dev-latest` не является релизом: у неё нет ни суммы, ни подписи, и с `AWG31_ATTESTATION=require` она не ставится. Проверить архив самому: `gh attestation verify awg31-console-vX.Y.Z.tar.gz --repo stepm65/amneziawg31-installer`.
+Если подпись неверна или не скачалась, установка прерывается. Продолжить без проверки: `sudo env AWG31_ATTESTATION=skip awg31 update`. Сборки ветки dev (`dev-N`, с 1.26) проверяются так же. `dev-latest` не является релизом: у неё нет ни суммы, ни подписи, и с `AWG31_ATTESTATION=require` она не ставится. Проверить архив самому: `gh attestation verify awg31-console-vX.Y.Z.tar.gz --repo stepm65/amneziawg31-installer`.
 
 ## Прерванная установка
 

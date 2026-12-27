@@ -3288,6 +3288,67 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .restore-key small {color:#aeb6bf;font-size:13px;overflow-wrap:anywhere}
 @media (max-width:680px) {.backup-key-steps {grid-template-columns:minmax(0,1fr)} .backup-key-steps > li {flex-wrap:wrap;align-items:flex-start;gap:12px;padding:14px} .backup-key-steps > li > div {flex-basis:calc(100% - 42px)} .backup-key-steps form {flex-wrap:wrap;gap:12px} .backup-key-steps > li:first-child form {margin-left:auto} .backup-key-steps li:last-child form {flex-basis:calc(100% - 42px)} .backup-key-steps form > div {flex-basis:100%} .backup-key-steps .btn {margin-left:auto}}
 
+/* 1.26: update channels. */
+#release-channel .allow-modes {margin:16px 0 18px}
+
+/* The router of a subscription. */
+.access-body > .sub-device {flex:1 1 100%;width:100%}
+.set-body .access-body.access-body > .access-row {flex:1 1 100%;justify-content:flex-end;margin-top:0} .access-body .access-row form.inline > .btn {margin:0}
+.sub-device {margin:18px 0;padding:16px 0;border-block:1px solid var(--line-soft)} .sub-device h4 {margin:0 0 10px;font-size:17px;font-weight:600}
+.sub-device dl {display:grid;gap:7px;margin:0} .sub-device dl > div {display:grid;grid-template-columns:minmax(130px,220px) minmax(0,1fr);gap:16px;font-size:15px} .sub-device dt {color:var(--muted)} .sub-device dd {margin:0;font-weight:600;overflow-wrap:anywhere} .sub-device .access-hint {margin-top:12px}
+@media (max-width:760px) {.sub-device dl > div {grid-template-columns:120px minmax(0,1fr)}}
+/* Client groups. */
+.group-pick {display:grid;gap:14px;align-content:start} .group-new[hidden] {display:none}
+.group-line {display:flex;flex-wrap:wrap;align-items:flex-end;gap:14px} .group-line .field {flex:1 1 260px;max-width:460px} .group-line > .btn {margin-left:auto} .group-line .info-line {margin:0;flex:1 1 260px;align-self:center}
+.group-line.group-line .field {margin:0} .group-form .table-search {margin-top:16px} 
+.group-make {margin:22px 0 28px} .group-form + .group-form {margin-top:26px;padding-top:24px;border-top:1px solid var(--line-soft)} .group-form h3 {margin:0 0 6px;font-size:18px}
+.group-members {display:grid;gap:20px;max-height:460px;margin:16px 0;overflow:auto;scrollbar-width:thin} .group-members fieldset {display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px 18px;margin:0;padding:0;border:0} .group-members legend {margin-bottom:8px;color:var(--amber);font-size:15px;font-weight:600}
+.group-members .check-field {margin:0} .group-members .check-field[hidden] {display:none} .group-members small {display:block;color:var(--muted);font-size:13px}
+/* Search over the whole panel. */
+.finder-open {display:flex;align-items:center;gap:9px;height:42px;padding:0 12px;border:1px solid var(--stroke);border-radius:11px;background:none;color:var(--muted);font:inherit;font-size:14px;cursor:pointer}
+.finder-open:hover {color:var(--text);background:var(--panel-2)} .finder-open kbd {padding:2px 7px;border-radius:6px;background:var(--panel-2);font:inherit;font-size:12px}
+.finder {width:min(680px,calc(100vw - 24px));max-height:min(640px,calc(100dvh - 90px));margin:72px auto auto;padding:0;overflow:hidden;border:1px solid var(--stroke);border-radius:18px;background:var(--panel);color:var(--text)}
+.finder[open] {display:flex;flex-direction:column} .finder::backdrop {background:#000a}
+.finder-line {display:flex;align-items:center;gap:14px;padding:6px 10px 6px 20px;border-bottom:1px solid var(--line-soft)}
+.finder-line .finder-input {flex:1;min-width:0;height:54px;padding:0;border:0;outline:0;background:none;box-shadow:none;color:var(--text);font:inherit;font-size:20px} .finder-input::-webkit-search-cancel-button {display:none}
+.finder-list {margin:0;padding:8px;overflow:auto;list-style:none;scrollbar-width:thin}
+.finder-list a {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:14px;align-items:baseline;padding:11px 13px;border-radius:11px;color:var(--text);text-decoration:none}
+.finder-list b {font-size:17px;font-weight:600;overflow-wrap:anywhere} .finder-list span {max-width:300px;overflow:hidden;color:var(--muted);font-size:14px;text-align:right;text-overflow:ellipsis;white-space:nowrap}
+.finder-list [aria-selected=true] a {background:var(--panel-2)} .finder-none {margin:0;padding:22px 24px;color:var(--muted);font-size:16px}
+@media (max-width:1180px) {.finder-open > span,.finder-open kbd {display:none} .finder-open {width:42px;padding:0;justify-content:center}}
+@media (max-width:760px) {.finder {margin-top:12px} .finder-list a {grid-template-columns:minmax(0,1fr);gap:1px} .finder-list span {max-width:none;text-align:left}}
+
+/* 1.26: a ping and losses: good, fair, bad. The yellow is not the amber of the panel. */
+.lat::before {content:"";display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:currentColor}
+.lat {white-space:nowrap} .set-row .lat {white-space:normal} .link-signal .lat::before {display:none}
+.lat-ok {color:var(--ok)} .lat-poor {color:#f4e04d} .lat-down {color:var(--crit)}
+text:is(.lat-ok,.lat-poor,.lat-down) {fill:currentColor}
+.net-line:is(.lat-ok,.lat-poor,.lat-down) :is(.net-band,.net-run) {stroke:currentColor}
+.lat-line {fill:none;stroke:currentColor;stroke-width:1.2;opacity:.85}
+
+/* 1.26: DNS of the clients. */
+@media (min-width:761px) {.dns .mb-table {container-type:normal}} #groups td {vertical-align:middle} #groups td.client-name {display:table-cell} #groups td.client-name svg {margin-right:9px;vertical-align:-3px} .table-search,.owners-card {min-width:0}
+@media (min-width:1181px) {.nm-card.dns {container-type:normal}} .dns .mb-table .row-actions {margin:0}
+@media (max-width:480px) {.topbar .brand {min-width:34px;flex:none} .topbar .finder-open {flex:none} .topbar .account-chip .role-ic {display:none} .topbar .account-chip {padding:0 12px}} #groups .group-make {margin-bottom:0} .cp-metric small .lat {margin-left:6px}
+.dns .mb-card > p {line-height:1.6;max-width:80ch} .dns-top-title {margin:24px 0 8px;font-size:16px} .dns .mb-stats + .info-line {margin-top:18px}
+.dns-form {margin:0} .dns-form + .dns-form,.dns-lists + .dns-form {margin-top:30px} .dns-form h3,.dns-rules h3  {margin-bottom:12px;font-size:16px} .dns-form h3,.dns-rules h3 {margin-top:0}
+.dns-save {display:flex;justify-content:flex-end;margin-top:18px} .dns-form .check-field {margin:18px 0 4px} .dns-form .info-line {margin:12px 0 0}
+.dns-form .field textarea {width:100%} .dns-narrow {max-width:520px}
+.mode-choice.dns-cards {grid-template-columns:repeat(3,minmax(0,1fr));margin:0}
+.dns-state {align-items:flex-start} .dns-state span {line-height:1.55;overflow-wrap:anywhere}
+.dns-lists {margin:0;padding:0;list-style:none;border-top:1px solid var(--line-soft)}
+.dns-lists li {display:flex;align-items:center;justify-content:space-between;gap:12px 24px;flex-wrap:wrap;padding:15px 0;border-bottom:1px solid var(--line-soft)}
+.dns-lists li > div:first-child {flex:1 1 280px;min-width:0} .dns-lists b {font-size:16px;font-weight:600;overflow-wrap:anywhere} .dns-lists small {display:block;margin-top:3px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.dns-lists .is-off b {color:var(--muted)} .dns-lists .dns-problem {color:var(--crit)}
+.dns-acts {display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto} .dns-acts form,.dns-allow {margin:0}
+.dns-rules {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:26px 40px}
+.dns-rules ul {margin:0 0 14px;padding:0;list-style:none} .dns-rules li {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line-soft);font-size:15px;overflow-wrap:anywhere} .dns-rules li form {margin:0}
+.dns-line {display:flex;align-items:flex-end;gap:12px;margin:0} .dns-line .field {flex:1;min-width:0;margin:0}
+.dns .mb-table td:last-child:has(.dns-allow,.btn) {text-align:right} .dns .mb-table tr:has(.dns-allow) td {vertical-align:middle}
+@media (max-width:760px) {.mode-choice.dns-cards {grid-template-columns:minmax(0,1fr)} .dns-acts {margin-left:0;width:100%}
+  .dns .mb-table tr:has(.dns-allow,a.btn) {position:relative} .dns .mb-table td:last-child:has(.dns-allow,a.btn) {position:absolute;right:0;top:12px;display:block}
+  .dns .mb-table tr:has(.dns-allow,a.btn) td:first-child {padding-right:120px;min-height:34px}}
+
 /* 1.19: the logs. */
 .lg .an-bar input:not([type=checkbox]){height:42px;width:200px;border-radius:10px;border:1px solid var(--stroke);background:var(--panel-2);color:var(--text);font:inherit;font-size:13px;padding:0 14px}
 .lg .an-bar .check-field{margin:0}
@@ -4626,6 +4687,36 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .backup-key-steps > li::before{background:rgba(248,180,68,.14);color:#785312}
 .backup-key-steps p{color:#373d45}
 .restore-key small{color:#373d45}
+.sub-device{border-block:1px solid var(--line-soft)}
+.sub-device dt{color:var(--muted)}
+.group-form + .group-form{border-top:1px solid var(--line-soft)}
+.group-members fieldset{border:0}
+.group-members legend{color:var(--amber-ink,var(--amber))}
+.group-members small{color:var(--muted)}
+.finder-open{border:1px solid var(--stroke);background:none;color:var(--muted)}
+.finder-open:hover{color:var(--text);background:var(--panel-2)}
+.finder-open kbd{background:var(--panel-2)}
+.finder{border:1px solid var(--stroke);background:var(--panel);color:var(--text)}
+.finder::backdrop{background:rgba(20,24,30,0.33)}
+.finder-line{border-bottom:1px solid var(--line-soft)}
+.finder-line .finder-input{border:0;outline:0;background:none;box-shadow:none;color:var(--text)}
+.finder-list a{color:var(--text)}
+.finder-list span{color:var(--muted)}
+.finder-list [aria-selected=true] a{background:var(--panel-2)}
+.finder-none{color:var(--muted)}
+.lat::before{background:currentColor}
+.lat-ok{color:var(--ok-ink,var(--ok))}
+.lat-poor{color:#665c09}
+.lat-down{color:var(--crit-ink,var(--crit))}
+text:is(.lat-ok,.lat-poor,.lat-down){fill:currentColor}
+.net-line:is(.lat-ok,.lat-poor,.lat-down) :is(.net-band,.net-run){stroke:currentColor}
+.lat-line{fill:none;stroke:currentColor}
+.dns-lists{border-top:1px solid var(--line-soft)}
+.dns-lists li{border-bottom:1px solid var(--line-soft)}
+.dns-lists small{color:var(--muted)}
+.dns-lists .is-off b{color:var(--muted)}
+.dns-lists .dns-problem{color:var(--crit-ink,var(--crit))}
+.dns-rules li{border-bottom:1px solid var(--line-soft)}
 .lg .an-bar input:not([type=checkbox]){border:1px solid var(--stroke);background:var(--panel-2);color:var(--text)}
 .lg-list{border-top:1px solid var(--stroke)}
 .lg-row{border-bottom:1px solid var(--stroke)}

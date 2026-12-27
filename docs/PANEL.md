@@ -177,6 +177,8 @@ A country list can be longer than apps and QR codes can take: the exact “every
 
 ## Groups, filters, actions on the selected clients and CSV
 
+Since 1.26 groups are managed on **Groups**: create a group in advance, rename it, delete it and tick who is in it, over all servers at once. A client is in one group only. An empty group stays in the list and goes into the backup. When a group is deleted, its clients go on working without a group. Planned work, the report on link quality and the reminder pause in Telegram follow a rename. A group that the report is about cannot be deleted until another one is chosen there.
+
 A client can have a **group** (“office”, “family”, …): set it in the creation form, on the client page, or for the selected clients with the **Group** button. The group is shown next to the name. Above the list there are the chips All, Online, Offline and Off, a group filter (including “No group”) and a flag filter: expires within 3 days, needs a new configuration, routers with a subscription, with a Telegram owner. The search also looks at the group and the comment. “Select all” selects only the visible rows, so a group can be filtered and then extended, switched off or reconfigured at once.
 
 Select clients in the list and the buttons **Enable**, **Disable**, **Extend**, **Quota**, **Group**, **Extra lines** and **Delete selected** appear above the table. Extending counts from the current expiry, or from today for expired clients; clients without expiry do not change. Clients disabled by expiry or quota come back on their own after an extension or a new quota. A report stays above the list: how many clients changed, who was skipped and why (already in that state, expired, quota used up, no expiry).
@@ -204,6 +206,8 @@ To give several clients the same lines, select them in the list and press “Ext
 A router or a container that brings the tunnel up with `awg-quick` can fetch its own configuration. On the client page, under “Subscription for a router”, press **Switch the subscription on**: the panel shows a link like `https://your-address/sub/awg0/…` once, with the `awg-sub.sh` script (copy or download it). The current link and script can be opened again with **Show the link** (administrators only, written to the audit log), for example to move the subscription to a new router. **New link** issues another one and the old one stops at once. Links made before 1.2 cannot be shown, only their fingerprint is kept; a router with such a link keeps working.
 
 The link returns the client's current `.conf` with its extra `[Interface]` lines. When nothing changed since the last request, the server answers `304 Not Modified`. Run the script every 5 minutes from cron (`*/5 * * * * sh /etc/amnezia/awg-sub.sh`) or in the background (`sh awg-sub.sh --loop`): it checks a new file, keeps the previous one as `.bak`, restarts the tunnel and goes back to the old file if the new one does not come up. When there has been no handshake for over 3 minutes, the script takes the tunnel down for a moment and asks the link directly, which helps when the tunnel carries the default route. For a self-signed certificate the script carries the fingerprint of its key (`curl --pinnedpubkey`).
+
+Since 1.26 the same place shows **the device the link is tied to**: its name, model, system, program, a short ID, when it was tied and from which address it asks. The router says this about itself, so it helps to recognise it and proves nothing: only the ID decides about access. The name, the model and the system come from a script downloaded with 1.26 or newer. To replace the old one, open "Show the link": the link and the binding stay the same.
 
 Subscriptions work only through the panel's HTTPS address (`sudo awg31 nginx`): the link carries the client's private key. The `/sub/` path is open to every address even when the panel admits only chosen ones, but it is rate limited (by Nginx and by the panel; after 10 wrong links an address waits 15 minutes). A switched-off client gets 403. The time and address of the last request are on the client page.
 
@@ -235,6 +239,27 @@ It is the same list as `sudo awg31 panel-allow`: the console shows and changes i
 ## Client traffic chart
 
 The client page has a chart of download and upload over 24 hours, 7 days or 30 days. The data is collected hourly along with the usual traffic accounting and kept for 62 days; it goes when the client is deleted.
+
+## Blocking ads and tracking (DNS)
+
+![Client DNS](screenshots/en-dns.png)
+
+**Server → DNS** (administrators only, 1.26). Once it is on, the DNS requests of all clients of this server go through it, and addresses of ads, tracking and dangerous sites stop opening. The configurations of the clients stay as they are. It is off by default.
+
+- **What to block.** “Basic” (about 100 thousand addresses) should not get in the way. “Strong” (about 240 thousand) blocks more, and now and then something has to be allowed. Phishing and infected sites are a switch of their own. These are the lists Light, Pro and Threat Intelligence Feeds mini of the open project [HaGeZi DNS Blocklists](https://github.com/hagezi/dns-blocklists). The server downloads them once a day from GitHub, with jsDelivr as the spare source. When a list did not download, is damaged or lost half of its lines, the former one stays.
+- **Your lists.** Up to ten: by an `https://` link (renewed daily) or as a file of up to 8 MB. The formats hosts, AdBlock (`||address^`), dnsmasq, RPZ and plain addresses, one per line, work. Lists given as files are not part of backups.
+- **Your rules.** An address can always be allowed or always be blocked, together with everything inside it. Allowing wins over any list. Your lists and rules are shared by all servers with the protection on.
+- **Clients.** On the page of a client, Access and limits → Ads: as its server, strong or none. Devices in a network behind a client get what the client gets.
+- **Who answers.** Cloudflare, Google, Quad9 or Yandex over encrypted DNS, or the servers named in the clients' configurations, not encrypted.
+- **What is written down.** Only stopped addresses and who asked for them, for two days. The sites that clients open are not recorded.
+
+**What it cannot do.** Ads inside YouTube and some of those in social networks come from the same addresses as the videos, so they stay. Apps and browsers with an encrypted DNS of their own can go past it; Firefox stays on the DNS of the system by default.
+
+**How it works.** The first time, the server installs the package `unbound` from the repository of the system (on Ubuntu the section `universe` is needed). The service `awg31-dns` runs an Unbound of its own that listens on port 53 of the VPN addresses only. The DNS of the server itself does not change, and the service `unbound` of the package stays off. It takes about 75 MB of memory for “Basic”, 150 MB for “Strong” and 65 MB more for dangerous sites; with too little free memory a new list is not loaded.
+
+**When something breaks** the clients stay online. Requests are sent to Unbound only while it answers. When it stopped, the DNS behind it is silent or a firewall is in the way, the rules are taken away at once, the clients ask the DNS of their configurations, and the bot tells the administrators. The reason is on the page and in `journalctl -u awg31-dns`. From the console: `sudo awg31 dns`, `sudo awg31 dns off awg0`.
+
+If only some networks go through the VPN, DNS requests do not reach the server. Set “Client DNS” in its settings to its VPN address and give the clients new configurations.
 
 ## When the port gets blocked
 

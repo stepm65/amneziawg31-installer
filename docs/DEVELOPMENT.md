@@ -8,7 +8,7 @@ python -m pip install pytest httpx cryptography
 python -m pytest -q
 ```
 
-Python packages are pinned with hashes in `src/requirements.txt`; to update them, change the ranges in `src/requirements.in` and run `bash scripts/lock-requirements.sh` (needs `uv`), then the tests on Python 3.9 and the newest one.
+Python packages are pinned with hashes in `src/requirements.txt`; to update them, change the ranges in `src/requirements.in` and run `bash scripts/lock-requirements.sh` (needs `uv`), then the tests on Python 3.12 and the newest one.
 
 The panel: `src/web.py` holds the core (settings, sign-in, sessions, the page frame) and runs the parts in `src/webparts/` — one file per area — in its own namespace, in the order of `web.PARTS` (routes match in the order they are added). A part has no imports of its own and uses any name of the panel; tests replace `web.ctl` and the like and reach every part. Texts are in `src/locales/{ru,en}.json`, controller errors in `src/locales/controller-errors.json`, pure helpers in `src/panelkit.py`. Lint web.py with its parts as one module: `python3 tests/websource.py | ruff check --stdin-filename src/web_full.py -`.
 

@@ -3,6 +3,20 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.26.0] — 2026-12-27
+
+**The panel looks as before; this release adds functions.**
+
+- **Ads, tracking and dangerous sites are blocked on the server.** The new tab “DNS” of a server: one button, and it works for every device of the clients at once, with no new configurations. Two levels, and each client can have its own or none. The page shows what was stopped and for whom, and any address can be allowed.
+- **Block lists of your own:** up to ten, by link (renewed daily) or as a file. The formats hosts, AdBlock and dnsmasq work.
+- It is off by default. The first time, the server installs Unbound from the repository of the system. When Unbound or the DNS behind it stops answering, the requests of the clients go to their usual DNS at once and the bot sends a message. From the console: `sudo awg31 dns on|off`.
+- **You make and keep client groups yourself.** The new page Groups creates, renames and deletes a group, and you tick its clients from all servers at once. In a client's settings the group is chosen from a list, which also has "New group…". An empty group is kept and goes into the backup.
+- **You can see which device a subscription is tied to:** its name, model, system and program, when it was tied and from which address it asks. The same is shown about a device that was refused. The name and the model come from the new router script: download it with "Show the link"; the link and the binding stay.
+- **Pings and losses have a colour:** green, yellow, red. Red begins at the latency threshold of the client, yellow at half of it (usually 200 and 100 ms), so a colour never contradicts a warning. It is chosen by the mean of three checks and named in words in the tip. The latency chart marks both bounds with lines.
+- **Search over the whole panel:** Ctrl+K or the Search button at the top. It finds clients, servers, sections and settings, such as "mtu" or "password", also when a word is typed in the wrong keyboard layout.
+- **Update channels.** Maintenance → Update lets you choose where new versions come from: finished releases, or builds of the dev branch as well. A dev build appears only after every automatic check and is signed by GitHub. In the console: `sudo awg31 update dev`.
+- **The package list no longer has old versions for Python 3.10 and below.** The panel has long run on Python 3.11 or newer, so nothing changes on servers: the same versions, the same Pillow 13.0.0 for QR codes. A new installation without Python 3.11 now stops and says why instead of installing packages with known vulnerabilities.
+
 ## [1.25.0] — 2026-12-24
 
 - **Backups can be sealed with a key instead of a passphrase.** The server keeps a key that can only encrypt, and the file you hold opens the backups. Even somebody who broke into the server cannot read copies kept elsewhere. If the key file is lost, nobody can open the backups.

@@ -51,7 +51,7 @@ def set_keep(n):
     os.replace(tmp, KEEP_FILE)
     return n
 APP = 'opt/awg31-panel'
-FILES = ('usr/local/sbin/awg31ctl', 'usr/local/sbin/awg31mgr', 'usr/local/sbin/awg31admin.py',
+FILES = ('usr/local/sbin/awg31ctl', 'usr/local/sbin/awg31mgr', 'usr/local/sbin/awg31admin.py', 'usr/local/sbin/awg31dns.py',
          'usr/local/sbin/awg31helper', 'usr/local/bin/awg31',
          'etc/sudoers.d/awg31-panel', 'etc/sudoers.d/awg31-bot', 'etc/logrotate.d/awg31-panel')
 DIRS = ('usr/local/libexec/awg31',)
@@ -72,6 +72,13 @@ def installed_version():
     except OSError:
         return ''
     return text if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+', text) else ''
+
+
+def installed_build():
+    """dev-57 for a build of the dev branch (1.26), nothing for a release."""
+    try: found = re.match(r'(dev-[1-9][0-9]{0,6})(?:\s|$)', (ROOT / APP / 'BUILD').read_text())
+    except OSError: return ''
+    return found.group(1) if found else ''
 
 
 def code_members():
@@ -115,7 +122,7 @@ def snapshots():
         usable = bool(manifest.get('format') == 1 and (path / 'code.tar').is_file() and manifest.get('version'))
         created = manifest.get('created') or datetime.fromtimestamp(path.stat().st_mtime, timezone.utc).isoformat(timespec='seconds')
         found.append({'name': path.name, 'version': manifest.get('version', ''), 'to': manifest.get('to', ''),
-                      'reason': manifest.get('reason', ''), 'created': created, 'usable': usable})
+                      'build': manifest.get('build', ''), 'reason': manifest.get('reason', ''), 'created': created, 'usable': usable})
     found.sort(key=lambda item: (item['created'], item['name']), reverse=True)
     return found
 
@@ -190,7 +197,7 @@ def create(reason, to='', protect=()):
         dest.parent.mkdir(exist_ok=True)
         shutil.copy2(source, dest)
         dest.chmod(0o600)
-    manifest = {'format': 1, 'version': installed_version(), 'to': to, 'reason': reason,
+    manifest = {'format': 1, 'version': installed_version(), 'build': installed_build(), 'to': to, 'reason': reason,
                 'created': datetime.now(timezone.utc).isoformat(timespec='microseconds'), 'files': len(members)}
     (target / 'manifest.json').write_text(json.dumps(manifest, indent=1) + '\n')
     prune(protect={target.name, *protect})
@@ -315,6 +322,10 @@ def replace_program(members, staging):
             and not any(m.name == firewall for m in members)):
         say('Removing AWG31-managed INPUT rules before returning to a version without firewall support')
         subprocess.run([sys.executable, str(ROOT / firewall), 'remove'], check=True)
+    if ROOT == Path('/') and not any(m.name == 'usr/local/sbin/awg31dns.py' for m in members):
+        # 1.26: a version that does not know the DNS of the clients cannot stop it either: they go back to their usual DNS.
+        subprocess.run(['systemctl', 'disable', '--now', 'awg31-dns.service'], capture_output=True, check=False)
+        for name in ('usr/local/sbin/awg31dns.py', 'etc/systemd/system/awg31-dns.service'): (ROOT / name).unlink(missing_ok=True)
     app = ROOT / APP
     if app.is_dir():
         for entry in app.iterdir():
