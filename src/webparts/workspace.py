@@ -251,7 +251,7 @@ def client_forms(request, name, obj, t, lang, opened, warning):
         {row(t('traffic'), f'{used} / {human_size(quota)}' if quota else f'{used}, {t("row_nolimit")}', '<div class="fields-grid">' + form_field('quota_gib',gib_format(quota),t('quota'),required=False,field_id='policy-quota') + '</div>' + monthly + f'<p class="info-line">{h(t("policy_note"))}</p>' + save, 'quota')}
         {row(t('row_speed'), f'↓ {mbit(down)}, ↑ {mbit(up)}' if down or up else t('row_nolimit').capitalize(), f'<div class="fields-grid">{speeds}</div>' + save, 'speed')}
         {row(t('sched_title'), t('row_sched_on' if obj.get('schedule') else 'row_sched_off'), '<div class="cp-schedule">' + schedule_fields(obj.get('schedule') or '', t) + '</div>' + save, 'schedule')}
-      </form><div class="set-rows is-next">{row(t('row_device'), t(guard), share_block(request, name, obj, t), 'devices', button='row_more')}</div></section>'''
+      </form><div class="set-rows is-next">{row(t('row_device'), t(guard), share_block(request, name, obj, t), 'devices', button='row_more')}</div>{dns_client_row(request, name, t, lang, opened)}</section>'''
 
     once, sub = obj.get('once') or {}, obj.get('subscription') or {}
     give = ('<div class="set-rows" data-cp="issue">'

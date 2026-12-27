@@ -478,6 +478,10 @@ const awgChart = {
     setInterval(tick, 1000);
   }
   byId('refresh-page')?.addEventListener('click', () => window.location.reload());
+  // 1.26: while the DNS service gets ready its page looks again by itself, unless somebody is filling in a form.
+  if (document.querySelector('[data-dns-wait]')) {
+    setInterval(() => { if (!document.hidden && !document.querySelector('.dns-rows details[open]') && !document.querySelector('dialog[open]')) window.location.reload(); }, 5000);
+  }
   const attachCalendar = (button) => {
     const field = byId(button.dataset.expiryOpen);
     const calendar = byId(button.getAttribute('aria-controls'));

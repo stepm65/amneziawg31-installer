@@ -15,7 +15,7 @@ SUD=/etc/sudoers.d/awg31-panel
 # The installed application and controller are checked below.
 [[ -f "$APP/web.py" && -x "$APP/.venv/bin/python3" && -f "$CTR" ]] || die 'Existing panel/controller missing'
 id awgpanel >/dev/null 2>&1 || die 'awgpanel user not found'
-for f in web.py panelkit.py amnezialink.py quicinitial.py awg31import.py awg31webauthn.py awg31client.py awg31helper panel.css md3.css panel.js awg31ctl awg31mgr awg31admin.py awg31bot.py; do
+for f in web.py panelkit.py amnezialink.py quicinitial.py awg31import.py awg31webauthn.py awg31client.py awg31helper panel.css md3.css panel.js awg31ctl awg31mgr awg31admin.py awg31dns.py awg31bot.py; do
     [[ -f "$DIR/src/$f" ]] || die "Missing src/$f"
 done
 [[ -f "$DIR/scripts/sudoers.sh" ]] || die 'Missing scripts/sudoers.sh'
@@ -26,7 +26,7 @@ for f in ru en controller-errors; do
 done
 compgen -G "$DIR/src/fonts/*.woff2" >/dev/null || die 'Missing src/fonts/*.woff2'
 "$APP/.venv/bin/python3" -m py_compile "$DIR/src/web.py" "$DIR"/src/webparts/*.py "$DIR/src/panelkit.py" "$DIR/src/amnezialink.py" "$DIR/src/quicinitial.py" "$DIR/src/awg31import.py" "$DIR/src/awg31webauthn.py"
-python3 -m py_compile "$DIR/src/awg31ctl" "$DIR/src/awg31mgr" "$DIR/src/awg31admin.py" "$DIR/src/awg31helper" "$DIR/src/awg31client.py"
+python3 -m py_compile "$DIR/src/awg31ctl" "$DIR/src/awg31mgr" "$DIR/src/awg31admin.py" "$DIR/src/awg31dns.py" "$DIR/src/awg31helper" "$DIR/src/awg31client.py"
 # A snapshot of the whole installed program (and, as recovery material, the
 # databases and server configurations): a failed update returns to it at once,
 # and `sudo awg31 rollback` returns to it later. The newest five are kept.
@@ -45,6 +45,7 @@ say 'Updating root-only controller and multi-server manager'
 install -o root -g root -m 755 "$DIR/src/awg31ctl" "$CTR"
 install -o root -g root -m 755 "$DIR/src/awg31mgr" "$MGR"
 install -o root -g root -m 644 "$DIR/src/awg31admin.py" /usr/local/sbin/awg31admin.py
+install -o root -g root -m 644 "$DIR/src/awg31dns.py" /usr/local/sbin/awg31dns.py
 install -d -o root -g root -m 755 /usr/local/libexec/awg31/scripts
 install -o root -g root -m 755 "$DIR/src/awg31bot.py" /usr/local/libexec/awg31/telegram-probe.py
 install -o root -g root -m 755 "$DIR/scripts/restore-backup.py" /usr/local/libexec/awg31/scripts/restore-backup.py
@@ -160,12 +161,14 @@ install -o root -g root -m 755 "$DIR/scripts/kernel-check.sh" /usr/local/libexec
 install -o root -g root -m 755 "$DIR/scripts/module-update.sh" "$DIR/scripts/kmod-source.sh" /usr/local/libexec/awg31/scripts/
 install -o root -g root -m 644 "$DIR/scripts/module-pins.sh" /usr/local/libexec/awg31/scripts/module-pins.sh
 install -o root -g root -m 755 "$DIR/scripts/kmod-compat.py" "$DIR/scripts/module-preflight.py" /usr/local/libexec/awg31/scripts/
-for unit in awg31-network.service awg31-sampler.service awg31-sampler.timer awg31-kernel-check.service awg31-kernel-check.timer awg31-backup.service; do
+for unit in awg31-dns.service awg31-network.service awg31-sampler.service awg31-sampler.timer awg31-kernel-check.service awg31-kernel-check.timer awg31-backup.service; do
     install -o root -g root -m 644 "$DIR/scripts/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
 systemctl enable --now awg31-sampler.timer awg31-kernel-check.timer
 systemctl enable awg31-network.service
 systemctl restart awg31-network.service
+# 1.26: the DNS of the clients, only where it is in use; the clients are on their usual DNS for that second.
+if systemctl is-enabled --quiet awg31-dns.service 2>/dev/null; then systemctl restart awg31-dns.service || say 'WARNING: awg31-dns.service did not restart'; fi
 say "Upgrade completed. Backup: $backup"
 say 'VPN interface, private keys, client databases and routing rules were not changed'

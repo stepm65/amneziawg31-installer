@@ -5,6 +5,9 @@ What is new in each release. The release script puts the section of its version 
 
 ## [1.26.0] — 2026-12-24
 
+- **Ads, tracking and dangerous sites are blocked on the server.** The new tab “DNS” of a server: one button, and it works for every device of the clients at once, with no new configurations. Two levels, and each client can have its own or none. The page shows what was stopped and for whom, and any address can be allowed.
+- **Block lists of your own:** up to ten, by link (renewed daily) or as a file. The formats hosts, AdBlock and dnsmasq work.
+- It is off by default. The first time, the server installs Unbound from the repository of the system. When Unbound or the DNS behind it stops answering, the requests of the clients go to their usual DNS at once and the bot sends a message. From the console: `sudo awg31 dns on|off`.
 - **A new look for the panel.** The overview opens with the load of the server, and its tab Network draws a tree: a server, its clients and the live traffic. The menu has moved to the top, and every server has its own colour. Every function is still there.
 - **A client and a server are set up in rows:** each shows its current value, and its form opens in place. Clients is one table for all servers: connection, access, limit, current speed, search, filters, CSV export and actions for several clients at once, even from different servers.
 - **Monitoring opens with the servers:** a line over the last day for each, wider where there is more traffic. A stopped server shows when it stopped.

@@ -27,7 +27,7 @@ def test_scoped_tabs_server_identity_and_separate_settings(ui):
     assert links == [('0', '/servers/awg0/settings', ''), ('1', '/servers/awg1/settings', ' aria-current=true')]
     assert '10.77.20.0/24' in p1 and '51821' in p1
     assert '10.77.10.0/24' in p0
-    assert p1.count('<a class="server-tab') == 7
+    assert p1.count('<a class="server-tab') == 8
     for segment in ('overview', 'clients', 'addresses', 'network', 'monitoring', 'settings', 'ports'):
         assert f'href="/servers/awg1/{segment}"' in p1
     assert p1.count('class="server-tab active"') == 1

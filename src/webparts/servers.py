@@ -506,13 +506,15 @@ def server_shortcut(request: Request, interface: str):
 @app.get('/servers/{interface}/{section}')
 def server_page(request: Request, interface: str, section: str):
     require_auth(request)
-    if section not in ('overview','clients','addresses','network','monitoring','settings','ports') or not SERVER_RE.fullmatch(interface):
+    if section not in ('overview','clients','addresses','network','monitoring','settings','ports','dns') or not SERVER_RE.fullmatch(interface):
         raise HTTPException(404)
-    if section == 'ports':
+    if section in ('ports', 'dns'):
         require_admin(request)
     if interface not in [x['interface'] for x in server_list()]: raise HTTPException(404)
     if section == 'ports':
         return ports_page(request)
+    if section == 'dns':
+        return dns_page(request, interface)
     return server_content(request, section)
 
 

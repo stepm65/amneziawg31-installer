@@ -252,6 +252,25 @@ It is the same list as `sudo awg31 panel-allow`: the console shows and changes i
 
 The client page has a chart of download and upload over 24 hours, 7 days or 30 days. The data is collected hourly along with the usual traffic accounting and kept for 62 days; it goes when the client is deleted.
 
+## Blocking ads and tracking (DNS)
+
+**Server → DNS** (administrators only, 1.26). Once it is on, the DNS requests of all clients of this server go through it, and addresses of ads, tracking and dangerous sites stop opening. The configurations of the clients stay as they are. It is off by default.
+
+- **What to block.** “Basic” (about 100 thousand addresses) should not get in the way. “Strong” (about 240 thousand) blocks more, and now and then something has to be allowed. Phishing and infected sites are a switch of their own. These are the lists Light, Pro and Threat Intelligence Feeds mini of the open project [HaGeZi DNS Blocklists](https://github.com/hagezi/dns-blocklists). The server downloads them once a day from GitHub, with jsDelivr as the spare source. When a list did not download, is damaged or lost half of its lines, the former one stays.
+- **Your lists.** Up to ten: by an `https://` link (renewed daily) or as a file of up to 8 MB. The formats hosts, AdBlock (`||address^`), dnsmasq, RPZ and plain addresses, one per line, work. Lists given as files are not part of backups.
+- **Your rules.** An address can always be allowed or always be blocked, together with everything inside it. Allowing wins over any list. Your lists and rules are shared by all servers with the protection on.
+- **Clients.** On the page of a client, Limits → Ads and tracking: as its server, strong or none. Devices in a network behind a client get what the client gets.
+- **Who answers.** Cloudflare, Google, Quad9 or Yandex over encrypted DNS, or the servers named in the clients' configurations, not encrypted.
+- **What is written down.** Only stopped addresses and who asked for them, for two days. The sites that clients open are not recorded.
+
+**What it cannot do.** Ads inside YouTube and some of those in social networks come from the same addresses as the videos, so they stay. Apps and browsers with an encrypted DNS of their own can go past it; Firefox stays on the DNS of the system by default.
+
+**How it works.** The first time, the server installs the package `unbound` from the repository of the system (on Ubuntu the section `universe` is needed). The service `awg31-dns` runs an Unbound of its own that listens on port 53 of the VPN addresses only. The DNS of the server itself does not change, and the service `unbound` of the package stays off. It takes about 75 MB of memory for “Basic”, 150 MB for “Strong” and 65 MB more for dangerous sites; with too little free memory a new list is not loaded.
+
+**When something breaks** the clients stay online. Requests are sent to Unbound only while it answers. When it stopped, the DNS behind it is silent or a firewall is in the way, the rules are taken away at once, the clients ask the DNS of their configurations, and the bot tells the administrators. The reason is on the page and in `journalctl -u awg31-dns`. From the console: `sudo awg31 dns`, `sudo awg31 dns off awg0`.
+
+If only some networks go through the VPN, DNS requests do not reach the server. Set “Client DNS” in its settings to its VPN address and give the clients new configurations.
+
 ## When the port gets blocked
 
 **The server settings** are in parts: connection, access and network, obfuscation, parameter change, protection, new clients, history. **Review changes** saves nothing: it shows what was and what will be, whether the VPN restarts, who needs a new configuration and who fetches it by subscription.

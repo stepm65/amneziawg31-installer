@@ -324,7 +324,9 @@ def get_conn(create=False):
                        # (rx: what the client sent, its upload; tx: what it received). used_bytes stays the sum
                        # the limit is checked against; traffic before 1.3 counts as download.
                        'used_rx_bytes': 'INTEGER NOT NULL DEFAULT 0',
-                       'used_tx_bytes': 'INTEGER NOT NULL DEFAULT 0'}
+                       'used_tx_bytes': 'INTEGER NOT NULL DEFAULT 0',
+                       # 1.26: DNS of this client: '' as its server, 'strong' the longer list, 'off' nothing is stopped.
+                       'dns_mode': "TEXT NOT NULL DEFAULT ''"}
         for name, definition in new_columns.items():
             if name not in columns:
                 con.execute(f'ALTER TABLE clients ADD COLUMN {name} {definition}')
@@ -2885,6 +2887,17 @@ def client_policy_update(con):
     return {'ok':True,'name':name,**policy}
 
 
+def client_dns(con):
+    """1.26: which lists apply to the DNS requests of one client. awg31-dns.service reads it from here."""
+    data = read_json()
+    name, mode = str(data.get('name', '')), data.get('mode')
+    if not NAME_RE.fullmatch(name): raise ValueError('Неверное имя клиента')
+    if mode not in ('', 'strong', 'off'): raise ValueError('Неверные настройки DNS')
+    if not con.execute('UPDATE clients SET dns_mode=? WHERE name=?', (mode, name)).rowcount: raise ValueError('Клиент не найден')
+    con.commit()
+    return {'ok': True, 'name': name, 'mode': mode}
+
+
 def reserved_ips(cfg):
     return set(cfg.get('reserved_ips', '').split())
 
@@ -3932,7 +3945,7 @@ MOVE_KEEP = ('name', 'address_mask', 'private_key', 'public_key', 'psk', 'enable
              'telegram_id', 'owner_export', 'speed_limit_mbit', 'speed_up_mbit', 'quota_period', 'quota_month',
              'invite_hash', 'invite_expires', 'invite_export', 'group_name', 'sub_hash', 'sub_created', 'sub_last_fetch', 'sub_last_addr', 'sub_fetches', 'once_hash', 'once_expires', 'once_uses', 'sub_token', 'once_token', 'once_multi', 'schedule',
              'owner_id', 'routing', 'routing_nets', 'shared_at', 'shared_note', 'share_ok', 'sub_device', 'sub_other_at', 'sub_other_addr', 'sub_about', 'sub_bound_at', 'sub_other_about',
-             'used_rx_bytes', 'used_tx_bytes', 'monitor', 'monitor_saved')
+             'used_rx_bytes', 'used_tx_bytes', 'monitor', 'monitor_saved', 'dns_mode')
 
 
 def client_export_row(con):
@@ -7433,7 +7446,7 @@ def main():
                                                     'client-export','client-import','client-adopt','watch-set','owner-sync','group-move','import-batch','client-history','analytics','history-clean','access-live','access-apply','insight','world',
                                                     'once-link','once-fetch','db-maintain','metrics',
                                                     'client-routing','routing-refresh','share-set','routing-check',
-                                                    'routing-templates','routing-batch','routing-services','overview','reserve-ips','monitor-set','client-check','client-mtu','client-network-preview','server-file'):
+                                                    'routing-templates','routing-batch','routing-services','overview','reserve-ips','monitor-set','client-check','client-dns','client-mtu','client-network-preview','server-file'):
         raise ValueError('Неподдерживаемая команда')
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     if sys.argv[1] in ('probe', 'client-mtu'):
@@ -7531,6 +7544,7 @@ def main():
                 elif op == 'watch-set': result = watch_set(con)
                 elif op == 'share-set': result = share_set(con)
                 elif op == 'client-policy': result = client_policy_update(con)
+                elif op == 'client-dns': result = client_dns(con)
                 elif op == 'sample':
                     request = read_json()
                     blocked = request.get('owners_blocked')

@@ -52,8 +52,8 @@ def finder_items(request):
     for s in servers:
         iface = s['interface']
         root = f'/servers/{iface}/'
-        for key, label in (('clients', 'clients'), ('addresses', 'map_addresses'), ('network', 'map_network'), ('monitoring', 'traffic'), *((('ports', 'ports_tab'),) if admin else ())):
-            named(label, iface, root + key, 'fd_w_ports' if key == 'ports' else '')
+        for key, label in (('clients', 'clients'), ('addresses', 'map_addresses'), ('network', 'map_network'), ('monitoring', 'traffic'), *((('ports', 'ports_tab'), ('dns', 'dns_tab')) if admin else ())):
+            named(label, iface, root + key, {'ports': 'fd_w_ports', 'dns': 'fd_w_dns'}.get(key, ''))
         for key, _ in CONF_PARTS:
             if admin or key in ('connect', 'access'): named('set_part_' + key, f'{iface} · {t("fd_settings")}', f'{root}settings?part={key}#part-{key}', FINDER_SETTINGS.get(key, ''), 'fd_settings')
     for s in servers:

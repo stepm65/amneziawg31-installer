@@ -53,7 +53,7 @@ fi
 say 'Stopping services'
 # One unit per call: with several names systemctl gives up on the first unit
 # that does not exist (the backup timer is optional) and leaves the rest running.
-for unit in awg31-panel.service awg31-bot.service awg31-network.service awg31-sampler.timer awg31-kernel-check.timer awg31-backup.timer awg31-helper.service; do
+for unit in awg31-dns.service awg31-panel.service awg31-bot.service awg31-network.service awg31-sampler.timer awg31-kernel-check.timer awg31-backup.timer awg31-helper.service; do
     systemctl disable --now "$unit" >/dev/null 2>&1 || :
 done
 for unit in awg31-panel.service awg31-sampler.service awg31-kernel-check.service awg31-backup.service; do
@@ -71,7 +71,7 @@ if [[ -f /etc/awg31-panel/firewall.json || -f /run/awg31-firewall-pending.json |
 fi
 rm -f /etc/systemd/system/awg31-firewall.service
 rm -f /run/awg31-port-health.json
-rm -f /etc/systemd/system/awg31-network.service /etc/systemd/system/awg31-panel.service /etc/systemd/system/awg31-sampler.service \
+rm -f /etc/systemd/system/awg31-dns.service /etc/systemd/system/awg31-network.service /etc/systemd/system/awg31-panel.service /etc/systemd/system/awg31-sampler.service \
       /etc/systemd/system/awg31-sampler.timer /etc/systemd/system/awg31-kernel-check.service \
       /etc/systemd/system/awg31-kernel-check.timer /etc/systemd/system/awg31-backup.service \
       /etc/systemd/system/awg31-backup.timer /etc/systemd/system/awg31-bot.service /etc/systemd/system/awg31-helper.service
@@ -83,8 +83,8 @@ if [[ -f /etc/systemd/journald.conf.d/90-awg31.conf ]]; then
     rm -f /etc/systemd/journald.conf.d/90-awg31.conf
     systemctl restart systemd-journald.service >/dev/null 2>&1 || :
 fi
-rm -f /usr/local/sbin/awg31ctl /usr/local/sbin/awg31mgr /usr/local/sbin/awg31admin.py /usr/local/sbin/awg31helper /usr/local/bin/awg31
-rm -rf /opt/awg31-panel /usr/local/libexec/awg31
+rm -f /usr/local/sbin/awg31ctl /usr/local/sbin/awg31mgr /usr/local/sbin/awg31admin.py /usr/local/sbin/awg31dns.py /usr/local/sbin/awg31helper /usr/local/bin/awg31
+rm -rf /opt/awg31-panel /usr/local/libexec/awg31 /var/lib/unbound/awg31
 # Answers of an interrupted installation (they may hold the password and the bot token).
 rm -rf /var/lib/awg31-install
 if [[ -f /etc/nginx/conf.d/awg31-panel.conf || -f /etc/nginx/conf.d/awg31-acme.conf ]]; then
@@ -115,6 +115,7 @@ fi
 cat <<'EOF'
 [AWG31 uninstall] Done. Still installed, because other setups may need them:
   kernel module:  dkms remove amneziawg/1.0.0 --all && rm -rf /usr/src/amneziawg-1.0.0
+  unbound:        used by the DNS of the clients, if it was ever turned on (apt remove unbound / dnf remove unbound)
   tools:          rm -f /usr/bin/awg /usr/bin/awg-quick /usr/lib/systemd/system/awg-quick@.service
 IPv4 forwarding stays as it is now until reboot (sysctl net.ipv4.ip_forward).
 EOF

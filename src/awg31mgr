@@ -30,7 +30,7 @@ OPTIONAL_PROFILE = ('client_to_client', 'private_access', 'ipv6_block', 'host_ac
 OPS = {'status', 'list', 'add', 'add-batch', 'download', 'enable', 'disable', 'delete', 'delete-batch', 'settings', 'client-network', 'client-extra', 'client-policy', 'history', 'sessions',
        'client-rename', 'client-rekey', 'client-batch', 'client-invite', 'invite-redeem', 'reserve-ips', 'monitor-set', 'monitor-now', 'history-clean', 'client-check', 'client-mtu', 'client-network-preview',
        'sub-token', 'sub-fetch', 'rotate', 'rotate-schedule', 'mask-apply', 'probe', 'watch-set', 'client-history', 'analytics', 'access-live', 'access-apply', 'insight', 'world', 'once-link', 'once-fetch',
-       'share-set', 'routing-check', 'routing-templates', 'routing-batch', 'client-routing', 'routing-services', 'overview'}
+       'share-set', 'client-dns', 'routing-check', 'routing-templates', 'routing-batch', 'client-routing', 'routing-services', 'overview'}
 ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop', 'server-restart', 'server-delete',
          'sample-all','host-history','backup-create','backup-list','backup-export','backup-check','backup-restore','profile-export',
          'profile-import','profile-preview','profile-apply','profile-undo','profile-undo-info','audit','audit-list','password-change','password-strengthen','diagnostics',
@@ -42,7 +42,7 @@ ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop
          'audit-search','logging-status','logging-set','logs-read','logs-view','logs-text','logs-errors','logs-storage','logs-limits','logs-clean','logs-forward','logs-forward-status','logs-forward-set','telegram-logs','handshake-debug','support-report','port-status',
          'firewall-preview','firewall-apply','firewall-confirm','firewall-revert',
          'owners','groups','group-set','owner-set','owner-delete','owner-device-add','clients-import','snapshot-delete','snapshot-keep','account-set','account-delete','session-save','access-policy-set','confirm-begin','passkey-add','passkey-delete','passkey-used',
-         'backup-verify','backup-import','backup-restore-status','db-status','db-vacuum','metrics','metrics-set','telegram-broadcast','routes-refresh','geo-status','geo-refresh'}
+         'backup-verify','backup-import','backup-restore-status','db-status','db-vacuum','metrics','metrics-set','telegram-broadcast','routes-refresh','geo-status','geo-refresh','dns-status','dns-set','dns-rule','dns-list'}
 # Ops that may give a client an owner, and ops that must know which owners are blocked.
 OWNER_OPS = {'add', 'client-policy', 'client-batch'}
 BLOCK_AWARE = {'enable', 'client-batch'}
@@ -473,7 +473,7 @@ def main():
                   'session-revoke', 'obfuscation-generate', 'totp-reset', 'telegram-status', 'telegram-test',
                   'backup-encryption', 'backup-remote', 'backup-remote-test', 'logging-status', 'logs-storage', 'logs-forward', 'logs-forward-status', 'support-report', 'panel-allow', 'panel-allow-timeout', 'panel-allow-refresh'}
     large = ('profile-preview', 'profile-apply', 'profile-import', 'client-network', 'client-network-preview')
-    raw = '' if op in no_payload or sys.stdin.isatty() else sys.stdin.read(1 << 25 if op == 'backup-import' else 1 << 20 if op == 'clients-import' else 1 << 18 if op in large else 1 << 17 if op == 'session-save' else 32768)
+    raw = '' if op in no_payload or sys.stdin.isatty() else sys.stdin.read(1 << 25 if op in ('backup-import', 'dns-list') else 1 << 20 if op == 'clients-import' else 1 << 18 if op in large else 1 << 17 if op == 'session-save' else 32768)
     data=json.loads(raw) if raw.strip() else {}
     if not isinstance(data,dict): raise ValueError('Expected JSON object')
     # The panel names its signed-in account for the audit log; only the panel's word counts.
@@ -582,6 +582,7 @@ def main():
     if op=='routes-refresh': return admin.routing_refresh(me,force=True)
     if op=='geo-status': return admin.geo_status(me)
     if op=='geo-refresh': return admin.geo_refresh(me,data)
+    if op in ('dns-rule','dns-list'): return dns_part().operation(op,me,data,admin)
     if op=='backup-policy-set': return admin.save_backup_policy(data)
     if op=='backup-delete': return admin.delete_backup(data)
     if op=='backup-list': return admin.list_backups()
@@ -684,6 +685,8 @@ def main():
                              'target':f'{change["name"]} ({change["id"]}): {change["to"] or change["from"]}, {count} devices'[:120]})
         try: routes=admin.routing_refresh(me)
         except (OSError,ValueError,RuntimeError,sqlite3.Error) as exc: routes={'ok':False,'error':str(exc)[:150]}
+        try: dns_part().ensure()                         # after a restored backup or a rollback the service follows the settings
+        except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc: print(f'dns: {exc}',file=sys.stderr)
         try: host=admin.sample_host_metrics()
         except (OSError,ValueError,sqlite3.Error) as exc: host={'ok':False,'error':str(exc)[:150]}
         return {'ok':True,'servers':results,'owners':owners['changed'],'host':host,'routes':routes}
@@ -708,6 +711,7 @@ def main():
     if op == 'port-status' or op.startswith('firewall-'):
         firewall = load_source('awg31_firewall', Path('/usr/local/libexec/awg31/scripts/awg31-firewall.py'))
         return firewall.web_operation(op, info(iface), payload, admin)
+    if op in ('dns-status','dns-set'): return dns_part().operation(op,me,{**payload,'interface':iface},admin)
     if op=='diagnostics': return admin.diagnose(sys.modules[__name__],iface)
     if op=='clients-import': return admin.clients_import(me,iface,payload)
     if op=='client-move':
@@ -817,6 +821,11 @@ def main():
         return {'ok':True,'backup':str(archive)}
     raise ValueError('Unsupported operation')
 
+
+
+def dns_part():
+    """1.26: the DNS of the clients lives in a file of its own, next to this one."""
+    return load_source('awg31dns',Path(__file__).with_name('awg31dns.py'))
 
 
 def allow_follow_servers(admin):

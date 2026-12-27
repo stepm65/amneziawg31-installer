@@ -207,7 +207,7 @@ def controller_message(lang, message):
 NOTIFY_GROUPS = ('server', 'clients', 'security', 'backups')
 # The Telegram notification cards: (group, icon, events). Same keys as awg31bot.EVENTS.
 TG_EVENT_GROUPS = (
-    ('server', 'server', ('server_state', 'module', 'kernel', 'panel', 'update', 'rotation', 'blocking')),
+    ('server', 'server', ('server_state', 'module', 'kernel', 'panel', 'update', 'rotation', 'blocking', 'dns')),
     ('clients', 'users', ('client_auto', 'client_expiring', 'client_quota', 'invite', 'owner_limit', 'shared')),
     ('security', 'shield', ('login', 'login_failed', 'password', 'owner_export', 'totp_recovery')),
     ('backups', 'archive', ('backup_created', 'backup_failed', 'upload_failed', 'verify_failed')),
@@ -222,7 +222,7 @@ READ_ONLY_OPS = frozenset({'servers', 'list', 'owners', 'groups', 'status', 'dia
                            'backup-policy', 'backup-encryption', 'backup-remote', 'telegram-status', 'audit-list',
                            'audit-search', 'logging-status', 'logs-read', 'sessions', 'db-status', 'metrics',
                            'geo-status', 'profile-undo-info', 'client-check', 'client-network-preview', 'port-status', 'analytics', 'access-live', 'insight', 'world',
-                           'logs-view', 'logs-text', 'logs-storage', 'logs-forward-status'})
+                           'logs-view', 'logs-text', 'logs-storage', 'logs-forward-status', 'dns-status'})
 _REQUEST_CACHE = contextvars.ContextVar('awg31_ctl_cache', default=None)
 
 
@@ -570,6 +570,7 @@ def page(title, content, request, *, heading_action=''):
     section = request.path_params.get('section', 'overview')
     if '/clients/' in path: section = 'clients'
     if '/ports/' in path: section = 'ports'
+    if '/dns/' in path: section = 'dns'
     if '/settings/' in path or '/routing-templates/' in path or '/routing-services/' in path: section = 'settings'
     if '/profile/' in path: section = 'maintenance'
     if path.startswith('/maintenance'): section = 'maintenance'
@@ -614,7 +615,7 @@ def page(title, content, request, *, heading_action=''):
         foot = f'<footer class="page-foot">{version_block()}</footer>'
         if scoped and len(available) > 1:
             # The same section of another server: the name of the server is the heading.
-            stay = section if section in ('overview','clients','addresses','network','monitoring','settings','ports') else 'overview'
+            stay = section if section in ('overview','clients','addresses','network','monitoring','settings','ports','dns') else 'overview'
             switch = f'<nav class="server-switch" aria-label="{h(t("nav_servers"))}">' + ''.join(
                 f'<a class="server-switch-link {tone(s["interface"])}{"" if s.get("running") else " is-down"}" href="/servers/{h(s["interface"])}/{stay}"'
                 f'{" aria-current=true" if s["interface"] == context else ""}><i></i>{h(s["interface"])}</a>' for s in available) + '</nav>'
@@ -626,7 +627,7 @@ def page(title, content, request, *, heading_action=''):
                               'addresses':t('map_addresses'), 'network':t('map_network'),
                               'monitoring':t('traffic'), 'settings':'Настройки' if lang == 'ru' else 'Settings'}
             if is_admin(request):
-                section_labels['ports'] = t('ports_tab')
+                section_labels.update(ports=t('ports_tab'), dns='DNS')
             active_section = section if section in section_labels else 'clients'
             server_tabs = '<nav class="server-tabs" aria-label="'+h(t('nav_scope_server'))+'">'+''.join(
                 f'<a class="server-tab{" active" if key==active_section else ""}" '
@@ -732,7 +733,7 @@ def javascript():
 
 # 1.0.3: the pages and routes live in webparts/*.py. They run here, in this module's namespace and in
 # this order (routes are matched in the order they are added), exactly as if they were written below.
-PARTS = ('zone', 'telemetry', 'signin', 'access', 'servers', 'home', 'clients', 'workspace', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs', 'rivers', 'finder', 'groups', 'roster', 'pings')
+PARTS = ('zone', 'telemetry', 'signin', 'access', 'servers', 'home', 'clients', 'workspace', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs', 'rivers', 'finder', 'groups', 'roster', 'pings', 'dns')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('webparts') / f'{_part}.py'
     exec(compile(_path.read_text(encoding='utf-8'), str(_path), 'exec'), globals())

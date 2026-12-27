@@ -191,7 +191,22 @@
   "Шаблонов не больше {templates_max}": "At most {templates_max} templates",
   "Этот Telegram ID уже у владельца «{name}»": "This Telegram ID already belongs to owner “{name}”",
   "ответ слишком большой": "the answer is too large",
-  "пустой список": "empty list"
+  "пустой список": "empty list",
+  "Неверные настройки DNS": "Wrong DNS settings",
+  "Ссылка на список: нужна вида https://адрес/список.txt": "Link to a list: it has to look like https://address/list.txt",
+  "Адрес сайта: нужен вид example.com": "Address of a site: it has to look like example.com",
+  "В списке нет ни одного адреса сайта": "The list has no address of a site",
+  "Новый список вдвое короче прежнего: оставлен прежний": "The new list is less than half of the former one: the former one stays",
+  "Список больше 32 МБ": "The list is larger than 32 MB",
+  "Своих правил: не больше 500": "Rules of your own: 500 at most",
+  "В списке больше миллиона адресов": "The list has more than a million addresses",
+  "Адрес списка находится в частной сети": "The address of the list is in a private network",
+  "Служба DNS не запустилась: {detail}": "The DNS service did not start: {detail}",
+  "Укажите ссылку или выберите файл": "Give a link or choose a file",
+  "Своих списков: не больше 10": "Lists of your own: 10 at most",
+  "Список не найден": "List not found",
+  "Этот список уже есть": "This list is there already",
+  "Файл списка больше 8 МБ": "The file of the list is larger than 8 MB"
  },
  "ru": {
   "Invalid settings record": "Такой записи в истории настроек нет",
@@ -471,6 +486,9 @@
   "Nginx rejected the list; nothing was changed": "Nginx не принял список; ничего не изменилось",
   "Nginx could not reload the list; nothing was changed": "Nginx не смог применить список; ничего не изменилось",
   "Could not set the three-minute way back; the old list stays": "Не удалось завести возврат через 3 минуты; остался прежний список",
-  "Nginx is not set up for the panel (sudo awg31 nginx)": "Nginx для панели не настроен (sudo awg31 nginx)"
+  "Nginx is not set up for the panel (sudo awg31 nginx)": "Nginx для панели не настроен (sudo awg31 nginx)",
+  "Run as root": "Запустите от имени root",
+  "Usage: awg31dns.py serve|clear": "Использование: awg31dns.py serve|clear",
+  "Invalid DNS settings": "Неверные настройки DNS в архиве"
  }
 }

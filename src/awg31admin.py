@@ -45,7 +45,8 @@ VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_adde
                'metrics_changed', 'access_request_granted', 'access_request_refused', 'owners_broadcast', 'quality_report', 'logs_cleaned', 'logs_sent',
                'client_routes_updated', 'country_lists_failed',
                'config_shared', 'routing_template_changed', 'share_guard_changed', 'share_mark_changed', 'subscription_other_device', 'subscription_unbound',
-               'routing_lists_refreshed', 'routing_services_changed', 'profile_undone', 'snapshot_keep_changed'}
+               'routing_lists_refreshed', 'routing_services_changed', 'profile_undone', 'snapshot_keep_changed',
+               'dns_changed', 'dns_failed', 'dns_back', 'client_dns_changed'}
 ACCOUNT_RE=re.compile(r'^[a-z][a-z0-9_.-]{1,31}$')
 ROLES=('admin','viewer')
 MAX_ACCOUNTS=20
@@ -1028,7 +1029,7 @@ TELEGRAM_EVENTS={
     'server_state':'server','module':'server','kernel':'server','panel':'server',
     'client_auto':'clients','client_expiring':'clients','client_quota':'clients',
     'login':'security','login_failed':'security','password':'security','owner_export':'security',
-    'totp_recovery':'security','invite':'clients','owner_limit':'clients','shared':'clients','update':'server','rotation':'server','blocking':'server',
+    'totp_recovery':'security','invite':'clients','owner_limit':'clients','shared':'clients','update':'server','rotation':'server','blocking':'server','dns':'server',
     'backup_created':'backups','backup_failed':'backups','upload_failed':'backups','verify_failed':'backups',
     'cpu':'system','memory':'system','disk':'system',
     'allow_missing':'ports','udp_diff':'ports','fw_undo':'ports',
@@ -2238,6 +2239,8 @@ def _collect(manager):
     base=getattr(manager,'BASE',None)
     library=Path(base)/'routing-library.json' if base else None
     if library and library.is_file() and not library.is_symlink(): sources['routing/library.json']=library   # 0.40: shared by every server
+    dns=Path(base)/'dns.json' if base else None
+    if dns and dns.is_file() and not dns.is_symlink(): sources['dns/settings.json']=dns            # 1.26: the lists are downloaded again
     return sources
 
 

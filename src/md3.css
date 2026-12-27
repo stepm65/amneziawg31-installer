@@ -3516,6 +3516,29 @@ text:is(.lat-ok,.lat-poor,.lat-down) {fill:currentColor}
 .net-line:is(.lat-ok,.lat-poor,.lat-down) :is(.net-band,.net-run) {stroke:currentColor}
 .lat-line {fill:none;stroke:currentColor;stroke-width:1.2;opacity:.85}
 
+/* 1.26: DNS of the clients. */
+.dns-stop :is(.net-band,.net-run),.dns-share {stroke:var(--stopped)} .dns-share {fill:none;stroke-width:6} .net-tree .dns-ink {fill:var(--stopped)}
+.net-path.dns-pic {margin:34px auto 26px}
+.dns-intro {max-width:760px;margin:34px 0 38px} .dns-intro h2 {margin:0 0 12px;font-size:26px;line-height:1.25} .dns-intro p {margin:0 0 14px;font-size:16px;line-height:1.6}
+.dns-form {margin:0} .dns-form + .dns-form,.dns-lists + .dns-form,.set-body > .dns-form + h3 {margin-top:30px} .dns-form h3,.dns-rules h3,.dns-form + h3 {margin-bottom:12px;font-size:16px} .dns-form h3,.dns-rules h3 {margin-top:0}
+.dns-form .set-save {display:flex;justify-content:flex-end;margin-top:18px} .dns-form .check-field {margin:18px 0 4px} .dns-form .info-line {margin:12px 0 0}
+.dns-form .field textarea {width:100%} .dns-narrow {max-width:520px}
+.mode-choice.dns-cards {grid-template-columns:repeat(3,minmax(0,1fr));margin:0}
+.dns-state {align-items:flex-start} .dns-state span {line-height:1.55;overflow-wrap:anywhere}
+.dns-lists {margin:0;padding:0;list-style:none;border-top:1px solid var(--line-soft)}
+.dns-lists li {display:flex;align-items:center;justify-content:space-between;gap:12px 24px;flex-wrap:wrap;padding:15px 0;border-bottom:1px solid var(--line-soft)}
+.dns-lists li > div:first-child {flex:1 1 280px;min-width:0} .dns-lists b {font-size:16px;font-weight:600;overflow-wrap:anywhere} .dns-lists small {display:block;margin-top:3px;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.dns-lists .is-off b {color:var(--muted)} .dns-lists .dns-problem {color:var(--stopped)}
+.dns-acts {display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end;margin-left:auto} .dns-acts form,.dns-allow {margin:0}
+.dns-rules {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,320px),1fr));gap:26px 40px}
+.dns-rules ul {margin:0 0 14px;padding:0;list-style:none} .dns-rules li {display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0;border-bottom:1px solid var(--line-soft);font-size:15px;overflow-wrap:anywhere} .dns-rules li form {margin:0}
+.dns-line {display:flex;align-items:flex-end;gap:12px;margin:0} .dns-line .field {flex:1;min-width:0;margin:0}
+.dns-top {margin-top:44px} .dns-top h2 {margin:0 0 14px;font-size:20px} .dns-quiet {margin-top:18px}
+:is(.dns-top,.set-body) .mb-table td:last-child:has(.dns-allow,.btn) {text-align:right} .set-body .mb-table tr:has(.dns-allow) td {vertical-align:middle}
+@media (max-width:760px) {.mode-choice.dns-cards {grid-template-columns:minmax(0,1fr)} .dns-acts {margin-left:0;width:100%}
+  :is(.dns-top,.set-body) .mb-table tr:has(.dns-allow,a.btn) {position:relative} :is(.dns-top,.set-body) .mb-table td:last-child:has(.dns-allow,a.btn) {position:absolute;right:0;top:12px;display:block}
+  :is(.dns-top,.set-body) .mb-table tr:has(.dns-allow,a.btn) td:first-child {padding-right:120px;min-height:34px}}
+
 /* 1.19: the logs. */
 .lg .an-bar input:not([type=checkbox]){height:42px;width:200px;border-radius:10px;border:1px solid var(--stroke);background:var(--panel-2);color:var(--text);font:inherit;font-size:13px;padding:0 14px}
 .lg .an-bar .check-field{margin:0}
@@ -5000,6 +5023,15 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 text:is(.lat-ok,.lat-poor,.lat-down){fill:currentColor}
 .net-line:is(.lat-ok,.lat-poor,.lat-down) :is(.net-band,.net-run){stroke:currentColor}
 .lat-line{fill:none;stroke:currentColor}
+.dns-stop :is(.net-band,.net-run),.dns-share{stroke:var(--stopped)}
+.dns-share{fill:none}
+.net-tree .dns-ink{fill:var(--stopped)}
+.dns-lists{border-top:1px solid var(--line-soft)}
+.dns-lists li{border-bottom:1px solid var(--line-soft)}
+.dns-lists small{color:var(--muted)}
+.dns-lists .is-off b{color:var(--muted)}
+.dns-lists .dns-problem{color:var(--stopped)}
+.dns-rules li{border-bottom:1px solid var(--line-soft)}
 .lg .an-bar input:not([type=checkbox]){border:1px solid var(--stroke);background:var(--panel-2);color:var(--text)}
 .lg-list{border-top:1px solid var(--stroke)}
 .lg-row{border-bottom:1px solid var(--stroke)}
