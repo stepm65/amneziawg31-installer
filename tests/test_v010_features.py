@@ -304,7 +304,7 @@ def test_security_page_offers_setup_with_a_qr_and_then_the_switch_off(ui):
     page = client.get('/maintenance?tab=security')
     assert 'action="/maintenance/totp/enable"' in page.text and 'src="data:image/png;base64,' in page.text
     secret = page.text.split('name="secret" value="')[1].split('"')[0]
-    assert len(secret) == 33 and base64.b32decode(secret)
+    assert len(secret) == 32 and base64.b32decode(secret)
     reply = client.post('/maintenance/totp/enable', data={'csrf': token(page), 'secret': secret, 'password': 'pw', 'code': '123456'},
                         follow_redirects=False)
     assert reply.status_code == 303 and reply.headers['location'] == '/login'
