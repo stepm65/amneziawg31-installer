@@ -854,11 +854,12 @@ const awgChart = {
     list.style.top = (below + height > window.innerHeight - 8 ? Math.max(8, anchor.top - height - 6) : below) + 'px';
   };
   for (const menu of document.querySelectorAll('details.row-menu')) {
-    menu.addEventListener('toggle', () => {
+    // The event "toggle" comes after the menu has been drawn, at its former place; an observer is called before that.
+    new MutationObserver(() => {
       if (!menu.open) return;
       closeRowMenus(menu);
       placeRowMenu(menu);
-    });
+    }).observe(menu, { attributes: true, attributeFilter: ['open'] });
   }
   document.addEventListener('click', event => {
     for (const menu of rowMenus()) if (!menu.contains(event.target)) menu.removeAttribute('open');

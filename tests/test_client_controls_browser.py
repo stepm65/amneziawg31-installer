@@ -244,6 +244,11 @@ def test_actions_menu_and_monitor_reset(page):
         box = page.locator('.cp-actions .row-menu-list').bounding_box()
         assert box['x'] >= 0 and box['x'] + box['width'] <= width
         page.locator('.cp-actions > summary').click()
+    # The window became narrower since the last time: the menu is at its new place before it is drawn.
+    page.set_viewport_size(dict(width=1740,height=820)); page.locator('.cp-actions > summary').click(); page.locator('.cp-actions > summary').click()
+    page.set_viewport_size(dict(width=390,height=820))
+    right = page.locator('.cp-actions > summary').evaluate('async s => { s.click(); await Promise.resolve(); return s.nextElementSibling.getBoundingClientRect().right; }')
+    assert 0 < right <= 390
     page.goto(path+'?tab=settings')
     loss=page.locator('#link-settings [name=loss]')
     loss.fill('5')
