@@ -672,7 +672,7 @@ def infrastructure_overview(request: Request, view: str = ''):
           </footer></article>'''
         instance_cards.append(card)
     if not servers:instance_cards.append('<div class="infra-empty">'+h('Серверов пока нет' if ru else 'No servers yet')+'</div>')
-    content=f'''<div class="infrastructure-dashboard" data-dashboard="host">
+    content=f'''<div class="infrastructure-dashboard" data-dashboard="host" data-kbit="{h(t('unit_kbit'))}" data-mbit="{h(t('unit_mbit'))}" data-gbit="{h(t('unit_gbit'))}">
        {host}<div class="infra-section-head instances-title"><div><h2>{'Экземпляры AWG' if ru else 'AWG instances'}</h2>
          <span>{servers_text(len(servers), ru)}</span></div>
          <a class="quiet-link" href="/servers">{'Управление серверами' if ru else 'Manage servers'}{icon('chevron-right',16)}</a></div>

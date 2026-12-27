@@ -281,7 +281,7 @@ def in_ends(pair):
 
 def in_rate(value, lang):
     """Bits a second, short."""
-    for size, unit in ((1e9, 'Гбит/с' if lang == 'ru' else 'Gbit/s'), (1e6, 'Мбит/с' if lang == 'ru' else 'Mbit/s'), (1e3, 'кбит/с' if lang == 'ru' else 'kbit/s')):
+    for size, unit in ((1e9, 'Гбит/с' if lang == 'ru' else 'Gbit/s'), (1e6, 'Мбит/с' if lang == 'ru' else 'Mbit/s'), (1e3, 'Кбит/с' if lang == 'ru' else 'kbit/s')):
         if value >= size: return quality_figure(value / size, lang, 1 if value < size * 100 else 0, unit)
     return quality_figure(value, lang, 0, 'бит/с' if lang == 'ru' else 'bit/s')
 

@@ -190,6 +190,11 @@ def test_a_ping_is_seen_in_the_overview(fleet, engine):  # noqa: F811
                 assert 'kbit/s' in page.locator('.net-client').first.text_content()
                 paces = page.eval_on_selector_all('.net-run', 'all => all.map(x => x.dataset.pace)')
                 assert '1' in paces and '0' in paces                       # the one that pings moves, a silent one stands still
+            page.goto('http://localhost/')                                         # the load says the same speed in the same unit
+            page.wait_for_function("() => /[1-9]/.test(document.getElementById('awg0-rx-rate').textContent)", timeout=15000)
+            for where in ('#awg0-rx-rate', '#awg0-tx-rate', '[data-plot=awg0] [data-chart-peak]'):
+                assert re.fullmatch(r'(Peak: )?[0-9.]+ kbit/s', page.locator(where).text_content()), where
+            assert 'iB/s' not in page.locator('main').inner_text()
             assert page.evaluate("[awgSpeed(0, {kbit: 'K'}), awgSpeed(.0014, {kbit: 'K'}), awgSpeed(9.6, {mbit: 'M'}), awgSpeed(1500, {gbit: 'G'})]") == [['0', 'K'], ['1.4', 'K'], ['9.6', 'M'], ['1.5', 'G']]
         finally:
             browser.close()

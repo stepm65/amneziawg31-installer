@@ -1163,7 +1163,8 @@ const awgChart = {
     while (n >= 1024 && i < units.length - 1) {n/=1024; i++;}
     return `${n.toFixed(i===0?0:1)} ${units[i]}`;
   };
-  const formatRate = (value) => value===null ? '—' : `${formatBytes(value)}/s`;
+  // Speeds in bits, as on every other page; the volumes beside them stay in bytes.
+  const formatRate = (value) => value===null || !Number.isFinite(value) ? '—' : awgSpeed(Math.max(0,value)*8/1e6,main.dataset).join(' ');
   const formatDuration = (value) => {
     if (!Number.isFinite(value) || value < 0) return '—';
     const d=Math.floor(value/86400),h=Math.floor(value%86400/3600),m=Math.floor(value%3600/60);
