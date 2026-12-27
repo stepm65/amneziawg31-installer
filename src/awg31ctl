@@ -6435,6 +6435,9 @@ def monitor_result(previous, sample, options, now):
     count = (previous.get('count',0) if same else 0)+1
     first = previous.get('first',now) if same else now
     state.update(sample,status=status,cause=cause,count=count,first=first)
+    # The last three answered checks: the panel chooses the colour by their mean. An outage or a gap starts them anew.
+    fresh = now-previous.get('at',0)<=options['interval']*1.6
+    state['recent'] = [] if sample['avg'] is None else ((previous.get('recent') or []) if fresh else [])[-2:]+[[sample['avg'],sample['loss']]]
     event = None
     if status=='ok':
         if alarm and count>=options.get('restore',1):
@@ -6459,7 +6462,7 @@ def monitor_record(con,p,address,state,event,options,now,handshake):
                     (state['first'],'restored' if event=='mon_back' else 'changed',key,address))
     if event!='mon_back' and not con.execute(
             'SELECT 1 FROM monitor_incidents WHERE peer=? AND target=? AND finish IS NULL',(key,address)).fetchone():
-        snapshot = dict(state,handshake=handshake,threshold=options.get(kind),interval=options['interval'])
+        snapshot = dict({k:v for k,v in state.items() if k!='recent'},handshake=handshake,threshold=options.get(kind),interval=options['interval'])
         con.execute('INSERT INTO monitor_incidents(peer,target,kind,start,confirmed,snapshot) VALUES(?,?,?,?,?,?)',
                     (key,address,kind,state['since'],now,json.dumps(snapshot)))
 

@@ -63,6 +63,19 @@ def test_samples_thresholds_recovery_and_stale_results(diagnostic_db,monkeypatch
     assert ctl.monitor_read(con,dict(p,public_key='new'),dict(monitor='24h'))['targets'][p['ip']]['summary'][0]==0
 
 
+def test_the_last_three_checks_are_kept_for_the_colour():
+    options, state, now = dict(interval=60,loss=5,rtt=200), {}, 1_800_000_000
+    def check(avg,loss=0,step=60):
+        nonlocal state, now
+        now += step
+        state,_ = ctl.monitor_result(state,dict(avg=avg,loss=loss),options,now)
+        return state['recent']
+    for avg in (10,20,30,40): check(avg)
+    assert state['recent']==[[20,0],[30,0],[40,0]]
+    assert check(None,100)==[] and check(50,1)==[[50,1]]          # after an outage the mean starts anew
+    assert check(60,step=600)==[[60,0]]                              # and after a gap in the checks
+
+
 def test_connections_privacy_and_ip_changes(diagnostic_db,monkeypatch):
     con = diagnostic_db
     ctl.monitor_set(con,settings(con))

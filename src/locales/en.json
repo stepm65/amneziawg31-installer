@@ -3664,5 +3664,12 @@
  "owner_and_group": "Owner and group",
  "every_one_server": "Opens on the page of the server. Pick clients of one server",
  "every_partly": "Done on the other servers: {names}",
- "every_server": "Server"
+ "every_server": "Server",
+ "lat_ok": "Good: under {a} {unit}",
+ "lat_poor": "Fair: {a}–{b} {unit}",
+ "lat_down": "Bad: {b} {unit} and more",
+ "lat_mean": "mean of {n} checks: {v}",
+ "lat_from_poor": "Yellow from",
+ "lat_from_down": "Red from",
+ "lat_note": "The colour of a ping: red from the threshold, yellow from half of it."
 }

@@ -108,7 +108,7 @@ def client_shell(request, name, state, peer, t, active, body, notice=''):
       <div class="client-detail">{''.join(bars)}{body}</div>{dialogs}</div>"""
 
 
-def client_path(request, peer, state, t, delay, up):
+def client_path(request, peer, state, t, delay, up, level='', tip=''):
     """The way of the client's traffic. The numbers are filled in by panel.js; it is drawn once across and once down."""
     name, server = peer['name'], selected_server(request)
     full = state.get('mode', 'full') == 'full'
@@ -120,7 +120,7 @@ def client_path(request, peer, state, t, delay, up):
         at = [(80, 60), (80, 245), (80, 430)] if tall else [(150, 130), (664, 130), (1178, 130)]
         (x0, y0), (x1, y1), (x2, y2) = at
         line = lambda a, b: f'M{b[0]} {b[1]}L{a[0]} {a[1]}'
-        parts = [f'<g class="net-line{"" if up else " is-off"}" data-path-line><path class="net-band" d="{line(*pair)}" stroke-width="{14 if tall else 18}"/><path class="net-run" d="{line(*pair)}" data-pace="0"/></g>'
+        parts = [f'<g class="net-line{"" if up else " is-off"}{f" lat-{level}" if level and pair[0] == at[0] else ""}" data-path-line><path class="net-band" d="{line(*pair)}" stroke-width="{14 if tall else 18}"/><path class="net-run" d="{line(*pair)}" data-pace="0"/></g>'
                  for pair in ((at[0], at[1]), (at[1], at[2]))]
         for i, (x, y) in enumerate(at):
             r = (62 if i == 1 else 46) if tall else (84 if i == 1 else 62)
@@ -133,11 +133,11 @@ def client_path(request, peer, state, t, delay, up):
         note = delay or ('' if up else t('path_lost'))
         if note:
             nx, ny, anchor = (106, 152, 'start') if tall else ((x0 + x1) / 2 - 11, y0 - 30, 'middle')
-            parts.append(f'<text x="{nx}" y="{ny}" text-anchor="{anchor}" class="path-name" font-size="{20 if tall else 30}">{h(note)}</text>')
+            parts.append(f'<text x="{nx}" y="{ny}" text-anchor="{anchor}" class="path-name{f" lat-{level}" if level else ""}" font-size="{20 if tall else 30}">{f"<title>{h(tip)}</title>" if tip else ""}{h(note)}</text>')
         return f'<svg class="path-{"tall" if tall else "wide"}" viewBox="0 0 {"354 500" if tall else "1328 290"}" aria-hidden="true">{"".join(parts)}</svg>'
     return (f'<div class="net-tree net-path is-live" data-client-path="{h(name)}" data-url="/servers/{h(server)}/api/traffic?client={quote(name, safe="")}" '
             f'data-kbit="{h(t("unit_kbit"))}" data-mbit="{h(t("unit_mbit"))}" data-gbit="{h(t("unit_gbit"))}">{draw(False)}{draw(True)}'
-            f'<p class="sr-only">{h(" → ".join(p[0] for p in points))}</p></div>')
+            f'<p class="sr-only">{h(" → ".join(p[0] for p in points))}{h(f". {delay}. {tip}" if delay and tip else "")}</p></div>')
 
 
 def client_overview(request, peer, state, t, lang):
@@ -151,10 +151,10 @@ def client_overview(request, peer, state, t, lang):
     samples = (peer.get('monitor_state') or {}) if admin else {}
     checked = samples.get('at',0)
     up = map_presence(state, peer) == 'online_now'
-    delay = ''
+    delay = level = tip = ''
     rows = [set_link(t('cp_handshake'), last)]
     def measured(label, ip, main=False):
-        nonlocal delay
+        nonlocal delay, level, tip
         sample = samples.get(ip,{})
         status = sample.get('status','unknown')
         if not cfg or not peer.get('enabled'): status = 'off'
@@ -164,10 +164,12 @@ def client_overview(request, peer, state, t, lang):
         if status in ('ok','poor','down'):
             if sample.get('avg') is not None:
                 ms = quality_value('avg',sample.get('avg'),t,lang); value += ' · ' + ms
-                if main and up: delay = ms
+                if main and up: delay, level, tip = ms, lat_level('avg', sample, cfg), lat_tip('avg', sample, cfg, lang)
             if 'loss' in sample: value += f' · {t("mon_losses")} {sample["loss"]} %'
         url, action = (base + '/diagnostics?view=monitor', 'row_more') if cfg else (base + '?tab=settings', 'row_setup')
-        rows.append(set_link(label, value, url if admin else '', t(action), f' class="link-{h(status)}"'))
+        mark = lat_worst(sample, cfg) if status in ('ok', 'poor') else ''
+        words = ' · '.join(x for x in (lat_tip('avg', sample, cfg, lang), lat_tip('loss', sample, cfg, lang)) if x) if mark else ''
+        rows.append(set_link(label, value, url if admin else '', t(action), f' class="{"lat lat-" + mark if mark else "link-" + h(status)}" title="{h(words)}"'))
     measured(t('cp_check'), peer['ip'], True)
     for device in mb_hosts(cfg): measured(f'{device["label"]} · {device["ip"]}', device['ip'])
     networks = ', '.join(x.strip() for x in (peer.get('routed_subnets') or '').split(',') if x.strip())
@@ -177,7 +179,7 @@ def client_overview(request, peer, state, t, lang):
     if peer.get('traffic_limit_bytes'): limits.append(human_size(peer.get('used_bytes',0))+' / '+human_size(peer['traffic_limit_bytes']))
     if peer.get('schedule'): limits.append(t('sched_title'))
     rows.append(set_link(t('access_on' if peer.get('enabled') else 'access_off'), ' · '.join(limits) or t('cp_unlimited'), base + '?tab=profile' if admin else '', t('row_open')))
-    return f'<div data-cp="overview">{client_path(request, peer, state, t, delay, up)}<div class="set-rows">{"".join(rows)}</div></div>'
+    return f'<div data-cp="overview">{client_path(request, peer, state, t, delay, up, level, tip)}<div class="set-rows">{"".join(rows)}</div></div>'
 
 
 def client_forms(request, name, obj, t, lang, opened, warning):

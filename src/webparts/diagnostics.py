@@ -71,7 +71,7 @@ def quality_data(request, state, peer, t, lang):
 QUALITY_KEYS = ('avg', 'jitter', 'loss', 'received')
 
 
-def quality_plot(m, t, lang):
+def quality_plot(m, t, lang, cfg=None):
     bars = []
     scale = 66 / max(m['maximum'] or 1, 1)
     for i, value in enumerate(m['values']):
@@ -81,8 +81,7 @@ def quality_plot(m, t, lang):
         else:
             height = max(2, value*scale)
             bars.append(f'<rect x="{x}" y="{68-height:.1f}" width="18" height="{height:.1f}" rx="3" fill="currentColor" opacity=".72"><title>{i+1} · {h(value)} {h(t("quality_ms"))}</title></rect>')
-    stats = ''.join(f'<div><span>{h(t("quality_"+k))}</span><b class="{("q-warn" if m["loss"] else "q-good") if k=="loss" else ""}">'
-                    f'{h(quality_value(k,m[k],t,lang))}</b></div>' for k in QUALITY_KEYS)
+    stats = ''.join(f'<div><span>{h(t("quality_"+k))}</span><b>{lat_mark(k,m,cfg,lang,quality_value(k,m[k],t,lang)) if k in ("avg","loss") else h(quality_value(k,m[k],t,lang))}</b></div>' for k in QUALITY_KEYS)
     ends = ' · '.join(t('quality_'+k)+' '+quality_value(k,m[k],t,lang) for k in ('minimum','maximum'))
     legend = '× '+t('quality_gap') if m['loss'] else t('quality_packets')
     return f'''<div class="q-stats">{stats}</div><div class="q-plot">
@@ -96,7 +95,7 @@ def quality_row(request, peer, data, path, t, lang):
     cls, glyph = ('nm-pass','check') if ok else ('nm-warn','alert') if ok is False else ('','info')
     action = h(path+'/quality')
     host = m['target'] if m and m['target'] != peer['ip'] else ''
-    body = quality_plot(m, t, lang) if m else ''
+    body = quality_plot(m, t, lang, peer.get('monitor') or peer.get('monitor_saved')) if m else ''
     if notes:
         body += f'<div class="q-line cp-notice">{icon("info",16)}<span>{h(" ".join(notes))}</span></div>'
     lans = [str(n) for n in map_lans(peer)]

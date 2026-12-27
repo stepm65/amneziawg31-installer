@@ -250,6 +250,44 @@ def test_the_unfinished_hour_of_a_client_is_no_drop(ui, monkeypatch):  # noqa: F
     assert [' '.join(app.speed_words(v, 'ru', lambda k: app.tr('ru', k))) for v in (0, .0014, 9.6, 24, 1500)] == ['0 Кбит/с', '1,4 Кбит/с', '9,6 Мбит/с', '24 Мбит/с', '1,5 Гбит/с']
 
 
+def test_the_colour_of_a_ping_follows_the_threshold_of_the_client(ui):  # noqa: F811
+    app = ui[0]
+    def level(avg, cfg=None, kind='avg', loss=0, recent=()): return app.lat_level(kind, dict(avg=avg, loss=loss, recent=list(recent)), cfg)
+    assert [level(v) for v in (20, 99.9, 100, 199, 200, None)] == ['ok', 'ok', 'poor', 'poor', 'down', '']
+    far = dict(rtt=400, loss=10)
+    assert [level(v, far) for v in (180, 200, 399, 400)] == ['ok', 'poor', 'poor', 'down']
+    assert [level(20, None, 'loss', v) for v in (0, .5, 1, 4, 5)] == ['ok', 'ok', 'poor', 'poor', 'down'] and level(20, far, 'loss', 5) == 'poor'
+    assert level(20, dict(loss=1), 'loss', 1) == 'down' and level(None, None, 'loss', 100) == ''      # no answer has its own words
+    # One check over the bound does not change the colour: the mean of three does.
+    assert level(104, None, recent=[[90, 0], [92, 0], [104, 0]]) == 'ok' and level(98, None, recent=[[104, 0], [106, 0], [98, 0]]) == 'poor'
+    sample = dict(avg=98.6, loss=0, recent=[[104, 0], [106, 0], [98.6, 0]])
+    assert app.lat_tip('avg', sample, None, 'ru') == 'Терпимо: 100–200 мс · среднее за 3 замера: 102,9 мс'
+    assert app.lat_tip('avg', dict(avg=20, loss=0), dict(rtt=150), 'en') == 'Good: under 75 ms' and app.lat_tip('avg', {}, None, 'en') == ''
+    mark = app.lat_mark('avg', sample, None, 'en', '<98.6 ms>')
+    assert mark.startswith('<span class="lat lat-poor" title="Fair: 100–200 ms') and '&lt;98.6 ms&gt;' in mark and app.lat_mark('avg', {}, None, 'en', '—') == '—'
+    assert app.lat_worst(dict(avg=20, loss=9), None) == 'down' and app.lat_worst({}, None) == ''
+
+
+def test_the_ping_is_coloured_where_it_is_shown(ui, monkeypatch):  # noqa: F811
+    app, _, _ = ui
+    words, now = (lambda key: app.tr('en', key)), int(time.time())
+    def cell(avg, loss=0, status='ok', **more):
+        cfg = dict(rtt=200, loss=5, interval=60, hosts=more.pop('hosts', []))
+        state = {'at': now, '10.0.0.2': dict(at=now, avg=avg, loss=loss, status=status), **more}
+        return app.monitor_cell(dict(ip='10.0.0.2', enabled=True, monitor=cfg, monitor_state=state), '/x', now, words, 'en')
+    assert 'class="link-signal lat-ok"' in cell(20) and 'class="link-signal lat-poor"' in cell(150) and 'lat lat-down' in cell(250, status='poor')
+    assert 'lat lat-ok' in cell(20, 9, 'poor') and 'class="link-signal lat-down"' in cell(20, 9, 'poor')
+    silent = cell(None, 100, 'down')
+    assert 'No reply' in silent and 'link-down' in silent and 'lat-' not in silent
+    device = cell(20, hosts=[dict(ip='192.168.1.5', label='NAS')], **{'192.168.1.5': dict(at=now, avg=None, loss=100, status='down')})
+    assert 'link-down' in device and 'LAN · No reply' in device and 'lat lat-ok' in device
+    data = dict(start=0, end=3600, bucket=60, vpn='10.0.0.2', targets={'10.0.0.2': dict(points=[(1, 230, 0, 0)])})
+    plot = app.link_plot(data, words, {})
+    assert 'lat-line lat-poor' in plot and 'Yellow from 100 ms' in plot and 'Red from 200 ms' in plot
+    data['targets']['10.0.0.2']['points'] = [(1, 20, 0, 0)]
+    assert 'lat-line' not in app.link_plot(data, words, {})                       # out of the scale: nothing to mark
+
+
 def test_former_addresses_of_a_client_open_the_right_row(ui):  # noqa: F811
     _, http, _ = ui
     base = '/servers/awg0/clients/alpha'

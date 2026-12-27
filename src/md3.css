@@ -3608,6 +3608,14 @@ form:not(:has(.set-row[open]:not([hidden]))) > .set-foot {display:none}
 @media (max-width:1180px) {.finder-open > span,.finder-open kbd {display:none} .finder-open {width:42px;padding:0;justify-content:center}}
 @media (max-width:760px) {.finder {margin-top:12px} .finder-list a {grid-template-columns:minmax(0,1fr);gap:1px} .finder-list span {max-width:none;text-align:left}}
 
+/* 1.26: a ping and losses: good, fair, bad. The yellow is not the amber of the panel. */
+.lat::before {content:"";display:inline-block;width:8px;height:8px;margin-right:6px;border-radius:50%;background:currentColor}
+.lat {white-space:nowrap} .set-row .lat {white-space:normal} .link-signal .lat::before {display:none}
+.lat-ok {color:var(--ok)} .lat-poor {color:#f4e04d} .lat-down {color:var(--crit)}
+text:is(.lat-ok,.lat-poor,.lat-down) {fill:currentColor}
+.net-line:is(.lat-ok,.lat-poor,.lat-down) :is(.net-band,.net-run) {stroke:currentColor}
+.lat-line {fill:none;stroke:currentColor;stroke-width:1.2;opacity:.85}
+
 /* 1.19: the logs. */
 .lg .an-bar input:not([type=checkbox]){height:42px;width:200px;border-radius:10px;border:1px solid var(--stroke);background:var(--panel-2);color:var(--text);font:inherit;font-size:13px;padding:0 14px}
 .lg .an-bar .check-field{margin:0}
@@ -5129,6 +5137,13 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .finder-list span{color:var(--muted)}
 .finder-list [aria-selected=true] a{background:var(--panel-2)}
 .finder-none{color:var(--muted)}
+.lat::before{background:currentColor}
+.lat-ok{color:var(--ok-ink,var(--ok))}
+.lat-poor{color:#665c09}
+.lat-down{color:var(--crit-ink,var(--crit))}
+text:is(.lat-ok,.lat-poor,.lat-down){fill:currentColor}
+.net-line:is(.lat-ok,.lat-poor,.lat-down) :is(.net-band,.net-run){stroke:currentColor}
+.lat-line{fill:none;stroke:currentColor}
 .lg .an-bar input:not([type=checkbox]){border:1px solid var(--stroke);background:var(--panel-2);color:var(--text)}
 .lg-list{border-top:1px solid var(--stroke)}
 .lg-row{border-bottom:1px solid var(--stroke)}

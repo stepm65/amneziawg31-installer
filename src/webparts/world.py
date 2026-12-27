@@ -108,7 +108,7 @@ def wm_board(request, servers, clashes, hot, stop, wt, tt):
             for i, x in enumerate(rows):
                 line = y + 90 + i * 24
                 cards += (f'<a href="{h(wm_url(request, pick="c:" + s["iface"] + "/" + x["name"]))}#wm" class="wm-row"><circle cx="437" cy="{line - 4}" r="4" class="wm-{TM_TONES.get(x["status"], "unknown")}"/>'
-                          + text(449, line, wm_cut(x['name'], 19)) + text(660, line, tm_value(x, tt), '', True) + '</a>')
+                          + text(449, line, wm_cut(x['name'], 19)) + text(660, line, tm_value(x, tt), tm_tint(x) if tm_tint(x).startswith('lat-') else '', True) + '</a>')
             if opened and len(found) > len(rows): cards += text(449, y + 90 + len(rows) * 24, wt('more', n=len(found) - len(rows)))
             cards += '</g>'
             places[s['iface'], name] = (y + 39, tone, lit)
@@ -199,7 +199,7 @@ def wm_side(request, servers, clashes, wt, tt):
     x = next((x for x in s['items'] if x['name'] == name), None)
     if x is None: return wm_summary(request, servers, clashes, wt, tt)
     body = f'<h2>{h(x["name"])}</h2>' + tm_dot(x['status'], tt) + tm_line(wt('server'), iface) + tm_line(tt('ip'), x['ip']) + (tm_line(tt('group'), x['group']) if s['grouped'] and x['group'] else '')
-    if admin: body += tm_line(tt('ping'), tm_ms(x['avg'])) + tm_line(tt('loss'), '—' if x['loss'] is None else f'{x["loss"]} %')
+    if admin: body += tm_line(tt('ping'), '', ready=tm_lat(x, lang_of(request))) + tm_line(tt('loss'), '', ready=tm_lat(x, lang_of(request), 'loss'))
     body += tm_line(tt('hs'), ago_text(lang_of(request), x['age']) if x['age'] is not None else '—')
     if x['nets']: body += f'<h3>{h(tt("nets"))}</h3>' + ''.join(tm_line(n['net'], '') for n in x['nets'])
     links = [(x['path'], tt('open'), 'users')]
