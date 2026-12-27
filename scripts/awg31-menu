@@ -48,6 +48,18 @@ if s.get("pending"): print("A change from the panel waits for its confirmation:"
     exec bash /usr/local/libexec/awg31/scripts/setup-telegram.sh "$@"
     ;;
   servers) /usr/local/sbin/awg31mgr servers ;;
+  dns)
+    # 1.26: the DNS of the clients. "off" is for the day when the panel cannot be opened through it.
+    iface="${3:-awg0}"
+    [[ "$iface" =~ ^awg(0|[1-9][0-9]?)$ && $# -le 3 ]] || { echo 'Usage: awg31 dns [status|on|off] [awgN]' >&2; exit 2; }
+    case "${2:-status}" in
+      status) printf '{"interface":"%s"}' "$iface" | /usr/local/sbin/awg31mgr dns-status | python3 -c 'import json,sys
+s=json.load(sys.stdin); state=s["state"]
+print("DNS protection:", "on" if s["on"] else "off", "| level:", s["level"], "| dangerous sites:", "on" if s["threats"] else "off", "| answers:", s["upstream"])
+print("service:", state.get("phase"), state.get("detail",""), "| requests in 24 h:", s["asked"], "| stopped:", s["blocked"])' ;;
+      on|off) printf '{"interface":"%s","on":%s}' "$iface" "$([[ "$2" == on ]] && echo true || echo false)" | /usr/local/sbin/awg31mgr dns-set ;;
+      *) echo 'Usage: awg31 dns [status|on|off] [awgN]' >&2; exit 2 ;;
+    esac ;;
   backup) /usr/local/sbin/awg31mgr backup-create ;;
   backups) /usr/local/sbin/awg31mgr backup-list ;;
   backup-policy) /usr/local/sbin/awg31mgr backup-policy </dev/null ;;
@@ -403,6 +415,7 @@ for name, why in (r.get("skipped") or {}).items(): print("  skipped %s: %s" % (n
 AmneziaWG 3.1 local management
   sudo awg31 status          Show panel and VPN instances
   sudo awg31 servers         List configured VPN interfaces
+  sudo awg31 dns [on|off] [awgN]  DNS of the clients: ads and dangerous sites blocked or not
   sudo awg31 backups         List root-owned backup archives
   sudo awg31 backup          Create a full backup archive
   sudo awg31 backup-policy   Show current automated backup schedule

@@ -17,7 +17,7 @@ def test_server_sidebar_is_a_direct_link_list(ui):
     assert home.count('class="instance-dashboard"') == 2
     assert 'class="fleet-stat"' not in home
     assert 'class="health-card"' not in home
-    assert '2 серверов' in home and '2 из 2' in home  # the strip says "2 из 2" (was "2/2" in the bottom line)
+    assert '2 сервера' in home and '2 из 2' in home  # the strip says "2 из 2" (was "2/2" in the bottom line)
     assert "f'2" not in home
 
 
@@ -28,7 +28,7 @@ def test_scoped_tabs_server_identity_and_separate_settings(ui):
     assert 'СЕРВЕРЫ / AWG1' in p1
     assert '10.77.20.0/24' in p1 and '51821' in p1
     assert '10.77.10.0/24' in p0
-    assert p1.count('<a class="server-tab') == 7
+    assert p1.count('<a class="server-tab') == 8
     for segment in ('overview', 'clients', 'addresses', 'network', 'monitoring', 'settings', 'ports'):
         assert f'href="/servers/awg1/{segment}"' in p1
     assert p1.count('class="server-tab active"') == 1

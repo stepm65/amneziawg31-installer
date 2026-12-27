@@ -33,7 +33,7 @@ def client_sections(request, name, t):
                                     ('advanced','cp_extras',local('advanced'))] if admin else []),
         ('cp_network', 'network', [('network','cp_net',local('network')),
                                   ('routing','cp_routing',local('routing'))] if admin else []),
-        ('cp_access','lock',[(k,'cp_'+k,local(k)) for k in ('profile','limits','issue','devices','actions')] if admin else []),
+        ('cp_access','lock',[(k,'cp_'+k,local(k)) for k in ('profile','limits','dns','issue','devices','actions')] if admin else []),
         ('nav_monitoring','activity',[('monitor','mon_up',view('monitor')),
                                       ('outages','cp_outages',view('outages')),
                                       ('settings','cp_settings',local('settings'))] if admin else []),
@@ -112,9 +112,11 @@ def client_overview(request, peer, t, lang):
         delay = quality_value('avg',sample.get('avg'),t,lang) if visible else '—'
         loss = str(sample['loss'])+' %' if visible and 'loss' in sample else '—'
         label = 'cp_ok' if status=='ok' else 'mon_'+status
+        if visible: delay, loss = lat_mark('avg',sample,cfg,lang,delay), lat_mark('loss',sample,cfg,lang,loss)
+        else: delay, loss = h(delay), h(loss)
         return f"""<div class="cp-metric"><div class="cp-line"><b>{kind} · {h(ip)}</b>
-          <span class="link-{h(status)}">{h(t(label))}</span></div><strong>{h(delay)}</strong>
-          <small>{h(t('mon_losses'))} {h(loss)}</small></div>"""
+          <span class="link-{h(status)}">{h(t(label))}</span></div><strong>{delay}</strong>
+          <small>{h(t('mon_losses'))} {loss}</small></div>"""
     metrics = metric('VPN',peer['ip'])
     for device in mb_hosts(cfg):
         metrics += metric(h(device['label']),device['ip'])
@@ -264,7 +266,7 @@ def detail(request: Request, name: str, interface: str = ''):
       <input type="hidden" name="part" value="profile">
       <div class="fields-grid">
         {owner_select(owners_all(), obj.get('owner_id') or '', 'policy-owner', lang)}
-        {group_field(obj.get('group_name',''), 'policy', lang, known_groups(request))}
+        {group_field(obj.get('group_name',''), 'policy', lang, known_groups([obj.get('group_name','')]))}
         {form_field('comment',obj.get('comment',''),t('comment'),required=False,field_id='policy-comment')}
         <p>Telegram ID · {h(obj.get('telegram_id') or '—')}</p>
       </div>
@@ -298,7 +300,7 @@ def detail(request: Request, name: str, interface: str = ''):
         body += (contents + network_form + policy_form +
                  '<div data-cp="routing">'+routing_card(request,name,obj,t,lang)+'</div>' +
                  '<section class="card nm-card" data-cp="settings">'+monitor_form(request,name,peer,t)+'</section>' +
-                 access_card(request,name,peer,t))
+                 access_card(request,name,peer,t) + dns_client_card(request,name,t,lang))
     else:
         body += f'<small>{h(t("viewer_no_config"))}</small>'
     body += ('<div data-cp="traffic">'+(client_traffic_section(request,name,t,lang) or h(t("client_traffic_empty")))+'</div>'
@@ -389,9 +391,9 @@ async def policy_update(request: Request, name: str, interface: str = ''):
     if part != 'limits':
         payload.update(comment=str(form.get('comment','')), **owner_choice(form),
                        owner_export=form.get('owner_export')=='1',
-                       group=' '.join(str(form.get('group','')).split())[:64])
+                       group=chosen_group(form))
     if part != 'profile':
-        limits = policy_extras(form)
+        limits = policy_extras({k:v for k,v in form.items() if k not in ('group','group_new')})
         limits.pop('group')
         payload.update(expires_at=str(form.get('expires_at','')),
                        traffic_limit_bytes=gib_bytes(form.get('quota_gib','0')), **limits)
@@ -695,7 +697,7 @@ async def clients_bulk_action(request: Request, interface: str = ''):
     if action == 'limit':
         payload['traffic_limit_bytes'] = gib_bytes(form.get('quota_gib', '0'))
     if action == 'group':
-        payload['group'] = ' '.join(str(form.get('group', '')).split())[:64]
+        payload['group'] = chosen_group(form)
     if action == 'owner':
         payload.update(owner_choice({'owner_id': form.get('owner_id', '')}))
     try: result = control(request, 'client-batch', payload)

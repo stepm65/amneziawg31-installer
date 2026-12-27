@@ -124,7 +124,7 @@ def test_the_helper_installs_builds_only_on_the_dev_channel(updater, monkeypatch
     module, tmp, calls, _ = updater
     monkeypatch.setattr(module, 'UPDATE_CHECK', tmp / 'etc/update-check.json')
     start = lambda target: module.update_start({'password': PASSWORD, 'action': 'update', 'target': target})  # noqa: E731
-    with pytest.raises(ValueError, match='dev channel'): start('dev-57')
+    with pytest.raises(ValueError, match='development channel'): start('dev-57')
     good = dict(login=True, schedule='weekly', hour=9, minute=0, weekday=1, telegram=True)
     with pytest.raises(ValueError): module.update_check_set(dict(good, channel='main'))
     module.update_check_set(dict(good, channel='dev'))
@@ -203,7 +203,7 @@ def test_the_channel_is_chosen_in_the_panel(panel, monkeypatch):  # noqa: F811
     assert client.post('/maintenance/update/channel', data=dict(form, channel='x')).status_code == 422
     assert client.post('/maintenance/update/channel', data=dict(form, csrf='x')).status_code == 403 and not calls
     page = client.post('/maintenance/update/channel', data=form).text
-    assert calls[0]['channel'] == 'dev' and calls[0]['schedule'] == 'hourly' and 'Выбран канал dev' in page
+    assert calls[0]['channel'] == 'dev' and calls[0]['schedule'] == 'hourly' and 'Выбран канал разработки' in page
     assert 'Обновить до dev-57' in page and 'name="target" value="dev-57"' in page and 'v1.26.0 · dev-57' in page and 'Дерево. Да' in page
     sent = client.post('/maintenance/update', data=dict(csrf=form['csrf'], action='update', target='dev-57', password='p'), follow_redirects=False)
     assert sent.status_code == 303 and calls[-1]['target'] == 'dev-57'

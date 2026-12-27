@@ -51,7 +51,7 @@ def set_keep(n):
     os.replace(tmp, KEEP_FILE)
     return n
 APP = 'opt/awg31-panel'
-FILES = ('usr/local/sbin/awg31ctl', 'usr/local/sbin/awg31mgr', 'usr/local/sbin/awg31admin.py',
+FILES = ('usr/local/sbin/awg31ctl', 'usr/local/sbin/awg31mgr', 'usr/local/sbin/awg31admin.py', 'usr/local/sbin/awg31dns.py',
          'usr/local/sbin/awg31helper', 'usr/local/bin/awg31',
          'etc/sudoers.d/awg31-panel', 'etc/sudoers.d/awg31-bot', 'etc/logrotate.d/awg31-panel')
 DIRS = ('usr/local/libexec/awg31',)
@@ -322,6 +322,10 @@ def replace_program(members, staging):
             and not any(m.name == firewall for m in members)):
         say('Removing AWG31-managed INPUT rules before returning to a version without firewall support')
         subprocess.run([sys.executable, str(ROOT / firewall), 'remove'], check=True)
+    if ROOT == Path('/') and not any(m.name == 'usr/local/sbin/awg31dns.py' for m in members):
+        # 1.26: a version that does not know the DNS of the clients cannot stop it either: they go back to their usual DNS.
+        subprocess.run(['systemctl', 'disable', '--now', 'awg31-dns.service'], capture_output=True, check=False)
+        for name in ('usr/local/sbin/awg31dns.py', 'etc/systemd/system/awg31-dns.service'): (ROOT / name).unlink(missing_ok=True)
     app = ROOT / APP
     if app.is_dir():
         for entry in app.iterdir():

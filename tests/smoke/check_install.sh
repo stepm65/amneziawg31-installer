@@ -755,6 +755,14 @@ panel_mgr owners </dev/null | python3 -c 'import json,sys; o=json.load(sys.stdin
 echo "{\"id\":\"$owner\"}" | panel_mgr owner-delete >/dev/null
 "$MGR" list <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; c={x["name"]:x for x in json.load(sys.stdin)["clients"]}["own-a"]; assert c["owner_id"]=="" and c["enabled"], c'
 echo '{"interface":"awg0","name":"own-a"}' | "$MGR" delete >/dev/null
+# Client groups (1.26): made empty, filled, renamed and deleted by the panel's user.
+echo '{"action":"create","name":"Smoke office"}' | panel_mgr group-set >/dev/null || fail 'a group was not created'
+echo '{"action":"members","name":"Smoke office","add":[{"interface":"awg0","name":"team-03"}]}' | panel_mgr group-set >/dev/null
+echo '{"action":"rename","name":"Smoke office","new_name":"Smoke home"}' | panel_mgr group-set >/dev/null
+panel_mgr groups </dev/null | python3 -c 'import json,sys; r=json.load(sys.stdin); assert "Smoke home" in r["groups"] and "Smoke office" not in r["groups"] and [c["name"] for c in r["clients"] if c["group"]=="Smoke home"]==["team-03"], r' \
+  || fail 'the group did not keep its client after a rename'
+echo '{"action":"delete","name":"Smoke home"}' | panel_mgr group-set >/dev/null
+if panel_mgr groups </dev/null | grep -q 'Smoke home'; then fail 'the group was not deleted'; fi
 # Clients from another panel (0.21): a wg-easy 14 file and a plain .conf, from the console.
 imp_dir="$(mktemp -d)"
 imp_priv="$(awg genkey)"; imp_pub="$(printf '%s' "$imp_priv" | awg pubkey)"
@@ -1327,8 +1335,61 @@ PW="$panel_password" N="$oldest" python3 -c 'import json,os; print(json.dumps({"
 [[ ! -e "/var/backups/$oldest" ]] || fail 'the snapshot is still there'
 [[ "$(python3 "$SNAP" list --json | python3 -c 'import json,sys; print(len(json.load(sys.stdin)))')" == "$((count - 1))" ]] || fail 'snapshot deletion removed more than one'
 
+step 'DNS of the clients (1.26): Unbound from the packages, real lists, a real client in the tunnel'
+echo '{"interface":"awg0","name":"dnscheck"}' | "$MGR" add >/dev/null
+echo '{"interface":"awg0","name":"dnscheck"}' | "$MGR" download | python3 -c 'import json,re,sys
+text = json.load(sys.stdin)["config"]
+open("/tmp/dnscl0.conf", "w").write(re.sub(r"(?m)^Endpoint = .*:(\d+)$", r"Endpoint = 127.0.0.1:\1\nPersistentKeepalive = 5", re.sub(r"(?m)^PersistentKeepalive.*\n?", "", text)))'
+ip netns add dnscl
+ip link add dnscl0 type amneziawg
+awg setconf dnscl0 <(awg-quick strip /tmp/dnscl0.conf)
+ip link set dnscl0 netns dnscl
+ip -n dnscl addr add "$(sed -nE 's/^Address = ([0-9.]+).*/\1\/32/p' /tmp/dnscl0.conf)" dev dnscl0
+ip -n dnscl link set dnscl0 mtu 1280 up
+ip -n dnscl route add default dev dnscl0
+# 0: an address came back, 3: "there is no such name", None: nobody answered.
+dnsask(){ ip netns exec dnscl python3 -c 'import sys; sys.dont_write_bytecode = True; sys.path.insert(0, "/usr/local/sbin"); import awg31dns; print(awg31dns.ask(sys.argv[2], sys.argv[1]))' "$1" "${2:-1.1.1.1}"; }
+dnsphase(){ echo '{"interface":"awg0"}' | "$MGR" dns-status | python3 -c 'import json,sys; s=json.load(sys.stdin)["state"]; print(s.get("phase"), s.get("detail"), s.get("redirect"))'; }
+ads=app-measurement.com
+plain="$(dnsask example.com)"; echo "before: example.com $plain, $ads $(dnsask "$ads"), unbound: $(command -v unbound || echo none)"
+awg31 dns on awg0
+for _ in $(seq 100); do now="$(dnsphase)"; [[ "$now" == run* ]] && break
+    # Encrypted DNS does not leave every test machine: then the DNS of the clients' files is asked.
+    if [[ "$now" == 'error upstream'* ]]; then echo '{"interface":"awg0","upstream":"clients"}' | "$MGR" dns-set >/dev/null; fi
+    sleep 3; done
+echo "service: $now"
+[[ "$now" == run*True ]] || { journalctl -u awg31-dns -n 40 --no-pager; fail "the DNS service is not running: $now"; }
+if systemctl is-active --quiet unbound.service; then fail 'the DNS server of the package runs too'; fi
+[[ "$(dnsask "$ads")" == 3 ]] || { iptables-save | grep -i awg31; journalctl -u awg31-dns -n 40 --no-pager; fail 'an address of ads still opens'; }
+[[ "$(dnsask "$ads" 9.9.9.9)" == 3 ]] || fail 'another DNS server of a client goes past the lists'
+[[ "$(dnsask example.com)" == 0 ]] || fail 'a usual site does not open through the DNS of the server'
+ss -Hlun 'sport = :53' | awk '{print $4}' | grep -vE '^(127\.|\[::1\])' | grep -vE "^10\.|^172\.|^192\.168\." && fail 'DNS listens outside of the VPN' || :
+echo '{"interface":"awg0","name":"dnscheck","mode":"off"}' | "$MGR" client-dns >/dev/null
+for _ in $(seq 20); do [[ "$(dnsask "$ads")" == 0 ]] && break; sleep 1; done
+[[ "$(dnsask "$ads")" == 0 ]] || fail 'a client without protection still has it'
+echo '{"interface":"awg0","name":"dnscheck","mode":""}' | "$MGR" client-dns >/dev/null
+echo "{\"kind\":\"block\",\"domains\":\"example.org\"}" | "$MGR" dns-rule >/dev/null
+for _ in $(seq 20); do [[ "$(dnsask www.example.org)" == 3 ]] && break; sleep 1; done
+[[ "$(dnsask www.example.org)" == 3 && "$(dnsask "$ads")" == 3 ]] || fail 'a rule added by hand does not work'
+sleep 35
+echo '{"interface":"awg0"}' | "$MGR" dns-status | python3 -c 'import json,sys; s=json.load(sys.stdin); print(s["asked"], s["blocked"], s["top"]); assert s["blocked"] >= 3 and s["top"][0]["clients"] == ["dnscheck"], s' || { journalctl -u awg31-dns -n 30 --no-pager; fail 'the numbers of the day are wrong'; }
+# Unbound that dies, a service that is killed: the client always has an answer.
+pkill -9 -x unbound; sleep 1
+[[ "$(dnsask example.com)" == 0 || "$(dnsask example.com)" == 0 ]] || fail 'no DNS after Unbound died'
+systemctl kill -s KILL awg31-dns.service; sleep 2
+[[ "$(dnsask example.com)" == 0 || "$(dnsask example.com)" == 0 ]] || fail 'no DNS after the service was killed'
+for _ in $(seq 30); do [[ "$(dnsask "$ads")" == 3 ]] && break; sleep 1; done
+[[ "$(dnsask "$ads")" == 3 ]] || fail 'the protection did not come back by itself'
+awg31 dns off awg0
+[[ "$(dnsask "$ads")" == 0 ]] || fail 'the protection is off, but ads do not open'
+if iptables-save | grep -qi 'awg31-dns'; then fail 'rules were left behind'; fi
+awg31 dns on awg0
+for _ in $(seq 40); do [[ "$(dnsphase)" == run*True ]] && break; sleep 2; done
+ip netns del dnscl; rm -f /tmp/dnscl0.conf
+
 step 'Uninstall with purge'
 bash /usr/local/libexec/awg31/scripts/uninstall.sh --purge --yes
+if iptables-save | grep -qi 'awg31-dns' || pgrep -x unbound >/dev/null || [[ -e /var/lib/unbound/awg31 ]]; then iptables-save | grep -i awg31; pgrep -ax unbound; ls -la /var/lib/unbound; systemctl status awg31-dns.service --no-pager; fail 'uninstall left the DNS of the clients behind'; fi
 if ip link show awg0 >/dev/null 2>&1; then fail 'awg0 still exists'; fi
 if systemctl is-active --quiet awg31-panel.service; then fail 'panel service is still running'; fi
 if ss -H -ltn 'sport = :18081' | grep -q .; then fail 'something still listens on the panel port'; fi

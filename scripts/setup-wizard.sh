@@ -554,6 +554,7 @@ install -d -o root -g root -m 755 /opt/awg31-panel
 install -o root -g root -m 755 "$DIR/src/awg31ctl" /usr/local/sbin/awg31ctl
 install -o root -g root -m 755 "$DIR/src/awg31mgr" /usr/local/sbin/awg31mgr
 install -o root -g root -m 644 "$DIR/src/awg31admin.py" /usr/local/sbin/awg31admin.py
+install -o root -g root -m 644 "$DIR/src/awg31dns.py" /usr/local/sbin/awg31dns.py
 install -d -o root -g root -m 755 /usr/local/libexec/awg31/scripts
 install -o root -g root -m 755 "$DIR/src/awg31bot.py" /usr/local/libexec/awg31/telegram-probe.py
 install -o root -g root -m 755 "$DIR/scripts/restore-backup.py" /usr/local/libexec/awg31/scripts/restore-backup.py
@@ -734,7 +735,7 @@ install -o root -g root -m 755 "$DIR/scripts/kernel-check.sh" /usr/local/libexec
 install -o root -g root -m 755 "$DIR/scripts/module-update.sh" "$DIR/scripts/kmod-source.sh" /usr/local/libexec/awg31/scripts/
 install -o root -g root -m 644 "$DIR/scripts/module-pins.sh" /usr/local/libexec/awg31/scripts/module-pins.sh
 install -o root -g root -m 755 "$DIR/scripts/kmod-compat.py" "$DIR/scripts/module-preflight.py" /usr/local/libexec/awg31/scripts/
-for unit in awg31-network.service awg31-sampler.service awg31-sampler.timer awg31-kernel-check.service awg31-kernel-check.timer awg31-backup.service; do
+for unit in awg31-dns.service awg31-network.service awg31-sampler.service awg31-sampler.timer awg31-kernel-check.service awg31-kernel-check.timer awg31-backup.service; do
     install -o root -g root -m 644 "$DIR/scripts/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload

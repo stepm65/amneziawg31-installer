@@ -15,7 +15,7 @@ AWG31_SUDO_COMMANDS=(
   servers server-create server-start server-stop server-restart server-delete
   status list add download enable disable delete delete-batch settings reserve-ips monitor-set monitor-now client-check client-mtu client-network-preview
   client-network client-extra client-rename client-rekey client-batch client-invite client-move sub-token sub-fetch rotate rotate-schedule mask-apply probe watch-set client-policy history sessions client-history analytics access-live access-apply insight world once-link once-fetch client-routing routes-refresh geo-status geo-refresh share-set routing-check routing-templates routing-batch routing-services overview host-history diagnostics
-  profile-export profile-import profile-preview profile-apply profile-undo profile-undo-info owners owner-set owner-delete owner-device-add clients-import
+  profile-export profile-import profile-preview profile-apply profile-undo profile-undo-info owners groups group-set owner-set owner-delete owner-device-add clients-import
   backup-create backup-list backup-export backup-delete backup-policy
   backup-policy-set backup-check backup-import backup-restore backup-restore-status
   audit audit-list password-change password-strengthen session-revoke obfuscation-generate
@@ -23,6 +23,7 @@ AWG31_SUDO_COMMANDS=(
   backup-encryption backup-encryption-set backup-encryption-change backup-key-new backup-key-use backup-remote
   backup-remote-set backup-remote-test
   audit-search logging-status logging-set logs-read handshake-debug support-report
+  dns-status dns-set dns-rule dns-list client-dns
   logs-view logs-text logs-storage logs-limits logs-clean logs-forward-status logs-forward-set telegram-logs
 )
 

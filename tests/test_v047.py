@@ -51,7 +51,7 @@ def test_an_uploaded_archive_keeps_a_good_name_or_gets_one(backups):
 
 def test_the_manager_keeps_only_what_the_restore_script_accepts():
     manager = (ROOT / 'src/awg31mgr').read_text()
-    assert "'backup-import'" in manager and "1 << 25 if op == 'backup-import'" in manager
+    assert "'backup-import'" in manager and "1 << 25 if op in ('backup-import', 'dns-list')" in manager
     part = manager.split("if op=='backup-import':")[1].split('\n    if op')[0]
     assert "'--check',result['name']" in part and 'unlink(missing_ok=True)' in part and "'event':'backup_imported'" in part
     assert "datetime.fromisoformat(str(check.get('created_at',''))" in part     # a renamed file is named by its creation time

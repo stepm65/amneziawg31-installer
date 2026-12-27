@@ -47,14 +47,14 @@ def tm_model(request, state, full=True):
         sample, nets = p.get('sample') or {}, []
         for lan in map_lans(client):
             hosts = [dict(ip=host['ip'], label=host['label'], status={'paused': 'unknown', 'workstate': 'work'}.get(states.get(host['ip']), states.get(host['ip'], 'unknown')),
-                          avg=(p['state'].get(host['ip']) or {}).get('avg')) for host in p.get('hosts', []) if ipaddress.IPv4Address(host['ip']) in lan]
+                          avg=(p['state'].get(host['ip']) or {}).get('avg'), sample=p['state'].get(host['ip']) or {}, cfg=p.get('cfg')) for host in p.get('hosts', []) if ipaddress.IPv4Address(host['ip']) in lan]
             bad = [x for x in hosts if x['status'] in ('down', 'poor')]
             nets.append(dict(net=str(lan), hosts=hosts, clash=clashes.get((client['name'], str(lan)), ''),
                              status='' if not hosts else 'down' if any(x['status'] == 'down' for x in bad) else 'poor' if bad else hosts[0]['status']))
         stats = client.get('stats') or {}
         handshake = int(p.get('handshake') or stats.get('handshake') or 0)
         items.append(dict(name=client['name'], ip=client['ip'], enabled=bool(client.get('enabled', True)), status=status, nets=nets,
-                          group=(client.get('group_name') or '') if grouped else ('routers' if nets else 'devices'), avg=sample.get('avg'), loss=sample.get('loss'),
+                          group=(client.get('group_name') or '') if grouped else ('routers' if nets else 'devices'), avg=sample.get('avg'), loss=sample.get('loss'), sample=sample, cfg=p.get('cfg') or {},
                           handshake=handshake, age=int(now - handshake) if handshake else None, comment=client.get('comment', ''),
                           rx=int(stats.get('received') or 0), tx=int(stats.get('sent') or 0), path=f'/servers/{iface}/clients/{quote(client["name"], safe="")}'))
     items.sort(key=lambda x: ipaddress.IPv4Address(x['ip']))
@@ -72,12 +72,25 @@ def tm_value(x, tt):
     return tt('v_' + x['status'])
 
 
+def tm_lat(x, lang, kind='avg'):
+    """The ping or the losses of a client or a device in the colour of its bounds."""
+    value = x.get(kind)
+    return lat_mark(kind, x.get('sample') or {}, x.get('cfg'), lang, tm_ms(value) if kind == 'avg' else '—' if value is None else f'{value} %')
+
+
+def tm_tint(x):
+    """The class of what stands beside a name: the colour of the ping when the client answers, else of its state."""
+    level = lat_level('avg', x['sample'], x['cfg']) if x['status'] in ('ok', 'poor') else ''
+    return 'lat-' + level if level else 'tm-c-' + TM_TONES.get(x['status'], 'unknown')
+
+
 def tm_dot(status, tt):
     return f'<span class="mb-dot mb-{TM_TONES.get(status, "unknown")}">{h(tt("s_" + status))}</span>'
 
 
-def tm_line(label, value, tone=''):
-    return f'<div class="tm-line"><span>{h(label)}</span><b{f" class={chr(34)}tm-c-{tone}{chr(34)}" if tone else ""}>{h(value)}</b></div>'
+def tm_line(label, value, tone='', ready=''):
+    """ready: the value as HTML made elsewhere."""
+    return f'<div class="tm-line"><span>{h(label)}</span><b{f" class={chr(34)}tm-c-{tone}{chr(34)}" if tone else ""}>{ready or h(value)}</b></div>'
 
 
 def tm_pair_tone(pair):
@@ -90,7 +103,7 @@ def tm_card(request, x, model, tt):
     lang, admin = lang_of(request), is_admin(request)
     body = (f'<h2>{h(x["name"])}</h2>' + tm_dot(x['status'], tt) + tm_line(tt('ip'), x['ip'])
             + (tm_line(tt('group'), x['group']) if model['grouped'] and x['group'] else ''))
-    if admin: body += tm_line(tt('ping'), tm_ms(x['avg'])) + tm_line(tt('loss'), '—' if x['loss'] is None else f'{x["loss"]} %')
+    if admin: body += tm_line(tt('ping'), '', ready=tm_lat(x, lang)) + tm_line(tt('loss'), '', ready=tm_lat(x, lang, 'loss'))
     body += tm_line(tt('hs'), ago_text(lang, x['age']) if x['age'] is not None else '—')
     body += f'<div class="tm-line"><span>{h(tt("speed"))}</span><b data-tm-rate="{h(x["name"])}">—</b></div>'
     if x['nets']:
@@ -99,7 +112,7 @@ def tm_card(request, x, model, tt):
             body += tm_line(net['net'], tt('clash') if net['clash'] else tt('nodevices') if admin and not net['hosts'] else '', 'down' if net['clash'] else '')
             for host in net['hosts']:
                 good = host['status'] == 'ok'
-                body += tm_line(f'{host["label"]} · {host["ip"]}', tm_ms(host['avg']) if good else tt('s_' + host['status']), '' if good else TM_TONES.get(host['status'], ''))
+                body += tm_line(f'{host["label"]} · {host["ip"]}', tt('s_' + host['status']), '' if good else TM_TONES.get(host['status'], ''), tm_lat(host, lang) if good else '')
     linked = [p for p in model['pairs'] if x['name'] in (p['a'], p['b'])]
     if linked:
         body += f'<h3>{h(tt("pairs"))}</h3>'
@@ -144,7 +157,7 @@ def tm_board(request, state, model, tt):
                 + (f'<small>{h(tt("clash"))}</small>' if n['clash'] else f'<small>{h(tt("notall"))}</small>' if n['status'] in ('down', 'poor') else '') + '</div>' for n in x['nets'])
             rows += (f'<div class="tm-row" data-name="{h(x["name"])}" data-ip="{h(x["ip"])}" data-net="{h(",".join(n["net"] for n in x["nets"]))}" data-state="{x["status"]}" '
                      f'data-tone="{tone_x}" data-rx="{x["rx"]}" data-tx="{x["tx"]}"><button type="button" class="tm-node" aria-pressed="false"><span class="tm-name"><i class="tm-b-{tone_x}"></i>{h(x["name"])}</span>'
-                     f'<b class="tm-c-{tone_x}">{h(tm_value(x, tt))}</b><small>{h(x["ip"])}</small></button><div class="tm-nets">{nets}</div></div>')
+                     f'<b class="{tm_tint(x)}">{h(tm_value(x, tt))}</b><small>{h(x["ip"])}</small></button><div class="tm-nets">{nets}</div></div>')
         groups += (f'<section class="tm-group" data-group="{h(name)}" data-tone="{tone}"><button type="button" class="tm-ghead" aria-expanded="true"><span><strong>{h(tm_group_name(name, model, tt))}</strong>'
                    f'<small>{h(text)}</small></span><span class="tm-gsum">{bar}<small>{h(tt("gsum").format(ok=good, bad=bad))}</small></span>{icon("chevron-right",16)}</button><div class="tm-rows">{rows}</div></section>')
     return (f'<div class="tm-board"><svg class="tm-lines" aria-hidden="true"></svg><a class="tm-server" href="/servers/{h(state["interface"])}/overview"><strong>{h(state["interface"])}</strong>'
@@ -251,7 +264,7 @@ def tm_list(request, state, model, tt):
                  (h(tm_group_name(x['group'], model, tt)), tm_group_name(x['group'], model, tt).lower()),
                  ('<br>'.join(h(n['net']) + (f' <small class="tm-c-down">{h(tt("clash"))}</small>' if n['clash'] else '') for n in x['nets']) or '—', ','.join(n['net'] for n in x['nets'])),
                  (tm_dot(x['status'], tt), TM_ORDER.index(x['status']))]
-        if admin: cells += [(h(tm_ms(x['avg'])), -1 if x['avg'] is None else x['avg']), ('—' if x['loss'] is None else f'{x["loss"]} %', -1 if x['loss'] is None else x['loss'])]
+        if admin: cells += [(tm_lat(x, lang), -1 if x['avg'] is None else x['avg']), (tm_lat(x, lang, 'loss'), -1 if x['loss'] is None else x['loss'])]
         cells.append((h(ago_text(lang, x['age'])) if x['age'] is not None else '—', x['age'] if x['age'] is not None else 10**10))
         labels = [tt(k) for k, _ in columns]
         rows += (f'<tr class="tm-item" data-name="{h(x["name"])}" data-ip="{h(x["ip"])}" data-group="{h(x["group"])}" data-net="{h(",".join(n["net"] for n in x["nets"]))}" data-state="{x["status"]}">'

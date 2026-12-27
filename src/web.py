@@ -207,7 +207,7 @@ def controller_message(lang, message):
 NOTIFY_GROUPS = ('server', 'clients', 'security', 'backups')
 # The Telegram notification cards: (group, icon, events). Same keys as awg31bot.EVENTS.
 TG_EVENT_GROUPS = (
-    ('server', 'server', ('server_state', 'module', 'kernel', 'panel', 'update', 'rotation', 'blocking')),
+    ('server', 'server', ('server_state', 'module', 'kernel', 'panel', 'update', 'rotation', 'blocking', 'dns')),
     ('clients', 'users', ('client_auto', 'client_expiring', 'client_quota', 'invite', 'owner_limit', 'shared')),
     ('security', 'shield', ('login', 'login_failed', 'password', 'owner_export', 'totp_recovery')),
     ('backups', 'archive', ('backup_created', 'backup_failed', 'upload_failed', 'verify_failed')),
@@ -222,7 +222,7 @@ READ_ONLY_OPS = frozenset({'servers', 'list', 'owners', 'status', 'diagnostics',
                            'backup-policy', 'backup-encryption', 'backup-remote', 'telegram-status', 'audit-list',
                            'audit-search', 'logging-status', 'logs-read', 'sessions', 'db-status', 'metrics',
                            'geo-status', 'profile-undo-info', 'client-check', 'client-network-preview', 'port-status', 'analytics', 'access-live', 'insight', 'world',
-                           'logs-view', 'logs-text', 'logs-storage', 'logs-forward-status'})
+                           'logs-view', 'logs-text', 'logs-storage', 'logs-forward-status', 'dns-status', 'groups'})
 _REQUEST_CACHE = contextvars.ContextVar('awg31_ctl_cache', default=None)
 
 
@@ -571,6 +571,7 @@ def page(title, content, request, *, heading_action=''):
     section = request.path_params.get('section', 'overview')
     if '/clients/' in path: section = 'clients'
     if '/ports/' in path: section = 'ports'
+    if '/dns/' in path: section = 'dns'
     if '/settings/' in path or '/routing-templates/' in path or '/routing-services/' in path: section = 'settings'
     if '/profile/' in path: section = 'maintenance'
     if path.startswith('/maintenance'): section = 'maintenance'
@@ -617,7 +618,8 @@ def page(title, content, request, *, heading_action=''):
                 break
         top_links=(nav_link(t('nav_overview'), '/', 'home','overview')+
                    nav_link(t('all_servers'), '/servers', 'server', 'servers')+
-                   nav_link(t('owners'), '/owners', 'users', 'owners'))
+                   nav_link(t('owners'), '/owners', 'users', 'owners')+
+                   nav_link(t('groups'), '/groups', 'tag', 'groups'))
         if is_admin(request):
             top_links += nav_link(t('mb_board'), '/monitor', 'activity', 'monitor')
         server_links=''.join(
@@ -650,7 +652,7 @@ def page(title, content, request, *, heading_action=''):
                               'addresses':t('map_addresses'), 'network':t('map_network'),
                               'monitoring':t('traffic'), 'settings':'Настройки' if lang == 'ru' else 'Settings'}
             if is_admin(request):
-                section_labels['ports'] = t('ports_tab')
+                section_labels.update(ports=t('ports_tab'), dns='DNS')
             active_section = section if section in section_labels else 'clients'
             server_tabs = '<nav class="server-tabs" aria-label="'+h(t('nav_scope_server'))+'">'+''.join(
                 f'<a class="server-tab{" active" if key==active_section else ""}" '
@@ -692,7 +694,7 @@ def page(title, content, request, *, heading_action=''):
     <script defer src="/assets/panel.js?v={asset_version('panel.js')}"></script>
     </head><body data-server-scope="{h(scoped)}"{' class="role-viewer"' if viewer else ''}{access_attributes(request) if authenticated else ''}>
     <header class="topbar"><div class="topbar-left">{nav_toggle}<a href="/" class="brand"><span class="brand-emblem">{icon('shield',18)}</span><span>AmneziaWG <b>3.1</b></span></a></div>
-    <div class="topbar-right">{language_picker(request)}{theme_button(request)}{refresh_button}{status_link}</div></header>
+    <div class="topbar-right">{finder_box(request, lang) if authenticated else ""}{language_picker(request)}{theme_button(request)}{refresh_button}{status_link}</div></header>
     {nav_overlay}<div class="shell {'shell-auth' if not authenticated else ''}">{sidebar}<main class="main {'main-login' if not authenticated else ''}">
     <div class="page-heading"><div><div class="eyebrow">{h((('СЕРВЕРЫ / ' if lang=='ru' else 'SERVERS / ')+context.upper()) if scoped else ('AWG CONSOLE / '+tr(lang,'nav_maintenance_short').upper() if is_maintenance else 'AWG CONSOLE'+(' / '+tr(lang,'mb_board').upper() if path=='/monitor' else '')))}</div>
     <h1>{h(title)}</h1>{f'<p class="heading-subtitle">{h(subtitle)}</p>' if subtitle else ''}{login_intro}</div>{heading_action}</div>
@@ -756,7 +758,7 @@ def javascript():
 
 # 1.0.3: the pages and routes live in webparts/*.py. They run here, in this module's namespace and in
 # this order (routes are matched in the order they are added), exactly as if they were written below.
-PARTS = ('zone', 'telemetry', 'signin', 'access', 'servers', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs')
+PARTS = ('zone', 'telemetry', 'signin', 'access', 'servers', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs', 'finder', 'groups', 'pings', 'dns')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('webparts') / f'{_part}.py'
     exec(compile(_path.read_text(encoding='utf-8'), str(_path), 'exec'), globals())

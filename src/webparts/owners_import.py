@@ -302,6 +302,7 @@ async def import_clients(request: Request):
     lang = lang_of(request); t = lambda key: tr(lang, key)
     form = await request.form(max_files=8, max_fields=1200, max_part_size=4 * 1024 * 1024)
     require_csrf(request, form.get('csrf', ''))
+    if 'dns_lists' in form: return await dns_upload(request, form)
     servers = server_names()
     iface = str(form.get('interface', ''))
     if iface not in servers: raise HTTPException(422)

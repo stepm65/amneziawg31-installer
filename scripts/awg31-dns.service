@@ -1,0 +1,35 @@
+[Unit]
+Description=DNS of the AmneziaWG clients with lists of blocked addresses
+Documentation=https://github.com/stepm65/amneziawg31-installer
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 /usr/local/sbin/awg31dns.py serve
+# However the service ends, the clients talk to the DNS of their own configuration again.
+ExecStopPost=-/usr/bin/python3 /usr/local/sbin/awg31dns.py clear
+Restart=always
+RestartSec=5
+TimeoutStopSec=25
+KillMode=mixed
+RuntimeDirectory=awg31-dns
+RuntimeDirectoryMode=0755
+Environment=PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# Short of memory, this goes before the VPN and the panel.
+OOMScoreAdjust=600
+Nice=5
+PrivateTmp=true
+ProtectHome=true
+ProtectClock=true
+ProtectKernelLogs=true
+LockPersonality=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+
+[Install]
+WantedBy=multi-user.target

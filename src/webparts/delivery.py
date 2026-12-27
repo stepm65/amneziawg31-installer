@@ -57,9 +57,35 @@ def sub_allowed(address):
 SUB_UPDATE_HOURS = 12              # Profile-Update-Interval: how often an app fetches the link again
 
 
-def sub_lookup(interface, token, address, device='', info=False):
+def sub_said(request):
+    """1.26: what the router says about itself: the program it asks with and, from a script of 1.26, its name, model and system."""
+    said = dict(part.strip().split('=', 1) for part in request.headers.get('x-awg31-about', '')[:400].split(';') if '=' in part)
+    return {**{k: said.get(k, '')[:64] for k in ('host', 'model', 'os', 'kernel')}, 'agent': request.headers.get('user-agent', '')[:64]}
+
+
+def sub_device(sub, t):
+    """The router that a subscription is tied to, or whoever fetched it last with a script that sends no ID."""
+    about = sub.get('about') or {}
+    rows = [(t('sub_dev_' + k), about[k]) for k in ('host', 'model', 'os', 'kernel', 'agent') if about.get(k)]
+    if sub.get('bound'):
+        code = str(sub.get('device') or '').upper()
+        if code: rows.append((t('sub_dev_id'), f'{code[:4]}-{code[4:]}'))
+        rows.append((t('sub_dev_at'), utc_when(sub['bound_at']) + ' UTC' if sub.get('bound_at') else t('sub_dev_before')))
+    if not rows: return ''
+    if sub.get('last_addr'): rows.append((t('sub_dev_addr'), sub['last_addr']))
+    lines = ''.join(f'<div><dt>{h(k)}</dt><dd>{h(v)}</dd></div>' for k, v in rows)
+    hint = '' if about.get('host') else f'<p class="access-hint">{h(t("sub_dev_script"))}</p>'
+    return f'<section class="sub-device"><h4>{h(t("sub_dev_title" if sub.get("bound") else "sub_dev_last"))}</h4><dl>{lines}</dl>{hint}</section>'
+
+
+def sub_name(about):
+    """One line for a device: «home-router, hAP ax³»."""
+    return ', '.join(about[k] for k in ('host', 'model') if (about or {}).get(k)) or (about or {}).get('agent', '')
+
+
+def sub_lookup(interface, token, address, device='', info=False, about=None):
     """The subscription by its token; a client moved to another server keeps its link."""
-    payload = {'interface': interface, 'token': token, 'addr': address, 'device': device}
+    payload = {'interface': interface, 'token': token, 'addr': address, 'device': device, 'about': about or {}}
     if info: payload = {'interface': interface, 'token': token, 'info': True}
     result = {}
     try: result = ctl('sub-fetch', payload)
@@ -96,7 +122,7 @@ def subscription_get(request: Request, interface: str, token: str):
         return Response('Not found\n', status_code=404, media_type='text/plain', headers=plain)
     device = request.headers.get('x-awg31-device', '').strip().lower()
     device = device if re.fullmatch(r'[0-9a-f]{64}', device) else ''
-    result = sub_lookup(interface, token, address, device)
+    result = sub_lookup(interface, token, address, device, about=sub_said(request))
     if not result.get('found'):
         _sub_failures.setdefault(address, []).append(time.monotonic())
         return Response('Not found\n', status_code=404, media_type='text/plain', headers=plain)
@@ -156,7 +182,7 @@ def subscription_block(request, name, obj, t):
             other = ''
             if sub.get('other_at'):
                 other = (f'<p class="access-state is-warn">{icon("alert",15)}<span>'
-                         f'{h(t("sub_other").format(when=utc_when(sub["other_at"]), addr=sub.get("other_addr") or "—"))}</span></p>')
+                         f'{h(t("sub_other").format(when=utc_when(sub["other_at"]), addr=sub.get("other_addr") or "—"))}{h(" " + t("sub_dev_was").format(name=sub_name(sub["other_about"])) if sub.get("other_about") else "")}</span></p>')
             unbind = (f'<form method="post" action="/client/{name_url}/subscription/unbind" class="inline" data-confirm="{h(t("sub_unbind_confirm"))}">{csrf(request)}'
                       f'<button class="btn btn-secondary btn-small" type="submit">{h(t("sub_unbind"))}</button></form>' if sub.get('bound') else '')
             # 1.2: the current link can be shown again; one made before 1.2 has its digest only.
@@ -164,7 +190,7 @@ def subscription_block(request, name, obj, t):
                     if sub.get('showable') else '')
             old = '' if sub.get('showable') else f'<p class="info-line">{icon("info",14)}<span>{h(t("sub_show_old"))}</span></p>'
             body = (f'{warn}<p class="access-state is-on">{icon("check",15)}{h(t("sub_active").format(when=utc_when(sub.get("created",""), "d")))}</p>'
-                    f'<p class="access-hint">{h(last)}</p>{bound}{other}{old}<div class="access-row">{show}'
+                    f'<p class="access-hint">{h(last)}</p>{bound}{sub_device(sub, t)}{other}{old}<div class="access-row">{show}'
                     f'<form method="post" action="/client/{name_url}/subscription" class="inline" data-confirm="{h(t("sub_renew_confirm"))}">{csrf(request)}'
                     f'<button class="btn btn-secondary btn-small" type="submit">{h(t("sub_renew"))}</button></form>{unbind}'
                     f'<form method="post" action="/client/{name_url}/subscription/revoke" class="inline" data-confirm="{h(t("sub_revoke_confirm"))}">{csrf(request)}'

@@ -309,6 +309,11 @@ def get_conn(create=False):
                        'sub_device': "TEXT NOT NULL DEFAULT ''",
                        'sub_other_at': "TEXT NOT NULL DEFAULT ''",
                        'sub_other_addr': "TEXT NOT NULL DEFAULT ''",
+                       # 1.26: what that router says about itself (name, model, system, program), when it was tied,
+                       # and what the refused device said: JSON made by sub_about.
+                       'sub_about': "TEXT NOT NULL DEFAULT ''",
+                       'sub_bound_at': "TEXT NOT NULL DEFAULT ''",
+                       'sub_other_about': "TEXT NOT NULL DEFAULT ''",
                        # 1.2: the links themselves, so that the panel can show them again (this database keeps the
                        # clients' private keys too, root only); a link made before 1.2 has its digest only.
                        'sub_token': "TEXT NOT NULL DEFAULT ''",
@@ -319,7 +324,9 @@ def get_conn(create=False):
                        # (rx: what the client sent, its upload; tx: what it received). used_bytes stays the sum
                        # the limit is checked against; traffic before 1.3 counts as download.
                        'used_rx_bytes': 'INTEGER NOT NULL DEFAULT 0',
-                       'used_tx_bytes': 'INTEGER NOT NULL DEFAULT 0'}
+                       'used_tx_bytes': 'INTEGER NOT NULL DEFAULT 0',
+                       # 1.26: DNS of this client: '' as its server, 'strong' the longer list, 'off' nothing is stopped.
+                       'dns_mode': "TEXT NOT NULL DEFAULT ''"}
         for name, definition in new_columns.items():
             if name not in columns:
                 con.execute(f'ALTER TABLE clients ADD COLUMN {name} {definition}')
@@ -2633,6 +2640,17 @@ def owner_enforce(con, blocked, now=None):
     return off, on
 
 
+def group_move(con):
+    '''1.26, awg31mgr after a group was renamed or deleted: its clients here take the new name, or none.'''
+    data = read_json()
+    old, new = valid_group(data.get('from')), valid_group(data.get('to'))
+    if not old: raise ValueError('Группа не найдена')
+    moved = con.execute('UPDATE clients SET group_name=? WHERE group_name=?', (new, old)).rowcount
+    if new: con.execute("UPDATE monitor_work SET label=? WHERE scope='group' AND label=?", (new, old))
+    con.commit()
+    return {'ok': True, 'moved': moved}
+
+
 def owner_sync(con):
     '''awg31mgr after an owner changed: links, the mirrored Telegram ID, removals and the shared limits.'''
     data = read_json()
@@ -2818,6 +2836,20 @@ def service_uptime():
     return int(_time.time() - (boot - monotonic))
 
 
+def service_stopped():
+    """When the VPN service of this server went down, as a Unix time; None while it runs or if systemd does not say."""
+    try:
+        shown = subprocess.run(['systemctl', 'show', f'awg-quick@{IFACE}', '-p', 'ActiveState', '-p', 'InactiveEnterTimestampMonotonic'],
+                               capture_output=True, text=True, timeout=5).stdout
+        values = dict(line.split('=', 1) for line in shown.splitlines() if '=' in line)
+        monotonic = int(values.get('InactiveEnterTimestampMonotonic') or 0) / 1e6
+        boot = float(Path('/proc/uptime').read_text().split()[0])
+    except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+        return None
+    if values.get('ActiveState') not in ('inactive', 'failed') or not 0 < monotonic <= boot: return None
+    return int(_time.time() - (boot - monotonic))
+
+
 def overview_data(con):
     """0.42: what the Status card of the server page shows beyond the counters: the traffic of the last day,
     the clients that used most of it and how long the server has been up."""
@@ -2826,7 +2858,8 @@ def overview_data(con):
                           WHERE measured_at>=? GROUP BY 1 ORDER BY 1''', (since,)).fetchall()
     top = con.execute('''SELECT client, SUM(rx), SUM(tx) FROM client_traffic WHERE hour>=? GROUP BY client
                          ORDER BY SUM(rx)+SUM(tx) DESC LIMIT 3''', (since - since % 3600,)).fetchall()
-    return {'interface': IFACE, 'started': service_uptime(), 'bucket': 1800,
+    started = service_uptime()
+    return {'interface': IFACE, 'started': started, 'stopped': None if started else service_stopped(), 'bucket': 1800,
             'points': [{'ts': int(r[0]), 'rx': int(r[1] or 0), 'tx': int(r[2] or 0)} for r in bins],
             'top': [{'name': r[0], 'rx': int(r[1] or 0), 'tx': int(r[2] or 0)} for r in top if (r[1] or 0) + (r[2] or 0) > 0]}
 
@@ -2852,6 +2885,17 @@ def client_policy_update(con):
         apply(get_settings(con), con)        # rewrites the tc rules, sessions are not reset
     con.commit()
     return {'ok':True,'name':name,**policy}
+
+
+def client_dns(con):
+    """1.26: which lists apply to the DNS requests of one client. awg31-dns.service reads it from here."""
+    data = read_json()
+    name, mode = str(data.get('name', '')), data.get('mode')
+    if not NAME_RE.fullmatch(name): raise ValueError('Неверное имя клиента')
+    if mode not in ('', 'strong', 'off'): raise ValueError('Неверные настройки DNS')
+    if not con.execute('UPDATE clients SET dns_mode=? WHERE name=?', (mode, name)).rowcount: raise ValueError('Клиент не найден')
+    con.commit()
+    return {'ok': True, 'name': name, 'mode': mode}
 
 
 def reserved_ips(cfg):
@@ -3006,7 +3050,8 @@ def clients_action(con, which):
                         and datetime.fromisoformat(row['once_expires']) > datetime.now(timezone.utc) else {}),
                 'subscription':{'active':bool(row['sub_hash']),'created':row['sub_created'],'last_fetch':row['sub_last_fetch'],
                                 'last_addr':row['sub_last_addr'],'fetches':row['sub_fetches'],'bound':bool(row['sub_device']),
-                                'other_at':row['sub_other_at'],'other_addr':row['sub_other_addr'],'showable':bool(row['sub_token'])},
+                                'other_at':row['sub_other_at'],'other_addr':row['sub_other_addr'],'device':row['sub_device'][:8],'bound_at':row['sub_bound_at'],
+                                'about':sub_known(row['sub_about']),'other_about':sub_known(row['sub_other_about']),'showable':bool(row['sub_token'])},
                 'shared':{'at':row['shared_at'],'note':shared_note(row['shared_note']),'trusted':bool(row['share_ok'])},
                 'speed_limit_mbit':row['speed_limit_mbit'], 'speed_up_mbit':row['speed_up_mbit'], 'quota_period':row['quota_period'],
                 'group_name':row['group_name'], 'owner_id':row['owner_id'], 'schedule':row['schedule'],
@@ -3420,7 +3465,8 @@ def subscription_token(con):
     if not NAME_RE.fullmatch(name): raise ValueError('Неверное имя клиента')
     if not con.execute('SELECT 1 FROM clients WHERE name=?', (name,)).fetchone(): raise ValueError('Клиент не найден')
     if data.get('action') == 'revoke':
-        con.execute("UPDATE clients SET sub_hash='', sub_token='', sub_created='', sub_device='', sub_other_at='', sub_other_addr='' WHERE name=?", (name,))
+        con.execute("UPDATE clients SET sub_hash='', sub_token='', sub_created='', sub_device='', sub_other_at='', sub_other_addr='', "
+                    "sub_about='', sub_bound_at='', sub_other_about='' WHERE name=?", (name,))
         con.commit()
         return {'ok': True, 'name': name}
     if data.get('action') == 'show':
@@ -3429,12 +3475,12 @@ def subscription_token(con):
         return {'ok': True, 'name': name, 'active': bool(row['sub_hash']), 'token': token, 'created': row['sub_created']}
     if data.get('action') == 'unbind':
         # The next router to fetch the link becomes the only one.
-        con.execute("UPDATE clients SET sub_device='', sub_other_at='', sub_other_addr='' WHERE name=?", (name,))
+        con.execute("UPDATE clients SET sub_device='', sub_other_at='', sub_other_addr='', sub_about='', sub_bound_at='', sub_other_about='' WHERE name=?", (name,))
         con.commit()
         return {'ok': True, 'name': name, 'unbound': True}
     token = secrets.token_urlsafe(32)                    # 43 characters, 256 bits
     con.execute("UPDATE clients SET sub_hash=?, sub_token=?, sub_created=?, sub_last_fetch='', sub_last_addr='', sub_fetches=0, "
-                "sub_device='', sub_other_at='', sub_other_addr='' WHERE name=?",
+                "sub_device='', sub_other_at='', sub_other_addr='', sub_about='', sub_bound_at='', sub_other_about='' WHERE name=?",
                 (sub_digest(token), token, datetime.now(timezone.utc).isoformat(timespec='seconds'), name))
     con.commit()
     return {'ok': True, 'name': name, 'token': token}
@@ -3520,6 +3566,22 @@ def sub_usage(row):
             'owner_id': row.get('owner_id') or '', 'reason': reason}
 
 
+SUB_ABOUT = ('host', 'model', 'os', 'kernel', 'agent')
+
+
+def sub_known(text):
+    try: found = json.loads(text or '{}')
+    except ValueError: return {}
+    return {k: found[k] for k in SUB_ABOUT if isinstance(found.get(k), str) and found[k]} if isinstance(found, dict) else {}
+
+
+def sub_about(data):
+    """1.26: what a router says about itself. It is only shown to the administrator: short printable text, nothing else."""
+    said = data.get('about') if isinstance(data.get('about'), dict) else {}
+    clean = {k: ''.join(c for c in str(said.get(k) or '') if c.isprintable())[:64].strip() for k in SUB_ABOUT}
+    return json.dumps({k: v for k, v in clean.items() if v}, ensure_ascii=False)
+
+
 def subscription_fetch(con):
     """A router asks for its configuration: the current .conf (with its extra lines) and its fingerprint.
     With info set (1.3) only the traffic card's figures: nothing is bound, counted or marked as fetched."""
@@ -3541,13 +3603,13 @@ def subscription_fetch(con):
         try: last = datetime.fromisoformat(row['sub_other_at']) if row['sub_other_at'] else None
         except ValueError: last = None
         alert = last is None or (now - last).total_seconds() >= SUB_ALERT_SECONDS
-        con.execute('UPDATE clients SET sub_other_at=?, sub_other_addr=? WHERE name=?',
-                    (now.isoformat(timespec='seconds'), address, row['name']))
+        con.execute('UPDATE clients SET sub_other_at=?, sub_other_addr=?, sub_other_about=? WHERE name=?',
+                    (now.isoformat(timespec='seconds'), address, sub_about(data), row['name']))
         con.commit()
         return {'found': True, 'other_device': True, 'name': row['name'], 'alert': alert, 'addr': address,
                 'unknown': not device}
     if device and not row['sub_device']:
-        con.execute('UPDATE clients SET sub_device=? WHERE name=?', (device, row['name']))
+        con.execute('UPDATE clients SET sub_device=?, sub_bound_at=?, sub_about=? WHERE name=?', (device, now.isoformat(timespec='seconds'), sub_about(data), row['name']))
         con.commit()
     if not row['enabled']:
         return {'found': True, 'enabled': False, 'name': row['name'], 'usage': sub_usage(row)}
@@ -3555,8 +3617,8 @@ def subscription_fetch(con):
     conf = client_config(cfg, row, peer_rows(con))
     fingerprint = config_fingerprint(conf)
     # A router that fetched the configuration has the current one: it is no longer stale.
-    con.execute('UPDATE clients SET sub_last_fetch=?, sub_last_addr=?, sub_fetches=sub_fetches+1, exported_hash=? WHERE name=?',
-                (datetime.now(timezone.utc).isoformat(timespec='seconds'), address, fingerprint, row['name']))
+    con.execute('UPDATE clients SET sub_last_fetch=?, sub_last_addr=?, sub_fetches=sub_fetches+1, exported_hash=?, sub_about=? WHERE name=?',
+                (datetime.now(timezone.utc).isoformat(timespec='seconds'), address, fingerprint, sub_about(data), row['name']))
     con.commit()
     return {'found': True, 'enabled': True, 'name': row['name'], 'config': conf, 'etag': fingerprint[:32],
             'bound': bool(device or row['sub_device']), 'usage': sub_usage(row)}
@@ -3882,8 +3944,8 @@ MOVE_KEEP = ('name', 'address_mask', 'private_key', 'public_key', 'psk', 'enable
              *I_KEYS, 'extra_lines', 'comment', 'expires_at', 'traffic_limit_bytes', 'used_bytes', 'disabled_reason',
              'telegram_id', 'owner_export', 'speed_limit_mbit', 'speed_up_mbit', 'quota_period', 'quota_month',
              'invite_hash', 'invite_expires', 'invite_export', 'group_name', 'sub_hash', 'sub_created', 'sub_last_fetch', 'sub_last_addr', 'sub_fetches', 'once_hash', 'once_expires', 'once_uses', 'sub_token', 'once_token', 'once_multi', 'schedule',
-             'owner_id', 'routing', 'routing_nets', 'shared_at', 'shared_note', 'share_ok', 'sub_device', 'sub_other_at', 'sub_other_addr',
-             'used_rx_bytes', 'used_tx_bytes', 'monitor', 'monitor_saved')
+             'owner_id', 'routing', 'routing_nets', 'shared_at', 'shared_note', 'share_ok', 'sub_device', 'sub_other_at', 'sub_other_addr', 'sub_about', 'sub_bound_at', 'sub_other_about',
+             'used_rx_bytes', 'used_tx_bytes', 'monitor', 'monitor_saved', 'dns_mode')
 
 
 def client_export_row(con):
@@ -6386,6 +6448,9 @@ def monitor_result(previous, sample, options, now):
     count = (previous.get('count',0) if same else 0)+1
     first = previous.get('first',now) if same else now
     state.update(sample,status=status,cause=cause,count=count,first=first)
+    # The last three answered checks: the panel chooses the colour by their mean. An outage or a gap starts them anew.
+    fresh = now-previous.get('at',0)<=options['interval']*1.6
+    state['recent'] = [] if sample['avg'] is None else ((previous.get('recent') or []) if fresh else [])[-2:]+[[sample['avg'],sample['loss']]]
     event = None
     if status=='ok':
         if alarm and count>=options.get('restore',1):
@@ -6410,7 +6475,7 @@ def monitor_record(con,p,address,state,event,options,now,handshake):
                     (state['first'],'restored' if event=='mon_back' else 'changed',key,address))
     if event!='mon_back' and not con.execute(
             'SELECT 1 FROM monitor_incidents WHERE peer=? AND target=? AND finish IS NULL',(key,address)).fetchone():
-        snapshot = dict(state,handshake=handshake,threshold=options.get(kind),interval=options['interval'])
+        snapshot = dict({k:v for k,v in state.items() if k!='recent'},handshake=handshake,threshold=options.get(kind),interval=options['interval'])
         con.execute('INSERT INTO monitor_incidents(peer,target,kind,start,confirmed,snapshot) VALUES(?,?,?,?,?,?)',
                     (key,address,kind,state['since'],now,json.dumps(snapshot)))
 
@@ -7378,10 +7443,10 @@ def main():
     if len(sys.argv) != 2 or sys.argv[1] not in ('init','status','list','add','download','enable','disable','delete','delete-batch','client-network','client-extra','client-policy','settings','sample','history','add-batch','sessions',
                                                     'client-rename','client-rekey','client-batch','client-invite','invite-redeem',
                                                     'sub-token','sub-fetch','rotate','rotate-schedule','mask-apply','probe',
-                                                    'client-export','client-import','client-adopt','watch-set','owner-sync','import-batch','client-history','analytics','history-clean','access-live','access-apply','insight','world',
+                                                    'client-export','client-import','client-adopt','watch-set','owner-sync','group-move','import-batch','client-history','analytics','history-clean','access-live','access-apply','insight','world',
                                                     'once-link','once-fetch','db-maintain','metrics',
                                                     'client-routing','routing-refresh','share-set','routing-check',
-                                                    'routing-templates','routing-batch','routing-services','overview','reserve-ips','monitor-set','client-check','client-mtu','client-network-preview','server-file'):
+                                                    'routing-templates','routing-batch','routing-services','overview','reserve-ips','monitor-set','client-check','client-dns','client-mtu','client-network-preview','server-file'):
         raise ValueError('Неподдерживаемая команда')
     LOCK.parent.mkdir(parents=True, exist_ok=True)
     if sys.argv[1] in ('probe', 'client-mtu'):
@@ -7479,10 +7544,12 @@ def main():
                 elif op == 'watch-set': result = watch_set(con)
                 elif op == 'share-set': result = share_set(con)
                 elif op == 'client-policy': result = client_policy_update(con)
+                elif op == 'client-dns': result = client_dns(con)
                 elif op == 'sample':
                     request = read_json()
                     blocked = request.get('owners_blocked')
                     result = sample_usage(con, owners_blocked=blocked if isinstance(blocked, dict) else None)
+                elif op == 'group-move': result = group_move(con)
                 elif op == 'owner-sync': result = owner_sync(con)
                 elif op == 'import-batch': result = import_batch(con)
                 elif op == 'history': result = traffic_history(con,read_json())

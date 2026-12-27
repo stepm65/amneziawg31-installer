@@ -496,6 +496,10 @@ const awgChart = {
     setInterval(tick, 1000);
   }
   byId('refresh-page')?.addEventListener('click', () => window.location.reload());
+  // 1.26: while the DNS service gets ready its page looks again by itself, unless somebody is filling in a form.
+  if (document.querySelector('[data-dns-wait]')) {
+    setInterval(() => { if (!document.hidden && !document.activeElement?.closest('.dns-form') && !document.querySelector('dialog[open]')) window.location.reload(); }, 5000);
+  }
   const attachCalendar = (button) => {
     const field = byId(button.dataset.expiryOpen);
     const calendar = byId(button.getAttribute('aria-controls'));
@@ -4225,4 +4229,95 @@ for (const form of document.querySelectorAll('form[data-auto]')) form.addEventLi
       if (!document.hidden && Date.now() - asked > 300000 && !foot.querySelector('.sidebar-update')) { tries = 0; ask(); }
     });
   }
+}
+
+// 1.26: search over the whole panel. Ctrl+K works in any keyboard layout, and so does a word typed in the wrong one.
+{
+  const box = document.getElementById('finder');
+  if (box) {
+    const input = box.querySelector('.finder-input'), list = box.querySelector('.finder-list'), none = box.querySelector('.finder-none');
+    const latin = "qwertyuiop[]asdfghjkl;'zxcvbnm,.`", cyrillic = 'йцукенгшщзхъфывапролджэячсмитьбюё';
+    const swap = (text) => [...text].map((c) => { const a = latin.indexOf(c), b = cyrillic.indexOf(c); return a >= 0 ? cyrillic[a] : b >= 0 ? latin[b] : c; }).join('');
+    const plain = (text) => text.toLowerCase().replaceAll('ё', 'е');
+    let items = null, current = 0;
+    const find = (query) => {
+      const words = plain(query).split(/\s+/).filter(Boolean);
+      const scored = [];
+      for (const [order, item] of items.entries()) {
+        let score = 0;
+        for (const word of words) {
+          const one = item.title.startsWith(word) ? 4 : item.title.includes(' ' + word) ? 3 : item.title.includes(word) ? 2 : item.rest.includes(word) ? 1 + 1 / (2 + item.rest.indexOf(word)) : 0;     // what a page is mostly about stands first
+          if (!one) { score = -1; break; }
+          score += one;
+        }
+        if (score > 0 && item.title === words.join(' ')) score += 10;
+        if (score >= 0) scored.push([score, order, item]);
+      }
+      return scored.sort((a, b) => b[0] - a[0] || a[1] - b[1]).map((x) => x[2]);
+    };
+    const mark = (n) => {
+      const rows = [...list.children];
+      if (!rows.length) { input.removeAttribute('aria-activedescendant'); return; }
+      current = (n + rows.length) % rows.length;
+      rows.forEach((row, i) => row.setAttribute('aria-selected', String(i === current)));
+      input.setAttribute('aria-activedescendant', rows[current].id);
+      rows[current].scrollIntoView({ block: 'nearest' });
+    };
+    const show = () => {
+      if (!items) return;
+      const query = input.value.trim();
+      let found = find(query);
+      if (!found.length && query) found = find(swap(query.toLowerCase()));
+      list.replaceChildren(...found.slice(0, query ? 30 : 8).map((item, i) => {
+        const row = document.createElement('li'), link = document.createElement('a'), name = document.createElement('b'), note = document.createElement('span');
+        row.id = 'finder-' + i; row.setAttribute('role', 'option');
+        link.href = item.u; link.tabIndex = -1; name.textContent = item.t; note.textContent = item.n;
+        link.append(name, note); row.append(link);
+        return row;
+      }));
+      none.hidden = found.length > 0; none.textContent = box.dataset.none;
+      mark(0);
+    };
+    const open = async () => {
+      if (box.open) { input.select(); return; }
+      if (document.querySelector('dialog[open]')) return;
+      box.showModal(); input.value = ''; input.focus();
+      if (items) { show(); return; }
+      try {
+        const reply = await fetch(box.dataset.url, { cache: 'no-store', credentials: 'same-origin' });
+        if (reply.status === 401) { window.location.reload(); return; }
+        if (!reply.ok) throw new Error(String(reply.status));
+        items = (await reply.json()).items.map((item) => ({ ...item, title: plain(item.t), rest: plain(item.w + ' ' + item.n) }));
+        show();
+      } catch { none.hidden = false; none.textContent = box.dataset.fail; }
+    };
+    document.querySelector('[data-finder]').addEventListener('click', open);
+    box.querySelector('[data-finder-close]').addEventListener('click', () => box.close());
+    box.addEventListener('click', (event) => { if (event.target === box || event.target.closest('a')) box.close(); });
+    document.addEventListener('keydown', (event) => {
+      if ((event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && (event.code === 'KeyK' || event.key.toLowerCase() === 'k')) { event.preventDefault(); open(); }
+    });
+    input.addEventListener('input', show);
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'ArrowDown') { event.preventDefault(); mark(current + 1); }
+      else if (event.key === 'ArrowUp') { event.preventDefault(); mark(current - 1); }
+      else if (event.key === 'Escape') { event.preventDefault(); box.close(); }          // a search field would only clear itself
+      else if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); list.children[current]?.querySelector('a').click(); }
+    });
+    list.addEventListener('pointermove', (event) => { const row = event.target.closest('li'); if (row && row.getAttribute('aria-selected') !== 'true') mark([...list.children].indexOf(row)); });
+  }
+}
+
+// 1.26: the group of a client: a name field appears for "New group…"; on the groups page a long list of clients is searched.
+for (const box of document.querySelectorAll('[data-group-pick]')) {
+  const pick = box.querySelector('select'), fresh = box.querySelector('.group-new'), input = fresh.querySelector('input');
+  const show = () => { fresh.hidden = pick.value !== '+'; input.required = !fresh.hidden; input.disabled = fresh.hidden; };
+  pick.addEventListener('change', () => { show(); if (!fresh.hidden) input.focus(); });
+  pick.form?.addEventListener('reset', () => setTimeout(show));
+  show();
+}
+for (const search of document.querySelectorAll('[data-group-search]')) {
+  const rows = [...search.closest('form').querySelectorAll('.group-members label')];
+  search.addEventListener('input', () => { const text = search.value.trim().toLowerCase(); for (const row of rows) row.hidden = !row.dataset.text.includes(text); });
+  search.addEventListener('keydown', (event) => { if (event.key === 'Enter') event.preventDefault(); });
 }

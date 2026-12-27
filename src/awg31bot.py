@@ -57,7 +57,7 @@ EVENTS = {
     'server_state': 'server', 'module': 'server', 'kernel': 'server', 'panel': 'server',
     'client_auto': 'clients', 'client_expiring': 'clients', 'client_quota': 'clients',
     'login': 'security', 'login_failed': 'security', 'password': 'security', 'owner_export': 'security',
-    'totp_recovery': 'security', 'invite': 'clients', 'owner_limit': 'clients', 'shared': 'clients', 'update': 'server', 'rotation': 'server', 'blocking': 'server',
+    'totp_recovery': 'security', 'invite': 'clients', 'owner_limit': 'clients', 'shared': 'clients', 'update': 'server', 'rotation': 'server', 'blocking': 'server', 'dns': 'server',
     'backup_created': 'backups', 'backup_failed': 'backups', 'upload_failed': 'backups', 'verify_failed': 'backups',
     'cpu': 'system', 'memory': 'system', 'disk': 'system',
     'allow_missing': 'ports', 'udp_diff': 'ports', 'fw_undo': 'ports',
@@ -305,6 +305,8 @@ TEXT = {
         'n_silent': ('🚫 Клиенты пропали все сразу: {target}. Возможно, порт или протокол заблокирован. '
                      'Проверьте входящие пакеты (📡 в меню сервера) или смените порт (🔀).'),
         'n_back': '✅ Клиенты снова подключаются: {target}.',
+        'n_dns_failed': '🛡 Блокировка рекламы через DNS не работает: {target}. Интернет у клиентов есть: они спрашивают свой обычный DNS. Подробности в панели: сервер → DNS.',
+        'n_dns_back': '✅ Блокировка рекламы через DNS снова работает: {target}.',
         'n_shared': ('👥 Похоже, одним конфигом <b>{name}</b> пользуются несколько устройств: за 15 минут адрес '
                      'несколько раз перескакивал между {networks} сетями. {action}'),
         'shared_notify': 'Клиент работает, отметка видна в панели.',
@@ -489,6 +491,8 @@ TEXT = {
         'n_silent': ('🚫 All clients vanished at once: {target}. The port or protocol may be blocked. '
                      'Check incoming packets (📡 in the server menu) or change the port (🔀).'),
         'n_back': '✅ Clients connect again: {target}.',
+        'n_dns_failed': '🛡 Blocking ads through DNS does not work: {target}. The clients are online: they ask their usual DNS. Details in the panel: server → DNS.',
+        'n_dns_back': '✅ Blocking ads through DNS works again: {target}.',
         'n_shared': ('👥 The configuration <b>{name}</b> seems to be used on several devices: within 15 minutes its address '
                      'jumped back and forth between {networks} networks. {action}'),
         'shared_notify': 'The client still works; the panel shows the mark.',
@@ -1997,6 +2001,8 @@ class Bot:
                 self.notify(self.t(key, target=target or '?'))
             elif event in ('server_silent', 'server_back') and self.on('blocking'):
                 self.notify(self.t('n_silent' if event == 'server_silent' else 'n_back', target=html.escape(target)))
+            elif event in ('dns_failed', 'dns_back') and self.on('dns'):
+                self.notify(self.t('n_' + event, target=html.escape(target)))
             elif event == 'config_shared':
                 self.config_shared(target)
             elif event == 'subscription_other_device' and self.on('shared'):
