@@ -115,7 +115,11 @@ def client_path(request, peer, state, t, delay, up, level='', tip=''):
     rule = (routing_rule(peer.get('routing')) or {}).get('mode')
     last = (t('path_net'), t('path_net_some' if rule else 'path_net_all')) if full else (t('path_vpn'), t('path_vpn_only'))
     points = [(name, peer.get('ip', '')), (server, t('path_your')), last]
-    def clip(text, n): return text if len(text) <= n else text[:n - 1] + '…'
+    def fit(text, tall):
+        # A long name gets smaller letters, so that it stays inside the picture; only a very long one is cut.
+        most, big, room = (22, 22, 184) if tall else (30, 25, 286)
+        text = text if len(text) <= most else text[:most - 1] + '…'
+        return text, min(big, int(room / (max(1, len(text)) * .6)))
     def draw(tall):
         at = [(80, 60), (80, 245), (80, 430)] if tall else [(150, 130), (664, 130), (1178, 130)]
         (x0, y0), (x1, y1), (x2, y2) = at
@@ -126,7 +130,8 @@ def client_path(request, peer, state, t, delay, up, level='', tip=''):
             r = (62 if i == 1 else 46) if tall else (84 if i == 1 else 62)
             parts.append(f'<circle class="path-node{" is-client" if not i and up else ""}" cx="{x}" cy="{y}" r="{r}"/>')
             tx, ty, anchor = (x + 86, y - 2, 'start') if tall else (x, y + r + 34, 'middle')
-            parts.append(f'<text x="{tx}" y="{ty}" text-anchor="{anchor}" font-size="{22 if tall else 25}" class="path-name">{h(clip(points[i][0], 17 if tall else 26))}</text>'
+            word, size = fit(points[i][0], tall)
+            parts.append(f'<text x="{tx}" y="{ty}" text-anchor="{anchor}" font-size="{size}" class="path-name">{h(word)}</text>'
                          f'<text x="{tx}" y="{ty + 25}" text-anchor="{anchor}" font-size="{16 if tall else 17}" class="net-soft">{h(points[i][1])}</text>')
         parts.append(f'<text x="{x1}" y="{y1 + 4}" text-anchor="middle" class="path-rate" font-size="{27 if tall else 36}" data-path-rate>—</text>'
                      f'<text x="{x1}" y="{y1 + (24 if tall else 30)}" text-anchor="middle" class="net-soft" font-size="{14 if tall else 16}" data-path-unit>{h(t("unit_kbit"))}</text>')

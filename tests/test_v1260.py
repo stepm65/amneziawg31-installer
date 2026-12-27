@@ -3,6 +3,8 @@ import html
 import json
 import re
 import time
+import types
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import pytest
@@ -528,3 +530,21 @@ def test_every_maintenance_tab_has_its_own_heading(ui, monkeypatch):  # noqa: F8
     for tab, title in dict(system='Health', backups='Backups', security='Access', telegram='Telegram', logs='Logs', update='Update').items():
         page = http.get('/maintenance?tab=' + tab).text
         assert re.search(r'<h1[^>]*>([^<]*)</h1>', page).group(1) == title, tab
+
+
+def test_a_long_name_stays_inside_the_picture_of_a_client(ui):  # noqa: F811
+    app, client, _ = ui
+    request = types.SimpleNamespace(query_params={}, path_params={'interface': 'awg0'}, state=types.SimpleNamespace(server='awg0'), cookies={}, url=types.SimpleNamespace(path='/servers/awg0/clients/x'))
+    def sizes(name):
+        page = app.client_path(request, dict(name=name, ip='10.0.0.2'), {}, lambda key: app.tr('en', key), '', True)
+        return [(int(size), word) for size, word in re.findall(r'font-size="(\d+)" class="path-name">([^<]*)<', page)][::3]
+    assert sizes('phone') == [(25, 'phone'), (22, 'phone')]
+    for name in ('warehouse-router', 'a' * 24, 'w' * 32):
+        (wide, first), (tall, second) = sizes(name)
+        assert wide * len(first) * .6 <= 286 and tall * len(second) * .6 <= 184 and tall >= 13, (name, wide, tall)
+    assert sizes('warehouse-router')[1][1] == 'warehouse-router' and sizes('w' * 32)[1][1].endswith('…')
+
+
+def test_the_styles_of_the_former_side_menu_are_gone():
+    css = ''.join((Path(__file__).resolve().parents[1] / 'src' / name).read_text(encoding='utf-8') for name in ('md3.css', 'panel.css'))
+    assert not re.search(r'\.(sidebar|sidebar-navigation|sidebar-header|nav-collapsed|nav-open|nav-scrim|side-footer|cp-rail)(?![\w-])', css)
