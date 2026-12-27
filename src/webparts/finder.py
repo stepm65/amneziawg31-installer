@@ -31,6 +31,7 @@ def finder_items(request):
         """A thing of the panel itself: found by its name and words in both languages."""
         add(t(key), note, url, *(TEXT[code].get(k, '') for code in TEXT for k in (key, *words)))
     named('nav_overview', '', '/', 'fd_w_load')
+    named('home_tree', t('nav_overview'), '/?view=network')
     named('all_servers', '', '/servers')
     if admin: named('nav_monitoring', '', '/monitor')
     try: servers = [s for s in server_list() if SERVER_RE.fullmatch(s.get('interface', ''))]

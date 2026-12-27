@@ -4321,3 +4321,260 @@ for (const search of document.querySelectorAll('[data-group-search]')) {
   search.addEventListener('input', () => { const text = search.value.trim().toLowerCase(); for (const row of rows) row.hidden = !row.dataset.text.includes(text); });
   search.addEventListener('keydown', (event) => { if (event.key === 'Enter') event.preventDefault(); });
 }
+
+// 1.26: a speed with the unit that suits it: ["1,4", "Кбит/с"], ["9,6", "Мбит/с"]. A ping is about 1 Kbit/s and must be seen.
+// like: the speed whose unit is taken, for numbers that stand together.
+function awgSpeed(mbit, words, like = mbit) {
+  const [scale, unit] = like >= 1000 ? [.001, words.gbit] : like >= 1 ? [1, words.mbit] : [1000, words.kbit], value = mbit * scale;
+  return [value.toLocaleString(document.documentElement.lang === 'ru' ? 'ru' : 'en', { maximumFractionDigits: value < 100 && value >= .05 ? 1 : 0 }), unit];
+}
+// How fast the light runs along a line; it stands still only when nothing passes.
+const awgPace = (mbit) => mbit < .00005 ? 0 : mbit < 1 ? 1 : mbit < 5 ? 2 : mbit < 25 ? 3 : 4;
+
+// 1.26: the network as a tree. The machine is in the middle with its load as three rings, the servers are around it,
+// the clients at the ends. Width, size and speed show the traffic between two readings; nothing here is made up.
+{
+  const box = document.getElementById('net-tree');
+  if (box) {
+    const NS = 'http://www.w3.org/2000/svg', words = box.dataset;
+    const narrow = matchMedia('(max-width:760px)'), calm = matchMedia('(prefers-reduced-motion:reduce)');
+    const svg = document.createElementNS(NS, 'svg');
+    svg.setAttribute('role', 'group'); svg.setAttribute('aria-label', words.label);
+    box.prepend(svg);
+    const lost = box.querySelector('.net-lost');
+    const el = (name, attrs = {}, parent = svg, text = '') => {
+      const node = document.createElementNS(NS, name);
+      for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+      if (text !== '') node.textContent = text;
+      parent.append(node);
+      return node;
+    };
+    const tone = (name) => 'tone-' + (Number(name.replace(/\D/g, '')) || 0) % 6;
+    const speed = (mbit, like) => awgSpeed(mbit, words, like);
+    const thick = (mbit) => 2 + Math.min(16, 3.2 * Math.log2(1 + mbit));
+    const size = (mbit) => 9 + Math.min(27, 6 * Math.log2(1 + mbit));
+    const cut = (name, length) => name.length > length ? name.slice(0, length - 1) + '…' : name;
+    let before = null, data = null, drawn = '', parts = null, picked = {}, pickedAt = 0, misses = 0, busy = false;
+
+    const sum = (items, key) => items.reduce((all, item) => all + item[key], 0);
+
+    // Traffic of every client and server between this reading and the one before it, in Mbit/s.
+    function rates(next) {
+      const now = performance.now() / 1000, seconds = before ? now - before.at : 0, count = new Map();
+      for (const s of next.instances) for (const [name, rx, tx] of s.list || []) count.set(s.interface + '/' + name, [rx, tx]);
+      const rate = (key, way) => {
+        const old = before?.count.get(key)?.[way], value = count.get(key)[way];
+        return seconds > .5 && old !== undefined && value >= old ? (value - old) * 8 / seconds / 1e6 : 0;
+      };
+      const servers = next.instances.map((s) => {
+        const clients = (s.list || []).map(([name, , , state]) => ({ name, state: s.running ? state : Math.min(state, 1), rx: rate(s.interface + '/' + name, 0), tx: rate(s.interface + '/' + name, 1) }));
+        for (const c of clients) c.rate = c.rx + c.tx;
+        return { name: s.interface, up: s.running, clients, rate: sum(clients, 'rate'), rx: sum(clients, 'rx'), tx: sum(clients, 'tx') };
+      });
+      let cpu = data?.cpu ?? null;
+      if (before && next.cpu_total > before.cpu_total) cpu = 100 * (1 - (next.cpu_idle - before.cpu_idle) / (next.cpu_total - before.cpu_total));
+      const share = (total, free) => total > 0 && Number.isFinite(free) ? 100 * (1 - free / total) : null;
+      before = { at: now, count, cpu_total: next.cpu_total, cpu_idle: next.cpu_idle };
+      return { servers, cpu, ram: share(next.mem_total, next.mem_available), disk: share(next.disk_total, next.disk_free) };
+    }
+
+    // Who is drawn by name. The choice stays for half a minute, so that the branches do not jump with every reading.
+    function choose(room) {
+      const at = performance.now(), renew = at - pickedAt > 30000;
+      for (const s of data.servers) {
+        const alive = new Map(s.clients.map((c) => [c.name, c]));
+        const kept = picked[s.name];
+        const missed = kept && s.clients.some((c) => c.state === 2 && c.rate > 1 && !kept.includes(c.name));
+        if (!kept || renew || missed || kept.length !== Math.min(room, s.clients.length) || kept.some((n) => !alive.has(n)))
+          picked[s.name] = [...s.clients].sort((a, b) => b.state - a.state || b.rate - a.rate).slice(0, room).map((c) => c.name)
+            .sort((a, b) => s.clients.findIndex((c) => c.name === a) - s.clients.findIndex((c) => c.name === b));
+      }
+      if (renew) pickedAt = at;
+    }
+    function ends(s, room) {
+      const shown = picked[s.name].map((name) => s.clients.find((c) => c.name === name)), rest = s.clients.filter((c) => !picked[s.name].includes(c.name));
+      if (rest.length === 1) return [...shown, rest[0]];
+      return rest.length ? [...shown, { more: rest.length, state: Math.max(...rest.map((c) => c.state)), rate: sum(rest, 'rate') }] : shown;
+    }
+
+    const url = (s, c) => c && !c.more ? `/servers/${s.name}/clients/${encodeURIComponent(c.name)}` : `/servers/${s.name}/${c ? 'clients' : 'overview'}`;
+    function branch(path, d) {
+      const g = el('g', { class: 'net-line' }, path);
+      return { g, band: el('path', { d, class: 'net-band' }, g), run: el('path', { d, class: 'net-run' }, g) };
+    }
+    function flow(line, mbit, on, most = 18) {
+      line.g.classList.toggle('is-off', !on);
+      line.band.setAttribute('stroke-width', on ? Math.min(most, thick(mbit)).toFixed(1) : 3);
+      const p = String(on ? awgPace(mbit) : 0);
+      if (line.run.dataset.pace !== p) line.run.dataset.pace = p;
+    }
+    function rings(cx, cy, scale) {
+      const g = el('g', { class: 'net-host', transform: `translate(${cx} ${cy}) scale(${scale})` });
+      const link = el('a', { href: '/', 'aria-label': [words.cpu, words.ram, words.disk].join(', ') }, g);
+      const result = {};
+      ['cpu', 'ram', 'disk'].forEach((key, i) => {
+        const r = 176 - i * 38, d = `M0 ${-r}A${r} ${r} 0 1 1 ${-r} 0`, length = 1.5 * Math.PI * r;
+        el('path', { d, class: 'net-track' }, link);
+        const arc = el('path', { d, class: 'net-arc', 'stroke-dasharray': `0 ${length + 60}` }, link);
+        const label = el('text', { x: -24, y: 8 - r, 'text-anchor': 'end', class: 'net-soft', 'font-size': 17 }, link, words[key] + ' ');
+        const value = el('tspan', { class: 'net-value', dx: 8 }, label, '—');
+        result[key] = { arc, value, length };
+      });
+      result.total = el('text', { y: 12, 'text-anchor': 'middle', class: 'net-total' }, link, '0');
+      result.unit = el('text', { y: 36, 'text-anchor': 'middle', class: 'net-soft', 'font-size': 16 }, link, words.kbit);
+      result.ways = el('text', { y: 60, 'text-anchor': 'middle', class: 'net-soft', 'font-size': 15 }, link);
+      return result;
+    }
+    function clientNode(layer, s, c, x, y, side, limit, small) {
+      const a = el('a', { href: url(s, c), class: 'net-client' }, layer);
+      const full = c.more ? words.more.replace('{n}', c.more) : c.name;
+      el('title', {}, a, full);
+      const dot = el('circle', { cx: x, cy: y, r: 9 }, a);
+      const label = el('text', { y: y + 6, 'text-anchor': side < 0 ? 'end' : 'start', 'font-size': 17 }, a, cut(full, limit));
+      const rate = el('text', { y: y + 24, 'text-anchor': side < 0 ? 'end' : 'start', class: 'net-soft', 'font-size': 14 }, a);
+      return { a, dot, label, rate, x, y, side, small };
+    }
+    function serverNode(layer, s, x, y, r, rated) {
+      const a = el('a', { href: url(s), class: 'net-server' }, layer);
+      el('circle', { cx: x, cy: y, r }, a);
+      el('text', { x, y: y + (rated ? 1 : r / 6), 'text-anchor': 'middle', 'font-size': r / 2 }, a, s.name);
+      return rated ? el('text', { x, y: y + r * .42, 'text-anchor': 'middle', class: 'net-soft', 'font-size': r * .26 }, a) : null;
+    }
+    const spots = new Map();
+    function place(s, x, y) { spots.set(s.name, [x, y]); }                  // the button under a stopped server
+    function buttons() {
+      const matrix = svg.getScreenCTM(), frame = box.getBoundingClientRect();
+      for (const s of data?.servers || []) {
+        const form = box.querySelector(`[data-tree-start="${s.name}"]`), spot = spots.get(s.name);
+        if (!form || !spot || !matrix) continue;
+        form.hidden = s.up;
+        const at = new DOMPoint(...spot).matrixTransform(matrix);
+        form.style.left = `${at.x - frame.left}px`; form.style.top = `${at.y - frame.top}px`;
+      }
+    }
+    new ResizeObserver(buttons).observe(box);
+
+    function wide(room) {
+      const n = data.servers.length, alone = n === 1, rows = Math.ceil(n / 2), step = rows > 2 ? 290 : 350;
+      const crowd = alone && ends(data.servers[0], room).length > 5, H = Math.max(crowd ? 560 : 480, rows * step + 40), cx = alone ? 520 : 720, cy = H / 2 + 4, lines = el('g'), nodes = el('g');
+      svg.setAttribute('viewBox', alone ? `100 0 1240 ${H}` : `40 0 1360 ${H}`);        // the names on the left stay inside the frame
+      svg.classList.toggle('is-long', rows > 2);
+      const result = { servers: [], host: null };
+      data.servers.forEach((s, i) => {
+        const side = alone || i % 2 ? 1 : -1, inSide = alone ? 1 : side > 0 ? Math.floor(n / 2) : Math.ceil(n / 2), row = alone ? 0 : Math.floor(i / 2);
+        const x = alone ? crowd ? 920 : 950 : cx + side * 350, y = H / 2 + (row - (inSide - 1) / 2) * step;
+        // The upper left quarter of the rings holds their names, so the branches to the left start below it.
+        const spread = inSide === 1 ? .2 : side < 0 ? .12 + .62 * row / (inSide - 1) : -.55 + 1.1 * row / (inSide - 1);
+        const ex = cx + side * 196 * Math.cos(spread), ey = cy + 196 * Math.sin(spread), mx = (x + ex) / 2;
+        const g = el('g', { class: `${tone(s.name)}${s.up ? '' : ' is-down'}` }, lines), top = el('g', { class: g.getAttribute('class') }, nodes);
+        const trunk = branch(g, `M${ex} ${ey}C${mx} ${ey} ${mx} ${y} ${x} ${y}`);
+        const list = ends(s, room), fan = Math.min(crowd ? 2.4 : 2.2, .56 * (list.length - 1)), R = crowd ? 240 : step > 300 ? 165 : 130;
+        const clients = list.map((c, j) => {
+          const angle = list.length > 1 ? (j / (list.length - 1) - .5) * fan : 0;
+          const px = x + side * Math.cos(angle) * R, py = y + Math.sin(angle) * R * .94;
+          return { line: branch(g, `M${x} ${y}L${px} ${py}`), node: clientNode(top, s, c, px, py, side, 15) };
+        });
+        const said = serverNode(top, s, x, y, 42, !alone && s.up);
+        place(s, x - side * 62, y + 54);
+        result.servers.push({ trunk, clients, said });
+      });
+      result.host = rings(cx, cy, 1);
+      return result;
+    }
+    function tall(room) {                                                    // a phone: the tree grows downwards
+      const lines = el('g'), nodes = el('g'), result = { servers: [], host: null }, n = data.servers.length, gap = Math.min(10, 40 / n);
+      let Y = 392;
+      const at = data.servers.map((s) => {
+        const list = ends(s, room), h = Math.max(list.length * 48, s.up ? 92 : 160), y = Y + h / 2;
+        Y += h + 24;
+        return { list, y };
+      });
+      data.servers.forEach((s, i) => {
+        const { list, y } = at[i], k = n - 1 - i, x = 12 + k * gap, turn = .1 + k * Math.min(.13, .5 / n), sx = 215 - 164 * Math.cos(turn), sy = 190 + 164 * Math.sin(turn);
+        const g = el('g', { class: `${tone(s.name)}${s.up ? '' : ' is-down'}` }, lines), top = el('g', { class: g.getAttribute('class') }, nodes);
+        const trunk = branch(g, `M${sx} ${sy}Q${x} ${sy} ${x} ${sy + 44}V${y - 26}Q${x} ${y} 68 ${y}`);
+        const clients = list.map((c, j) => {
+          const py = y + (j - (list.length - 1) / 2) * 48;
+          return { line: branch(g, `M116 ${y}C170 ${y} 160 ${py} 226 ${py}`), node: clientNode(top, s, c, 226, py, 1, 14, true) };
+        });
+        serverNode(top, s, 100, y, 32);
+        place(s, 100, y + 42);
+        result.servers.push({ trunk, clients });
+      });
+      svg.setAttribute('viewBox', `0 0 390 ${Y}`);
+      result.host = rings(215, 190, .86);
+      return result;
+    }
+
+    function draw() {
+      const n = data.servers.length, phone = narrow.matches, room = phone ? 4 : n === 1 ? 7 : n > 4 ? 3 : 4;
+      if (!n) return;
+      choose(room);
+      const lists = data.servers.map((s) => ends(s, room));
+      const shape = JSON.stringify([phone, data.servers.map((s, i) => [s.name, s.up, lists[i].map((c) => c.more ? 0 : c.name)])]);
+      if (shape !== drawn) {
+        const focus = svg.contains(document.activeElement) ? document.activeElement.getAttribute('href') : '';
+        svg.replaceChildren();
+        parts = phone ? tall(room) : wide(room);
+        buttons();
+        drawn = shape;
+        if (focus) [...svg.querySelectorAll('a')].find((a) => a.getAttribute('href') === focus)?.focus();
+      }
+      data.servers.forEach((s, i) => {
+        const part = parts.servers[i];
+        if (part.said) part.said.textContent = speed(s.rate).join(' ');
+        if (part.trunk) flow(part.trunk, s.rate, s.up, phone ? 7 : 18);
+        lists[i].forEach((c, j) => {
+          const { line, node } = part.clients[j], on = c.state === 2;
+          flow(line, c.rate, on);
+          node.a.classList.toggle('is-off', !on);
+          const r = on ? size(c.rate) * (node.small ? .62 : 1) : 8, at = node.small ? node.x + 28 : node.x + node.side * (r + 12);
+          node.dot.setAttribute('r', r.toFixed(1));
+          node.label.setAttribute('x', at);
+          node.label.setAttribute('y', node.y + (on ? 0 : 6));
+          if (c.more) node.label.textContent = words.more.replace('{n}', c.more);
+          node.rate.setAttribute('x', at); node.rate.setAttribute('y', node.y + 19); node.rate.textContent = on ? speed(c.rate).join(' ') : '';
+        });
+      });
+      const all = sum(data.servers, 'rate'), [number, unit] = speed(all);
+      for (const key of ['cpu', 'ram', 'disk']) {
+        const ring = parts.host[key], value = data[key];
+        if (!Number.isFinite(value)) continue;
+        ring.value.textContent = `${Math.round(value)}%`;
+        ring.arc.setAttribute('stroke-dasharray', `${Math.max(.1, ring.length * Math.min(100, Math.max(0, value)) / 100).toFixed(1)} ${ring.length + 60}`);
+        ring.arc.dataset.level = ring.value.dataset.level = value >= 90 ? 'crit' : value >= 70 ? 'warn' : 'ok';
+      }
+      parts.host.total.textContent = number; parts.host.unit.textContent = unit;
+      parts.host.ways.textContent = `↓ ${speed(sum(data.servers, 'rx'), all)[0]}  ↑ ${speed(sum(data.servers, 'tx'), all)[0]}`;
+    }
+
+    async function read() {
+      if (busy || document.hidden) return;
+      busy = true;
+      try {
+        const reply = await fetch('/api/overview/telemetry?tree=1', { cache: 'no-store', credentials: 'same-origin' });
+        if (!reply.ok) throw Error(String(reply.status));
+        data = rates(await reply.json());
+        draw();
+        box.classList.add('is-live'); box.classList.remove('is-lost'); lost.textContent = ''; misses = 0;
+      } catch {
+        if (++misses >= 3 && !box.classList.contains('is-lost')) { box.classList.add('is-lost'); lost.textContent = words.lost; }
+      } finally { busy = false; }
+    }
+    read().then(() => setTimeout(read, 1500));
+    setInterval(read, 5000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) read(); });
+    narrow.addEventListener('change', () => { if (data) draw(); });
+    // A click goes towards the node before its page opens; the page opens all the same if the motion is not wanted.
+    svg.addEventListener('click', (event) => {
+      const link = event.target.closest('a');
+      if (!link || calm.matches || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      event.preventDefault();
+      const node = link.getBoundingClientRect(), frame = svg.getBoundingClientRect();
+      svg.style.transformOrigin = `${node.left + node.width / 2 - frame.left}px ${node.top + node.height / 2 - frame.top}px`;
+      svg.classList.add('is-leaving');
+      setTimeout(() => { location.href = link.getAttribute('href'); }, 240);
+    });
+    window.addEventListener('pageshow', () => svg.classList.remove('is-leaving'));
+  }
+}

@@ -3,6 +3,7 @@ import html
 import json
 import re
 import time
+from urllib.parse import urlsplit
 
 import pytest
 from fastapi.testclient import TestClient
@@ -135,3 +136,83 @@ def test_the_page_shows_the_router(ui, monkeypatch):  # noqa: F811
     assert all(x in page for x in ('Привязанное устройство', '&lt;i&gt;home', 'hAP ax3', '3F9A-12C4', '109.0.2.x')) and 'новый скрипт' not in page
     old = app.sub_device(dict(bound=True, device='3f9a12c4', about=dict(agent='curl/8.5.0')), t)
     assert 'дата неизвестна' in old and 'новый скрипт' in old and app.sub_device({}, t) == ''
+
+
+def test_the_overview_has_the_tree_as_its_second_view(fleet):  # noqa: F811
+    app, http, seen = fleet
+    page = http.get('/?view=network').text
+    assert 'id="net-tree"' in page and 'class="host-kpi"' not in page and 'style=' not in page
+    assert page.count('data-tree-start=') == 4                                    # shown by the script for a stopped server only
+    first = http.get('/').text                                                    # the load comes first, as it always did
+    assert first.count('class="host-kpi"') == 4 and 'id="net-tree"' not in first
+    assert re.search(r'<a class="server-tab active" href="/" aria-current=page>Load</a><a class="server-tab" href="/\?view=network">', first)
+    assert http.get('/?view=other').status_code == 404
+    seen['admin'] = False                                                         # a viewer sees the tree and has nothing to press
+    page = http.get('/?view=network').text
+    assert 'id="net-tree"' in page and 'action="/server/' not in page
+    old = app.ctl
+    app.ctl = lambda op, data=None: {'servers': []} if op == 'servers' else old(op, data)
+    page = http.get('/?view=network').text
+    assert 'id="net-tree"' not in page and 'infra-empty' in page
+
+
+def test_names_are_sent_for_the_tree_only_and_without_keys(fleet):  # noqa: F811
+    _, http, _ = fleet
+    plain, tree = http.get('/api/overview/telemetry').json(), http.get('/api/overview/telemetry?tree=1').json()
+    assert all('list' not in s for s in plain['instances'])
+    assert tree['instances'][0]['list'] == [['laptop', 1, 1, 2], ['office', 1, 1, 2]]
+    assert TestClient(fleet[0].app).get('/api/overview/telemetry?tree=1').status_code == 401
+
+
+@pytest.mark.parametrize('engine', ENGINES)
+def test_the_tree_shows_measured_traffic(fleet, engine):  # noqa: F811
+    sync = pytest.importorskip('playwright.sync_api')
+    app, _, _ = fleet
+    web = TestClient(app.app, base_url='http://localhost'); web.post('/login', data={'password': 'correct-test-password'}); web.cookies.set('awg31_lang', 'en')
+    reads, broken = [], []
+    many = [[f'phone-{i}', 0, 0, 1] for i in range(9)]
+    def answer(route):
+        if broken: return route.fulfill(status=503, body='')
+        reads.append(1); k = len(reads)
+        clients = {'awg0': [['tv', k * 10**7, 0, 2], ['evil<b>', 5, 5, 2]], 'awg1': many, 'awg2': [], 'awg3': [['guest', 0, 0, 2]]}
+        body = dict(cpu_total=1000 * k, cpu_idle=750 * k, mem_total=100, mem_available=20, disk_total=100, disk_free=5,
+                    instances=[dict(interface=n, running=n != 'awg3', clients=len(c), list=c) for n, c in clients.items()])
+        route.fulfill(content_type='application/json', body=json.dumps(body))
+    base = serve(web, [])
+    with sync.sync_playwright() as runtime:
+        browser = launch(runtime, engine)
+        try:
+            for width, height in ((1440, 900), (390, 844)):
+                reads.clear()
+                page = browser.new_page(viewport=dict(width=width, height=height)); errors = []
+                page.on('pageerror', lambda e: errors.append(str(e)))
+                page.on('console', lambda m: errors.append(m.text) if m.type == 'error' and '503' not in m.text else None)
+                page.route('http://localhost/**', lambda r: answer(r) if urlsplit(r.request.url).path == '/api/overview/telemetry' else base(r))
+                page.goto('http://localhost/?view=network')
+                page.wait_for_selector('.net-run:not([data-pace="0"])', state='attached')
+                assert page.locator('.net-total').text_content() != '0'
+                assert page.locator('.net-value').all_text_contents() == ['25%', '80%', '95%']
+                assert page.locator('.net-arc[data-level=crit]').count() == 1 and page.locator('.net-arc[data-level=warn]').count() == 1
+                assert page.locator('.net-client').count() == 2 + 5 + 0 + 1       # nine phones: four by name and one for the rest
+                assert '5 more' in page.locator('#net-tree svg').text_content() and 'evil<b>' in page.locator('#net-tree svg').text_content()
+                assert page.locator('.net-client[href="/servers/awg0/clients/tv"]').count() == 1
+                size = {n: float(page.locator(f'.net-client[href="/servers/awg0/clients/{n}"] circle').get_attribute('r')) for n in ('tv', 'evil%3Cb%3E')}
+                assert size['tv'] > size['evil%3Cb%3E']
+                assert page.locator('[data-tree-start=awg3] button').is_visible() and not page.locator('[data-tree-start=awg0] button').is_visible()
+                assert page.evaluate('document.documentElement.scrollWidth') <= width
+                frame = page.locator('.net-panel').bounding_box()
+                names = [x.bounding_box() for x in page.locator('.net-client text').all()]
+                outside = [b for b in names if b and b['width'] and not (frame['x'] <= b['x'] and b['x'] + b['width'] <= frame['x'] + frame['width'])]
+                assert not outside, (width, frame, outside)
+                page.locator('.net-server').nth(1).click()
+                page.wait_for_url('**/servers/awg1/overview')
+                assert not errors, errors
+                page.close()
+            broken.append(1)
+            page = browser.new_page(); page.route('http://localhost/**', lambda r: answer(r) if '/api/overview' in r.request.url else base(r))
+            page.goto('http://localhost/?view=network')
+            page.evaluate("for (let i = 0; i < 2; i++) setTimeout(() => document.dispatchEvent(new Event('visibilitychange')), 300 + i * 300)")
+            page.wait_for_selector('.net-tree.is-lost', timeout=15000)
+            assert 'No connection' in page.locator('.net-lost').inner_text() and page.locator('.net-list a').count() == 4
+        finally:
+            browser.close()

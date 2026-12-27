@@ -3664,5 +3664,17 @@
  "cp_dns": "Ads",
  "row_edit": "Change",
  "row_off": "Off",
- "dns_with": "Clients protected"
+ "dns_with": "Clients protected",
+ "home_load": "Load",
+ "home_tree": "Network",
+ "home_cpu": "CPU",
+ "home_ram": "Memory",
+ "home_disk": "Disk",
+ "home_more": "{n} more",
+ "home_lost": "No connection to the panel. The data is not updating.",
+ "home_tree_label": "Servers and clients, traffic now",
+ "home_down": "stopped",
+ "home_up": "running",
+ "home_start": "Start",
+ "home_empty": "No servers yet."
 }

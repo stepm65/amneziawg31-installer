@@ -69,7 +69,7 @@ def test_app_sidebar_sections_are_grouped_no_top_kernel(ui):
     assert 'id="server-picker"' not in html
     assert 'data-nav-key="maintenance"' in html
     assert 'aria-controls="app-sidebar"' in html
-    assert 'class="server-tabs"' not in html
+    assert html.count('class="server-tab') == 3                                   # the two views of the overview, no tabs of a server
     # Asset URLs carry a content hash, so they can never be stale again.
     assert re.search(r'/assets/panel\.js\?v=[0-9a-f]{12}"', html)
     assert re.search(r'/assets/md3\.css\?v=[0-9a-f]{12}"', html)

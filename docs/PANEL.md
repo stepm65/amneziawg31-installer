@@ -2,6 +2,17 @@
 
 **English** · [Русский](PANEL.ru.md) · ← [README](../README.md)
 
+## Overview: load and network
+
+**Overview** opens on the tab Load: the state of the machine and the graphs of every server. The tab **Network** (1.26) shows the same as a tree.
+
+![The network as a tree](screenshots/en-tree.png)
+
+- In the middle are the processor, memory, disk and the whole VPN speed, around them the servers, at the ends the clients.
+- The more traffic, the thicker the line and the larger the circle. The speed is in Mbit/s and is renewed every 5 seconds.
+- A client that is not connected is grey with a dotted line. A stopped server has a Start button (administrators only).
+- The most active clients of a server are shown by name, the others together as “N more”. A click opens the page of the server or the client.
+
 ## Network map and sites
 
 The network map has three tabs (since 1.18):

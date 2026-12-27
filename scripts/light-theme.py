@@ -61,6 +61,8 @@ TOKENS = {
     '--md-sys-color-on-surface-variant': '#4c545f', '--md-sys-color-outline': '#7a828d',
     '--md-sys-color-outline-variant': '#d6dae0', '--md-sys-color-primary-container': '#ffe2b8',
     '--md-sys-color-on-primary-container': '#4a2e00',
+    '--tone-0': '#e59a17', '--tone-1': '#3f74e0', '--tone-2': '#1d9a6c', '--tone-3': '#8a55c9', '--tone-4': '#1590aa',
+    '--tone-5': '#c9478f', '--track': '#dbe1e7', '--stopped': '#cf4227',
     '--shadow': '0 1px 3px rgba(20,24,30,.08)',
     '--md-sys-elevation-1': '0 1px 3px rgba(20,24,30,.10), 0 1px 2px rgba(20,24,30,.06)',
     '--md-sys-elevation-2': '0 3px 8px rgba(20,24,30,.12), 0 2px 4px rgba(20,24,30,.06)',

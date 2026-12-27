@@ -817,11 +817,13 @@ def _dashboard_plot(name, title, subtitle='', height=144, ru=True, toolbar=True)
 
 
 @app.get('/')
-def infrastructure_overview(request: Request):
+def infrastructure_overview(request: Request, view: str = ''):
     if not logged(request): return RedirectResponse('/login')
+    if view not in ('','network'): raise HTTPException(404)
     lang=lang_of(request);t=lambda k:tr(lang,k)
     ru=lang=='ru'
     servers=[x for x in server_list() if SERVER_RE.fullmatch(x.get('interface',''))]
+    if view=='network': return home_tree(request,servers,t)
     online=sum(bool(x.get('running')) for x in servers)
     total_clients=sum(int(x.get('clients',0)) for x in servers)
     tx_label='Отправлено' if ru else 'Sent'
@@ -949,7 +951,7 @@ def infrastructure_overview(request: Request):
          <a class="quiet-link" href="/servers">{'Управление серверами' if ru else 'Manage servers'}{icon('chevron-right',16)}</a></div>
        <div class="instance-dash-grid">{''.join(instance_cards)}</div>
        </div>'''
-    return page(t('global_overview'),content,request)
+    return page(t('global_overview'),home_tabs('load',t)+content,request)
 
 
 @app.post('/client')
