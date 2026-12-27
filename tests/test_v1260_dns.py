@@ -164,6 +164,18 @@ def test_the_day_in_numbers(home):
     with sqlite3.connect(home.path / 'dns/stats.sqlite3') as con: assert con.execute('SELECT DISTINCT domain FROM hits').fetchall() == [('x.example',)]
 
 
+def test_numbers_wait_for_a_busy_database(home, monkeypatch):
+    # SQLite 3.34 of Rocky Linux 9 wants the columns of a conflict named.
+    assert not re.search(r'ON CONFLICT +DO', (ROOT / 'src/awg31dns.py').read_text(encoding='utf-8'))
+    service, real = dns.Service(home.manager, home.admin), dns.flush
+    service.hits = {('awg0', '10.9.0.2', 'ads.example'): 2, 'awg0': 7}
+    def busy(*a): raise sqlite3.OperationalError('database is locked')
+    monkeypatch.setattr(dns, 'flush', busy)
+    with pytest.raises(sqlite3.OperationalError): service.save_stats()
+    monkeypatch.setattr(dns, 'flush', real); service.save_stats()
+    assert service.hits == {} and dns.day_stats('awg0', [])['asked'] == 7 and dns.day_stats('awg0', [])['blocked'] == 2
+
+
 def test_only_what_was_stopped_is_written_down(home):
     service = dns.Service(home.manager, home.admin)
     lines = ['[1] unbound[1:0] info: ads.example. always_nxdomain 10.9.0.2@4242 x.ads.example. A IN\n', f'[1] unbound[1:0] info: {dns.CANARY}. always_nxdomain 10.9.0.2@1 {dns.CANARY}. A IN\n',

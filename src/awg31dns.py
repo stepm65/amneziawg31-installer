@@ -484,9 +484,9 @@ def flush(hits, asked, now=None):
     hour = int(now or time.time()) // 3600
     with closing(stats_db()) as con, con:
         for (iface, ip, domain), n in hits.items():
-            con.execute('INSERT INTO hits VALUES (?,?,?,?,?) ON CONFLICT DO UPDATE SET n=n+excluded.n', (hour, iface, ip, domain, n))
+            con.execute('INSERT INTO hits VALUES (?,?,?,?,?) ON CONFLICT(hour,iface,ip,domain) DO UPDATE SET n=n+excluded.n', (hour, iface, ip, domain, n))
         for iface, n in asked.items():
-            con.execute('INSERT INTO asked VALUES (?,?,?) ON CONFLICT DO UPDATE SET n=n+excluded.n', (hour, iface, n))
+            con.execute('INSERT INTO asked VALUES (?,?,?) ON CONFLICT(hour,iface) DO UPDATE SET n=n+excluded.n', (hour, iface, n))
         con.execute('DELETE FROM hits WHERE hour<?', (hour - KEEP_HOURS,))
         con.execute('DELETE FROM asked WHERE hour<?', (hour - KEEP_HOURS,))
 
@@ -968,7 +968,11 @@ class Service:
     def save_stats(self):
         self.count_asked()
         with self.lock: taken, self.hits = self.hits, {}
-        flush({k: n for k, n in taken.items() if isinstance(k, tuple)}, {k: n for k, n in taken.items() if isinstance(k, str)})
+        try: flush({k: n for k, n in taken.items() if isinstance(k, tuple)}, {k: n for k, n in taken.items() if isinstance(k, str)})
+        except (OSError, sqlite3.Error):
+            with self.lock:                                  # the next turn writes them
+                for k, n in taken.items(): self.hits[k] = self.hits.get(k, 0) + n
+            raise
 
     def loop(self):
         while not self.stop.is_set():

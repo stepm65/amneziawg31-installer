@@ -1372,7 +1372,7 @@ echo "{\"kind\":\"block\",\"domains\":\"example.org\"}" | "$MGR" dns-rule >/dev/
 for _ in $(seq 20); do [[ "$(dnsask www.example.org)" == 3 ]] && break; sleep 1; done
 [[ "$(dnsask www.example.org)" == 3 && "$(dnsask "$ads")" == 3 ]] || fail 'a rule added by hand does not work'
 sleep 35
-echo '{"interface":"awg0"}' | "$MGR" dns-status | python3 -c 'import json,sys; s=json.load(sys.stdin); print(s["asked"], s["blocked"], s["top"]); assert s["blocked"] >= 3 and s["top"][0]["clients"] == ["dnscheck"], s'
+echo '{"interface":"awg0"}' | "$MGR" dns-status | python3 -c 'import json,sys; s=json.load(sys.stdin); print(s["asked"], s["blocked"], s["top"]); assert s["blocked"] >= 3 and s["top"][0]["clients"] == ["dnscheck"], s' || { journalctl -u awg31-dns -n 30 --no-pager; fail 'the numbers of the day are wrong'; }
 # Unbound that dies, a service that is killed: the client always has an answer.
 pkill -9 -x unbound; sleep 1
 [[ "$(dnsask example.com)" == 0 || "$(dnsask example.com)" == 0 ]] || fail 'no DNS after Unbound died'
