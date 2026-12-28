@@ -3516,7 +3516,7 @@ form:not(:has(.set-row[open]:not([hidden]))) > .set-foot {display:none}
 .lat-ok {color:var(--ok)} .lat-poor {color:#f4e04d} .lat-down {color:var(--crit)}
 text:is(.lat-ok,.lat-poor,.lat-down) {fill:currentColor}
 .net-line:is(.lat-ok,.lat-poor,.lat-down) :is(.net-band,.net-run) {stroke:currentColor}
-.lat-line {fill:none;stroke:currentColor;stroke-width:1.2;opacity:.85}
+.lat-line {fill:none;stroke:currentColor;stroke-width:1.2;opacity:.85} .lat-names {display:flex;flex-wrap:wrap;gap:4px 18px;font-size:14px}
 
 /* 1.26: DNS of the clients. */
 .dns-stop :is(.net-band,.net-run),.dns-share {stroke:var(--stopped)} .dns-share {fill:none;stroke-width:6} .net-tree .dns-ink {fill:var(--stopped)}

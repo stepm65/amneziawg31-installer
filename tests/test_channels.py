@@ -136,7 +136,15 @@ def test_the_helper_installs_builds_only_on_the_dev_channel(updater, monkeypatch
     for old in ('dev-57', 'dev-56', 'v0.15.0', 'dev-latest', 'dev-0', 'dev-58; id'):
         with pytest.raises(ValueError): start(old)
     assert start('dev-58') and start('v0.16.0')                                      # the release of a version follows its builds
+    back = lambda target: module.update_start({'password': PASSWORD, 'action': 'return', 'target': target})  # noqa: E731
+    monkeypatch.setattr(module, '_installed_version', lambda: '1.27.0')
+    with pytest.raises(ValueError, match='Going back'): back('v1.26.3')               # still on the dev channel
     module.update_check_set(dict(good, channel='stable'))
+    assert back('v1.26.3')['target'] == 'v1.26.3' and calls[-1][-2:] == ['return', 'v1.26.3']
+    for wrong in ('v1.25.0', 'v1.27.0', 'v1.28.0', 'dev-56', 'v1.26.3; id'):
+        with pytest.raises(ValueError): back(wrong)
+    (tmp / 'BUILD').unlink()
+    with pytest.raises(ValueError): back('v1.26.3')                                  # a release goes back by a snapshot only
     assert 'channel' not in json.loads(module.UPDATE_CHECK.read_text())
 
 
@@ -211,4 +219,10 @@ def test_the_channel_is_chosen_in_the_panel(panel, monkeypatch):  # noqa: F811
     page = client.get('/maintenance?tab=update').text
     assert 'Установлена последняя версия' in page and '/releases/tag/dev-build' in page
     save(channel='stable')
-    assert 'Установлена сборка dev-57, она новее последнего выпуска' in client.get('/maintenance?tab=update').text
+    page = client.get('/maintenance?tab=update').text
+    assert 'Установлена сборка dev-57, она новее последнего выпуска' in page and 'value="return"' not in page        # v1.25.0 knows no channels
+    monkeypatch.setattr(app, 'panel_version', lambda: '1.27.0'); app._latest['tag'] = 'v1.26.3'
+    page = client.get('/maintenance?tab=update').text
+    assert 'Вернуться на v1.26.3' in page and 'name="action" value="return"' in page and 'name="target" value="v1.26.3"' in page
+    client.post('/maintenance/update', data=dict(csrf=form['csrf'], action='return', target='v1.26.3', password='p'), follow_redirects=False)
+    assert calls[-1] == dict(action='return', target='v1.26.3', password='p')

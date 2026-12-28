@@ -1379,8 +1379,8 @@ if systemctl is-active --quiet unbound.service; then fail 'the DNS server of the
 kill -0 "$other" || fail 'the other DNS server was stopped'
 ss -Hlntup | grep unbound | awk '{print $5}' | grep -vE "^10\.|^172\.|^192\.168\." && fail 'DNS listens outside of the VPN' || :
 echo '{"interface":"awg0","name":"dnscheck","mode":"off"}' | "$MGR" client-dns >/dev/null
-for _ in $(seq 20); do [[ "$(dnsask "$ads")" == 0 ]] && break; sleep 1; done
-[[ "$(dnsask "$ads")" == 0 ]] || fail 'a client without protection still has it'
+for _ in $(seq 20); do now="$(dnsask "$ads")"; [[ "$now" == 0 ]] && break; sleep 1; done     # asked outside: an answer may get lost
+[[ "$now" == 0 ]] || fail 'a client without protection still has it'
 echo '{"interface":"awg0","name":"dnscheck","mode":""}' | "$MGR" client-dns >/dev/null
 echo "{\"kind\":\"block\",\"domains\":\"example.org\"}" | "$MGR" dns-rule >/dev/null
 for _ in $(seq 20); do [[ "$(dnsask www.example.org)" == 3 ]] && break; sleep 1; done

@@ -197,7 +197,9 @@ def test_runner_records_success_and_failure(tmp_path):
     assert code == 3 and state['status'] == 'failed' and state['code'] == 3 and 'panel_update_failed' in audit
     code, state, log, _ = runner(tmp_path / 'back', 0, 'rollback', 'awg31-upgrade.20261120T100000Z-abcd')
     assert state['status'] == 'ok' and 'restore awg31-upgrade.20261120T100000Z-abcd' in log
-    for action, target in (('update', 'v1.2'), ('update', 'main; rm -rf /'), ('rollback', '../x'), ('purge', 'v1.2.3')):
+    code, state, log, _ = runner(tmp_path / 'return', 0, 'return')
+    assert state['status'] == 'ok' and state['action'] == 'update' and 'menu update v9.9.9 --allow-downgrade' in log
+    for action, target in (('return', 'dev-57'), ('update', 'v1.2'), ('update', 'main; rm -rf /'), ('rollback', '../x'), ('purge', 'v1.2.3')):
         assert subprocess.run(['bash', str(ROOT / 'scripts/update-run.sh'), action, target], capture_output=True).returncode == 2
 
 

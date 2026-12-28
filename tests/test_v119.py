@@ -88,6 +88,10 @@ def test_score_names_its_reasons(diagnostic_db, clock):
     assert item['off'] == {'delay': 10} and item['score'] == 90 and item['limit'] == 30
     assert live['checks'] == 288 and live['avg'] == 30 and item['now']['checks'] == 20 * 288 and item['now']['breakdays'] == 21
     total = dict(checks=8640, days=30, up=99.0, breaks=3, breakdays=30, loss=2.0, avg=100)
+    for limit in (30, 100, 150, 200, 400):                                          # points begin where the panel shows yellow, 10 at the threshold
+        fair = ctl.an_fair(limit)
+        assert [ctl.an_score(dict(total, avg=v), limit, 300)[1].get('delay', 0) for v in (fair, limit)] == [0, 10]
+    assert ctl.an_fair(150) == 100 and ctl.an_score(dict(total, avg=300), 400, 300)[1]['delay'] == 5
     assert ctl.an_score(total, 200, 300) == (100 - 8 - 6 - 8, dict(up=8, breaks=6, loss=8))
     assert ctl.an_score(dict(total, checks=100, days=2), 200, 300) == (None, {})
     assert ctl.an_score(dict(total, up=0, breaks=99, loss=100, avg=9999), 200, 300)[0] == 0

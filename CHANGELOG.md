@@ -16,6 +16,15 @@ What is new in each release. The release script puts the section of its version 
 - **Ports are drawn as a path:** internet, firewall, server. It is clear at once where a packet does not get through.
 - **Groups moved to Clients → Groups,** and the ad blocking of a client to Limits → Ads and tracking.
 
+## [1.26.4] — 2026-12-28
+
+- **A ping under 100 ms is green with a threshold below 200 ms too.** Yellow used to begin at half of the threshold: at 75 ms with a threshold of 150. Now it begins at 100 ms, or at three quarters of a threshold below 134 ms. Red still begins at the threshold itself, and warnings do not change.
+- **The bounds on the chart of the round-trip time have names:** a line above it says where yellow and red begin.
+- **The monitoring settings of a client are fixed:** instead of the names of the sections they showed internal keys such as `row_open`, without any styling. This came with 1.26.0.
+- **From the development channel you can go back to the main one at once.** Choose “Main channel” in Maintenance → Update, and a button “Go back to vX.Y.Z” appears. Before, you had to wait for a release with the same number or roll back to an old snapshot.
+- In the menu of a client a row under the pointer no longer looks like the open one.
+- The rating of clients takes points for the round-trip time from the same bound at which it turns yellow.
+
 ## [1.26.3] — 2026-12-28
 
 - **You see what a backup holds and what a restore would change.** After a check the panel shows the servers and clients of the backup and the version of the panel, and compares them with the server as it is now: which clients disappear or come back, who has other keys or another address, which servers had other keys, another port or other obfuscation. It works for backups sealed with a key too: their contents are written down before the sealing.

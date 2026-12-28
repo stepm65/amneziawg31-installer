@@ -2,6 +2,7 @@
 import hashlib
 import importlib.util
 import json
+import re
 from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from fastapi.testclient import TestClient
@@ -62,8 +63,16 @@ def ui(tmp_path,monkeypatch):
         return {'ok':True}
     app.ctl=fake
     c=TestClient(app.app)
+    # A text that is missing from the locales would be shown by its key ("row_open").
+    missing,plain=set(),app.tr
+    def noted(lang,key):
+        value=plain(lang,key)
+        if value==key and re.fullmatch(r'[a-z0-9]+(_[a-z0-9]+)+',key): missing.add(key)
+        return value
+    app.tr=noted
     assert c.post('/login',data={'password':password.decode()}).status_code==200
-    return app,c,calls
+    yield app,c,calls
+    assert not missing, f'no text in src/locales for {sorted(missing)}'
 
 
 def token(page):return page.text.split('name="csrf" value="')[1].split('"')[0]

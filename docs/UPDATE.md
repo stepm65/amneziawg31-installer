@@ -28,7 +28,7 @@ Versions before 1.26 know no channels. Go to dev for the first time in the conso
 bash <(curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/dev/install.sh) dev
 ```
 
-Then choose the development channel in the panel. **To go back to the main channel**, choose it at any time: the panel moves to a release of the same or a newer version when that comes out. To go back at once, roll back to the snapshot taken before the move.
+Then choose the development channel in the panel. **To go back to the main channel**, choose it at any time: the panel moves to a release of the same or a newer version when that comes out. To go back at once, press “Go back to vX.Y.Z” there (since 1.26.4) or run `sudo awg31 update vX.Y.Z --allow-downgrade`. Clients, servers, keys and settings stay.
 
 ## Updating from the panel
 

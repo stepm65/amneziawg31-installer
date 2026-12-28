@@ -2952,7 +2952,7 @@
  "an_w_breaks": "interruptions",
  "an_w_loss": "loss",
  "an_w_delay": "round-trip time",
- "an_rule": "The rating starts at 100. Points are lost for unavailability, interruptions, loss and round-trip time. The limit for the round-trip time comes from Thresholds: points are lost above half of it. Checks without an answer during planned maintenance are left out. Days are UTC days.",
+ "an_rule": "The rating starts at 100. Points are lost for unavailability, interruptions, loss and round-trip time. The limit for the round-trip time comes from Thresholds: points are lost once it is shown in yellow. Checks without an answer during planned maintenance are left out. Days are UTC days.",
  "an_unrated": "Without a rating, because there is less than a day of checks: {names}",
  "an_more": " and {n} more",
  "an_empty": "There are no measurements for this period. Turn monitoring on for the clients: enough checks gather in about a day.",
@@ -3583,7 +3583,7 @@
  "ch_dev_hint": "Builds of the development branch: new things come earlier, and so may mistakes. A build appears only after every automatic check and is signed by GitHub.",
  "ch_saved_stable": "The main channel is chosen.",
  "ch_saved_dev": "The development channel is chosen.",
- "ch_ahead": "Build {build} is installed, and it is newer than the last release. The panel moves to the main channel when v{version} comes out. To go back sooner, use Rollback and snapshots.",
+ "ch_ahead": "Build {build} is installed, and it is newer than the last release. The panel moves to the main channel by itself when v{version} comes out.",
  "home_n_build": "Build {v} is out",
  "mb_ms_every": "Every {n} min",
  "mb_ms_inherit": "Those of the server {server}",
@@ -3671,7 +3671,7 @@
  "lat_mean": "mean of {n} checks: {v}",
  "lat_from_poor": "Yellow from",
  "lat_from_down": "Red from",
- "lat_note": "The colour of a ping: red from the threshold, yellow from half of it.",
+ "lat_note": "The colour of a ping: red from the threshold, yellow from 100 ms. With a threshold above 200 ms yellow begins at half of it, below 134 ms at three quarters.",
  "dns_tab": "DNS",
  "fd_w_dns": "ads tracking blocking adguard adblock trackers lists filter",
  "tg_e_dns": "Blocking ads (DNS) stopped working and works again",
@@ -3811,5 +3811,9 @@
  "br_unknown": "not recorded",
  "br_note": "Clients, keys, addresses, the port and the obfuscation are compared. Limits, used traffic and the other settings also go back to the moment of the backup. The password of the panel stays.",
  "br_servers_n": "{n} server|{n} servers|{n} servers",
- "br_clients_n": "{n} client|{n} clients|{n} clients"
+ "br_clients_n": "{n} client|{n} clients|{n} clients",
+ "ch_back_title": "Go back to {version} now",
+ "ch_back_hint": "The panel becomes the one of the main channel. Clients, servers, keys and settings stay, and the VPN keeps running. A snapshot is saved first.",
+ "ch_back_button": "Go back to {version}",
+ "ch_back_confirm": "Go back from the development build to {version}? The panel and the bot restart, the VPN keeps running. A snapshot for a rollback is saved first."
 }
