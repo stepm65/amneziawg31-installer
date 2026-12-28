@@ -389,7 +389,7 @@ def describe(tool, policy, rules, vpns, https, nets, acme, public):
         scope = msg('все IPv4', 'all IPv4') if public or not nets else ', '.join(nets)
         print(f'Nginx · TCP {https} · {scope}')
     if acme:
-        print("Let's Encrypt · TCP 80")
+        print("Let's Encrypt · TCP 80 · " + msg('только на время запроса сертификата', 'only while a certificate is requested'))
     print(msg('Внутренний порт панели остаётся локальным.', 'The panel backend remains local.'))
     for rule in rules:
         if not owned(rule) and option(rule, '-p') == 'udp' and option(rule, '--dport') and option(rule, '-j') == 'ACCEPT':

@@ -7,6 +7,7 @@ What is new in each release. The release script puts the section of its version 
 
 - **You see what a backup holds and what a restore would change.** After a check the panel shows the servers and clients of the backup and the version of the panel, and compares them with the server as it is now: which clients disappear or come back, who has other keys or another address, which servers had other keys, another port or other obfuscation. It works for backups sealed with a key too: their contents are written down before the sealing.
 - **You learn beforehand that a backup cannot be restored here.** When it lacks one of the present servers, the panel says so right after the check and not after the restore has started.
+- **Port 80 is open only while a Let's Encrypt certificate is requested.** Nginx used to listen on it all the time. Now certbot opens the port before a certificate is issued or renewed and closes it afterwards, also when the request fails. The iptables rule that AWG31 keeps follows the port. An update changes the setting by itself. `http://` no longer leads to `https://`: open the panel by its `https://` address.
 - **After a clean installation the welcome page of Nginx is off.** It used to stay on port 80 and got in the way of certbot. When Nginx was on the server before, the installer leaves it alone, and `sudo awg31 nginx` asks whether to turn it off. A page that you changed and your other sites are never turned off.
 - The list of backups shows the number of servers and clients of the checked ones. `sudo awg31 restore-check` prints the same.
 

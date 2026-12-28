@@ -1469,6 +1469,23 @@ if [[ "$NGINX_BEFORE" == no ]]; then
     if ss -Hltnp 'sport = :80' | grep nginx; then nginx -T | grep -n 'listen' ; fail 'Nginx still holds port 80'; fi
 fi
 https -f https://203.0.113.10:$NGX_PORT/health >/dev/null || fail 'HTTPS proxy does not answer'
+# Port 80 for Let's Encrypt, run the way certbot.service runs it (SELinux on Rocky included).
+if command -v matchpathcon >/dev/null 2>&1; then matchpathcon /usr/bin/certbot || :; fi
+ACME_HOOK=/usr/local/libexec/awg31/scripts/acme-port.sh
+( source /usr/local/libexec/awg31/scripts/setup-nginx.sh; proxy_render_acme vpn.smoke.invalid "$NGX_PORT" ) >/etc/nginx/awg31-acme.conf
+install -d -m 755 /var/www/awg31-acme/.well-known/acme-challenge
+echo smoke-proof >/var/www/awg31-acme/.well-known/acme-challenge/smoke
+if command -v restorecon >/dev/null 2>&1; then restorecon -R /var/www/awg31-acme; fi
+chmod -R a+rX /var/www/awg31-acme
+proof(){ curl --noproxy '*' -4fsS --max-time 5 --resolve vpn.smoke.invalid:80:127.0.0.1 http://vpn.smoke.invalid/.well-known/acme-challenge/smoke; }
+systemd-run --quiet --wait --collect "$ACME_HOOK" open || { nginx -t; journalctl -n 30 --no-pager; fail 'port 80 did not open for the domain check'; }
+[[ "$(proof)" == smoke-proof ]] || fail 'the domain check does not reach its file'
+systemd-run --quiet --wait --collect "$ACME_HOOK" close || fail 'port 80 did not close'
+[[ ! -e /etc/nginx/conf.d/awg31-acme.conf ]] || fail 'the site of the domain check stays on'
+for _ in $(seq 10); do proof >/dev/null 2>&1 || break; sleep 1; done
+if proof >/dev/null 2>&1; then fail 'port 80 still answers after the domain check'; fi
+https -f https://203.0.113.10:$NGX_PORT/health >/dev/null || fail 'HTTPS proxy does not answer after the domain check'
+rm -rf /etc/nginx/awg31-acme.conf /var/www/awg31-acme
 https -D - -o /dev/null https://203.0.113.10:$NGX_PORT/login | tee /tmp/awg31-headers
 grep -qi '^strict-transport-security: max-age=31536000' /tmp/awg31-headers || fail 'HSTS header missing'
 grep -q 'allow 198.51.100.7;' /etc/nginx/conf.d/awg31-panel.conf || fail 'allow list missing in the site'

@@ -2,7 +2,7 @@
 # Optional HTTPS reverse proxy for the local-only AWG31 web panel.
 # Can also be run after initial installation: sudo bash scripts/setup-nginx.sh --interactive
 # Modes: self-signed, existing (your PEM files), letsencrypt (0.45: a free trusted certificate for a
-# domain, issued and renewed by certbot through an HTTP check on port 80).
+# domain, issued and renewed by certbot through an HTTP check on port 80, which is open only meanwhile).
 set -Eeuo pipefail
 umask 077
 ROOT="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -402,6 +402,9 @@ print("\n".join(found))
 ' "$1" "$2" "${@:3}"
 }
 ACME_CONF=/etc/nginx/conf.d/awg31-acme.conf
+# 1.26.3: kept here, where Nginx does not read it; scripts/acme-port.sh switches it on for a request.
+ACME_KEPT=/etc/nginx/awg31-acme.conf
+ACME_HOOK=/usr/local/libexec/awg31/scripts/acme-port.sh
 # Let's Encrypt issues certificates for names, not for addresses.
 proxy_is_ipv4() { [[ "$1" =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; }
 proxy_install_certbot() {
@@ -555,9 +558,10 @@ proxy_main() {
         if ((exit_code != 0)); then
             if ((site_created || acme_created)); then
                 rm -f -- "$conf"
-                if ((acme_created)); then rm -f -- "$ACME_CONF"; fi
+                if ((acme_created)); then rm -f -- "$ACME_CONF" "$ACME_KEPT"; fi
                 if systemctl is-active --quiet nginx 2>/dev/null; then nginx -t && systemctl reload nginx || :; fi
             fi
+            if ((acme_created)) && [[ -f /etc/awg31-panel/firewall.json ]]; then python3 "$ROOT/scripts/awg31-firewall.py" sync </dev/null >/dev/null || :; fi
             if ((generated)); then rm -f -- "$cert" "$key"; fi
             for item in "${moved[@]}"; do mv -f -- "${item#*|}" "${item%%|*}" || :; done
             if ((${#moved[@]})) && systemctl is-active --quiet nginx 2>/dev/null; then nginx -t && systemctl reload nginx || :; fi
@@ -643,15 +647,18 @@ proxy_main() {
         proxy_install_certbot
         install -d -m 755 "$ACME_WEBROOT"
         if command -v restorecon >/dev/null 2>&1; then restorecon -R "$ACME_WEBROOT" || :; fi
-        proxy_render_acme "$host" "$https_port" >"$ACME_CONF"
-        chmod 644 "$ACME_CONF"
-        acme_created=1
-        nginx -t
-        systemctl enable nginx >/dev/null
-        if systemctl is-active --quiet nginx; then systemctl reload nginx; else systemctl start nginx; fi
-        if [[ "${AWG31_PROXY_SYNC_IPTABLES:-}" == iptables*-yes && -f /etc/awg31-panel/firewall.json ]]; then
-            python3 "$ROOT/scripts/awg31-firewall.py" sync || proxy_log 'Check TCP/80 in iptables'
+        # certbot remembers this path for the renewals.
+        [[ "$ROOT/scripts/acme-port.sh" -ef "$ACME_HOOK" ]] || install -D -o root -g root -m 755 "$ROOT/scripts/acme-port.sh" "$ACME_HOOK"
+        if [[ -e "$ACME_KEPT" ]]; then
+            mv -- "$ACME_KEPT" "/root/awg31-acme.conf.$stamp.kept"
+            moved+=("$ACME_KEPT|/root/awg31-acme.conf.$stamp.kept")
         fi
+        acme_created=1
+        proxy_render_acme "$host" "$https_port" >"$ACME_KEPT"
+        chmod 644 "$ACME_KEPT"
+        systemctl enable nginx >/dev/null
+        if ! systemctl is-active --quiet nginx; then systemctl start nginx; fi
+        "$ACME_HOOK" open || proxy_die "TCP/80 could not be opened: Let's Encrypt cannot check the domain"
         proxy_log "Requesting a Let's Encrypt certificate for $host (HTTP check on port 80)"
         certbot certonly --webroot -w "$ACME_WEBROOT" -d "$host" --non-interactive --agree-tos \
             --register-unsafely-without-email --keep-until-expiring --deploy-hook 'systemctl reload nginx' ||
@@ -659,6 +666,7 @@ proxy_main() {
         cert="/etc/letsencrypt/live/$host/fullchain.pem"
         key="/etc/letsencrypt/live/$host/privkey.pem"
         proxy_validate_certificate "$cert" "$key"
+        "$ACME_HOOK" adopt                               # closes the port; the renewals open it by themselves
         proxy_enable_renewal
     fi
     if [[ "$mode" == self-signed ]]; then
@@ -679,7 +687,8 @@ proxy_main() {
     systemctl enable nginx >/dev/null
     if systemctl is-active --quiet nginx; then systemctl reload nginx; else systemctl start nginx; fi
     # Resolve locally so the test does not depend on external DNS/firewalls.
-    if ! curl --noproxy '*' -kfsS --connect-timeout 3 --max-time 8 \
+    # A reload answers before the new port is there: a refused connection is tried again.
+    if ! curl --noproxy '*' -kfsS --connect-timeout 3 --max-time 8 --retry 8 --retry-delay 1 --retry-connrefused \
           --resolve "$host:$https_port:127.0.0.1" "https://$host:$https_port/health" >/dev/null; then
         proxy_die 'HTTPS proxy health check failed; inspect nginx logs / SELinux before retrying'
     fi
