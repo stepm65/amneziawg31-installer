@@ -181,7 +181,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                        'retention_days':30,'max_copies':20,'verify':'weekly'}
                 verify_card=backup_verify_card(request,t,policy_reply.get('verify') or {},bool(backups))
                 cards=''.join(f'''<article class="backup-item"><label class="backup-pick"><input type="checkbox" name="name" value="{h(item['name'])}" form="backup-bulk" data-bulk-pick="backup-bulk" aria-label="{h(t('backup_pick'))}"></label><div class="backup-icon">{icon('archive',20)}</div>
-                  <div class="backup-meta"><strong>{h(item['name'])}</strong><span>{h(backup_when(item))} · {h(human_size(item['size']))}</span></div>
+                  <div class="backup-meta"><strong>{h(item['name'])}</strong><span>{h(backup_when(item))} · {h(human_size(item['size']))}</span>{backup_holds(item,t,lang)}</div>
                   <form class="inline" method="post" action="/maintenance/backup/download" data-confirm-op="backup-export" data-confirm="{h(t('backup_download_confirm'))}">{csrf(request)}{confirm_field(t)}<input type="hidden" name="name" value="{h(item['name'])}">
                   <button class="btn btn-secondary btn-small" type="submit">{icon('download',17)}{h(t('backup_download'))}</button></form>
                   <form class="inline" method="post" action="/maintenance/backup/delete" data-confirm-op="backup-delete" data-confirm="{h(t('backup_delete_confirm'))}">
@@ -724,6 +724,53 @@ def restore_progress(request, t):
     return f'<p class="bulk-notice" role="status">{icon("info",16)}<span>{h(t("restore_unknown"))}</span></p>'
 
 
+def backup_holds(item, t, lang):
+    """"3 servers · 24 clients" of an archive that was checked, as a link to its contents."""
+    inside = item.get('holds')
+    if not inside: return ''
+    text = f"{plural_n(inside['servers'], lang, 'br_servers_n')} · {plural_n(inside['clients'], lang, 'br_clients_n')}"
+    return f'<a class="backup-holds" href="/maintenance?tab=restore&amp;look={h(item["name"])}#backup-report">{h(text)}</a>'
+
+
+def plural_n(n, lang, key):
+    """"1 сервер|{n} сервера|{n} серверов": the form a number takes."""
+    forms = tr(lang, key).split('|')
+    if lang == 'ru': form = 0 if n % 10 == 1 and n % 100 != 11 else 1 if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14 else 2
+    else: form = int(n != 1)
+    return forms[form].replace('{n}', str(n))
+
+
+def backup_report_card(request, t, lang, name):
+    """1.26.3: what an archive holds and what a restore would change here now."""
+    try: r = ctl('backup-report', {'name': name})
+    except RuntimeError as exc: return f'<p class="bulk-notice is-warn" role="alert">{icon("alert",16)}<span>{h(controller_message(lang, str(exc)))}</span></p>'
+    if not r.get('known'): return ''
+    def names(items, limit=8): return ', '.join(items[:limit]) + (' ' + t('br_more').format(n=len(items) - limit) if len(items) > limit else '')
+    rows, calm = '', True
+    for s in r['servers']:
+        lines = []
+        if s['now'] is None: lines.append(('', t('br_new')))
+        if s['server']: lines.append(('is-bad', t('br_server')))
+        if s['gone']: lines.append(('is-bad', t('br_gone').format(names=names(s['gone']))))
+        if s['back']: lines.append(('', t('br_back').format(names=names(s['back']))))
+        if s['changed'] and not s['server']: lines.append(('is-bad', t('br_changed').format(names=names(s['changed']))))
+        if s['renamed']: lines.append(('', t('br_renamed').format(names=names([f'{a} → {b}' for a, b in s['renamed']]))))
+        calm = calm and not lines
+        said = ''.join(f'<p class="{css}">{h(text)}</p>' for css, text in lines) or f'<p class="is-good">{h(t("br_same"))}</p>'
+        rows += (f'<tr><td class="mono" data-label="{h(t("br_c_server"))}">{h(s["interface"])}<small>{h(s["subnet"])} · UDP {h(s["port"])}</small></td>'
+                 f'<td data-label="{h(t("br_c_then"))}">{s["clients"]}</td><td data-label="{h(t("br_c_now"))}">{"—" if s["now"] is None else s["now"]}</td><td data-label="{h(t("br_c_what"))}">{said}</td></tr>')
+    warn = lambda text: f'<div class="maint-warning is-error" role="alert">{icon("alert",20)}<p>{h(text)}</p></div>'
+    notes = ''
+    if r['missing']: notes += warn(t('br_missing').format(names=', '.join(r['missing'])))
+    if r['newer']: notes += warn(t('br_newer').format(v=r['version']))
+    facts = [(t('br_f_made'), backup_when({'name': name})), (t('br_f_version'), r['version'] or t('br_unknown')), (t('br_f_owners'), str(r['owners'])),
+             (t('br_f_checked'), utc_minute(int(r['at'])) + ' UTC')]
+    return (f'<section class="maint-form-panel backup-report" id="backup-report"><h3>{icon("archive",19)}{h(t("br_title"))}</h3>'
+            f'<dl class="backup-facts">{"".join(f"<div><dt>{h(a)}</dt><dd>{h(b)}</dd></div>" for a, b in facts)}</dl>{notes}'
+            f'<h4>{h(t("br_after"))}</h4><div class="table-scroll"><table class="backup-diff"><thead><tr>{"".join(f"<th>{h(t(k))}</th>" for k in ("br_c_server", "br_c_then", "br_c_now", "br_c_what"))}</tr></thead>'
+            f'<tbody>{rows}</tbody></table></div><p class="info-line">{h(t("br_note"))}</p></section>')
+
+
 def restore_panel(request, t, lang, backups):
     """0.39.1: the archives as a list to pick from, the check and the restore side by side."""
     word = 'ВОССТАНОВИТЬ' if lang == 'ru' else 'RESTORE'
@@ -739,19 +786,22 @@ def restore_panel(request, t, lang, backups):
         said = t('backup_uploaded_ok') if request.query_params.get('uploaded') == '1' else t('backup_check_good')
         notice = (f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(said)}: '
                   f'<span class="mono">{h(checked)}</span></span></p>')
+    look = checked if notice else request.query_params.get('look', '')
+    look = look if any(item['name'] == look for item in backups) else ''
+    if look: notice += backup_report_card(request, t, lang, look)
     keys = list(dict.fromkeys(str(item['key']) for item in backups if item.get('key')))
-    chosen = checked if notice else backups[0]['name']
+    chosen = look or backups[0]['name']
     items = ''
     for item in backups:
         when = backup_when(item)
         lock = (f'<span class="restore-tag is-locked">{icon("lock",13)}{h(t("restore_encrypted"))}</span>'
                 if item.get('encrypted') or item['name'].endswith('.gpg') else '')
         good = (f'<span class="restore-tag is-good">{icon("check",13)}{h(t("restore_verified"))}</span>'
-                if notice and item['name'] == checked else '')
+                if item['name'] == checked else '')
         if item.get('key'): lock = f'<span class="restore-tag is-locked">{icon("key",13)}{h(t("restore_by_key"))}</span>'
         items += (f'<label class="restore-item"><input type="radio" name="name" value="{h(item["name"])}"'
                   f'{" checked" if item["name"] == chosen else ""} required>'
-                  f'<span class="restore-item-main"><strong>{h(when)}</strong><small class="mono">{h(item["name"])}</small></span>'
+                  f'<span class="restore-item-main"><strong>{h(when)}</strong><small class="mono">{h(item["name"])}</small></span>{backup_holds(item, t, lang)}'
                   f'<span class="restore-item-meta">{good}{lock}<span class="restore-size">{h(human_size(int(item.get("size") or 0)))}</span></span></label>')
     return (warning + notice + f'''<section class="maint-form-panel restore-panel">
       <div class="restore-head"><h3>{icon('archive',19)}{h(t('backup_select'))}</h3><span class="info-chip">{h(t('maint_backup_count'))}: {len(backups)}</span></div>

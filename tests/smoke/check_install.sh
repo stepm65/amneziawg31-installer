@@ -826,7 +826,11 @@ PY
 
 step 'Backup and verification'
 name="$("$MGR" backup-create | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')"
-awg31 restore-check "$name"
+awg31 restore-check "$name" | tee /tmp/holds; grep -q 'awg0: [1-9][0-9]* clients' /tmp/holds || fail 'the contents of the backup are not shown'
+echo "{\"name\":\"$name\"}" | "$MGR" backup-check >/dev/null
+echo '{"interface":"awg0","name":"afterbackup"}' | "$MGR" add >/dev/null
+echo "{\"name\":\"$name\"}" | "$MGR" backup-report | python3 -c 'import json,sys; r=json.load(sys.stdin); s=r["servers"][0]; assert r["known"] and s["gone"]==["afterbackup"] and not (s["back"] or s["changed"] or s["server"] or r["missing"] or r["newer"]) and r["version"], r' || fail 'the difference between the backup and the server is wrong'
+echo '{"interface":"awg0","name":"afterbackup"}' | "$MGR" delete >/dev/null
 
 step 'Encrypted backup, restore from it'
 AWG31_BACKUP_PASSPHRASE='smoke test passphrase 2026' awg31 backup-encryption on

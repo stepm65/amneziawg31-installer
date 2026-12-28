@@ -218,7 +218,7 @@ TG_EVENT_GROUPS = (
 TG_THRESHOLD_EVENTS = ('cpu', 'memory', 'disk')
 TG_SCHEDULES = (('0 * * * *', 'tg_s_hourly'), ('0 */6 * * *', 'tg_s_6h'), ('0 */12 * * *', 'tg_s_12h'),
                 ('0 9 * * *', 'tg_s_daily9'), ('0 21 * * *', 'tg_s_daily21'), ('0 9 * * 1', 'tg_s_weekly'))
-READ_ONLY_OPS = frozenset({'servers', 'list', 'owners', 'status', 'diagnostics', 'history', 'host-history', 'backup-list',
+READ_ONLY_OPS = frozenset({'servers', 'list', 'owners', 'status', 'diagnostics', 'history', 'host-history', 'backup-list', 'backup-report',
                            'backup-policy', 'backup-encryption', 'backup-remote', 'telegram-status', 'audit-list',
                            'audit-search', 'logging-status', 'logs-read', 'sessions', 'db-status', 'metrics',
                            'geo-status', 'profile-undo-info', 'client-check', 'client-network-preview', 'port-status', 'analytics', 'access-live', 'insight', 'world',

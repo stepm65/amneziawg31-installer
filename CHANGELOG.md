@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.26.3] — 2026-12-28
+
+- **You see what a backup holds and what a restore would change.** After a check the panel shows the servers and clients of the backup and the version of the panel, and compares them with the server as it is now: which clients disappear or come back, who has other keys or another address, which servers had other keys, another port or other obfuscation. It works for backups sealed with a key too: their contents are written down before the sealing.
+- **You learn beforehand that a backup cannot be restored here.** When it lacks one of the present servers, the panel says so right after the check and not after the restore has started.
+- The list of backups shows the number of servers and clients of the checked ones. `sudo awg31 restore-check` prints the same.
+
 ## [1.26.2] — 2026-12-28
 
 - **The audit log reaches the external syslog server in full.** After an outage of that server only the last 100 entries used to be sent. Now the sending goes on from the place where it stopped, also across a rotation of the file. The page shows how many entries are waiting.

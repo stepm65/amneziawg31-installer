@@ -2083,14 +2083,60 @@ def _remote_compare(name, local):
 def _check_archive(name):
     cp=subprocess.run([sys.executable,str(RESTORE_TOOL),'--check',name],capture_output=True,text=True,timeout=60,check=False)
     if cp.returncode: raise ValueError((cp.stderr or cp.stdout).strip().replace('ERROR: ','')[-160:] or 'the check failed')
+    try: contents=json.loads(cp.stdout).get('contents')
+    except (ValueError,AttributeError): contents=None
+    return contents if isinstance(contents,dict) else {}
+
+
+# 1.26.3: what every checked archive holds. Names of clients and digests of keys: for root only, like the archives.
+def _contents_file(): return backup_dir().parent/'contents.json'
+
+
+def _contents_state():
+    try: data=json.loads(_contents_file().read_text())
+    except (OSError,ValueError): return {}
+    return data if isinstance(data,dict) else {}
+
+
+def contents_note(name,contents):
+    if not contents: return
+    kept={k:v for k,v in _contents_state().items() if (backup_dir()/k).is_file()}
+    kept[name]={**contents,'at':int(time.time())}
+    _atomic_private_file(_contents_file(),json.dumps(kept)+'\n')
+
+
+def backup_report(data):
+    """What a checked archive holds and what a restore would change on this server now."""
+    name=str(data.get('name') or '')
+    if not VALID_BACKUP.fullmatch(name): raise ValueError('Invalid backup name')
+    known=_contents_state().get(name)
+    if not known or not (backup_dir()/name).is_file(): return {'known':False}
+    cp=subprocess.run([sys.executable,str(RESTORE_TOOL),'--present'],capture_output=True,text=True,timeout=60,check=False)
+    if cp.returncode: raise RuntimeError((cp.stderr or cp.stdout).strip()[-200:])
+    here={x['interface']:x for x in json.loads(cp.stdout)}
+    servers=[]
+    for one in known.get('servers') or []:
+        now=here.get(one['interface'])
+        then,present=dict(one['clients']),dict(now['clients']) if now else {}
+        gone,back={k for k in present if k not in then},{k for k in then if k not in present}
+        # The same keys and address under another name: a rename, not two clients.
+        known_as={present[k]:k for k in gone}
+        renamed=sorted([known_as[then[k]],k] for k in back if then[k] in known_as)
+        gone-={a for a,_ in renamed}; back-={b for _,b in renamed}
+        servers.append({'interface':one['interface'],'port':one['port'],'subnet':one['subnet'],'clients':len(then),'now':len(present) if now else None,
+                        'gone':sorted(gone),'back':sorted(back) if now else [],'renamed':renamed,
+                        'changed':sorted(k for k in then if k in present and then[k]!=present[k]),'server':bool(now and now['digest']!=one['digest'])})
+    number=lambda text: tuple(int(x) for x in text.split('.')) if re.fullmatch(r'[0-9]+\.[0-9]+\.[0-9]+',text) else ()
+    version,installed=str(known.get('version') or ''),_installed_version()
+    return {'known':True,'at':known['at'],'created_at':known.get('created_at',''),'version':version,'owners':known.get('owners',0),'servers':servers,
+            'missing':sorted(set(here)-{x['interface'] for x in servers}),'newer':bool(installed and number(version)>number(installed))}
 
 
 def _opens(name):
-    """What is wrong with a fresh archive; None when it is good. A backup with a fault is still better than none."""
-    if not RESTORE_TOOL.exists(): return None
-    try: _check_archive(name)
-    except (ValueError,OSError,subprocess.TimeoutExpired) as exc: return str(exc)[:160]
-    return None
+    """What is wrong with a fresh archive (None when it is good) and what it holds. A backup with a fault is still better than none."""
+    if not RESTORE_TOOL.exists(): return None,{}
+    try: return None,_check_archive(name)
+    except (ValueError,OSError,subprocess.TimeoutExpired) as exc: return str(exc)[:160],{}
 
 
 def verify_backup(data=None):
@@ -2111,7 +2157,7 @@ def verify_backup(data=None):
             if hashlib.sha256(local.read_bytes()).hexdigest()!=note.get('sha256'): raise ValueError('the file has changed since it was made')
             if note.get('fault'): raise ValueError(str(note['fault']))
             state['sealed']=True
-        else: _check_archive(name)
+        else: contents_note(name,_check_archive(name))
         state['local']='ok'
         state['remote']=_remote_compare(name,local)
         if state['remote'] in ('missing','mismatch'): raise ValueError(f'the copy in the remote storage is {state["remote"]}')
@@ -2263,7 +2309,7 @@ def create_backup(manager, *, enforce_limit=True):
     os.close(fd)
     try:
         manifest={'format':'awg31-backup-v1','created_at':datetime.now(timezone.utc).isoformat(),
-                  'files':{},'interfaces':manager.interfaces()}
+                  'files':{},'interfaces':manager.interfaces(),'version':_installed_version()}
         with tarfile.open(archive,'w:gz',format=tarfile.PAX_FORMAT) as tf:
             for name_in_archive,path in _collect(manager).items():
                 if not path.is_file() or path.is_symlink(): raise ValueError('Invalid backup source')
@@ -2293,12 +2339,12 @@ def create_backup(manager, *, enforce_limit=True):
         if backups_encrypted():
             # The plain archive never outlives this function.
             sealed=directory/(name+'.gpg')
-            fault=_opens(name) if backup_recipient_file().is_file() else None      # afterwards nobody here can look inside
+            fault,inside=_opens(name) if backup_recipient_file().is_file() else (None,{})      # afterwards nobody here can look inside
             try: _seal(archive,sealed)
             except Exception:
                 sealed.unlink(missing_ok=True);raise
             archive.unlink()
-            if backup_recipient_file().is_file(): _sealed_note(sealed.name,fault)
+            if backup_recipient_file().is_file(): _sealed_note(sealed.name,fault); contents_note(sealed.name,inside)
             archive,name=sealed,name+'.gpg'
     except Exception:
         archive.unlink(missing_ok=True);raise
@@ -2309,12 +2355,14 @@ def create_backup(manager, *, enforce_limit=True):
 def list_backups():
     directory=backup_dir()
     if not directory.exists(): return {'backups':[]}
-    found=[]
+    found,known=[],_contents_state()
     for p in directory.iterdir():
         if VALID_BACKUP.fullmatch(p.name) and p.is_file() and not p.is_symlink():
             found.append({'name':p.name,'size':p.stat().st_size,'created_at':p.name[6:22],'encrypted':p.name.endswith('.gpg')})
             number=_sealed_for(p) if p.name.endswith('.gpg') else ''
             if number: found[-1]['key']=number
+            inside=known.get(p.name)
+            if inside: found[-1]['holds']={'servers':len(inside.get('servers') or []),'clients':sum(len(x['clients']) for x in inside.get('servers') or []),'at':inside.get('at',0)}
     return {'backups':sorted(found,key=lambda x:x['name'],reverse=True)[:30]}
 
 

@@ -68,7 +68,37 @@ def open_with_key(path,number,key):
         shutil.rmtree(home,ignore_errors=True)
 
 
-def validate(name,secret=None):
+# What a client's file is made of: when one of these differs, the files made since then stop working.
+SERVER_KEYS=re.compile(r'(private_key|header_key|port|subnet|J(c|min|max)|S[0-9]|H[0-9]|ContentPaddingAddition)')
+
+
+def digest(*values):return hashlib.sha256('\0'.join(str(x) for x in values).encode()).hexdigest()[:16]
+
+
+def card(iface,con):
+    """1.26.3: what a server database holds, for a person to compare. Keys only as digests."""
+    config=dict(con.execute('SELECT key,value FROM config').fetchall())
+    columns={row[1] for row in con.execute('PRAGMA table_info(clients)')}
+    picked=[c if c in columns else "''" for c in ('name','public_key','ip','psk')]
+    clients=[[name,digest(*rest)] for name,*rest in con.execute(f'SELECT {",".join(picked)} FROM clients ORDER BY name')]
+    return {'interface':iface,'port':str(config.get('port','')),'subnet':str(config.get('subnet','')),'clients':clients,
+            'digest':digest(*(f'{k}={v}' for k,v in sorted(config.items()) if SERVER_KEYS.fullmatch(k)))}
+
+
+def present():
+    """The same of the servers that are here now."""
+    cards=[]
+    for iface in sorted({p.stem for p in CONF.glob('awg*.conf') if VALID_IFACE.fullmatch(p.stem)}):
+        path=target_files([iface])[f'databases/{iface}.sqlite3']
+        if not path.is_file():cards.append({'interface':iface,'port':'','subnet':'','clients':[],'digest':''});continue
+        con=sqlite3.connect(f'file:{path}?mode=ro',uri=True,timeout=10)
+        try:cards.append(card(iface,con))
+        finally:con.close()
+    return cards
+
+
+def validate(name,secret=None,contents=None):
+    """contents: a dict that gets what the archive holds, once all the checks are passed."""
     if not VALID_NAME.fullmatch(name):raise ValueError('Invalid backup name')
     path=BACKUP_DIR/name
     if path.is_symlink() or not path.is_file() or path.stat().st_size>MAX_ARCHIVE:
@@ -139,6 +169,7 @@ def validate(name,secret=None):
     auth=json.loads(raw['auth/auth.json'])
     if not isinstance(auth,dict) or not all(k in auth for k in ('salt','password_hash','session_key')):
         raise ValueError('Invalid backup authentication file')
+    cards,people=[],0
     with tempfile.TemporaryDirectory(prefix='awg31-restore-verify-') as temp:
         if OWNERS in raw:
             db=Path(temp)/'owners.sqlite3'
@@ -148,6 +179,7 @@ def validate(name,secret=None):
                 if con.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise ValueError('Corrupt SQLite database')
                 if not con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='owners'").fetchone():
                     raise ValueError('Unsupported SQLite schema')
+                people=con.execute('SELECT count(*) FROM owners').fetchone()[0]
             finally:con.close()
         for iface in ifaces:
             cfg=raw[f'configs/{iface}.conf']
@@ -160,8 +192,11 @@ def validate(name,secret=None):
                 if con.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise ValueError('Corrupt SQLite database')
                 names={row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
                 if not {'clients','config'}.issubset(names):raise ValueError('Unsupported SQLite schema')
+                if contents is not None:cards.append(card(iface,con))
             finally:con.close()
             raw[f'configs/{iface}.conf']=server_file(iface,db)
+    if contents is not None:
+        contents.update(created_at=str(manifest.get('created_at',''))[:40],version=str(manifest.get('version',''))[:20],owners=people,servers=cards)
     return manifest,raw
 
 
@@ -277,15 +312,18 @@ def main():
     modes=parser.add_mutually_exclusive_group(required=True)
     modes.add_argument('--check',metavar='NAME')
     modes.add_argument('--apply',metavar='NAME')
+    modes.add_argument('--present',action='store_true',help=argparse.SUPPRESS)
     parser.add_argument('--key',metavar='FILE',help='the private key of a sealed backup')
     parser.add_argument('--forget-key',action='store_true',help=argparse.SUPPRESS)
     args=parser.parse_args()
+    if args.present:return print(json.dumps(present()))
     name=args.check or args.apply
     secret=Path(args.key).read_bytes() if args.key else None
     if args.key and args.forget_key:Path(args.key).unlink(missing_ok=True)
     if args.check:
-        man,_=validate(name,secret)
-        print(json.dumps({'ok':True,'name':name,'interfaces':man['interfaces'],'created_at':man['created_at']}))
+        contents={}
+        man,_=validate(name,secret,contents)
+        print(json.dumps({'ok':True,'name':name,'interfaces':man['interfaces'],'created_at':man['created_at'],'contents':contents}))
     else:apply(name,secret)
 
 if __name__=='__main__':
