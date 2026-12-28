@@ -3652,7 +3652,7 @@
  "dns_c_strong": "Strong",
  "dns_c_strong_hint": "The longest list, for a child’s tablet or a TV set",
  "dns_c_off": "No protection",
- "dns_c_off_hint": "Requests of this client are not checked",
+ "dns_c_off_hint": "The server leaves the DNS requests of this client alone. For a client with a DNS server of its own behind it",
  "dns_p_sum": "Summary",
  "dns_asked_short": "Requests in 24 hours",
  "dns_share": "Share stopped",

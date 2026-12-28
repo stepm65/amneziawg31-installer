@@ -200,7 +200,7 @@ def running(home, monkeypatch):
     monkeypatch.setattr(dns.time, 'monotonic', lambda: world.clock)
     monkeypatch.setattr(dns.shutil, 'which', lambda name: '/usr/sbin/' + name)
     monkeypatch.setattr(dns, 'ask', lambda server, name, port, **k: 0 if name == dns.PROBE else world.code)
-    monkeypatch.setattr(dns, 'redirect_on', lambda servers, port: world.rules.append('on'))
+    monkeypatch.setattr(dns, 'redirect_on', lambda servers, port, others: world.rules.append('on'))
     monkeypatch.setattr(dns, 'redirect_off', lambda: world.rules.append('off'))
     monkeypatch.setattr(dns, 'redirected', lambda servers: True)
     monkeypatch.setattr(dns, 'asked_counts', lambda: dict(world.asked))
@@ -293,7 +293,7 @@ def test_the_rules_are_put_in_and_taken_away(monkeypatch):
     assert removed == ['-t nat -D PREROUTING -i awg0 -p udp -m udp --dport 53 -m comment --comment awg31-dns -j AWG31-DNS-awg0', '-t nat -X AWG31-DNS-awg0',
                        '-t filter -D INPUT -d 10.9.0.1/32 -i awg0 -p udp -m udp --dport 53 -m comment --comment awg31-dns -j ACCEPT']
     done.clear()
-    dns.redirect_on({'awg0': {'server_ip': '10.9.0.1', 'dns': ['192.168.1.1', '1.1.1.1']}}, 5453)
+    dns.redirect_on({'awg0': {'server_ip': '10.9.0.1', 'dns': ['192.168.1.1', '1.1.1.1'], 'clients': []}}, 5453)
     # The router of the clients' files is asked through us; other private DNS servers (of a site) are left alone.
     inside = [x for x in done if x.startswith('-t nat -A AWG31-DNS-awg0')]
     assert [x.split('awg0 ')[1] for x in inside if '-p udp' in x] == [f'{where}-p udp -j DNAT --to-destination 10.9.0.1:5453' for where in ('-d 10.9.0.1/32 ', '-d 192.168.1.1/32 ', '')]
@@ -400,7 +400,7 @@ def test_another_dns_server_on_port_53_is_no_obstacle(running, monkeypatch):
         for sock in held: sock.close()
     monkeypatch.setattr(dns, 'free_port', lambda addresses: 5453)
     seen = []
-    monkeypatch.setattr(dns, 'redirect_on', lambda servers, port: seen.append(port))
+    monkeypatch.setattr(dns, 'redirect_on', lambda servers, port, others: seen.append(port))
     assert running.step() == ('run', '', True) and seen == [5453]                            # the rules lead where Unbound listens
     assert 'interface: 10.9.0.1@5453' in (dns.UNBOUND_DIR / 'awg31.conf').read_text()
 
@@ -408,3 +408,23 @@ def test_another_dns_server_on_port_53_is_no_obstacle(running, monkeypatch):
 def test_a_taken_port_is_named_as_the_reason(running):
     running.service.listen(FakeStream(["[1] unbound[9:0] error: can't bind socket: Address already in use for 10.9.0.1 port 5335\n", '[1] unbound[9:0] fatal error: could not open ports\n']), {})
     assert "can't bind" in running.service.last_error
+
+
+def test_a_dns_server_of_the_administrator_gets_what_is_meant_for_it(running, monkeypatch):
+    server = {'server_ip': '10.9.0.1', 'dns': ['1.1.1.1'], 'clients': [dict(ip='10.9.0.7', nets=['192.168.50.0/24'], mode='off'), dict(ip='10.9.0.8', nets=[], mode='strong')]}
+    first = lambda rules, source, to: next(r for r in rules if (f'-s {source} ' in r or '-s ' not in r) and (f'-d {to} ' in r or '-d ' not in r))  # noqa: E731
+    alone, beside = dns.chain_rules(server, 5335), dns.chain_rules(server, 5335, True)
+    for source in ('10.9.0.7/32', '192.168.50.0/24'):                                        # a client without protection is left alone
+        assert first(alone, source, 'x').endswith('RETURN') and 'DNAT' in first(alone, source, '10.9.0.1/32')
+        assert first(beside, source, '10.9.0.1/32').endswith('RETURN')
+    assert 'DNAT' in first(alone, 'x', '10.9.0.1/32') and first(beside, 'x', '10.9.0.1/32') == '-d 10.9.0.1/32 -j RETURN'
+    assert 'DNAT' in first(beside, 'x', 'x') and not any('10.9.0.8' in r for r in alone)
+    server['dns'] = ['10.9.0.1']                                                             # the DNS of the clients: filtered, whoever listens there
+    beside = dns.chain_rules(server, 5335, True)
+    assert 'DNAT' in first(beside, 'x', '10.9.0.1/32') and first(beside, '10.9.0.7/32', '10.9.0.1/32').endswith('RETURN')
+    there = set()
+    monkeypatch.setattr(dns, 'other_dns', lambda servers: set(there))
+    running.step(); before = len(running.rules)
+    there.add('awg0'); running.step(20)                                                      # BIND started later: the rules follow
+    assert running.service.others == {'awg0'} and len(running.rules) == before + 1
+    running.step(20); assert len(running.rules) == before + 1

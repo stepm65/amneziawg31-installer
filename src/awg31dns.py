@@ -370,19 +370,26 @@ def unbound_config(wanted, blocked, port, user='unbound'):
     return '\n'.join(lines) + '\n'
 
 
+def can_listen(address, port):
+    """Is this port free here, for UDP and TCP?"""
+    try:
+        for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+            with socket.socket(socket.AF_INET, kind) as sock:
+                sock.setsockopt(socket.IPPROTO_IP, 15, 1)                              # IP_FREEBIND: the VPN may be stopped now
+                if kind == socket.SOCK_STREAM: sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                sock.bind((address, port))
+    except OSError: return False
+    return True
+
+
 def free_port(addresses):
-    """The first port nobody holds on any of these addresses, for UDP and TCP; 0 when there is none."""
-    for port in PORTS:
-        try:
-            for address in addresses:
-                for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
-                    with socket.socket(socket.AF_INET, kind) as sock:
-                        sock.setsockopt(socket.IPPROTO_IP, 15, 1)                      # IP_FREEBIND: the VPN may be stopped now
-                        if kind == socket.SOCK_STREAM: sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                        sock.bind((address, port))
-            return port
-        except OSError: continue
-    return 0
+    """The first port nobody holds on any of these addresses; 0 when there is none."""
+    return next((port for port in PORTS if all(can_listen(a, port) for a in addresses)), 0)
+
+
+def other_dns(servers):
+    """The interfaces where a DNS server of the administrator (BIND, AdGuard Home) holds port 53."""
+    return {iface for iface, s in servers.items() if not can_listen(s['server_ip'], 53)}
 
 
 def memory_need(count): return round(MEMORY[0] + MEMORY[1] * count)
@@ -418,11 +425,16 @@ def entry_rules(iface, address, port):
             + [('nat', 'PREROUTING', f'-i {iface} -p {p} -m {p} --dport 53 {MARK} -j {chain(iface)}') for p in ('tcp', 'udp')])
 
 
-def chain_rules(server, port):
-    """A client may ask a DNS inside a private network (a router of a site): only that one is left alone."""
+def chain_rules(server, port, other=False):
+    """Where the requests of the clients go; the first rule that fits decides. other: port 53 here belongs to another DNS server.
+
+    What is meant for that server must reach it: a DNS master behind the VPN tells its secondary here about a changed zone."""
     ours = lambda where='': [f'{where}-p {p} -j DNAT --to-destination {server["server_ip"]}:{port}' for p in ('udp', 'tcp')]  # noqa: E731
-    own = [server['server_ip'], *(a for a in server['dns'] if ipaddress.ip_address(a).is_private and a != server['server_ip'])]
-    return [*(rule for a in own for rule in ours(f'-d {a}/32 ')), *(f'-d {net} -j RETURN' for net in PRIVATE), *ours()]
+    here = f'-d {server["server_ip"]}/32 '
+    private = [a for a in server['dns'] if ipaddress.ip_address(a).is_private and a != server['server_ip']]
+    left = [f'-s {ipaddress.ip_network(net, strict=False)} -j RETURN' for c in server['clients'] if c['mode'] == 'off' for net in (c['ip'] + '/32', *c['nets'])]
+    return [*([] if other else ours(here)), *left, *([] if not other else ours(here) if server['server_ip'] in server['dns'] else [f'{here}-j RETURN']),
+            *(rule for a in private for rule in ours(f'-d {a}/32 ')), *(f'-d {net} -j RETURN' for net in PRIVATE), *ours()]
 
 
 def redirected(servers):
@@ -435,12 +447,12 @@ def redirected(servers):
     return True
 
 
-def redirect_on(servers, port):
+def redirect_on(servers, port, others=()):
     for iface, server in servers.items():
         name = chain(iface)
         tables('-t', 'nat', '-N', name)
         tables('-t', 'nat', '-F', name, check=True)
-        for rule in chain_rules(server, port): tables('-t', 'nat', '-A', name, *rule.split(), check=True)
+        for rule in chain_rules(server, port, iface in others): tables('-t', 'nat', '-A', name, *rule.split(), check=True)
         for table, where, rule in entry_rules(iface, server['server_ip'], port):
             tables('-t', table, '-D', where, *rule.split())
             tables('-t', table, '-I', where, '1', *rule.split(), check=True)
@@ -756,6 +768,7 @@ class Service:
         self.made = ''                                       # the fingerprint of its configuration
         self.count = 0
         self.port = 0                                        # where that Unbound listens
+        self.others = set()                                  # where another DNS server holds port 53
         self.directed = False
         self.phase, self.detail = 'starting', ''
         self.hits, self.lock = {}, threading.Lock()
@@ -802,7 +815,9 @@ class Service:
     # -- the redirect
     def direct(self, on):
         if on:
-            redirect_on(self.servers, self.port); self.counters = {}
+            self.count_asked()
+            self.others = other_dns(self.servers)
+            redirect_on(self.servers, self.port, self.others); self.counters = {}
         else:
             self.count_asked(); redirect_off(); self.counters = {}
         self.directed = on
@@ -975,7 +990,7 @@ class Service:
         if time.monotonic() < self.shut_until:
             self.alarm(True, 'firewall')
             return self.say('error', 'firewall')
-        if self.directed and self.due('rules', 10) and not redirected(self.servers): self.direct(True)
+        if self.directed and self.due('rules', 10) and (not redirected(self.servers) or other_dns(self.servers) != self.others): self.direct(True)
         if not self.directed: self.direct(True)
         if self.alarmed: self.alarm(False)
         empty = [k for k in (*wanted['lists'], *(x['id'] for x in wanted['own'])) if k not in ready]
