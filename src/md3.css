@@ -3541,6 +3541,16 @@ text:is(.lat-ok,.lat-poor,.lat-down) {fill:currentColor}
   :is(.dns-top,.set-body) .mb-table tr:has(.dns-allow,a.btn) {position:relative} :is(.dns-top,.set-body) .mb-table td:last-child:has(.dns-allow,a.btn) {position:absolute;right:0;top:12px;display:block}
   :is(.dns-top,.set-body) .mb-table tr:has(.dns-allow,a.btn) td:first-child {padding-right:120px;min-height:34px}}
 
+/* 1.26.3: what a backup holds. */
+.backup-report {margin-bottom:18px;scroll-margin-top:86px} .backup-report h3 {margin:0 0 14px} .backup-report h4 {margin:20px 0 10px;font-size:14px}
+.backup-facts {display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:0 0 6px} .backup-facts dt {color:var(--muted);font-size:12.5px} .backup-facts dd {margin:4px 0 0;font-weight:620}
+.backup-report .maint-warning {margin:14px 0 0}
+.backup-diff {width:100%;border-collapse:collapse} .backup-diff th {text-align:left;color:var(--muted);font-size:12px;font-weight:560;white-space:nowrap} .backup-diff :is(th,td) {padding:11px 14px;vertical-align:top;border-bottom:1px solid var(--line)} .backup-diff tbody tr:last-child td {border-bottom:0}
+.backup-diff td p {margin:0 0 6px;max-width:64ch;overflow-wrap:anywhere} .backup-diff td p:last-child {margin:0} .backup-diff td small {display:block;margin-top:4px;color:var(--muted);white-space:nowrap}
+.backup-diff p.is-bad {color:#ffb4a8} .backup-diff p.is-good {color:#8fdcae} .backup-report > .info-line {margin:14px 0 0}
+.backup-holds {font-size:12.5px;white-space:nowrap}
+@media (max-width:640px) {.backup-facts {grid-template-columns:1fr 1fr} .backup-report .table-scroll {overflow:visible} .backup-report .backup-diff {min-width:0;display:block} .backup-diff thead {display:none} .backup-diff :is(tbody,tr,td) {display:block} .backup-diff tr {padding:12px 14px;border-bottom:1px solid var(--line)} .backup-diff tbody tr:last-child {border-bottom:0} .backup-diff td {padding:4px 0;border:0;white-space:normal} .backup-diff td:nth-child(2),.backup-diff td:nth-child(3) {display:inline-block;width:49%} .backup-diff td:nth-child(n+2)::before {content:attr(data-label);display:block;color:var(--muted);font-size:12px}}
+
 /* 1.19: the logs. */
 .lg .an-bar input:not([type=checkbox]){height:42px;width:200px;border-radius:10px;border:1px solid var(--stroke);background:var(--panel-2);color:var(--text);font:inherit;font-size:13px;padding:0 14px}
 .lg .an-bar .check-field{margin:0}
@@ -5036,6 +5046,19 @@ text:is(.lat-ok,.lat-poor,.lat-down){fill:currentColor}
 .dns-lists .is-off b{color:var(--muted)}
 .dns-lists .dns-problem{color:var(--stopped)}
 .dns-rules li{border-bottom:1px solid var(--line-soft)}
+.backup-facts dt{color:var(--muted)}
+.backup-diff th{color:var(--muted)}
+.backup-diff :is(th,td){border-bottom:1px solid var(--line)}
+.backup-diff tbody tr:last-child td{border-bottom:0}
+.backup-diff td small{color:var(--muted)}
+.backup-diff p.is-bad{color:#88443b}
+.backup-diff p.is-good{color:#106c42}
+@media (max-width:640px){
+.backup-diff tr{border-bottom:1px solid var(--line)}
+.backup-diff tbody tr:last-child{border-bottom:0}
+.backup-diff td{border:0}
+.backup-diff td:nth-child(n+2)::before{color:var(--muted)}
+}
 .lg .an-bar input:not([type=checkbox]){border:1px solid var(--stroke);background:var(--panel-2);color:var(--text)}
 .lg-list{border-top:1px solid var(--stroke)}
 .lg-row{border-bottom:1px solid var(--stroke)}

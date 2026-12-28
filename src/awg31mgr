@@ -32,7 +32,7 @@ OPS = {'status', 'list', 'add', 'add-batch', 'download', 'enable', 'disable', 'd
        'sub-token', 'sub-fetch', 'rotate', 'rotate-schedule', 'mask-apply', 'probe', 'watch-set', 'client-history', 'analytics', 'access-live', 'access-apply', 'insight', 'world', 'once-link', 'once-fetch',
        'share-set', 'client-dns', 'routing-check', 'routing-templates', 'routing-batch', 'client-routing', 'routing-services', 'overview'}
 ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop', 'server-restart', 'server-delete',
-         'sample-all','host-history','backup-create','backup-list','backup-export','backup-check','backup-restore','profile-export',
+         'sample-all','host-history','backup-create','backup-list','backup-report','backup-export','backup-check','backup-restore','profile-export',
          'profile-import','profile-preview','profile-apply','profile-undo','profile-undo-info','audit','audit-list','password-change','password-strengthen','diagnostics',
          'backup-delete','backup-policy','backup-policy-set','backup-run','password-reset',
          'session-revoke','obfuscation-generate','totp-enable','totp-disable','totp-reset','totp-recovery-new','totp-recovery-use','update-status','update-start','update-check-set','update-found','module-status','module-update-start','panel-allow','panel-allow-set','panel-allow-confirm','panel-allow-revert','panel-allow-timeout','panel-allow-console','panel-allow-refresh',
@@ -590,6 +590,7 @@ def main():
     if op=='backup-policy-set': return admin.save_backup_policy(data)
     if op=='backup-delete': return admin.delete_backup(data)
     if op=='backup-list': return admin.list_backups()
+    if op=='backup-report': return admin.backup_report(data)
     if op=='backup-export': return admin.export_backup(data)
     if op=='backup-restore-status':
         # 0.47.1: the restore job prints one JSON line on success and "ERROR: ..." on failure.
@@ -626,6 +627,7 @@ def main():
                 better=f"awg31-{when:%Y%m%dT%H%M%SZ}-{secrets.token_hex(5)}{suffix}"
                 if not (folder/better).exists():
                     os.replace(folder/result['name'],folder/better); result['name']=better
+        admin.contents_note(result['name'],check.pop('contents',None))
         admin.audit({'event':'backup_imported','target':result['name']})
         return {**result,'check':check}
     if op in ('backup-check','backup-restore'):
@@ -634,7 +636,10 @@ def main():
         script='/usr/local/libexec/awg31/scripts/restore-backup.py'
         with key_file(data) as key: verify=run(_sys.executable,script,'--check',name,*key)
         result=json.loads(verify)
+        admin.contents_note(name,result.pop('contents',None))
         if op=='backup-check':return result
+        lacks=admin.backup_report({'name':name}).get('missing')
+        if lacks: raise ValueError('Backup lacks existing interfaces: '+', '.join(lacks))      # now, not after the services were stopped
         # Restore runs independently of this HTTP request. It will restart the panel.
         import secrets as _secrets
         unit='awg31-restore-'+_secrets.token_hex(5)

@@ -72,7 +72,14 @@ print("service:", state.get("phase"), state.get("detail",""), "| requests in 24 
     ;;
   restore-check)
     [[ $# -eq 2 || ( $# -eq 4 && "$3" == --key ) ]] || { echo 'Usage: awg31 restore-check BACKUP_NAME [--key FILE]' >&2; exit 2; }
-    python3 /usr/local/libexec/awg31/scripts/restore-backup.py --check "$2" "${@:3}" ;;
+    python3 /usr/local/libexec/awg31/scripts/restore-backup.py --check "$2" "${@:3}" | python3 -c '
+import json,sys
+raw=sys.stdin.read()
+if not raw.strip(): sys.exit(1)
+r=json.loads(raw); inside=r.get("contents") or {}
+print("OK: %s, made %s%s" % (r["name"], r["created_at"][:16].replace("T"," ")+" UTC", ", panel "+inside["version"] if inside.get("version") else ""))
+for s in inside.get("servers",[]): print("  %s: %d clients, %s, UDP %s" % (s["interface"], len(s["clients"]), s["subnet"], s["port"]))
+if inside.get("owners"): print("  owners: %d" % inside["owners"])' ;;
   backup-verify)
     # The newest backup (or the named one), and the copy in the remote storage when there is one.
     [[ $# -le 2 ]] || { echo 'Usage: awg31 backup-verify [BACKUP_NAME]' >&2; exit 2; }
@@ -100,7 +107,7 @@ for line in r.get("failed",[]): print("Problem: %s" % line)
 if not r.get("changed") and not r.get("failed"): print("No clients with their own routing")' ;;
   restore)
     [[ $# -eq 2 || ( $# -eq 4 && "$3" == --key ) ]] || { echo 'Usage: awg31 restore BACKUP_NAME [--key FILE]' >&2; exit 2; }
-    python3 /usr/local/libexec/awg31/scripts/restore-backup.py --check "$2" "${@:3}"
+    bash "$0" restore-check "$2" "${@:3}"
     echo 'Restoring will replace VPN configs, databases and panel auth and restart services.'
     read -r -p 'Type RESTORE to proceed: ' answer
     [[ "$answer" == RESTORE ]] || { echo 'Canceled'; exit 1; }
