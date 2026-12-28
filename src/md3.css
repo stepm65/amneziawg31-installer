@@ -3326,7 +3326,7 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .lat-ok {color:var(--ok)} .lat-poor {color:#f4e04d} .lat-down {color:var(--crit)}
 text:is(.lat-ok,.lat-poor,.lat-down) {fill:currentColor}
 .net-line:is(.lat-ok,.lat-poor,.lat-down) :is(.net-band,.net-run) {stroke:currentColor}
-.lat-line {fill:none;stroke:currentColor;stroke-width:1.2;opacity:.85}
+.lat-line {fill:none;stroke:currentColor;stroke-width:1.2;opacity:.85} .lat-names {display:flex;flex-wrap:wrap;gap:4px 18px;font-size:14px}
 
 /* 1.26: DNS of the clients. */
 @media (min-width:761px) {.dns .mb-table {container-type:normal}} #groups td {vertical-align:middle} #groups td.client-name {display:table-cell} #groups td.client-name svg {margin-right:9px;vertical-align:-3px} .table-search,.owners-card {min-width:0}

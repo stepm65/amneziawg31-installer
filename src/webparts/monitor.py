@@ -140,6 +140,12 @@ def link_stamp(ts,form='dt'):
     return page_time(ts).strftime(form) if '%' in form else page_when(ts,form)
 
 
+def link_bounds(t,cfg):
+    """The names of the two lines of the chart; also said when a line is above its scale."""
+    return mb_div('lat-names',*(f'<span class="lat-{level}">— {h(t("lat_from_"+level))} {limit:g} {h(t("quality_ms"))}</span>'
+                                for level,limit in zip(('poor','down'),lat_bounds('avg',cfg))))
+
+
 def link_plot(data,t,cfg=None):
     start,end,bucket = (data[k] for k in ('start','end','bucket'))
     series = list(data['targets'].values())
@@ -315,7 +321,7 @@ def link_quality(data,peer,t,lang,lines,outages_only=False,period_pref='24h'):
                      mb_check('gaps',t('mb_interrupt'),True),mb_check('work',t('mb_work'),True))
     return result+mb_div('mx-chart',mb_div('link-row',f'<b>{h(t("mon_plot"))}</b>',
         '<details class="mb-expand"><summary>'+h(t('mb_plotopts'))+'</summary>'+options+'</details>'),
-        mb_div('link-row',*legend),link_plot(data,t,cfg),'<output>'+h(t('mb_tooltip'))+'</output>',
+        mb_div('link-row',*legend),link_bounds(t,cfg),link_plot(data,t,cfg),'<output>'+h(t('mb_tooltip'))+'</output>',
         '<small>P95 · '+h(t('mb_p95tip'))+'</small>')
 
 

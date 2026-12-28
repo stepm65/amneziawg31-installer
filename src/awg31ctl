@@ -598,13 +598,18 @@ def an_sum(days):
                 downtime=sum(d['downtime'] for d in known) if known else None)
 
 
+def an_fair(limit):
+    """Where a round trip stops being good: the yellow of the panel (lat_bounds)."""
+    return max(limit/2,min(100,limit*.75))
+
+
 def an_score(total,limit,interval):
     """100 minus whole points for each reason; None while there is less than a day of checks."""
     if total['checks']*interval<86400 and total['days']<3 or total['up'] is None or total['breaks'] is None:
         return None,{}
     rate = total['breaks']*30/max(7,total['breakdays'])
     off = dict(up=min(60,(100-total['up'])*8),breaks=min(20,rate*2),loss=min(30,(total['loss'] or 0)*4),
-               delay=min(20,max(0,(total['avg'] or 0)/limit-.5)*20))
+               delay=min(20,max(0,(total['avg'] or 0)-an_fair(limit))/(limit-an_fair(limit))*10))
     off = {k:round(v) for k,v in off.items() if round(v)>0}
     return max(0,100-sum(off.values())),off
 

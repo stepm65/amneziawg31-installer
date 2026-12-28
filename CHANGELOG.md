@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.26.4] — 2026-12-28
+
+- **A ping under 100 ms is green with a threshold below 200 ms too.** Yellow used to begin at half of the threshold: at 75 ms with a threshold of 150. Now it begins at 100 ms, or at three quarters of a threshold below 134 ms. Red still begins at the threshold itself, and warnings do not change.
+- **The bounds on the chart of the round-trip time have names:** a line above it says where yellow and red begin.
+- The rating of clients takes points for the round-trip time from the same bound at which it turns yellow.
+
 ## [1.26.3] — 2026-12-28
 
 - **You see what a backup holds and what a restore would change.** After a check the panel shows the servers and clients of the backup and the version of the panel, and compares them with the server as it is now: which clients disappear or come back, who has other keys or another address, which servers had other keys, another port or other obfuscation. It works for backups sealed with a key too: their contents are written down before the sealing.

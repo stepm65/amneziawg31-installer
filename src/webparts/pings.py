@@ -1,5 +1,6 @@
 # The colour of a ping and of losses: green, yellow, red. The bounds are the client's own: red begins at its threshold
-# for warnings, yellow at half of it (200 ms: 100 and 200), so a colour never contradicts a warning.
+# for warnings, so a colour never contradicts a warning. Yellow begins at 100 ms; at half of a threshold above 200 ms and
+# at three quarters of one below 134 ms, so that there is always some yellow before the red.
 #
 # Part of web.py (1.26): it runs in web.py's own namespace, in the order of web.PARTS.
 LAT_LIMITS = {'avg': 200, 'loss': 5}
@@ -10,7 +11,7 @@ def lat_bounds(kind, cfg):
     cfg = cfg or {}
     if kind == 'avg':
         limit = cfg.get('rtt') or LAT_LIMITS['avg']
-        return limit / 2, limit
+        return max(limit / 2, min(100, limit * .75)), limit        # the same as an_fair in awg31ctl
     limit = cfg.get('loss') or LAT_LIMITS['loss']
     return min(1, limit), limit
 
