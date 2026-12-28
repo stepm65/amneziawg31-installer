@@ -3408,6 +3408,13 @@ def _newer(tag):
     return not current or wanted>current or wanted==current and _installed_build()>0
 
 
+def _returnable(tag):
+    """1.26.4: from a build of dev back to a release with a lower number. Only to one that knows the channels (1.26):
+    it reads the same databases."""
+    if not re.fullmatch(r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}',tag) or not _installed_build() or _update_channel()=='dev': return False
+    return (1,26,0)<=tuple(int(x) for x in tag[1:].split('.'))<tuple(int(x) for x in _installed_version().split('.'))
+
+
 def update_found(data):
     """The panel has seen a newer release: written to the audit log once, from where the bot takes it."""
     tag=str(data.get('tag',''))
@@ -3430,11 +3437,13 @@ def update_start(data):
         if not re.fullmatch(r'v[0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5}|dev-[1-9][0-9]{0,6}',target): raise ValueError('Invalid version')
         if target.startswith('dev-') and _update_channel()!='dev': raise ValueError('Choose the development channel first')
         if not _newer(target): raise ValueError('Only a newer release can be installed here; use a rollback to go back')
+    elif action=='return':
+        if not _returnable(target): raise ValueError('Going back is for a build of the development branch, on the main channel, to v1.26.0 or newer')
     elif action=='rollback':
         if not re.fullmatch(r'awg31-upgrade\.[A-Za-z0-9_.-]{4,64}',target): raise ValueError('Invalid snapshot')
         if not any(x.get('name')==target and x.get('usable') for x in _snapshot_list()): raise ValueError('No such snapshot')
     else:
-        raise ValueError('action: update or rollback')
+        raise ValueError('action: update, return or rollback')
     if not UPDATE_RUNNER.exists(): raise ValueError('The update runner is not installed; run sudo awg31 update once')
     if _update_running(): raise ValueError('An update is already running')
     # A private copy: the update replaces the installed runner while it runs. It is read by

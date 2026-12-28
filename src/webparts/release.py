@@ -70,6 +70,13 @@ def newer_release():
     return release
 
 
+def release_back():
+    """1.26.4: a build of dev on the main channel is ahead of the releases: the last one, to go back to at once."""
+    installed, latest = _version_tuple(panel_version()), _version_tuple(_latest['tag'])
+    if not panel_build() or release_settings()['channel'] != 'stable' or not installed or not latest: return ''
+    return _latest['tag'] if (1, 26, 0) <= latest < installed else ''
+
+
 def release_dev_fetch():
     """1.26: the newest build of the dev branch; all of them lie on one page of GitHub marked as a pre-release."""
     import urllib.error

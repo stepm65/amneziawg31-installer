@@ -220,6 +220,13 @@ def update_tab(request, t, lang, part='version'):
                  f'<p class="info-line">{h(t("update_how"))}</p></div>')
     elif build and release_settings()['channel'] == 'stable':        # ahead of the releases: nothing to go to yet
         head += f'<p class="info-line">{icon("info",14)}<span>{h(t("ch_ahead").format(build=f"dev-{build}", version=version))}</span></p>'
+        back = release_back()
+        if back:
+            head += (f'<div class="update-new"><h3>{icon("restart",18)}{h(t("ch_back_title").format(version=back))}</h3><p>{h(t("ch_back_hint"))}</p>'
+                     f'<form method="post" action="/maintenance/update" class="update-form" data-confirm-op="update-start" data-confirm="{h(t("ch_back_confirm").format(version=back))}">{csrf(request)}'
+                     f'<input type="hidden" name="action" value="return"><input type="hidden" name="target" value="{h(back)}">'
+                     f'<label class="field"><span>{h(t("password"))}</span><input type="password" name="password" required autocomplete="current-password"></label>'
+                     f'<button class="btn btn-primary" type="submit"{" disabled" if running else ""}>{icon("restart",16)}{h(t("ch_back_button").format(version=back))}</button></form></div>')
     else:
         head += f'<p class="update-latest-ok">{icon("check",16)}<span>{h(t("update_none"))}</span></p>'
     head += '</section>' + channel_form(request, t) + release_form(request, t) + module_card(request, t)
@@ -394,7 +401,7 @@ async def update_start_route(request: Request):
     form = await request.form(); require_csrf(request, form.get('csrf', ''))
     action = str(form.get('action', ''))
     target = str(form.get('target', ''))
-    if action not in ('update', 'rollback') or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+|dev-[1-9][0-9]{0,6}|awg31-upgrade\.[A-Za-z0-9_.-]{4,64}', target):
+    if action not in ('update', 'return', 'rollback') or not re.fullmatch(r'v[0-9]+\.[0-9]+\.[0-9]+|dev-[1-9][0-9]{0,6}|awg31-upgrade\.[A-Za-z0-9_.-]{4,64}', target):
         raise HTTPException(422)
     try:
         ctl('update-start', {'action': action, 'target': target, 'password': str(form.get('password', ''))})
