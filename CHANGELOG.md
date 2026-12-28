@@ -16,6 +16,15 @@ What is new in each release. The release script puts the section of its version 
 - **Ports are drawn as a path:** internet, firewall, server. It is clear at once where a packet does not get through.
 - **Groups moved to Clients → Groups,** and the ad blocking of a client to Limits → Ads and tracking.
 
+## [1.26.2] — 2026-12-28
+
+- **The audit log reaches the external syslog server in full.** After an outage of that server only the last 100 entries used to be sent. Now the sending goes on from the place where it stopped, also across a rotation of the file. The page shows how many entries are waiting.
+- **A confirmation of server settings is about one change.** A page left open since an earlier change can no longer confirm or undo a newer one. After the three minutes a confirmation is refused: the server brings the former settings back.
+- **A way back that failed is not forgotten.** When the server could not bring the former settings back five times, the panel keeps warning until you bring them back again or keep the new ones.
+- **The numbers of blocked ads belong to the client, not to its address.** A client that gets the address of another one no longer sees its history. The history stays after a rename.
+- **The exchange of the sites names only causes that belong to the pair of networks.** A device that is down in another network behind the same client no longer turns silence into a lost link. Durations use the interval of the measurement, not the present one.
+- **When the rules of the firewall cannot be read, the panel says so** instead of showing the access as open.
+
 ## [1.26.1] — 2026-12-28
 
 - **Ads are blocked also where another DNS server holds port 53.** Unbound did not start there. Now it listens on a port of its own (5335 or the first free one of three more), and rules of iptables bring the requests of the clients to it. The other DNS server keeps working.

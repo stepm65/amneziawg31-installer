@@ -552,6 +552,7 @@ def infrastructure_overview(request: Request, view: str = ''):
     ru=lang=='ru'
     if view not in ('','load','network'): raise HTTPException(404)
     servers=[x for x in server_list() if SERVER_RE.fullmatch(x.get('interface',''))]
+    conf_sync_all(request,servers)
     if view=='network': return home_tree(request,servers,t,lang)
     online=sum(bool(x.get('running')) for x in servers)
     total_clients=sum(int(x.get('clients',0)) for x in servers)

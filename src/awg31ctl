@@ -1224,13 +1224,18 @@ def access_live(con):
         elif (code == 0) != wanted: result[key] = 'differs'
         else: result.setdefault(key, switch(cfg, key))
     try:
-        listing = subprocess.run(['iptables', '-w', '2', '-S'], capture_output=True, text=True, timeout=5).stdout
-        policy = 'drop' if '-P FORWARD DROP' in listing else 'accept'
+        done = subprocess.run(['iptables', '-w', '2', '-S'], capture_output=True, text=True, timeout=5)
+        listing, found = done.stdout, re.search(r'^-P FORWARD (\w+)', done.stdout, re.M)
+        # 1.26.2: rules that could not be read say nothing: neither "accept" nor "works".
+        if done.returncode or not found: raise OSError
+        policy = found[1].lower()
         # 1.20.1: the rules between clients may be there and still lose to one put above them.
         one, two = [str(ip) for ip, _ in zip(parse_network(cfg['subnet']).hosts(), range(4))][-2:]
         verdict = forward_decision(listing, one, two)
         if verdict in (('drop', 'reject') if switch(cfg, 'client_to_client') == 'on' else ('accept',)): result['client_to_client'] = 'differs'
-    except (OSError, subprocess.TimeoutExpired): policy = ''
+    except (OSError, subprocess.TimeoutExpired):
+        policy = ''
+        if 'client_to_client' in result: result['client_to_client'] = 'unknown'
     # What only the clients' files hold (IPv6) works for those who have the present file.
     stale = sum(bool(p['enabled'] and p.get('exported_hash')) and p['exported_hash'] != config_fingerprint(client_config(cfg, p, peers)) for p in peers)
     return {'running': True, 'switches': result, 'reissue': stale, 'policy': policy}
@@ -4251,12 +4256,28 @@ def insight_event(con, number, now):
 
 
 
+def in_network(address, network):
+    try: return ipaddress.ip_address(address) in ipaddress.ip_network(str(network), strict=False)
+    except ValueError: return False
+
+
+def nx_steps(samples, usual):
+    """[(at, sample, seconds it covers)]. Samples before 1.26.2 do not say it: the distance to a neighbour does."""
+    known, out = (60, 300, 900), []
+    for i, (at, sample) in enumerate(samples):
+        step = sample.get('step')
+        if step not in known:
+            near = [abs(samples[k][0]-at) for k in (i-1, i+1) if 0 <= k < len(samples)]
+            step = next((k for k in known if near and .8*k <= min(near) <= 1.3*k), out[-1][2] if out else usual)
+        out.append((at, sample, step))
+    return out
+
+
 def insight_sites(con, days, now, offset):
     """How the watched pairs of networks exchanged packets: shares, stretches one way or lost, bytes by the hour."""
     start = now-days*86400
-    peers, ips = {}, {}
-    for r in peer_rows(con):
-        peers[r['name']], ips[r['name']] = diagnostic_key(r), r['ip']
+    peers, vpn = {}, parse_network(get_settings(con)['subnet'])
+    for r in peer_rows(con): peers[r['name']] = diagnostic_key(r)
     pairs = []
     for row in con.execute('SELECT id,body FROM nx_pairs ORDER BY id').fetchall():
         body = json.loads(row['body'])
@@ -4264,18 +4285,19 @@ def insight_sites(con, days, now, offset):
             continue
         ends = [body['a'], body['b']]
         outages = []
-        for name in ends:
+        for name, scope in zip(ends, (body.get('left'), body.get('right'))):
             if name in peers:
-                outages += [(r[0], r[1] or now, name, r[2]) for r in con.execute(
-                    "SELECT start,finish,target FROM monitor_incidents WHERE peer=? AND kind='down' AND (finish IS NULL OR finish>?)", (peers[name], start))]
-        step = max(60, body.get('opts', {}).get('interval', 300))
+                # 1.26.2: a device behind the client counts only when it is in the network this pair is about.
+                outages += [(r[0], r[1] or now, 'client' if in_network(r[2], vpn) else 'host', name, r[2]) for r in con.execute(
+                    "SELECT start,finish,target FROM monitor_incidents WHERE peer=? AND kind='down' AND (finish IS NULL OR finish>?)", (peers[name], start)) if in_network(r[2], vpn) or in_network(r[2], scope)]
+        usual = max(60, body.get('opts', {}).get('interval', 300))
+        samples = [(at, json.loads(raw)) for at, raw in con.execute('SELECT at,body FROM nx_samples WHERE pair=? AND at>=? ORDER BY at', (row['id'], start))]
         parts, counts, hours, causes = [], {}, [[0, 0, 0] for _ in range(24)], {}
-        for at, raw in con.execute('SELECT at,body FROM nx_samples WHERE pair=? AND at>=? ORDER BY at', (row['id'], start)):
-            sample = json.loads(raw)
+        for at, sample, step in nx_steps(samples, usual):
             state = sample.get('status', 'unknown')
             if state in ('empty', 'one'):
                 # Without packets nothing is proved, unless an end is known to have been away at the time.
-                away = next((('client' if target == ips[name] else 'host', name, target) for a, b, name, target in outages if a-step <= at <= b+step), None)
+                away = next(((what, name, target) for a, b, what, name, target in outages if a-step <= at <= b+step), None)
                 if away:
                     state = 'lost' if state == 'empty' else state
                     causes[away] = causes.get(away, 0)+1
@@ -4632,7 +4654,9 @@ def settings_trial(con):
 
 
 def settings_trial_free(con):
-    if settings_trial(con): raise ValueError('Сначала подтвердите или отмените новые настройки сервера')
+    trial = settings_trial(con)
+    if trial and trial.get('failed'): raise ValueError('Прежние настройки не вернулись. Сначала верните их или оставьте новые')
+    if trial: raise ValueError('Сначала подтвердите или отмените новые настройки сервера')
 
 
 def settings_log(con, data):
@@ -4662,13 +4686,14 @@ def settings_revert(con, trial, source):
 def settings_overdue(con, now):
     """The sampler: nobody confirmed the new settings in time (the connection of the administrator may be what broke)."""
     trial = settings_trial(con)
-    if not trial or now < trial['until']: return None
+    if not trial or trial.get('failed') or now < trial['until']: return None
     try: return {'ok': True, 'port': settings_revert(con, trial, 'timeout')['port'], 'changes': trial['changes']}
     except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
         con.rollback()
         trial['tries'] = trial.get('tries', 0) + 1
-        if trial['tries'] < 5: con.execute("UPDATE maintenance SET value=? WHERE key='settings_trial'", (json.dumps(trial),))
-        else: con.execute("DELETE FROM maintenance WHERE key='settings_trial'")
+        # 1.26.2: after the fifth try the change stays on record, and the panel asks a person until it is settled.
+        if trial['tries'] >= 5: trial.update(failed=now, error=str(exc)[:200])
+        con.execute("UPDATE maintenance SET value=? WHERE key='settings_trial'", (json.dumps(trial),))
         con.commit()
         return {'ok': False, 'error': str(exc)[:200]} if trial['tries'] >= 5 else None
 
@@ -4681,6 +4706,10 @@ def settings_update(con):
     if action in ('confirm', 'revert'):
         trial = settings_trial(con)
         if not trial: raise ValueError('Новые настройки уже подтверждены или отменены')
+        # 1.26.2: the answer is about one change. A page left open since an earlier one must not settle this one.
+        if request.get('id') != trial['id']: raise ValueError('Это подтверждение относится к другому изменению. Откройте настройки сервера ещё раз')
+        if action == 'confirm' and not trial.get('failed') and _time.time() > trial['until']:
+            raise ValueError('Время на подтверждение вышло: прежние настройки возвращаются')
         if action == 'revert': return settings_revert(con, trial, 'revert')
         row = con.execute('SELECT configs FROM settings_log WHERE id=?', (trial['id'],)).fetchone()
         con.execute("DELETE FROM maintenance WHERE key='settings_trial'")
@@ -4725,7 +4754,7 @@ def settings_apply(con, request, source, trial=False):
     con.commit()
     seen = []
     return {'ok':True,'reimport_clients':bool(stale),'configs_changed':len(stale),'backup':str(backup), 'restarted': plan['restart'],
-            'port': cfg['port'], 'old_port': old['port'], 'trial_until': until,
+            'port': cfg['port'], 'old_port': old['port'], 'trial_until': until, 'trial_id': number if until else 0,
             'domain_warning':domain_check(get_settings(con), seen), 'domain_seen':seen, 'rerouted':plan['reroute']}
 
 
@@ -4952,7 +4981,7 @@ def get_status(con, with_clients=False):
     result['routing_services'] = routing_services(cfg)
     result['routing_default'] = cfg.get('routing_default', '') if any(x['id'] == cfg.get('routing_default') for x in routing_templates(cfg)) else ''
     trial = settings_trial(con)
-    result['settings_trial'] = {k: trial[k] for k in ('until', 'changes')} if trial else None
+    result['settings_trial'] = {k: trial.get(k, 0) for k in ('id', 'until', 'changes', 'failed', 'error')} if trial else None
     result['settings_token'] = settings_token(cfg)
     result['watch'] = {'minutes': watch_minutes, 'rotate': cfg.get('watch_rotate', 'off'), 'state': cfg.get('watch_state', 'ok'),
                        'seen': int(cfg.get('watch_seen') or 0), 'count': int(cfg.get('watch_count') or 0)}
@@ -5952,6 +5981,7 @@ def nx_cycle():
                     continue
                 if updated.get('at')==now:
                     point = {k:updated[k] for k in ('status','flows','warning','denied','rough') if updated.get(k)}
+                    point['step'] = pair['opts']['interval']          # 1.26.2: the interval may be another one later
                     con.execute('INSERT OR REPLACE INTO nx_samples VALUES(?,?,?)',(pid,now,json.dumps(point)))
                 if event:
                     label = pair['label']

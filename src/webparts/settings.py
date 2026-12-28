@@ -50,22 +50,30 @@ def conf_sync(request, state):
     """The reminder on every page follows what the server says, also when another administrator saved the change."""
     if not is_admin(request) or 'settings_trial' not in state: return
     trial, kept = state['settings_trial'], request.session.get('settings_trial') or {}
-    if trial: request.session['settings_trial'] = {'iface': state['interface'], 'until': trial['until']}
+    if trial: request.session['settings_trial'] = {'iface': state['interface'], **{k: trial.get(k, 0) for k in ('id', 'until', 'failed')}}
     elif kept.get('iface') == state['interface']: request.session.pop('settings_trial', None)
+
+
+def conf_sync_all(request, servers):
+    """The same from the list of servers: a way back that failed is told first."""
+    if not is_admin(request): return
+    for s in servers: conf_sync(request, s)
+    for s in servers:
+        if (s.get('settings_trial') or {}).get('failed'): conf_sync(request, s)
 
 
 def conf_trial_note(request):
     trial = request.session.get('settings_trial') if is_admin(request) else None
     if not trial: return ''
-    if not SERVER_RE.fullmatch(str(trial.get('iface', ''))) or time.time() > trial.get('until', 0) + 60:
+    if not SERVER_RE.fullmatch(str(trial.get('iface', ''))) or not trial.get('id') or not trial.get('failed') and time.time() > trial.get('until', 0) + 60:
         request.session.pop('settings_trial', None)
         return ''
     t = lambda key: tr(lang_of(request), key)
     def button(action, label, style):
-        return (f'<form method="post" action="/servers/{h(trial["iface"])}/settings/{action}">{csrf(request)}'
+        return (f'<form method="post" action="/servers/{h(trial["iface"])}/settings/{action}">{csrf(request)}<input type="hidden" name="id" value="{int(trial["id"])}">'
                 f'<button type="submit" class="btn btn-{style} btn-small">{h(t(label))}</button></form>')
-    text = t('set_trial_note').format(server=trial['iface'], time=conf_time(trial['until'], 'ts') + ' ' + zone_mark())
-    return (f'<div class="bulk-notice is-warn conf-trial" role="alert">{icon("clock",17)}<span>{h(text)}</span>'
+    text = t('set_trial_stuck' if trial.get('failed') else 'set_trial_note').format(server=trial['iface'], time=conf_time(trial['until'], 'ts') + ' ' + zone_mark())
+    return (f'<div class="bulk-notice is-{"error" if trial.get("failed") else "warn"} conf-trial" role="alert">{icon("alert" if trial.get("failed") else "clock",17)}<span>{h(text)}</span>'
             f'<div class="conf-trial-buttons">{button("revert", "set_trial_back", "secondary")}{button("confirm", "set_trial_keep", "primary")}</div></div>')
 
 
@@ -400,7 +408,7 @@ async def settings(request: Request, interface: str = ''):
     changed = int(result.get('configs_changed', 0) or 0)
     if result.get('trial_until'):
         # The owners get their files once the change is confirmed, not three minutes before it may go away.
-        request.session['settings_trial'] = {'iface': iface, 'until': int(result['trial_until'])}
+        request.session['settings_trial'] = {'iface': iface, 'id': int(result.get('trial_id') or 0), 'until': int(result['trial_until']), 'failed': 0}
         audit_event('server_settings_trial', f'{iface}: {changed} client configurations would change')
     else:
         audit_event('server_settings_changed', iface + (f': {changed} client configurations changed' if changed else ''))
@@ -419,10 +427,11 @@ async def settings_answer(request: Request, interface: str, answer: str):
     form = await request.form()
     require_csrf(request, form.get('csrf', ''))
     if answer not in ('confirm', 'revert') or not SERVER_RE.fullmatch(interface): raise HTTPException(404)
-    request.session.pop('settings_trial', None)
-    try: result = ctl('settings', {'interface': interface, 'action': answer})
+    number = str(form.get('id', ''))
+    try: result = ctl('settings', {'interface': interface, 'action': answer, 'id': int(number) if re.fullmatch('[0-9]{1,15}', number) else 0})
     except RuntimeError as exc:
         return error_page(request, tr(lang_of(request), 'settings_error'), exc, back=conf_url(interface))
+    request.session.pop('settings_trial', None)
     changed = int(result.get('configs_changed', 0) or 0)
     if answer == 'confirm':
         audit_event('server_settings_changed', interface + (f': {changed} client configurations changed' if changed else ''))

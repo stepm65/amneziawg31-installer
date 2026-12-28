@@ -117,8 +117,8 @@ def lg_forward(request, lt):
     status = ''
     if now.get('enabled'):
         sent = lt('f_state', n=state['today'], t=ago(state['last'], lang)) if state['last'] else ''
-        status = (mb_div('cp-notice cp-error', h(lt('f_bad', e=state['error'])), f'<small>{h(lt("f_keep"))}</small>') if state['error'] else
-                  mb_div('mb-box', f'<b class="an-up">{h(lt("f_on") if sent else lt("f_wait"))}</b>', f'<small>{h(sent)}</small>' if sent else ''))
+        status = (mb_div('cp-notice cp-error', h(lt('f_bad', e=state['error'])), f'<small>{h((lt("f_waiting", n=state["waiting"]) + " " if state.get("waiting") else "") + lt("f_keep"))}</small>') if state['error'] else
+                  mb_div('mb-box', f'<b class="an-up">{h(lt("f_on") if sent else lt("f_wait"))}</b>', f'<small>{h(sent)}</small>' if sent else '', f'<small>{h(lt("f_waiting", n=state["waiting"]))}</small>' if state.get('waiting') else ''))
     chosen = now.get('sources') or list(LG_GROUPS)
     ca_note = f'<small>{h(lt("f_has_ca"))}</small>' if now.get('has_ca') else ''
     def button(value, title, glyph, primary=False):

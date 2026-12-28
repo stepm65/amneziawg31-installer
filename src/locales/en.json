@@ -3107,7 +3107,7 @@
  "lg_g_audit": "Audit log",
  "lg_f_ca": "Own CA certificate (PEM), if it is not from a known authority",
  "lg_f_has_ca": "A certificate is saved. Leave the field empty to keep it.",
- "lg_f_hint": "RFC 5424, fits Graylog, rsyslog, syslog-ng, Wazuh. Records go once a minute. Addresses are masked as in the panel, keys and tokens are cut out. Records of the audit log go at any level.",
+ "lg_f_hint": "RFC 5424, fits Graylog, rsyslog, syslog-ng, Wazuh. Records go once a minute. Addresses are masked as in the panel, keys and tokens are cut out. Records of the audit log go at any level. Choose TLS when the log server is outside of your own network.",
  "lg_f_test": "Test",
  "lg_f_off": "Turn off",
  "lg_f_save": "Save and turn on",
@@ -3785,5 +3785,7 @@
  "dns_c_strong": "Strong",
  "dns_c_strong_hint": "The longest list, for a child’s tablet or a TV set",
  "dns_c_off": "No protection",
- "dns_c_off_hint": "The server leaves the DNS requests of this client alone. For a client with a DNS server of its own behind it"
+ "dns_c_off_hint": "The server leaves the DNS requests of this client alone. For a client with a DNS server of its own behind it",
+ "set_trial_stuck": "The new settings of {server} were not confirmed in time, but the former ones could not be brought back. The new ones are in use now. Try to bring the former ones back again, or keep the new ones.",
+ "lg_f_waiting": "Waiting to be sent: {n}."
 }

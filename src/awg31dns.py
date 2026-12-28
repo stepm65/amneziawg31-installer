@@ -246,9 +246,10 @@ def server_facts(manager, iface):
         cfg = dict(con.execute('SELECT key,value FROM config').fetchall())
         columns = {row[1] for row in con.execute('PRAGMA table_info(clients)')}
         mode = 'dns_mode' if 'dns_mode' in columns else "''"
-        rows = con.execute(f'SELECT name,ip,enabled,routed_subnets,{mode} FROM clients ORDER BY name').fetchall()
+        key = 'public_key' if 'public_key' in columns else 'name'
+        rows = con.execute(f'SELECT name,ip,enabled,routed_subnets,{mode},{key} FROM clients ORDER BY name').fetchall()
     clients = [{'name': n, 'ip': ip, 'enabled': bool(on), 'nets': [x.strip() for x in str(nets or '').split(',') if x.strip()],
-                'mode': m if m in CLIENT_MODES else ''} for n, ip, on, nets, m in rows]
+                'mode': m if m in CLIENT_MODES else '', 'key': hashlib.sha256(key.encode()).hexdigest()[:24]} for n, ip, on, nets, m, key in rows]
     return {'subnet': cfg['subnet'], 'server_ip': str(cfg['server_ip']), 'mode': cfg.get('mode', ''),
             'dns': [x.strip() for x in str(cfg.get('dns') or '').split(',') if x.strip()], 'clients': clients}
 
@@ -502,7 +503,8 @@ def asked_counts():
 def stats_db():
     lists_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
     con = sqlite3.connect(lists_dir() / 'stats.sqlite3', timeout=10)
-    con.execute('CREATE TABLE IF NOT EXISTS hits (hour INTEGER, iface TEXT, ip TEXT, domain TEXT, n INTEGER, PRIMARY KEY (hour, iface, ip, domain)) WITHOUT ROWID')
+    # 1.26.2: by the client that asked. The address may belong to somebody else tomorrow.
+    con.execute('CREATE TABLE IF NOT EXISTS stops (hour INTEGER, iface TEXT, client TEXT, domain TEXT, n INTEGER, PRIMARY KEY (hour, iface, client, domain)) WITHOUT ROWID')
     con.execute('CREATE TABLE IF NOT EXISTS asked (hour INTEGER, iface TEXT, n INTEGER, PRIMARY KEY (hour, iface)) WITHOUT ROWID')
     return con
 
@@ -511,22 +513,35 @@ def flush(hits, asked, now=None):
     if not hits and not asked: return
     hour = int(now or time.time()) // 3600
     with closing(stats_db()) as con, con:
-        for (iface, ip, domain), n in hits.items():
-            con.execute('INSERT INTO hits VALUES (?,?,?,?,?) ON CONFLICT(hour,iface,ip,domain) DO UPDATE SET n=n+excluded.n', (hour, iface, ip, domain, n))
+        for (iface, client, domain), n in hits.items():
+            con.execute('INSERT INTO stops VALUES (?,?,?,?,?) ON CONFLICT(hour,iface,client,domain) DO UPDATE SET n=n+excluded.n', (hour, iface, client, domain, n))
         for iface, n in asked.items():
             con.execute('INSERT INTO asked VALUES (?,?,?) ON CONFLICT(hour,iface) DO UPDATE SET n=n+excluded.n', (hour, iface, n))
-        con.execute('DELETE FROM hits WHERE hour<?', (hour - KEEP_HOURS,))
+        con.execute('DELETE FROM stops WHERE hour<?', (hour - KEEP_HOURS,))
         con.execute('DELETE FROM asked WHERE hour<?', (hour - KEEP_HOURS,))
 
 
 def owner_of(clients, ip):
-    """The client an address belongs to: its own, or one of a network behind it."""
+    """The key of the client an address belongs to now: its own, or one of a network behind it."""
     for c in clients:
-        if c['ip'] == ip: return c['name']
+        if c['ip'] == ip: return c['key']
     address = ipaddress.ip_address(ip)
     for c in clients:
-        if any(address in ipaddress.ip_network(net, strict=False) for net in c['nets']): return c['name']
+        if any(address in ipaddress.ip_network(net, strict=False) for net in c['nets']): return c['key']
     return ''
+
+
+def adopt_former(manager):
+    """What 1.26.0 and 1.26.1 counted by address, once: to the present owner, as it was shown until now."""
+    if not (lists_dir() / 'stats.sqlite3').is_file(): return
+    with closing(stats_db()) as con, con:
+        if not con.execute("SELECT 1 FROM sqlite_master WHERE name='hits'").fetchone(): return
+        for iface in manager.interfaces():
+            try: clients = server_facts(manager, iface)['clients']
+            except (sqlite3.Error, KeyError, OSError): continue
+            for hour, ip, domain, n in con.execute('SELECT hour,ip,domain,n FROM hits WHERE iface=?', (iface,)).fetchall():
+                con.execute('INSERT INTO stops VALUES (?,?,?,?,?) ON CONFLICT(hour,iface,client,domain) DO UPDATE SET n=n+excluded.n', (hour, iface, owner_of(clients, ip), domain, n))
+        con.execute('DROP TABLE hits')
 
 
 def day_stats(iface, clients, only='', now=None):
@@ -535,11 +550,11 @@ def day_stats(iface, clients, only='', now=None):
     since = int(now or time.time()) // 3600 - 23
     with closing(stats_db()) as con:
         asked = con.execute('SELECT COALESCE(SUM(n),0) FROM asked WHERE iface=? AND hour>=?', (iface, since)).fetchone()[0]
-        rows = con.execute('SELECT ip,domain,SUM(n) FROM hits WHERE iface=? AND hour>=? GROUP BY ip,domain', (iface, since)).fetchall()
-    who = {ip: owner_of(clients, ip) for ip in {r[0] for r in rows}}
+        rows = con.execute('SELECT client,domain,SUM(n) FROM stops WHERE iface=? AND hour>=? GROUP BY client,domain', (iface, since)).fetchall()
+    who = {c['key']: c['name'] for c in clients}
     by_client, domains = {}, {}
-    for ip, domain, n in rows:
-        name = who[ip]
+    for key, domain, n in rows:
+        name = who.get(key, '')                              # a deleted client: counted, not named
         by_client[name] = by_client.get(name, 0) + n
         if only and name != only or not domain: continue
         entry = domains.setdefault(domain, {'domain': domain, 'n': 0, 'clients': {}})
@@ -765,6 +780,7 @@ class Service:
         self.child = None
         self.reader = None
         self.servers = {}                                    # what the running Unbound serves
+        self.clients = {}                                    # who has which address, a few seconds old at most
         self.made = ''                                       # the fingerprint of its configuration
         self.count = 0
         self.port = 0                                        # where that Unbound listens
@@ -850,7 +866,7 @@ class Service:
             iface = next((name for net, name in nets if address in net), '')
             if iface:
                 with self.lock:
-                    key = (iface, ip, domain)
+                    key = (iface, owner_of(self.clients.get(iface) or servers[iface]['clients'], ip), domain)
                     if key in self.hits or len(self.hits) < 50000: self.hits[key] = self.hits.get(key, 0) + 1
         stream.close()
         self.wake.set()                                      # Unbound closed its output: it has ended
@@ -924,6 +940,7 @@ class Service:
             if self.directed: self.direct(False)
             self.end_child(); self.servers, self.made = {}, ''
             return self.say('off')
+        self.clients = {k: v['clients'] for k, v in wanted['servers'].items()}
         if not shutil.which('unbound'):
             if self.due('install', 600):
                 self.say('install')
@@ -1009,6 +1026,8 @@ class Service:
             raise
 
     def loop(self):
+        try: adopt_former(self.manager)
+        except (OSError, sqlite3.Error) as exc: print(f'statistics: {exc}', file=sys.stderr, flush=True)
         while not self.stop.is_set():
             try: self.step()
             except (OSError, RuntimeError, ValueError, sqlite3.Error, subprocess.SubprocessError) as exc:

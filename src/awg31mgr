@@ -88,9 +88,13 @@ def info(iface):
     with sqlite3.connect(db_path(iface)) as con:
         config = dict(con.execute('SELECT key,value FROM config').fetchall())
         count = con.execute('SELECT count(*) FROM clients').fetchone()[0]
+        try: trial = con.execute("SELECT value FROM maintenance WHERE key='settings_trial'").fetchone()
+        except sqlite3.OperationalError: trial = None          # a database of an earlier version
+    trial = json.loads(trial[0]) if trial else None
     active = subprocess.run(['ip','link','show',iface], capture_output=True).returncode == 0
     return {'interface':iface,'subnet':config['subnet'],'port':int(config['port']),
-            'mtu':int(config['mtu']),'mode':config['mode'],'uplink':config.get('uplink',''),'running':active,'clients':count}
+            'mtu':int(config['mtu']),'mode':config['mode'],'uplink':config.get('uplink',''),'running':active,'clients':count,
+            'settings_trial':{k:trial.get(k,0) for k in ('id','until','failed','error')} if trial else None}
 
 
 def server_inventory():
