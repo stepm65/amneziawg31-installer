@@ -62,6 +62,7 @@ MEMORY = (18, 0.00056)                   # MB: measured with Unbound 1.19, a bas
 PRIVATE = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10')
 CANARY = 'use-application-dns.net'       # Firefox keeps to the DNS of the system when this name does not exist
 PROBED = ('example.com', 'cloudflare.com', 'wikipedia.org')
+PORTS = (5335, 5453, 15335, 25335)       # Unbound listens on the first free one: port 53 may belong to another DNS server
 STATS = 30                               # seconds between the numbers Unbound reports
 PROBE = 'probe.awg31.internal'
 DOMAIN = re.compile(r'(?=.{4,253}$)(?:[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?\.)+(?:[a-z][a-z0-9-]{0,61}[a-z0-9])')
@@ -334,7 +335,7 @@ def ca_bundle():
     return ''
 
 
-def unbound_config(wanted, blocked, port=53, user='unbound'):
+def unbound_config(wanted, blocked, port, user='unbound'):
     """The whole configuration as text. Every client keeps rules of its own through the tags of its address."""
     lines = ['# Written by awg31-dns.service. Changes made here are lost.', 'server:']
     add = lambda text: lines.append('  ' + text)
@@ -369,6 +370,21 @@ def unbound_config(wanted, blocked, port=53, user='unbound'):
     return '\n'.join(lines) + '\n'
 
 
+def free_port(addresses):
+    """The first port nobody holds on any of these addresses, for UDP and TCP; 0 when there is none."""
+    for port in PORTS:
+        try:
+            for address in addresses:
+                for kind in (socket.SOCK_DGRAM, socket.SOCK_STREAM):
+                    with socket.socket(socket.AF_INET, kind) as sock:
+                        sock.setsockopt(socket.IPPROTO_IP, 15, 1)                      # IP_FREEBIND: the VPN may be stopped now
+                        if kind == socket.SOCK_STREAM: sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                        sock.bind((address, port))
+            return port
+        except OSError: continue
+    return 0
+
+
 def memory_need(count): return round(MEMORY[0] + MEMORY[1] * count)
 
 
@@ -394,19 +410,19 @@ def tables(*args, check=False):
     return done
 
 
-def entry_rules(iface, address):
+def entry_rules(iface, address, port):
     """(table, chain, rule): the way of a request to this server and into its own chain."""
     into = f'-i {iface} -d {address}/32'
-    return ([('mangle', 'INPUT', f'{into} -p {p} -m {p} --dport 53 {MARK} -j ACCEPT') for p in ('tcp', 'udp')]
-            + [('filter', 'INPUT', f'{into} -p {p} -m {p} --dport 53 {MARK} -j ACCEPT') for p in ('tcp', 'udp')]
+    return ([('mangle', 'INPUT', f'{into} -p {p} -m {p} --dport {port} {MARK} -j ACCEPT') for p in ('tcp', 'udp')]
+            + [('filter', 'INPUT', f'{into} -p {p} -m {p} --dport {port} {MARK} -j ACCEPT') for p in ('tcp', 'udp')]
             + [('nat', 'PREROUTING', f'-i {iface} -p {p} -m {p} --dport 53 {MARK} -j {chain(iface)}') for p in ('tcp', 'udp')])
 
 
-def chain_rules(server):
+def chain_rules(server, port):
     """A client may ask a DNS inside a private network (a router of a site): only that one is left alone."""
-    own = [a for a in server['dns'] if ipaddress.ip_address(a).is_private and a != server['server_ip']]
-    return [*(f'-d {a}/32 -j DNAT --to-destination {server["server_ip"]}' for a in own),
-            *(f'-d {net} -j RETURN' for net in PRIVATE), f'-j DNAT --to-destination {server["server_ip"]}']
+    ours = lambda where='': [f'{where}-p {p} -j DNAT --to-destination {server["server_ip"]}:{port}' for p in ('udp', 'tcp')]  # noqa: E731
+    own = [server['server_ip'], *(a for a in server['dns'] if ipaddress.ip_address(a).is_private and a != server['server_ip'])]
+    return [*(rule for a in own for rule in ours(f'-d {a}/32 ')), *(f'-d {net} -j RETURN' for net in PRIVATE), *ours()]
 
 
 def redirected(servers):
@@ -419,16 +435,16 @@ def redirected(servers):
     return True
 
 
-def redirect_on(servers):
+def redirect_on(servers, port):
     for iface, server in servers.items():
         name = chain(iface)
         tables('-t', 'nat', '-N', name)
         tables('-t', 'nat', '-F', name, check=True)
-        for rule in chain_rules(server): tables('-t', 'nat', '-A', name, *rule.split(), check=True)
-        for table, where, rule in entry_rules(iface, server['server_ip']):
+        for rule in chain_rules(server, port): tables('-t', 'nat', '-A', name, *rule.split(), check=True)
+        for table, where, rule in entry_rules(iface, server['server_ip'], port):
             tables('-t', table, '-D', where, *rule.split())
             tables('-t', table, '-I', where, '1', *rule.split(), check=True)
-        firewalld(iface, server['server_ip'], True)
+        firewalld(iface, server['server_ip'], port, True)
 
 
 def redirect_off():
@@ -440,21 +456,21 @@ def redirect_off():
         for line in listed:
             if line.startswith('-A ') and '--comment awg31-dns' in line.replace('"', ''):
                 tables('-t', table, '-D', *line.replace('"', '').split()[1:])
-                found = re.search(r'-d ([0-9.]+)/32 -i (awg\d+) -p udp', line)
-                if table == 'filter' and found: firewalld(found.group(2), found.group(1), False)
+                found = re.search(r'-d ([0-9.]+)/32 -i (awg\d+) -p udp .*--dport (\d+)', line)
+                if table == 'filter' and found: firewalld(found.group(2), found.group(1), found.group(3), False)
             elif line.startswith('-N AWG31-DNS-'): chains.append(line.split()[1])
         for name in chains:
             tables('-t', table, '-F', name); tables('-t', table, '-X', name)
 
 
-def firewalld(iface, address, on):
+def firewalld(iface, address, port, on):
     """firewalld keeps tables of its own: an ACCEPT of iptables does not count there."""
     if not shutil.which('firewall-cmd'): return
     def cmd(*args): return subprocess.run(['firewall-cmd', *args], capture_output=True, text=True, timeout=10)
     try:
         if cmd('--state').returncode: return
         zone = cmd(f'--get-zone-of-interface={iface}').stdout.strip() or cmd('--get-default-zone').stdout.strip()
-        rules = [f'rule family="ipv4" destination address="{address}/32" port port="53" protocol="{p}" accept' for p in ('udp', 'tcp')]
+        rules = [f'rule family="ipv4" destination address="{address}/32" port port="{port}" protocol="{p}" accept' for p in ('udp', 'tcp')]
         cmd(f'--zone={zone}', *(f'--{"add" if on else "remove"}-rich-rule={x}' for x in rules))
     except (OSError, subprocess.TimeoutExpired) as exc: print(f'firewalld: {exc}', file=sys.stderr)
 
@@ -739,6 +755,7 @@ class Service:
         self.servers = {}                                    # what the running Unbound serves
         self.made = ''                                       # the fingerprint of its configuration
         self.count = 0
+        self.port = 0                                        # where that Unbound listens
         self.directed = False
         self.phase, self.detail = 'starting', ''
         self.hits, self.lock = {}, threading.Lock()
@@ -785,7 +802,7 @@ class Service:
     # -- the redirect
     def direct(self, on):
         if on:
-            redirect_on(self.servers); self.counters = {}
+            redirect_on(self.servers, self.port); self.counters = {}
         else:
             self.count_asked(); redirect_off(); self.counters = {}
         self.directed = on
@@ -809,7 +826,8 @@ class Service:
                 number = NUMBERS.search(line)
                 if number: self.queries = int(number.group(1)); continue
                 if 'error' in line or 'fatal' in line:
-                    self.last_error = line.split('] ', 1)[-1].strip()[:200]; print(self.last_error, file=sys.stderr, flush=True)
+                    said = line.split('] ', 1)[-1].strip()[:200]; print(said, file=sys.stderr, flush=True)
+                    if 'could not open ports' not in said: self.last_error = said      # the line before it says which one and why
                 continue
             domain, ip = found.group(1).lower(), found.group(2)
             if domain == CANARY: continue
@@ -833,18 +851,19 @@ class Service:
 
     def begin(self, wanted, print_, blocked):
         """Replace the running Unbound. The clients are on their usual DNS for that second."""
-        text = unbound_config(wanted, blocked)
         path = UNBOUND_DIR / 'awg31.conf'
         former = path.read_text() if path.is_file() and self.made else None
-        write_file(path, text, 0o644)
-        os.chmod(UNBOUND_DIR, 0o755)
         if self.directed: self.direct(False)
         self.end_child()
+        was, self.port = self.port, free_port([s['server_ip'] for s in wanted['servers'].values()])
+        text = unbound_config(wanted, blocked, self.port or PORTS[0])
+        write_file(path, text, 0o644)
+        os.chmod(UNBOUND_DIR, 0o755)
         if self.run(wanted['servers'], len(blocked), print_): return True
         if former is not None and former != text:            # the settings before this change did work
             print('the former configuration comes back', file=sys.stderr, flush=True)
             problem, before = self.last_error, (self.servers, self.count, self.made)
-            write_file(path, former, 0o644)
+            write_file(path, former, 0o644); self.port = was
             if not self.run(*before): self.made = ''
             self.last_error = problem
         return False
@@ -858,7 +877,7 @@ class Service:
         until = time.monotonic() + 60
         first = next(iter(servers.values()))['server_ip']
         while time.monotonic() < until and self.child.poll() is None and not self.stop.is_set():
-            if ask(first, PROBE, timeout=1) == 0:
+            if ask(first, PROBE, self.port, timeout=1) == 0:
                 self.servers, self.made, self.count, self.up_failed, self.probes, self.queries = servers, print_, count, 0, 0, None
                 return True
             time.sleep(.2)
@@ -935,7 +954,7 @@ class Service:
         first = next(iter(self.servers.values()))['server_ip']
         if self.due('health', 5 if self.up_failed else 20):
             # A name nobody asked before: an answer kept in memory would hide that nothing comes back.
-            code = ask(first, f'{secrets.token_hex(5)}.{secrets.choice(PROBED)}', timeout=4)
+            code = ask(first, f'{secrets.token_hex(5)}.{secrets.choice(PROBED)}', self.port, timeout=4)
             self.probes += 1
             self.up_failed = 0 if code in (0, 3) else self.up_failed + 1
         # One lost answer is nothing; three in a row with the requests on us would be an outage for everybody.

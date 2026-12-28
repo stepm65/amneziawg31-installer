@@ -3,6 +3,12 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.26.1] — 2026-12-28
+
+- **Ads are blocked also where another DNS server holds port 53.** Unbound did not start there. Now it listens on a port of its own (5335 or the first free one of three more), and rules of iptables bring the requests of the clients to it. The other DNS server keeps working.
+- When Unbound finds no free port, the panel says exactly that instead of “did not start”.
+- The hints of the panel no longer mention old versions: in the history of settings, the changes of the network and the traffic of a client.
+
 ## [1.26.0] — 2026-12-27
 
 **The panel looks as before; this release adds functions.**

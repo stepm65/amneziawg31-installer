@@ -98,15 +98,15 @@ def test_every_client_gets_the_lists_chosen_for_it(home):
     wanted, found = config(home, lists=own, rules={'allow': ['ok.ads.example', 'evil.example'], 'block': ['banned.example']})
     assert found == {'ads.example': 1, 'both.example': 3, 'more.example': 2, 'mine.example': 8, 'banned.example': 8, 'deep.ads.example': 2}
     assert wanted['lists'] == ['light', 'pro', 'threats'] and [x['id'] for x in wanted['own']] == ['own-00000001']
-    text = dns.unbound_config(wanted, found)
+    text = dns.unbound_config(wanted, found, 5335)
     tags = dict(re.findall(r'access-control-tag: (\S+) "([^"]*)"', text))
     assert tags == {'10.9.0.0/24': 'light threats own', '10.9.0.3/32': 'light pro threats own', '192.168.50.0/24': 'light pro threats own'}      # the guest: none
     assert 'access-control: 10.9.0.4/32 allow' in text and 'access-control: 192.168.50.0/24 allow' in text and 'access-control: 0.0.0.0/0 refuse' in text
-    assert re.findall(r'interface: (\S+)', text) == ['10.9.0.1@53']                          # never the address of the server on the internet
+    assert re.findall(r'interface: (\S+)', text) == ['10.9.0.1@5335']                          # never the address of the server on the internet
     assert 'local-zone: "ok.ads.example." always_transparent' in text and '"evil.example."' not in text
     assert 'forward-tls-upstream: yes' in text and '1.1.1.1@853#cloudflare-dns.com' in text
     wanted['upstream'] = 'clients'
-    text = dns.unbound_config(wanted, found)
+    text = dns.unbound_config(wanted, found, 5335)
     assert 'forward-tls-upstream' not in text and 'forward-addr: 1.1.1.1\n' in text
 
 
@@ -199,8 +199,8 @@ def running(home, monkeypatch):
     world = types.SimpleNamespace(clock=1000.0, code=3, alive=True, starts=0, fail=False, rules=[], free=2000, asked={}, home=home)
     monkeypatch.setattr(dns.time, 'monotonic', lambda: world.clock)
     monkeypatch.setattr(dns.shutil, 'which', lambda name: '/usr/sbin/' + name)
-    monkeypatch.setattr(dns, 'ask', lambda server, name, **k: 0 if name == dns.PROBE else world.code)
-    monkeypatch.setattr(dns, 'redirect_on', lambda servers: world.rules.append('on'))
+    monkeypatch.setattr(dns, 'ask', lambda server, name, port, **k: 0 if name == dns.PROBE else world.code)
+    monkeypatch.setattr(dns, 'redirect_on', lambda servers, port: world.rules.append('on'))
     monkeypatch.setattr(dns, 'redirect_off', lambda: world.rules.append('off'))
     monkeypatch.setattr(dns, 'redirected', lambda servers: True)
     monkeypatch.setattr(dns, 'asked_counts', lambda: dict(world.asked))
@@ -293,10 +293,11 @@ def test_the_rules_are_put_in_and_taken_away(monkeypatch):
     assert removed == ['-t nat -D PREROUTING -i awg0 -p udp -m udp --dport 53 -m comment --comment awg31-dns -j AWG31-DNS-awg0', '-t nat -X AWG31-DNS-awg0',
                        '-t filter -D INPUT -d 10.9.0.1/32 -i awg0 -p udp -m udp --dport 53 -m comment --comment awg31-dns -j ACCEPT']
     done.clear()
-    dns.redirect_on({'awg0': {'server_ip': '10.9.0.1', 'dns': ['192.168.1.1', '1.1.1.1']}})
+    dns.redirect_on({'awg0': {'server_ip': '10.9.0.1', 'dns': ['192.168.1.1', '1.1.1.1']}}, 5453)
     # The router of the clients' files is asked through us; other private DNS servers (of a site) are left alone.
     inside = [x for x in done if x.startswith('-t nat -A AWG31-DNS-awg0')]
-    assert inside[0].endswith('-d 192.168.1.1/32 -j DNAT --to-destination 10.9.0.1') and inside[-1] == '-t nat -A AWG31-DNS-awg0 -j DNAT --to-destination 10.9.0.1'
+    assert [x.split('awg0 ')[1] for x in inside if '-p udp' in x] == [f'{where}-p udp -j DNAT --to-destination 10.9.0.1:5453' for where in ('-d 10.9.0.1/32 ', '-d 192.168.1.1/32 ', '')]
+    assert inside[-1].endswith('awg0 -p tcp -j DNAT --to-destination 10.9.0.1:5453') and any('INPUT 1 -i awg0 -d 10.9.0.1/32 -p udp -m udp --dport 5453' in x for x in done)
     assert sum('-j RETURN' in x for x in inside) == 4 and done[-1].startswith('-t nat -I PREROUTING 1 -i awg0 -p udp')      # the redirect is the last thing
 
 
@@ -379,3 +380,31 @@ def test_it_is_installed_updated_backed_up_and_removed():
     commands = read('scripts/sudoers.sh').split('AWG31_BOT_SUDO_COMMANDS')[0]
     assert all(f' {x}' in commands.replace('\n', ' ') for x in ('dns-status', 'dns-set', 'dns-rule', 'dns-list', 'client-dns')) and 'dns-' not in read('scripts/sudoers.sh').split('AWG31_BOT_SUDO_COMMANDS=(')[1].split(')')[0]
     assert "'dns_mode'" in read('src/awg31ctl')
+
+
+def test_another_dns_server_on_port_53_is_no_obstacle(running, monkeypatch):
+    import socket
+    held = []
+    def hold(port, kind):
+        sock = socket.socket(socket.AF_INET, kind); sock.bind(('127.0.0.1', port)); held.append(sock)
+        if kind == socket.SOCK_STREAM: sock.listen()
+        return sock.getsockname()[1]
+    try:
+        taken = hold(0, socket.SOCK_DGRAM), hold(0, socket.SOCK_STREAM)
+        spare = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); spare.bind(('127.0.0.1', 0)); free = spare.getsockname()[1]; spare.close()
+        monkeypatch.setattr(dns, 'PORTS', (*taken, free))
+        assert dns.free_port(['127.0.0.1']) == free                                          # taken for UDP, taken for TCP, free
+        monkeypatch.setattr(dns, 'PORTS', taken)
+        assert dns.free_port(['127.0.0.1']) == 0
+    finally:
+        for sock in held: sock.close()
+    monkeypatch.setattr(dns, 'free_port', lambda addresses: 5453)
+    seen = []
+    monkeypatch.setattr(dns, 'redirect_on', lambda servers, port: seen.append(port))
+    assert running.step() == ('run', '', True) and seen == [5453]                            # the rules lead where Unbound listens
+    assert 'interface: 10.9.0.1@5453' in (dns.UNBOUND_DIR / 'awg31.conf').read_text()
+
+
+def test_a_taken_port_is_named_as_the_reason(running):
+    running.service.listen(FakeStream(["[1] unbound[9:0] error: can't bind socket: Address already in use for 10.9.0.1 port 5335\n", '[1] unbound[9:0] fatal error: could not open ports\n']), {})
+    assert "can't bind" in running.service.last_error
