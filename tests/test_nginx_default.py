@@ -109,7 +109,7 @@ def acme(tmp_path):
     hook.chmod(0o755)
     (tmp_path / 'awg31-firewall.py').write_text(f"open({str(tmp_path / 'sync.log')!r}, 'a').write('sync' + str(__import__('os').path.exists({str(site)!r})) + ' ')")
     (tmp_path / 'firewall.json').write_text('{}')
-    for name, text in (('nginx', 'exit 0'), ('systemctl', 'exit 0'), ('ss', f'[ -e {site} ] && [ ! -e {tmp_path}/busy ] && echo "LISTEN users:((nginx,1))"; exit 0')):
+    for name, text in (('nginx', 'exit 0'), ('systemctl', 'exit 0'), ('curl', f'[ -e {tmp_path}/other ] || printf https://vpn.example.org/'), ('ss', f'[ -e {site} ] && [ ! -e {tmp_path}/busy ] && echo "LISTEN users:((nginx,1))"; exit 0')):
         (tmp_path / 'bin' / name).write_text('#!/bin/sh\n' + text + '\n'); (tmp_path / 'bin' / name).chmod(0o755)
     env = {'PATH': f'{tmp_path}/bin:/usr/bin:/bin', 'AWG31_ACME_SITE': str(site), 'AWG31_ACME_KEPT': str(kept), 'AWG31_ACME_RENEWAL': str(tmp_path / 'renewal')}
     text = subprocess.run(['bash', '-c', f'source "{ROOT}/scripts/setup-nginx.sh"; proxy_render_acme vpn.example.org 443'], capture_output=True, text=True, check=True).stdout
@@ -123,6 +123,8 @@ def test_port_80_opens_for_a_request_and_closes_after_it(acme):
     assert acme['run']('open').returncode == 0 and acme['site'].read_text() == acme['text']
     assert acme['run']('close').returncode == 0 and not acme['site'].exists() and acme['kept'].exists()
     assert acme['log'].read_text().split() == ['syncTrue', 'syncFalse']              # the rule of iptables follows
+    acme['busy'].with_name('other').touch()
+    found = acme['run']('open'); assert found.returncode == 0 and 'another site of Nginx answers' in found.stdout
     acme['busy'].touch()
     assert acme['run']('open').returncode == 1 and not acme['site'].exists()         # another program has the port
     acme['site'].write_text('server { listen 80; }')

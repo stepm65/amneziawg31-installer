@@ -13,6 +13,12 @@ ACME_HOOK=/usr/local/libexec/awg31/scripts/acme-port.sh
 log() { printf '[AWG31/port 80] %s\n' "$*"; }
 ours() { [[ -f "$1" ]] && [[ "$(head -n1 "$1")" == '# AWG31 managed:'* ]]; }
 nginx_holds_80() { [[ "$(ss -Hltnp 'sport = :80' 2>/dev/null || :)" == *nginx* ]]; }
+domain_of() { sed -n 's/^ *server_name \([^ ;]*\);$/\1/p' "$1" | head -n1; }
+# With other sites on port 80 the port says nothing about ours: a reload takes effect a moment later.
+ours_answers() {
+    local to; to="$(curl --noproxy '*' -4sS --max-time 3 -o /dev/null -w '%{redirect_url}' --resolve "$1:80:127.0.0.1" "http://$1/" 2>/dev/null || :)"
+    [[ "$to" == "https://$1"* ]]
+}
 # Only the rules that AWG31 was allowed to keep in iptables: TCP/80 is among them while the site is there.
 firewall_follow() {
     local tool; tool="$(dirname -- "$ACME_HOOK")/awg31-firewall.py"
@@ -21,14 +27,20 @@ firewall_follow() {
 }
 reload() { nginx -t >/dev/null 2>&1 && systemctl reload nginx; }
 port_open() {
+    local host
     ours "$ACME_KEPT" || { log "$ACME_KEPT is missing: run sudo awg31 nginx again"; return 1; }
+    host="$(domain_of "$ACME_KEPT")"
     install -m 644 -- "$ACME_KEPT" "$ACME_SITE"
     if reload; then
         # Nginx answers a reload with success even when another program holds the port.
         for _ in {1..20}; do
-            if nginx_holds_80; then firewall_follow; log 'open for the domain check'; return 0; fi
+            if nginx_holds_80 && ours_answers "$host"; then
+                sleep 1                                   # the old workers of Nginx let the port go
+                firewall_follow; log 'open for the domain check'; return 0
+            fi
             sleep 0.5
         done
+        if nginx_holds_80; then firewall_follow; log "WARNING: another site of Nginx answers for $host on port 80"; return 0; fi
     fi
     rm -f -- "$ACME_SITE"; reload || :
     log 'Nginx could not open TCP/80: another program holds it, or nginx -t reports an error'
@@ -66,7 +78,7 @@ port_adopt() {
     local from="$ACME_SITE" host
     ours "$from" || from="$ACME_KEPT"
     ours "$from" || return 0
-    host="$(sed -n 's/^ *server_name \([^ ;]*\);$/\1/p' "$from" | head -n1)"
+    host="$(domain_of "$from")"
     [[ -n "$host" && -x "$ACME_HOOK" ]] || return 0
     case "$(renewal_hooks "$host")" in
         hooked) ;;
