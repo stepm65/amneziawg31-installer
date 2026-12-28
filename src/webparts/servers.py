@@ -823,6 +823,7 @@ def infrastructure_overview(request: Request, view: str = ''):
     lang=lang_of(request);t=lambda k:tr(lang,k)
     ru=lang=='ru'
     servers=[x for x in server_list() if SERVER_RE.fullmatch(x.get('interface',''))]
+    conf_sync_all(request,servers)
     if view=='network': return home_tree(request,servers,t)
     online=sum(bool(x.get('running')) for x in servers)
     total_clients=sum(int(x.get('clients',0)) for x in servers)

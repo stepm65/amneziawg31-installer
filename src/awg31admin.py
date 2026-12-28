@@ -2976,7 +2976,7 @@ def logs_forward_status():
     if not settings: return {'enabled':False}
     today=datetime.now(timezone.utc).date().isoformat()
     return {'enabled':True,**{k:v for k,v in settings.items() if k!='ca'},'has_ca':bool(settings.get('ca')),
-            'state':{'last':state.get('last',0),'today':state.get('today',0) if state.get('day')==today else 0,'error':state.get('error',''),'error_at':state.get('error_at',0)}}
+            'state':{'last':state.get('last',0),'waiting':state.get('waiting',0),'today':state.get('today',0) if state.get('day')==today else 0,'error':state.get('error',''),'error_at':state.get('error_at',0)}}
 
 
 def journal_end():
@@ -3005,6 +3005,22 @@ def logs_forward_set(data):
     return {'ok':True}
 
 
+def audit_after(stamp,mark):
+    """Every entry written after the last one that was sent, the oldest first. The rotated files count too.
+    mark: the digest of that entry; its place decides, because two entries may be written out of the order of their times."""
+    found=[]
+    for path in reversed(audit_files()):
+        lines=[x for x in _audit_read(path) if x.strip()]
+        place=next((i for i in range(len(lines)-1,-1,-1) if mark and audit_mark(lines[i])==mark),None)
+        if place is not None: return lines[place+1:]+found
+        found=[x for x in lines if _audit_stamp(x)>stamp]+found
+        if lines and '' < _audit_stamp(lines[0])<=stamp: break          # the rest is older still
+    return found
+
+
+def audit_mark(line): return hashlib.sha256(line.encode()).hexdigest()[:24]
+
+
 def logs_forward(manager):
     """Send what is new. The place is remembered only after the server took the lines, so an outage loses nothing the journal still has."""
     settings=_forward_read(forward_file())
@@ -3015,7 +3031,7 @@ def logs_forward(manager):
     names={v:k for k,v in units.items()}
     wanted=('error',) if settings['level']=='error' else ('error','warning') if settings['level']=='warning' else ('error','warning','info')
     mode=logging_settings()['masking']
-    lines,cursor,audited=[],state.get('cursor') or '',state.get('audit') or ''
+    lines,cursor,audited,mark,waiting=[],state.get('cursor') or '',state.get('audit') or '',state.get('mark') or '',0
     if units and cursor:
         command=['journalctl','-q','--no-pager','-o','json',f'--after-cursor={cursor}',*journal_matches(units.values(),'kernel' in chosen)]
         with subprocess.Popen(command,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True,errors='replace') as proc:
@@ -3027,20 +3043,25 @@ def logs_forward(manager):
                 if count+1>=FORWARD_LINES: break
             proc.kill()
     if 'audit' in settings['sources']:
-        for item in audit_recent()['entries']:
-            if item.get('timestamp','')<=audited: continue
-            audited=item['timestamp']
+        fresh=audit_after(audited,mark)
+        waiting=max(0,len(fresh)-FORWARD_LINES)                         # they go with the next run, a minute later
+        for raw in fresh[:FORWARD_LINES]:
+            try: item=json.loads(raw)
+            except ValueError: continue
+            if not isinstance(item,dict) or not _audit_stamp(raw): continue
+            audited,mark=_audit_stamp(raw),audit_mark(raw)
             words=' '.join(f'{k}={item[k]}' for k in ('event','target','actor') if item.get(k))
             lines.append(syslog_line(datetime.fromisoformat(audited).timestamp(),'info','audit',words))
     now=int(time.time()); today=datetime.now(timezone.utc).date().isoformat()
     try:
         if lines: syslog_send(settings,lines)
     except (OSError,ValueError) as exc:
-        state.update(error=forward_error(exc),error_at=now)
+        state.update(error=forward_error(exc),error_at=now,waiting=len(lines)+waiting)
         _atomic_private_file(forward_state_file(),json.dumps(state)+'\n')
         return {'ok':False,'error':state['error']}
     if state.get('day')!=today: state.update(day=today,today=0)
-    state.update(cursor=cursor or journal_end(),audit=audited or datetime.now(timezone.utc).isoformat(),today=state.get('today',0)+len(lines),error='')
+    if 'audit' not in settings['sources']: audited,mark=datetime.now(timezone.utc).isoformat(),''
+    state.update(waiting=waiting,mark=mark,cursor=cursor or journal_end(),audit=audited or datetime.now(timezone.utc).isoformat(),today=state.get('today',0)+len(lines),error='')
     if lines: state['last']=now
     _atomic_private_file(forward_state_file(),json.dumps(state)+'\n')
     return {'ok':True,'sent':len(lines)}

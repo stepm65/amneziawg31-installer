@@ -3,6 +3,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import gzip
 import json
+import re
 import socket
 import ssl
 import subprocess
@@ -479,3 +480,34 @@ def test_pages_in_a_browser(pages):
         page.wait_for_url('**level=error**')
         browser.close()
     assert not errors
+
+
+def test_a_long_outage_loses_no_entry_of_the_audit_log(journal, monkeypatch):
+    module, tmp, _ = journal
+    monkeypatch.setattr(module, 'log_units', lambda m: {}); monkeypatch.setattr(module, 'journal_end', lambda: '')
+    monkeypatch.setattr(module, 'FORWARD_LINES', 200)
+    module.logs_forward_set(settings(514, 'tcp'))
+    def write(first, last):
+        for i in range(first, last): module.audit({'event': 'client_added', 'target': f'awg0/c{i}'})
+    monkeypatch.setattr(module, 'syslog_send', lambda *a: (_ for _ in ()).throw(OSError(113, 'No route to host')))
+    write(0, 150)
+    assert module.logs_forward(None)['ok'] is False
+    live = module.audit_file()
+    live.with_name(live.name + '.1.gz').write_bytes(gzip.compress(live.read_bytes())); live.write_text('')      # the daily rotation
+    write(150, 300)
+    module.logs_forward(None)
+    assert module.logs_forward_status()['state']['waiting'] >= 300
+    sent = []
+    monkeypatch.setattr(module, 'syslog_send', lambda s, x: sent.extend(x))
+    module.logs_forward(None); assert 100 <= module.logs_forward_status()['state']['waiting'] <= 102
+    module.logs_forward(None); module.logs_forward(None)
+    names = re.findall(r'target=awg0/(c[0-9]+)', b'\n'.join(sent).decode())
+    assert names == [f'c{i}' for i in range(300)] and module.logs_forward_status()['state']['waiting'] == 0
+    # An entry whose time is earlier than that of the one before it (two writers) is sent as well.
+    write(300, 301)
+    early = json.dumps({'timestamp': '2020-01-01T00:00:00+00:00', 'event': 'client_added', 'target': 'awg0/early'})
+    module.logs_forward(None)
+    with live.open('a') as out: out.write(early + '\n')
+    sent.clear(); module.logs_forward(None)
+    assert len(sent) == 1 and b'awg0/early' in sent[0]
+    sent.clear(); module.logs_forward(None); assert not sent

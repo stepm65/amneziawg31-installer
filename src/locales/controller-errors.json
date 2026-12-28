@@ -1,6 +1,9 @@
 {
  "en": {
   "Недопустимое значение в базе сервера: {what}": "A value in the server database is not allowed: {what}",
+  "Прежние настройки не вернулись. Сначала верните их или оставьте новые": "The former settings did not come back. First bring them back or keep the new ones",
+  "Это подтверждение относится к другому изменению. Откройте настройки сервера ещё раз": "This answer is about another change. Open the server settings again",
+  "Время на подтверждение вышло: прежние настройки возвращаются": "The time to confirm is over: the former settings are coming back",
   "Сначала подтвердите или отмените новые настройки сервера": "Confirm or undo the new server settings first",
   "Новые настройки уже подтверждены или отменены": "The new settings have already been confirmed or undone",
   "Настройки сервера изменились. Проверьте изменения ещё раз": "The server settings have changed. Review the changes again",

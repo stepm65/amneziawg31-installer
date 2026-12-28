@@ -152,16 +152,21 @@ def test_operations_of_the_panel(home, monkeypatch):
 
 def test_the_day_in_numbers(home):
     now = 1_800_000_000
-    clients = [{'name': 'phone', 'ip': '10.9.0.2', 'nets': []}, {'name': 'router', 'ip': '10.9.0.3', 'nets': ['192.168.50.0/24']}]
-    dns.flush({('awg0', '10.9.0.2', 'ads.example'): 5, ('awg0', '192.168.50.7', 'ads.example'): 2, ('awg0', '10.9.0.3', 'evil.example'): 4}, {'awg0': 100}, now)
-    dns.flush({('awg0', '10.9.0.2', 'ads.example'): 1}, {'awg0': 10}, now + 3600)
-    dns.flush({('awg0', '10.9.0.2', 'old.example'): 9}, {}, now - 30 * 3600)
+    clients = [{'name': 'phone', 'ip': '10.9.0.2', 'nets': [], 'key': 'P'}, {'name': 'router', 'ip': '10.9.0.3', 'nets': ['192.168.50.0/24'], 'key': 'R'}]
+    dns.flush({('awg0', 'P', 'ads.example'): 5, ('awg0', 'R', 'ads.example'): 2, ('awg0', 'R', 'evil.example'): 4}, {'awg0': 100}, now)
+    dns.flush({('awg0', 'P', 'ads.example'): 1}, {'awg0': 10}, now + 3600)
+    dns.flush({('awg0', 'P', 'old.example'): 9}, {}, now - 30 * 3600)
     found = dns.day_stats('awg0', clients, now=now + 3600)
     assert found['asked'] == 110 and found['blocked'] == 12 and found['by_client'] == {'phone': 6, 'router': 6}
     assert found['top'] == [{'domain': 'ads.example', 'n': 8, 'clients': ['phone', 'router']}, {'domain': 'evil.example', 'n': 4, 'clients': ['router']}]
     assert dns.day_stats('awg0', clients, 'router', now=now + 3600)['top'][0] == {'domain': 'evil.example', 'n': 4, 'clients': ['router']}
-    dns.flush({('awg0', '10.9.0.2', 'x.example'): 1}, {}, now + 60 * 3600)
-    with sqlite3.connect(home.path / 'dns/stats.sqlite3') as con: assert con.execute('SELECT DISTINCT domain FROM hits').fetchall() == [('x.example',)]
+    # 1.26.2: the address went to another client, the phone got a new name, the router was deleted.
+    moved = [{'name': 'tablet', 'ip': '10.9.0.2', 'nets': [], 'key': 'T'}, {'name': 'mobile', 'ip': '10.9.0.9', 'nets': [], 'key': 'P'}]
+    found = dns.day_stats('awg0', moved, now=now + 3600)
+    assert found['by_client'] == {'mobile': 6} and found['blocked'] == 12 and found['top'][0]['clients'] == ['mobile'] and found['top'][1]['clients'] == []
+    assert dns.day_stats('awg0', moved, 'tablet', now=now + 3600)['top'] == []
+    dns.flush({('awg0', 'P', 'x.example'): 1}, {}, now + 60 * 3600)
+    with sqlite3.connect(home.path / 'dns/stats.sqlite3') as con: assert con.execute('SELECT DISTINCT domain FROM stops').fetchall() == [('x.example',)]
 
 
 def test_numbers_wait_for_a_busy_database(home, monkeypatch):
@@ -181,8 +186,10 @@ def test_only_what_was_stopped_is_written_down(home):
     lines = ['[1] unbound[1:0] info: ads.example. always_nxdomain 10.9.0.2@4242 x.ads.example. A IN\n', f'[1] unbound[1:0] info: {dns.CANARY}. always_nxdomain 10.9.0.2@1 {dns.CANARY}. A IN\n',
              '[1] unbound[1:0] info: ads.example. always_nxdomain 192.168.50.9@1 ads.example. AAAA IN\n', '[1] unbound[1:0] info: ads.example. always_nxdomain 8.8.8.8@1 ads.example. A IN\n',
              '[1] unbound[1:0] info: server stats for thread 0: 42 queries, 3 answers from cache\n', '[1] unbound[1:0] error: can\'t bind socket: Address already in use\n']
-    service.listen(FakeStream(lines), {'awg0': dns.server_facts(home.manager, 'awg0')})
-    assert service.hits == {('awg0', '10.9.0.2', 'ads.example'): 1, ('awg0', '192.168.50.9', 'ads.example'): 1}
+    facts = dns.server_facts(home.manager, 'awg0')
+    service.listen(FakeStream(lines), {'awg0': facts})
+    first, behind = (dns.owner_of(facts['clients'], ip) for ip in ('10.9.0.2', '192.168.50.9'))
+    assert first and behind and first != behind and service.hits == {('awg0', first, 'ads.example'): 1, ('awg0', behind, 'ads.example'): 1}
     assert service.queries == 42 and 'in use' in service.last_error
 
 
@@ -428,3 +435,15 @@ def test_a_dns_server_of_the_administrator_gets_what_is_meant_for_it(running, mo
     there.add('awg0'); running.step(20)                                                      # BIND started later: the rules follow
     assert running.service.others == {'awg0'} and len(running.rules) == before + 1
     running.step(20); assert len(running.rules) == before + 1
+
+
+def test_numbers_of_the_former_version_are_taken_over_once(home):
+    dns.lists_dir().mkdir(parents=True, exist_ok=True)
+    hour = int(dns.time.time()) // 3600
+    with sqlite3.connect(dns.lists_dir() / 'stats.sqlite3') as con:
+        con.execute('CREATE TABLE hits (hour INTEGER, iface TEXT, ip TEXT, domain TEXT, n INTEGER, PRIMARY KEY (hour, iface, ip, domain)) WITHOUT ROWID')
+        con.execute('INSERT INTO hits VALUES (?,?,?,?,?)', (hour, 'awg0', '10.9.0.2', 'ads.example', 7))
+    clients = dns.server_facts(home.manager, 'awg0')['clients']
+    for _ in range(2):
+        dns.adopt_former(home.manager)
+        assert list(dns.day_stats('awg0', clients)['by_client'].values()) == [7]

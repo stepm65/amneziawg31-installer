@@ -154,24 +154,54 @@ def test_confirm_and_revert(server):
     con, call, applied = server
     port = ctl.get_settings(con)['port']
     call(port='40112', trial=True)
-    assert call(action='confirm') == {'ok': True, 'confirmed': True, 'preview': True, 'configs_changed': 2}
+    number = ctl.settings_trial(con)['id']
+    assert call(action='confirm', id=number) == {'ok': True, 'confirmed': True, 'preview': True, 'configs_changed': 2}
     assert ctl.settings_overdue(con, int(time.time())+999) is None and ctl.get_settings(con)['port'] == 40112
     call(port='40113', trial=True)
-    assert call(action='revert')['reverted'] and ctl.get_settings(con)['port'] == 40112 != port
+    for action in ('confirm', 'revert'):                                              # a page left open since the first change
+        for wrong in (number, 0, None):
+            with pytest.raises(ValueError, match='другому изменению'): call(action=action, id=wrong)
+    number = ctl.settings_trial(con)['id']
+    assert call(action='revert', id=number)['reverted'] and ctl.get_settings(con)['port'] == 40112 != port
     for action in ('confirm', 'revert', 'other'):
-        with pytest.raises(ValueError): call(action=action)
+        with pytest.raises(ValueError): call(action=action, id=number)
     call(port='40112', trial=True)                                                    # no change: nothing to confirm
     assert ctl.settings_trial(con) is None
 
 
 def test_a_failing_way_back_is_tried_five_times(server, monkeypatch):
     con, call, applied = server
+    port = ctl.get_settings(con)['port']
     call(port='40112', trial=True)
     monkeypatch.setattr(ctl, 'apply', lambda *a, **k: (_ for _ in ()).throw(RuntimeError('systemctl: no')))
     late = int(time.time())+999
     assert [ctl.settings_overdue(con, late) for _ in range(4)] == [None]*4
     assert ctl.settings_overdue(con, late) == {'ok': False, 'error': 'systemctl: no'}
-    assert ctl.settings_trial(con) is None and ctl.get_settings(con)['port'] == 40112
+    # 1.26.2: the change is not forgotten. It waits for a person, and nothing else is changed meanwhile.
+    trial = ctl.get_status(con)['settings_trial']
+    assert trial['failed'] == late and trial['error'] == 'systemctl: no' and ctl.get_settings(con)['port'] == 40112
+    assert ctl.settings_overdue(con, late+600) is None and ctl.settings_trial(con)['tries'] == 5
+    with pytest.raises(ValueError, match='не вернулись'): call(dns='9.9.9.9')
+    with pytest.raises(RuntimeError): call(action='revert', id=trial['id'])                 # it fails again: still on record
+    con.rollback()
+    assert ctl.settings_trial(con)['failed']
+    monkeypatch.setattr(ctl, 'apply', lambda *a, **k: None)
+    assert call(action='revert', id=trial['id'])['reverted'] and ctl.settings_trial(con) is None and ctl.get_settings(con)['port'] == port
+
+
+def test_the_answer_is_too_late(server, monkeypatch):
+    con, call, applied = server
+    call(port='40112', trial=True)
+    number, now = ctl.settings_trial(con)['id'], time.time()
+    monkeypatch.setattr(ctl._time, 'time', lambda: now+200)
+    with pytest.raises(ValueError, match='вышло'): call(action='confirm', id=number)
+    assert ctl.settings_trial(con) and ctl.settings_overdue(con, int(now+200))['ok']
+    # After a failed way back the new settings can be kept, however late it is.
+    call(port='40113', trial=True)
+    trial = dict(ctl.settings_trial(con), failed=1, error='x')
+    con.execute("UPDATE maintenance SET value=? WHERE key='settings_trial'", (json.dumps(trial),))
+    monkeypatch.setattr(ctl._time, 'time', lambda: now+9999)
+    assert call(action='confirm', id=trial['id'])['confirmed'] and ctl.settings_trial(con) is None
 
 
 def test_the_sampler_reports_it(monkeypatch):
@@ -256,7 +286,19 @@ def test_review_then_save_then_confirm(panel):
     assert ctl.get_settings(con)['port'] == 40112 and app.tr('ru', 'settings_saved') in done.text
     assert 'conf-trial' in done.text and back.events() == ['server_settings_trial']
     for path in ('/', '/servers/awg0/clients', '/maintenance'): assert 'conf-trial' in client.get(path).text, path
-    kept = client.post('/servers/awg0/settings/confirm', data={'csrf': token(done)})
+    number = str(ctl.settings_trial(con)['id'])
+    assert f'name="id" value="{number}"' in done.text
+    late = client.post('/servers/awg0/settings/confirm', data={'csrf': token(done), 'id': '999'})
+    assert 'другому изменению' in late.text and ctl.settings_trial(con)                       # an old page settles nothing
+    # A way back that failed is told on every page, without a time limit.
+    trial = ctl.settings_trial(con)
+    con.execute("UPDATE maintenance SET value=? WHERE key='settings_trial'", (json.dumps(dict(trial, until=1, failed=5, error='x')),)); con.commit()
+    client.get('/servers/awg0/clients')
+    page = client.get('/maintenance').text
+    assert 'не удалось' in page and 'is-error conf-trial' in page and page.count(f'name="id" value="{number}"') == 2
+    con.execute("UPDATE maintenance SET value=? WHERE key='settings_trial'", (json.dumps(trial),)); con.commit()
+    client.get('/servers/awg0/clients')
+    kept = client.post('/servers/awg0/settings/confirm', data={'csrf': token(done), 'id': number})
     assert app.tr('ru', 'set_trial_kept') in kept.text and 'conf-trial' not in kept.text
     assert back.events() == ['server_settings_trial', 'server_settings_changed']
     assert back.sent[-1][1]['target'] == 'awg0: 2 client configurations changed'

@@ -1356,6 +1356,8 @@ tr:hover .extra-dot {box-shadow:0 0 0 2px #1e2228}
 .update-snapshot small {color:#8a939d}
 .bulk-notice.is-warn {border-color:rgba(243,165,30,.4);background:rgba(243,165,30,.07);color:#f3d9a8}
 .bulk-notice.is-warn svg {color:#f3c06b}
+.bulk-notice.is-error {border-color:rgba(255,120,120,.5);background:rgba(255,100,100,.08);color:#ffd0cc}
+.bulk-notice.is-error svg {color:#ff8a80}
 @media (max-width:640px) {.update-snapshot {grid-template-columns:auto 1fr} .update-snapshot small {grid-column:2} .update-check {margin-left:0}}
 
 /* 0.17: router subscription, masking and rotation, packet check. */
@@ -4035,6 +4037,8 @@ tr:hover .extra-dot{box-shadow:0 0 0 2px rgba(20,24,30,0.18)}
 .update-snapshot small{color:#545c65}
 .bulk-notice.is-warn{border-color:rgba(243,165,30,.4);background:rgba(243,165,30,.07);color:#6f5726}
 .bulk-notice.is-warn svg{color:#765410}
+.bulk-notice.is-error{border-color:rgba(255,120,120,.5);background:rgba(255,100,100,.08);color:#774e4b}
+.bulk-notice.is-error svg{color:#9e2c2a}
 .rotation-block h3 svg{color:var(--amber-ink,var(--amber))}
 .probe-form{border-top:1px solid #d7dde8}
 .probe-form small{color:#545c65}

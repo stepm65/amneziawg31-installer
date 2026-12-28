@@ -3107,7 +3107,7 @@
  "lg_g_audit": "Audit log",
  "lg_f_ca": "Own CA certificate (PEM), if it is not from a known authority",
  "lg_f_has_ca": "A certificate is saved. Leave the field empty to keep it.",
- "lg_f_hint": "RFC 5424, fits Graylog, rsyslog, syslog-ng, Wazuh. Records go once a minute. Addresses are masked as in the panel, keys and tokens are cut out. Records of the audit log go at any level.",
+ "lg_f_hint": "RFC 5424, fits Graylog, rsyslog, syslog-ng, Wazuh. Records go once a minute. Addresses are masked as in the panel, keys and tokens are cut out. Records of the audit log go at any level. Choose TLS when the log server is outside of your own network.",
  "lg_f_test": "Test",
  "lg_f_off": "Turn off",
  "lg_f_save": "Save and turn on",
@@ -3676,5 +3676,7 @@
  "home_down": "stopped",
  "home_up": "running",
  "home_start": "Start",
- "home_empty": "No servers yet."
+ "home_empty": "No servers yet.",
+ "set_trial_stuck": "The new settings of {server} were not confirmed in time, but the former ones could not be brought back. The new ones are in use now. Try to bring the former ones back again, or keep the new ones.",
+ "lg_f_waiting": "Waiting to be sent: {n}."
 }

@@ -146,6 +146,32 @@ def test_exchange_of_the_sites(db):
     assert set(quiet['counts']) == {'empty'} and quiet['lost']['count'] == 0 and quiet['cause'] is None
 
 
+def test_the_exchange_blames_only_what_belongs_to_the_pair(db):
+    a, _ = add(db, 'office', '10.77.10.2'), add(db, 'store', '10.77.10.3')
+    body = dict(label='nets', a='office', b='store', left='192.168.88.0/24', right='192.168.20.0/24', opts=dict(interval=900))
+    db.execute('INSERT INTO nx_pairs(id,body,state) VALUES(1,?,?)', (json.dumps(body), '{}'))
+    db.execute('INSERT INTO nx_pairs(id,body,state) VALUES(2,?,?)', (json.dumps(dict(body, left='192.168.89.0/24')), '{}'))
+    incident(db, a, '192.168.88.10', NOW-9000, NOW-7200)
+    for at in range(NOW-DAY, NOW, 300):                                              # measured every five minutes; now set to fifteen
+        lost = NOW-9000 < at <= NOW-7200
+        body = dict(status='empty' if lost else 'both', flows=[[0, 0, 0]]*2 if lost else [[5, 6000, 1]]*2)
+        for pair in (1, 2): db.execute('INSERT INTO nx_samples VALUES(?,?,?)', (pair, at, json.dumps(body if at < NOW-20000 else dict(body, step=300))))
+    mine, other = ctl.insight_sites(db, 7, NOW, 0)['pairs']
+    assert mine['cause'] == ['host', 'office', '192.168.88.10'] and mine['lost']['count'] == 1
+    assert 1800 <= mine['lost']['total'] <= 2400                                     # by its own interval, not by three times as much
+    assert other['cause'] is None and other['lost']['count'] == 0 and other['counts']['empty'] >= 5
+    steps = [s for _, _, s in ctl.nx_steps([(0, {}), (300, {}), (600, {}), (1500, {}), (2400, {}), (9000, {'step': 60})], 60)]
+    assert steps == [300, 300, 300, 900, 900, 60]
+
+
+def test_unreadable_rules_are_not_called_open(db, monkeypatch):
+    ctl.put_settings(db, base_config())
+    for code, text in ((4, ''), (0, ''), (3, '-P FORWARD ACCEPT\n')):
+        monkeypatch.setattr(ctl.subprocess, 'run', lambda args, **kw: types.SimpleNamespace(returncode=code if '-S' in args else 0, stdout=text, stderr=''))
+        live = ctl.access_live(db)
+        assert live['policy'] == '' and live['switches']['client_to_client'] == 'unknown'
+
+
 def test_operation_checks_its_input(db, monkeypatch):
     for data in ({}, {'view': 'sites', 'days': 8}, {'view': 'sites', 'days': 7, 'offset': 10**6}, {'view': 'event', 'id': '1'}, {'view': 'worse', 'name': '../x'}):
         monkeypatch.setattr(ctl, 'read_json', lambda: data)
