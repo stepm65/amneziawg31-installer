@@ -16,6 +16,13 @@ What is new in each release. The release script puts the section of its version 
 - **Ports are drawn as a path:** internet, firewall, server. It is clear at once where a packet does not get through.
 - **Groups moved to Clients → Groups,** and the ad blocking of a client to Limits → Ads and tracking.
 
+## [1.26.1] — 2026-12-28
+
+- **Ads are blocked also where another DNS server holds port 53.** Unbound did not start there. Now it listens on a port of its own (5335 or the first free one of three more), and rules of iptables bring the requests of the clients to it. The other DNS server keeps working.
+- **A BIND of your own on this server and zone transfers over the VPN keep working.** Where another DNS server holds port 53, requests to the VPN address of the server reach it, including the notices of a master (NOTIFY). A client set to “No protection” now asks its own DNS directly; the server does not intercept its requests.
+- When Unbound finds no free port, the panel says exactly that instead of “did not start”.
+- The hints of the panel no longer mention old versions: in the history of settings, the changes of the network and the traffic of a client.
+
 ## [1.26.0] — 2026-12-27
 
 **The panel looks as before; this release adds functions.**

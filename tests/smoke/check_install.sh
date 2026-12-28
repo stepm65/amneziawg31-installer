@@ -1352,6 +1352,14 @@ dnsask(){ ip netns exec dnscl python3 -c 'import sys; sys.dont_write_bytecode = 
 dnsphase(){ echo '{"interface":"awg0"}' | "$MGR" dns-status | python3 -c 'import json,sys; s=json.load(sys.stdin)["state"]; print(s.get("phase"), s.get("detail"), s.get("redirect"))'; }
 ads=app-measurement.com
 plain="$(dnsask example.com)"; echo "before: example.com $plain, $ads $(dnsask "$ads"), unbound: $(command -v unbound || echo none)"
+# Another DNS server holds port 53 of the VPN address, as on many real servers.
+vpnip="$(ip -4 -o addr show awg0 | awk '{print $4}' | cut -d/ -f1)"
+python3 -c 'import socket,sys
+u = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); u.bind((sys.argv[1], 53))
+t = socket.socket(); t.bind((sys.argv[1], 53)); t.listen()
+while True:                                                 # refuses everything: an answer nobody else gives here
+    d, a = u.recvfrom(2048); u.sendto(d[:2] + b"\x80\x05" + d[4:], a)' "$vpnip" >/dev/null 2>&1 & other=$!
+sleep 1; kill -0 "$other" || fail 'the other DNS server of the test did not start'
 awg31 dns on awg0
 for _ in $(seq 100); do now="$(dnsphase)"; [[ "$now" == run* ]] && break
     # Encrypted DNS does not leave every test machine: then the DNS of the clients' files is asked.
@@ -1363,7 +1371,9 @@ if systemctl is-active --quiet unbound.service; then fail 'the DNS server of the
 [[ "$(dnsask "$ads")" == 3 ]] || { iptables-save | grep -i awg31; journalctl -u awg31-dns -n 40 --no-pager; fail 'an address of ads still opens'; }
 [[ "$(dnsask "$ads" 9.9.9.9)" == 3 ]] || fail 'another DNS server of a client goes past the lists'
 [[ "$(dnsask example.com)" == 0 ]] || fail 'a usual site does not open through the DNS of the server'
-ss -Hlun 'sport = :53' | awk '{print $4}' | grep -vE '^(127\.|\[::1\])' | grep -vE "^10\.|^172\.|^192\.168\." && fail 'DNS listens outside of the VPN' || :
+[[ "$(dnsask "$ads" "$vpnip")" == 5 ]] || fail 'a request to the other DNS server on the VPN address does not reach it'
+kill -0 "$other" || fail 'the other DNS server was stopped'
+ss -Hlntup | grep unbound | awk '{print $5}' | grep -vE "^10\.|^172\.|^192\.168\." && fail 'DNS listens outside of the VPN' || :
 echo '{"interface":"awg0","name":"dnscheck","mode":"off"}' | "$MGR" client-dns >/dev/null
 for _ in $(seq 20); do [[ "$(dnsask "$ads")" == 0 ]] && break; sleep 1; done
 [[ "$(dnsask "$ads")" == 0 ]] || fail 'a client without protection still has it'
@@ -1380,6 +1390,9 @@ systemctl kill -s KILL awg31-dns.service; sleep 2
 [[ "$(dnsask example.com)" == 0 || "$(dnsask example.com)" == 0 ]] || fail 'no DNS after the service was killed'
 for _ in $(seq 30); do [[ "$(dnsask "$ads")" == 3 ]] && break; sleep 1; done
 [[ "$(dnsask "$ads")" == 3 ]] || fail 'the protection did not come back by itself'
+kill "$other"                                               # nobody else on port 53: the VPN address is a DNS of ours again
+for _ in $(seq 30); do [[ "$(dnsask "$ads" "$vpnip")" == 3 ]] && break; sleep 1; done
+[[ "$(dnsask "$ads" "$vpnip")" == 3 ]] || fail 'the VPN address of the server as DNS goes past the lists'
 awg31 dns off awg0
 [[ "$(dnsask "$ads")" == 0 ]] || fail 'the protection is off, but ads do not open'
 if iptables-save | grep -qi 'awg31-dns'; then fail 'rules were left behind'; fi
