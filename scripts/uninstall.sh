@@ -90,7 +90,11 @@ rm -rf /opt/awg31-panel /usr/local/libexec/awg31 /var/lib/unbound/awg31
 # Answers of an interrupted installation (they may hold the password and the bot token).
 rm -rf /var/lib/awg31-install
 if [[ -f /etc/nginx/conf.d/awg31-panel.conf || -f /etc/nginx/conf.d/awg31-acme.conf ]]; then
-    rm -f /etc/nginx/conf.d/awg31-panel.conf /etc/nginx/conf.d/awg31-acme.conf
+    rm -f /etc/nginx/conf.d/awg31-panel.conf /etc/nginx/conf.d/awg31-acme.conf /etc/nginx/awg31-acme.conf
+    # certbot must not look for a command that is gone.
+    for renewal in /etc/letsencrypt/renewal/*.conf; do
+        if [[ -f "$renewal" ]]; then sed -i '\#^\(pre\|post\)_hook = /usr/local/libexec/awg31/#d' "$renewal"; fi
+    done
     if command -v nginx >/dev/null 2>&1 && nginx -t >/dev/null 2>&1; then
         systemctl reload nginx >/dev/null 2>&1 || :
     fi

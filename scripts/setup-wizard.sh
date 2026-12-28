@@ -712,6 +712,7 @@ step 88 timers
 # Keep optional Nginx wizard installed even if user skips it initially.
 install -d -o root -g root -m 755 /usr/local/libexec/awg31/scripts
 install -o root -g root -m 755 "$DIR/scripts/setup-nginx.sh" /usr/local/libexec/awg31/scripts/setup-nginx.sh
+install -o root -g root -m 755 "$DIR/scripts/acme-port.sh" /usr/local/libexec/awg31/scripts/acme-port.sh
 install -o root -g root -m 644 "$DIR/scripts/awg31native.py" /usr/local/libexec/awg31/scripts/
 install -o root -g root -m 755 "$DIR/scripts/awg31-firewall.py" /usr/local/libexec/awg31/scripts/
 install -o root -g root -m 644 "$DIR/scripts/awg31-firewall.service" /etc/systemd/system/
