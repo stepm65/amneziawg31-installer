@@ -1429,6 +1429,7 @@ cp "$ROOT/src/awg31ctl" /usr/local/sbin/awg31ctl
 # AWG31_SMOKE_NGINX=no skips the proxy part. 1.0.2: with SELinux Enforcing (Rocky) the site goes on port 443,
 # the only one SELinux lets Nginx bind without relabelling; the unattended wizard grants httpd_can_network_connect.
 WITH_NGINX="${AWG31_SMOKE_NGINX:-yes}"
+NGINX_BEFORE=no; if command -v nginx >/dev/null 2>&1; then NGINX_BEFORE=yes; fi
 NGX_PORT=8443
 if [[ "$(getenforce 2>/dev/null || :)" == Enforcing ]]; then NGX_PORT=443; fi
 if [[ "$WITH_NGINX" == yes ]]; then
@@ -1462,6 +1463,11 @@ fi
 step 'Nginx HTTPS proxy: health, HSTS, allow list, sign-in limit'
 https(){ curl --noproxy '*' -ksS --max-time 10 --resolve 203.0.113.10:$NGX_PORT:127.0.0.1 "$@"; }
 nginx -t
+if [[ "$NGINX_BEFORE" == no ]]; then
+    [[ ! -e /etc/nginx/sites-enabled/default ]] || fail 'the welcome page of Nginx is still switched on'
+    for _ in $(seq 10); do ss -Hltnp 'sport = :80' | grep -q nginx || break; sleep 1; done
+    if ss -Hltnp 'sport = :80' | grep nginx; then nginx -T | grep -n 'listen' ; fail 'Nginx still holds port 80'; fi
+fi
 https -f https://203.0.113.10:$NGX_PORT/health >/dev/null || fail 'HTTPS proxy does not answer'
 https -D - -o /dev/null https://203.0.113.10:$NGX_PORT/login | tee /tmp/awg31-headers
 grep -qi '^strict-transport-security: max-age=31536000' /tmp/awg31-headers || fail 'HSTS header missing'

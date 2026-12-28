@@ -331,6 +331,52 @@ server {
 EOF
 }
 ACME_WEBROOT=/var/www/awg31-acme
+# 1.26.3: the page "Welcome to nginx" of the package holds port 80 and gets in the way of certbot.
+# Prints its file when it is switched on and nobody has changed it; a site of the administrator is never named here.
+NGINX_ETC=/etc/nginx
+proxy_vendor_site() {
+    local site="$NGINX_ETC/sites-enabled/default" file="$NGINX_ETC/sites-available/default" known
+    if [[ "$AWG31_OS_FAMILY" == deb ]]; then
+        [[ -L "$site" && "$(readlink -f "$site")" == "$(readlink -f "$file")" ]] || return 0
+        known="$(dpkg-query -W -f='${Conffiles}\n' nginx-common nginx 2>/dev/null | awk '$1=="/etc/nginx/sites-available/default" {print $2; exit}')"
+        # Our own change for a kernel without IPv6 leaves the original beside it.
+        if [[ -f "$file.awg31-before-ipv6" ]]; then file="$file.awg31-before-ipv6"; fi
+        if [[ -n "$known" && "$(md5sum <"$file" | cut -d' ' -f1)" == "$known" ]]; then echo "$site"; fi
+    elif proxy_vendor_block check "$NGINX_ETC/nginx.conf"; then
+        echo "$NGINX_ETC/nginx.conf"
+    fi
+}
+# Rocky Linux and its relatives have that server inside nginx.conf: found by all of its lines, commented out as a whole.
+proxy_vendor_block() {
+    python3 - "$1" "$2" <<'PY'
+import re, sys
+action, path = sys.argv[1:]
+lines = open(path, encoding='utf-8').read().split('\n')
+start = next((i for i, x in enumerate(lines) if re.fullmatch(r'    server \{\s*', x)), None)
+end = None if start is None else next((i for i in range(start, len(lines)) if re.fullmatch(r'    \}\s*', lines[i])), None)
+if end is None: sys.exit(1)
+allowed = (r'listen\s+(\[::\]:)?80( default_server)?;', r'server_name\s+_;', r'root\s+/usr/share/nginx/html;', r'include /etc/nginx/default\.d/\*\.conf;',
+           r'error_page [0-9 ]+ /(404|50x)\.html;', r'location = /(404|50x)\.html \{', r'location / \{', r'\}', r'#.*', '')
+body = [x.strip() for x in lines[start+1:end]]
+if not any(x.startswith('root') for x in body) or not all(any(re.fullmatch(p, x) for p in allowed) for x in body): sys.exit(1)
+if action == 'off':
+    lines[start:end+1] = ['# AWG31: the welcome page of the package is off, port 80 is free.'] + ['#' + x for x in lines[start:end+1]]
+    open(path, 'w', encoding='utf-8').write('\n'.join(lines))
+PY
+}
+# Switches it off; what was there is kept as /root/awg31-off.nginx-default.STAMP and goes back when the setup fails.
+proxy_vendor_site_off() {
+    local site="$1" kept="/root/awg31-off.nginx-default.$2"
+    if [[ -L "$site" ]]; then
+        mv -- "$site" "$kept"
+        moved+=("$site|$kept")
+    else
+        cp -a -- "$site" "$kept"                         # with its SELinux label: it may go back
+        moved+=("$site|$kept")
+        proxy_vendor_block off "$site"
+    fi
+    proxy_log "The welcome page of Nginx is off: port 80 stays free for your own sites and certbot"
+}
 # 1.0.1: another site that already answers for HOST on PORT (read from `nginx -T` on stdin), one
 # file per line. Two sites with one name on one address:port make Nginx drop the later one.
 proxy_find_clash() {
@@ -431,7 +477,7 @@ proxy_interactive() {
 }
 proxy_main() {
     local mode host https_port panel_port cert key cert_dir conf occupied site_created=0 generated=0 changed_ipv6_vendor=0
-    local selinux_changed=0 acme_created=0 replace_site=0 stamp moved=() clash item
+    local selinux_changed=0 acme_created=0 replace_site=0 stamp moved=() clash item fresh_nginx=0 vendor_site
     if [[ "${1:-}" == --add-subscription ]]; then proxy_add_subscription; proxy_add_import; proxy_add_upload; proxy_raise_timeout; return 0; fi
     if [[ "${1:-}" == --interactive ]]; then PROXY_INTERACTIVE=1; proxy_interactive; elif [[ $# -ne 0 ]]; then proxy_die 'Usage: sudo bash scripts/setup-nginx.sh [--interactive]'; fi
     mode="${AWG31_PROXY_MODE:-none}"
@@ -533,6 +579,7 @@ proxy_main() {
     if command -v nginx >/dev/null 2>&1; then
         nginx -t || proxy_die 'Existing nginx configuration is invalid; nothing modified'
     else
+        fresh_nginx=1
         proxy_log "Installing nginx and openssl with $AWG31_OS_FAMILY package manager"
         if [[ "$AWG31_OS_FAMILY" == deb ]]; then
             DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::ForceIPv4=true install -y --no-install-recommends nginx openssl
@@ -560,6 +607,14 @@ proxy_main() {
         proxy_die 'nginx.conf does not include conf.d/*.conf; refusing to edit existing nginx.conf'
     nginx -t || proxy_die 'Nginx configuration invalid before changes'
     stamp="$(date +%Y%m%d-%H%M%S)"
+    vendor_site="$(proxy_vendor_site || :)"
+    if [[ -n "$vendor_site" ]]; then
+        # An Nginx that was here before us may serve files from the folder of this page: then a person decides.
+        if ((fresh_nginx)); then proxy_vendor_site_off "$vendor_site" "$stamp"
+        elif [[ "${PROXY_INTERACTIVE:-0}" == 1 ]] && proxy_ask_yes 'The welcome page of Nginx is still on, on port 80. Turn it off?'; then proxy_vendor_site_off "$vendor_site" "$stamp"
+        else proxy_log "The welcome page of Nginx stays on, on port 80 ($vendor_site)"; fi
+        nginx -t || proxy_die 'Nginx configuration invalid without its welcome page'
+    fi
     if [[ "$replace_site" == 1 ]]; then
         for item in "$conf" "$ACME_CONF"; do
             [[ -e "$item" ]] || continue
