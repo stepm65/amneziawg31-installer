@@ -7,6 +7,8 @@ What is new in each release. The release script puts the section of its version 
 
 - **A ping under 100 ms is green with a threshold below 200 ms too.** Yellow used to begin at half of the threshold: at 75 ms with a threshold of 150. Now it begins at 100 ms, or at three quarters of a threshold below 134 ms. Red still begins at the threshold itself, and warnings do not change.
 - **The bounds on the chart of the round-trip time have names:** a line above it says where yellow and red begin.
+- **The monitoring settings of a client are fixed:** instead of the names of the sections they showed internal keys such as `row_open`, without any styling. This came with 1.26.0.
+- In the menu of a client a row under the pointer no longer looks like the open one.
 - The rating of clients takes points for the round-trip time from the same bound at which it turns yellow.
 
 ## [1.26.3] — 2026-12-28

@@ -3326,6 +3326,8 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .lat-ok {color:var(--ok)} .lat-poor {color:#f4e04d} .lat-down {color:var(--crit)}
 text:is(.lat-ok,.lat-poor,.lat-down) {fill:currentColor}
 .net-line:is(.lat-ok,.lat-poor,.lat-down) :is(.net-band,.net-run) {stroke:currentColor}
+/* A row under the pointer does not look like the open one. */
+.cp-rail.cp-rail a:not([aria-current]):hover {background:var(--panel-2);color:var(--text)}
 .lat-line {fill:none;stroke:currentColor;stroke-width:1.2;opacity:.85} .lat-names {display:flex;flex-wrap:wrap;gap:4px 18px;font-size:14px}
 
 /* 1.26: DNS of the clients. */
@@ -4764,6 +4766,7 @@ button.tm-line:hover>span:first-child,a.tm-line:hover>span{color:var(--warn-ink,
 .lat-down{color:var(--crit-ink,var(--crit))}
 text:is(.lat-ok,.lat-poor,.lat-down){fill:currentColor}
 .net-line:is(.lat-ok,.lat-poor,.lat-down) :is(.net-band,.net-run){stroke:currentColor}
+.cp-rail.cp-rail a:not([aria-current]):hover{background:var(--panel-2);color:var(--text)}
 .lat-line{fill:none;stroke:currentColor}
 .dns-lists{border-top:1px solid var(--line-soft)}
 .dns-lists li{border-bottom:1px solid var(--line-soft)}
