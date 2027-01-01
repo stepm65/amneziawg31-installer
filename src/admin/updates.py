@@ -100,7 +100,27 @@ def update_status(data=None):
     lines=tail.splitlines()[-200:]
     return {'state':state,'running':running,'log':redact('\n'.join(lines)),
             'version':_installed_version(),'build':_installed_build(),'snapshots':_snapshot_list(),'keep':_snapshot_keep(),
-            'available':UPDATE_RUNNER.exists() and SNAPSHOT_TOOL.exists()}
+            'available':UPDATE_RUNNER.exists() and SNAPSHOT_TOOL.exists(),'health':update_health()}
+
+
+HEALTH_TOOL=Path(os.environ.get('AWG31_HEALTH_TOOL','/usr/local/libexec/awg31/scripts/update-health.py'))
+HEALTH_RESULT=Path(os.environ.get('AWG31_HEALTH_RESULT','/var/lib/awg31-panel/update-health/result.json'))
+
+
+def update_health():
+    """1.28: what the comparison after the last update or rollback said."""
+    try: found=json.loads(HEALTH_RESULT.read_text())
+    except (OSError,ValueError): return {}
+    return found if isinstance(found,dict) and isinstance(found.get('items'),list) else {}
+
+
+def update_recheck(data):
+    """Look once more at what was not as before the update."""
+    if not HEALTH_TOOL.exists() or not update_health(): raise ValueError('No update was checked yet')
+    if _update_running(): raise ValueError('An update or rollback is running; try again when it has finished')
+    cp=subprocess.run(['python3',str(HEALTH_TOOL),'again','--json'],capture_output=True,text=True,timeout=90,check=False)
+    if cp.returncode: raise RuntimeError('The check did not work: '+(cp.stderr or '').strip()[-200:])
+    return {'ok':True,'level':update_health().get('level','')}
 
 
 UPDATE_CHECK=Path(os.environ.get('AWG31_UPDATE_SETTINGS','/etc/awg31-panel/update-check.json'))

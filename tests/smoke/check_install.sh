@@ -32,6 +32,7 @@ if [[ -n "${AWG31_SMOKE_FROM:-}" ]]; then
     [[ "$(sha256sum "$CONF" | cut -d' ' -f1)" == "$conf_before" ]] || fail 'the update changed the VPN configuration'
     clients_now="$("$MGR" list <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; print(sorted((c["name"],c["public_key"]) for c in json.load(sys.stdin)["clients"]))')"
     [[ "$clients_now" == "$clients_before" ]] || fail 'clients changed during the update'
+    awg31 update-check; awg31 update-check | grep -q 'everything is as it was' || fail 'the check after the update from the previous release found something'
     # A rollback goes one update back; across many releases (AWG31_SMOKE_ROLLBACK=no) only the update is checked.
     if [[ "${AWG31_SMOKE_ROLLBACK:-yes}" == yes ]]; then
         step "Rolling back to $AWG31_SMOKE_FROM"
@@ -1289,6 +1290,33 @@ systemctl is-active --quiet awg31-bot.service || fail 'bot is down after the upd
 tg_push "$(tg_text '/servers' 4242)"
 tg_wait 40 '"text": "<b>Servers</b>"' || fail 'bot does not answer after the update'
 
+step 'The check after an update (1.28): nothing is wrong, a lost rule is named, and not any more when it is back'
+HEALTH=/var/lib/awg31-panel/update-health/result.json
+said_health(){ python3 - "$HEALTH" <<'PY'
+import json, sys
+r = json.load(open(sys.argv[1]))
+print(r['level'], r['from'], r['to'], ' '.join(f"{x['key']}:{x['level']}" for x in r['items'] if x['level'] != 'ok'))
+for x in r['items']:
+    if x['level'] == 'bad': print('  ', x['key'], *x.get('names', []), sep='\n      ')
+PY
+}
+said_health
+[[ "$(said_health | head -1)" == "ok $(cat "$ROOT/VERSION") $(cat "$ROOT/VERSION")"* ]] || fail 'the update says that something is not as before'
+[[ "$(stat -c '%U %a' "$HEALTH")" == 'root 600' ]] || fail 'the result of the check is readable by others'
+python3 /usr/local/libexec/awg31/scripts/update-health.py before
+rule="$(iptables -w -t nat -S POSTROUTING | grep MASQUERADE | grep -m1 -F "10.77.10.0/24")"; [[ -n "$rule" ]] || fail 'no NAT rule to lose'
+read -r -a words <<<"${rule#-A }"
+iptables -w -t nat -D "${words[@]}"
+echo '# another hand' >> /opt/awg31-panel/panel.js
+sed 's/^PATIENCE = .*/PATIENCE = 2/' /usr/local/libexec/awg31/scripts/update-health.py > /tmp/health-now.py
+python3 /tmp/health-now.py after --source "$ROOT" | tee /tmp/health-said; rm -f /tmp/health-now.py
+grep -q 'LOOK AT THIS' /tmp/health-said && grep -q MASQUERADE /tmp/health-said && grep -q 'opt/awg31-panel/panel.js' /tmp/health-said || fail 'a lost rule or a changed file was not noticed'
+tail -5 /var/log/awg31-panel/audit.jsonl | grep -q '"update_checked_bad".*rules, files' || fail 'the bad result is not in the audit log'
+iptables -w -t nat -A "${words[@]}"
+install -o root -g root -m 644 "$ROOT/src/panel.js" /opt/awg31-panel/panel.js
+runuser -u awgpanel -- sudo -n "$MGR" update-recheck <<<'{}' | grep -q '"level": "ok"' || { said_health; fail 'what came back is still reported'; }
+awg31 update-check | grep -q 'everything is as it was' || fail 'awg31 update-check'
+
 step 'Snapshots, rollback from the panel and from the console'
 SNAP=/usr/local/libexec/awg31/scripts/awg31-snapshot.py
 current="$(cat /opt/awg31-panel/VERSION)"
@@ -1333,6 +1361,7 @@ panel 18081 || fail 'panel is down after the rollback'
 python3 "$SNAP" list | grep -q 'before rollback' || fail 'the state before the rollback was not saved'
 # The console command goes back to the state before that rollback.
 awg31 rollback --yes >/tmp/awg31-rollback.txt 2>&1 || { cat /tmp/awg31-rollback.txt; fail 'awg31 rollback failed'; }
+grep -q 'everything is as it was' /tmp/awg31-rollback.txt || { cat /tmp/awg31-rollback.txt; fail 'the check after the rollback found something'; }
 panel 18081 || fail 'panel is down after the console rollback'
 [[ "$(awg31 version)" == "$current" ]] || fail 'the console rollback changed the version unexpectedly'
 runuser -u awgpanel -- sudo -n "$MGR" servers </dev/null >/dev/null || fail 'panel sudo permission broken after the rollback'

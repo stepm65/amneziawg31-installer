@@ -3,6 +3,15 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.28.0] — 2027-01-01
+
+- **A check after the update.** Before an update the panel remembers what works, and compares afterwards: VPN servers, clients and databases, routes, firewall and NAT, the DNS filter, the panel, services and the files of the program. The result is in Maintenance → Update.
+  - When something stopped working, the card names it. The buttons “Check again” and “To the rollback” are next to it, and the overview shows a remark.
+  - What did not work before the update either is marked apart.
+  - The panel repairs and rolls back nothing by itself; the decision is yours.
+- **The bot tells the result:** a good one is added to the message about the update, remarks come in a message of their own.
+- **A rollback is checked in the same way.** In the console: `sudo awg31 update-check`.
+
 ## [1.27.2] — 2027-01-01
 
 - **An update is offered only when its files are ready.** The panel and the console saw a new version some minutes before it could be downloaded, and an update at that time ended with an error. `sudo awg31 update` no longer offers pre-releases.

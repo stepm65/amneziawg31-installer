@@ -182,6 +182,41 @@ def release_range(version, newer, t, lang):
             f'<div class="release-list">{"".join(rows)}</div></div>')
 
 
+HEALTH_ICONS = {'vpn': 'shield', 'clients': 'users', 'routes': 'activity', 'rules': 'lock', 'dns': 'shield', 'panel': 'home', 'services': 'cpu', 'files': 'archive'}
+
+
+def health_note(item, t):
+    key, level = item['key'], item['level']
+    if level == 'off': return t('uh_off')
+    if level == 'bad': return t('uh_n_' + key)
+    if level == 'same': return t('uh_same')
+    if key == 'clients': return t('uh_y_clients').format(n=item.get('total', 0), online=item.get('online', 0), before=item.get('online_before', 0))
+    if key == 'panel': return t('uh_y_panel' if item.get('https') else 'uh_y_panel_local')
+    return t('uh_y_' + key).format(n=item.get('total', 0))
+
+
+def health_card(request, status, t):
+    """1.28: is everything as it was before the last update? Shown until the next one; the details of what is in order are folded."""
+    found = status.get('health') or {}
+    items = [x for x in found.get('items') or [] if isinstance(x, dict) and x.get('key') in HEALTH_ICONS and x.get('level') in ('ok', 'bad', 'same', 'off')]
+    if not items or status.get('running'): return ''
+    bad = [x for x in items if x['level'] == 'bad']
+    rows = ''
+    for x in items:
+        names = ''.join(f'<code>{h(n)}</code>' for n in x.get('names', []))
+        if x.get('count', 0) > len(x.get('names', [])): names += f'<small>{h(t("uh_more").format(n=x["count"] - len(x["names"])))}</small>'
+        rows += (f'<li class="is-{x["level"]}">{icon(HEALTH_ICONS[x["key"]], 18)}<div><strong>{h(t("uh_" + x["key"]))}</strong><span>{h(health_note(x, t))}</span>'
+                 + (f'<div class="health-names">{names}</div>' if names else '') + f'</div><b>{h(t("uh_l_" + x["level"]))}</b></li>')
+    way = f'v{found.get("from") or "?"} → v{found.get("to") or "?"}'
+    when = page_when(int(found.get('again') or found.get('at') or 0))
+    title = t('uh_rollback' if found.get('action') == 'rollback' else 'uh_title')
+    buttons = (f'<div class="health-foot"><p class="info-line">{h(t("uh_hint"))}</p><form method="post" action="/maintenance/update/recheck">{csrf(request)}'
+               f'<button class="btn btn-secondary" type="submit">{icon("restart", 16)}{h(t("uh_again"))}</button></form>'
+               f'<a class="btn btn-secondary" href="/maintenance?tab=rollback">{icon("clock", 16)}{h(t("uh_back"))}</a></div>') if bad else ''
+    return (f'<section class="maint-form-panel update-health" id="update-health"><header><div><h3>{icon("activity", 18)}{h(title)}</h3><small class="mono">{h(way)} · {h(when)}</small></div>'
+            f'<span class="update-state is-{"failed" if bad else "ok"}">{h(t("uh_bad").format(n=len(bad)) if bad else t("uh_ok"))}</span></header><ul>{rows}</ul>{buttons}</section>')
+
+
 def update_tab(request, t, lang, part='version'):
     status = ctl('update-status')
     state = status.get('state') or {}
@@ -244,7 +279,10 @@ def update_tab(request, t, lang, part='version'):
                      f'<button class="btn btn-primary" type="submit"{" disabled" if running else ""}>{icon("restart",16)}{h(t("ch_back_button").format(version=back))}</button></form></div>')
     else:
         head += f'<p class="update-latest-ok">{icon("check",16)}<span>{h(t("update_none"))}</span></p>'
-    head += '</section>' + channel_form(request, t) + release_form(request, t) + module_card(request, t)
+    health = health_card(request, status, t)
+    # 1.28: what is wrong comes first; "everything in place" stands under the version.
+    wrong = 'update-state is-failed' in health
+    head = (health if wrong else '') + head + '</section>' + ('' if wrong else health) + channel_form(request, t) + release_form(request, t) + module_card(request, t)
     # Progress of the last run (live while it runs: the page asks for it every two seconds).
     progress = ''
     if state:
@@ -349,6 +387,15 @@ async def snapshot_delete_route(request: Request):
     try: ctl('snapshot-delete', {**({'name': names[0]} if len(names) == 1 else {'names': names}), 'password': str(form.get('password', ''))})
     except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'maintenance_error'), exc)
     return RedirectResponse('/maintenance?tab=rollback&snapshot=deleted' + (f'&n={len(names)}' if len(names) > 1 else ''), status_code=303)
+
+
+@app.post('/maintenance/update/recheck')
+async def update_recheck_route(request: Request):
+    form = await request.form(); require_csrf(request, form.get('csrf', ''))
+    from starlette.concurrency import run_in_threadpool             # the check asks this panel whether it answers
+    try: await run_in_threadpool(ctl, 'update-recheck', {})
+    except RuntimeError as exc: return error_page(request, tr(lang_of(request), 'maintenance_error'), exc, back='/maintenance?tab=update')
+    return RedirectResponse('/maintenance?tab=update#update-health', status_code=303)
 
 
 @app.post('/maintenance/update/check')

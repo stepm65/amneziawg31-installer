@@ -139,6 +139,11 @@ if not r.get("changed") and not r.get("failed"): print("No clients with their ow
     bash "$runner" --upgrade "$@"; status=$?
     exit "$status"
     ;;
+  update-check)
+    # 1.28: what the last update left as it was and what not. After a remark this looks once more.
+    tool=/usr/local/libexec/awg31/scripts/update-health.py
+    [[ -f "$tool" ]] || { echo 'This check arrives with version 1.28: sudo awg31 update' >&2; exit 1; }
+    exec python3 "$tool" again ;;
   rollback)
     # Back to the version before the last update (or to a named snapshot). Only
     # the program changes: VPN interfaces, keys, clients and settings stay.
@@ -439,6 +444,7 @@ AmneziaWG 3.1 local management
   sudo awg31 firewall [--check] Review and confirm direct iptables rules (--check only reports)
   sudo awg31 module-update   Update the AmneziaWG kernel module (VPN pauses a few seconds)
   sudo awg31 update [VER]    Update panel and controller (latest release, vX.Y.Z, dev or dev-latest)
+  sudo awg31 update-check          Is everything as it was before the last update?
   sudo awg31 rollback [list|NAME]  Return to the version before the last update
   sudo awg31 version         Show the installed version
   sudo awg31 reset-password  Set a new panel password and sign-in name (forgotten password)

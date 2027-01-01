@@ -494,6 +494,8 @@
   "Run as root": "Запустите от имени root",
   "Usage: awg31dns.py serve|clear [--all]": "Использование: awg31dns.py serve|clear [--all]",
   "The certificate cannot be read": "Сертификат не читается",
-  "Invalid DNS settings": "Неверные настройки DNS в архиве"
+  "Invalid DNS settings": "Неверные настройки DNS в архиве",
+  "No update was checked yet": "Проверки после обновления ещё не было",
+  "The check did not work: {detail}": "Проверка не сработала: {detail}"
  }
 }

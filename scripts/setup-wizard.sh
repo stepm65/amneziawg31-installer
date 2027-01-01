@@ -561,6 +561,7 @@ install -o root -g root -m 755 "$DIR/src/awg31bot.py" /usr/local/libexec/awg31/t
 install -o root -g root -m 755 "$DIR/scripts/restore-backup.py" /usr/local/libexec/awg31/scripts/restore-backup.py
 install -o root -g root -m 755 "$DIR/scripts/awg31-snapshot.py" /usr/local/libexec/awg31/scripts/awg31-snapshot.py
 install -o root -g root -m 755 "$DIR/scripts/update-run.sh" /usr/local/libexec/awg31/scripts/update-run.sh
+install -o root -g root -m 755 "$DIR/scripts/update-health.py" /usr/local/libexec/awg31/scripts/update-health.py
 install -o root -g root -m 644 "$DIR/src/web.py" /opt/awg31-panel/web.py
 # 1.0.3: the pages and routes of the panel, run by web.py.
 install -d -o root -g root -m 755 /opt/awg31-panel/webparts

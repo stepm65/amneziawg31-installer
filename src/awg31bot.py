@@ -289,7 +289,8 @@ TEXT = {
         'n_totp_recovery': '🔐 Вход в веб-панель по резервному коду. Осталось кодов: {left}.',
         'n_release': '⬆️ Вышла новая версия панели: <b>{target}</b>. Обновить можно в «Обслуживание → Обновление».', 'n_release_open': 'Открыть обновление',
         'n_updated': '⬆️ Панель обновлена: {target}.', 'n_update_failed': '⚠️ Обновление панели не удалось: {target}. Ход — в «Обслуживание → Обновление».',
-        'n_rolled_back': '↩️ Панель откачена: {target}.',
+        'n_rolled_back': '↩️ Панель откачена: {target}.', 'n_checked': 'Проверка: всё как было до обновления.',
+        'n_checked_bad': '⚠️ После обновления {target} не всё как было: {what}. Подробности и откат: «Обслуживание → Обновление».',
         'b_probe': '📡 Пакеты 15 с', 'b_rotate': '🔀 Сменить порт',
         'confirm_rotate': ('Сменить порт и параметры обфускации <b>{iface}</b>? Сервер перезапустится. Роутеры с подпиской '
                            'получат новые параметры сами, остальным клиентам нужно импортировать конфигурацию заново.'),
@@ -479,7 +480,8 @@ TEXT = {
         'n_totp_recovery': '🔐 Sign-in to the web panel with a recovery code. Codes left: {left}.',
         'n_release': '⬆️ A new version of the panel is out: <b>{target}</b>. Install it in Maintenance → Update.', 'n_release_open': 'Open the update',
         'n_updated': '⬆️ The panel was updated: {target}.', 'n_update_failed': '⚠️ The panel update failed: {target}. The log is under Maintenance → Update.',
-        'n_rolled_back': '↩️ The panel was rolled back: {target}.',
+        'n_rolled_back': '↩️ The panel was rolled back: {target}.', 'n_checked': 'Checked: everything is as before the update.',
+        'n_checked_bad': '⚠️ After the update {target} not everything is as it was: {what}. Details and the rollback: Maintenance → Update.',
         'b_probe': '📡 Packets 15 s', 'b_rotate': '🔀 Change port',
         'confirm_rotate': ('Change the port and obfuscation parameters of <b>{iface}</b>? The server restarts. Routers with a '
                            'subscription pick up the new parameters by themselves; other clients must import the configuration again.'),
@@ -2006,7 +2008,18 @@ class Bot:
                             + self.insight_link('/maintenance?tab=update', self.t('n_release_open')))
             elif event in ('panel_updated', 'panel_update_failed', 'panel_rolled_back') and self.on('update'):
                 key = {'panel_updated': 'n_updated', 'panel_update_failed': 'n_update_failed', 'panel_rolled_back': 'n_rolled_back'}[event]
-                self.notify(self.t(key, target=target or '?'))
+                # 1.28: the comparison is written just before; a good one is a line of this message, not one more message.
+                good, self.checked_ok = getattr(self, 'checked_ok', False) and event == 'panel_updated', False
+                self.notify(self.t(key, target=target or '?') + (' ' + self.t('n_checked') if good else ''))
+            elif event in ('update_checked', 'update_checked_bad'):
+                self.checked_ok = event == 'update_checked'
+                if event == 'update_checked_bad' and self.on('update'):
+                    way, _, keys = target.partition(': ')
+                    ru = self.config.get('lang', 'ru') != 'en'
+                    words = {'vpn': ('VPN-серверы', 'VPN servers'), 'clients': ('клиенты и базы', 'clients and databases'), 'routes': ('маршруты', 'routes'), 'rules': ('файрвол и NAT', 'firewall and NAT'),
+                             'dns': ('DNS-фильтр', 'DNS filter'), 'panel': ('панель', 'panel'), 'services': ('службы', 'services'), 'files': ('файлы программы', 'program files')}
+                    what = ', '.join(words[k][not ru] for k in keys.split(', ') if k in words)
+                    self.notify(self.t('n_checked_bad', target=html.escape(way), what=what or '?') + self.insight_link('/maintenance?tab=update#update-health', self.t('n_release_open')))
             elif event in ('server_silent', 'server_back') and self.on('blocking'):
                 self.notify(self.t('n_silent' if event == 'server_silent' else 'n_back', target=html.escape(target)))
             elif event in ('cert_expiring', 'cert_renewed') and self.on('cert'):

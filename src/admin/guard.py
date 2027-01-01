@@ -67,7 +67,7 @@ def guard_status(manager,dns):
     made=int(datetime.strptime(copies[0]['created_at'],'%Y%m%dT%H%M%SZ').replace(tzinfo=timezone.utc).timestamp()) if copies else 0
     loaded,pinned=module_loaded(),module_pinned()
     return {'cert':cert_status(),'dns':filter_,'backup':{'at':made,'frequency':policy['frequency'],'encrypted':bool(copies and copies[0]['encrypted'])},
-            'module_due':bool(loaded and pinned and loaded!=pinned)}
+            'module_due':bool(loaded and pinned and loaded!=pinned),'update_bad':sum(x.get('level')=='bad' for x in update_health().get('items',[]))}
 
 
 def module_status(data=None):

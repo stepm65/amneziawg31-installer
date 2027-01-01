@@ -13,6 +13,7 @@ stay, and a newer schema only has columns the older code does not read.
 The panel's own unit (its port) is left as it is.
 """
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -256,6 +257,27 @@ def audit(event, target):
         pass
 
 
+def health_check():
+    """1.28: the program that compares before and after. Loaded now: the version put back may not have it."""
+    import importlib.util
+    path = Path(__file__).resolve().with_name('update-health.py')
+    if ROOT != Path('/') or not path.is_file(): return None
+    try:
+        spec = importlib.util.spec_from_file_location('awg31_update_health', path)
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        module.before()
+        return module
+    except Exception as exc:
+        say(f'The state before the rollback could not be read: {exc}')
+        return None
+
+
+def compare_after(health, wanted):
+    if not health: return
+    try: health.report(health.after(archive=wanted, action='rollback'))
+    except (Exception, SystemExit) as exc: say(f'The comparison did not work: {exc}')
+
+
 def restore(name, take_snapshot=True):
     items = snapshots()
     if name == 'latest':
@@ -286,6 +308,8 @@ def restore(name, take_snapshot=True):
             undo = create(f'before rollback to {item["version"]}', item['version'], protect=(name,)) if take_snapshot else None
             if undo:
                 say(f'The current state is saved too: {undo.name} (sudo awg31 rollback {undo.name} returns to it)')
+            health = health_check() if undo else None
+            wanted = {m.name: hashlib.sha256((staging / m.name).read_bytes()).hexdigest() for m in members if m.isfile() and Path(m.name).name not in health.FITTED} if health else {}
             say(f'Restoring {item["version"]} from {name}')
             try:
                 replace_program(members, staging)
@@ -297,6 +321,7 @@ def restore(name, take_snapshot=True):
         finally:
             shutil.rmtree(staging, ignore_errors=True)
     finish(item, before, undo)
+    compare_after(health, wanted)
     return item['version']
 
 

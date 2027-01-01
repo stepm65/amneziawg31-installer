@@ -182,7 +182,7 @@ def test_manager_random_subnet_retries_only_on_overlaps(monkeypatch):
         mgr.random_subnet('awg1', {})
     source = (ROOT / 'src/awg31mgr').read_text()
     assert "payload.pop('random_subnet', False)" in source
-    assert "sys.argv[1] in ('probe', 'client-mtu')" in source.split("with open(BASE/'manager.lock'", 1)[0]
+    assert "sys.argv[1] in ('probe', 'client-mtu', 'update-recheck')" in source.split("with open(BASE/'manager.lock'", 1)[0]
 
 
 def test_panel_wiring_for_move_and_random_subnet(ui):

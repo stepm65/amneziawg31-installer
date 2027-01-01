@@ -3418,6 +3418,24 @@ text:is(.lat-ok,.lat-poor,.lat-down) {fill:currentColor}
 .restore-remarks > div {flex:1;display:grid;gap:6px}
 .restore-remarks .btn {flex:none;align-self:center}
 @media (max-width:700px) {.restore-remarks {flex-wrap:wrap} .restore-remarks > div {min-width:calc(100% - 40px)} .restore-remarks .btn {margin-left:auto}}
+.update-health {display:grid;gap:14px}
+.update-health header {display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap}
+.update-health header small {color:#8a939d;font-size:12px}
+.update-health ul {list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.update-health li {display:flex;gap:12px;align-items:flex-start;padding:12px 14px;border:1px solid #2c333c;border-radius:12px;background:#1a1e24}
+.update-health li > .icon {flex:none;margin-top:2px;color:#8fd3ae}
+.update-health li > div {flex:1;min-width:0;display:grid;gap:3px}
+.update-health li span {color:#a9b1ba;font-size:13px;line-height:1.45}
+.update-health li > b {flex:none;font-size:12px;font-weight:600;color:#8fd3ae}
+.update-health li.is-bad {order:-1;border-color:rgba(240,110,110,.5);background:rgba(240,110,110,.07)}
+.update-health li.is-bad > .icon, .update-health li.is-bad > b {color:#f29a9a}
+.update-health li.is-same > .icon, .update-health li.is-same > b {color:#f3c06b}
+.update-health li.is-off > .icon, .update-health li.is-off > b {color:#8a939d}
+.health-names {display:flex;flex-wrap:wrap;gap:6px;margin-top:5px}
+.health-names code {font-size:12px;overflow-wrap:anywhere}
+.health-foot {display:flex;gap:10px;align-items:center;justify-content:flex-end;flex-wrap:wrap}
+.health-foot .info-line {flex:1 1 320px;margin:0}
+@media (max-width:900px) {.update-health ul {grid-template-columns:minmax(0,1fr)}}
 /* 1.19: the logs. */
 .lg .an-bar input:not([type=checkbox]){height:42px;width:200px;border-radius:10px;border:1px solid var(--stroke);background:var(--panel-2);color:var(--text);font:inherit;font-size:13px;padding:0 14px}
 .lg .an-bar .check-field{margin:0}
@@ -4835,6 +4853,15 @@ text:is(.lat-ok,.lat-poor,.lat-down){fill:currentColor}
 .guard-tile[data-level="warn"] strong,.guard-tile[data-level="warn"] .guard-name svg{color:var(--warn-ink,var(--warn))}
 .guard-tile[data-level="crit"]{border-color:rgba(255,180,171,.45)}
 .guard-tile[data-level="crit"] strong,.guard-tile[data-level="crit"] .guard-name svg{color:var(--crit-ink,var(--crit))}
+.update-health header small{color:#545c65}
+.update-health li{border:1px solid #d3dce8;background:#f7faff}
+.update-health li > .icon{color:#206a49}
+.update-health li span{color:#3b4149}
+.update-health li > b{color:#206a49}
+.update-health li.is-bad{border-color:rgba(240,110,110,.5);background:rgba(240,110,110,.07)}
+.update-health li.is-bad > .icon, .update-health li.is-bad > b{color:#8f3d40}
+.update-health li.is-same > .icon, .update-health li.is-same > b{color:#765410}
+.update-health li.is-off > .icon, .update-health li.is-off > b{color:#545c65}
 .lg .an-bar input:not([type=checkbox]){border:1px solid var(--stroke);background:var(--panel-2);color:var(--text)}
 .lg-list{border-top:1px solid var(--stroke)}
 .lg-row{border-bottom:1px solid var(--stroke)}

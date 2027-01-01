@@ -34,6 +34,8 @@ python3 -m py_compile "$DIR"/src/ctl/*.py "$DIR"/src/admin/*.py "$DIR/src/awg31c
 backup="$(python3 "$DIR/scripts/awg31-snapshot.py" create --reason upgrade --to "$(tr -d '[:space:]' < "$DIR/VERSION" 2>/dev/null || :)")" ||
     die 'Cannot take a snapshot of the installed version; nothing was changed'
 say "Snapshot of the installed version: $backup"
+# 1.28: what works now has to work after the update; compared at the end.
+python3 "$DIR/scripts/update-health.py" before || say 'WARNING: the state before the update could not be read; there will be no comparison'
 restore(){
     say "Update failed: restoring the previous version from $backup"
     if [[ -d "$APP/.venv.old" ]]; then rm -rf "$APP/.venv"; mv "$APP/.venv.old" "$APP/.venv"; fi
@@ -52,6 +54,7 @@ install -o root -g root -m 755 "$DIR/src/awg31bot.py" /usr/local/libexec/awg31/t
 install -o root -g root -m 755 "$DIR/scripts/restore-backup.py" /usr/local/libexec/awg31/scripts/restore-backup.py
 install -o root -g root -m 755 "$DIR/scripts/awg31-snapshot.py" /usr/local/libexec/awg31/scripts/awg31-snapshot.py
 install -o root -g root -m 755 "$DIR/scripts/update-run.sh" /usr/local/libexec/awg31/scripts/update-run.sh
+install -o root -g root -m 755 "$DIR/scripts/update-health.py" /usr/local/libexec/awg31/scripts/update-health.py
 say 'Checking existing server inventory'
 "$MGR" servers </dev/null
 say 'Installing narrowly scoped sudo permission'
@@ -174,4 +177,6 @@ systemctl restart awg31-network.service
 # 1.26: the DNS of the clients, only where it is in use; the clients are on their usual DNS for that second.
 if systemctl is-enabled --quiet awg31-dns.service 2>/dev/null; then systemctl restart awg31-dns.service || say 'WARNING: awg31-dns.service did not restart'; fi
 say "Upgrade completed. Backup: $backup"
+say 'Comparing with the state before the update (up to a minute and a half)'
+python3 /usr/local/libexec/awg31/scripts/update-health.py after --source "$DIR" || say 'WARNING: the comparison did not work'
 say 'VPN interface, private keys, client databases and routing rules were not changed'
