@@ -3,6 +3,20 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.27.1] — 2027-01-01
+
+- **Restoring a backup on another server is fixed:**
+  - When the network card has another name there (`ens3` instead of `eth0`, for example), the clients connected but had no internet. Now the uplink changes by itself, and the panel says so after the restore.
+  - The second and further VPN servers of the backup did not start. Now they start at once and after a reboot.
+  - When AWG31 manages the firewall, it opens the ports of the restored servers.
+- **The move is tested before every release:** the software is installed, makes an encrypted backup and is removed completely. Then it is installed again and restored from the backup, and the clients connect with their old files.
+- **DNS filter: no request gets past it any more.**
+  - A router that always asks DNS from one port could go on past the filter after it was turned on: the server led the conversation the way it had begun. Now such conversations start anew, and strict mode stops whatever did not reach the filter.
+  - When the settings changed, the rules of the filter were gone for a fraction of a second. Now they change in one step.
+- **The pages of the panel open faster:** the controller starts almost three times faster.
+- The page Access → Telegram bot has its heading back: there was a single letter instead.
+- The code of the controller and of the root-only tools is divided into parts, as the code of the panel was before. The commands and the settings did not change.
+
 ## [1.27.0] — 2027-01-01
 
 - **DNS filter: strict mode.** When the filter failed, the clients went back to their usual DNS, and ads opened again. In strict mode there is no way around: while the filter does not work, sites do not open for the clients. Encrypted DNS on port 853, which Android moves to by itself, is closed too. It is turned on for each server: server → DNS → “Strict mode”. To turn it off from the console: `sudo awg31 dns strict-off awg0`.

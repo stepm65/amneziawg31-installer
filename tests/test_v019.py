@@ -11,6 +11,7 @@ from test_telegram_bot import sudo_list
 from test_v015 import ctl, db, row  # noqa: F401  (pytest fixture)
 from test_v018 import OwnersController, obot, to  # noqa: F401  (pytest fixture)
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
+from websource import whole  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -102,7 +103,7 @@ def test_blocking_can_rotate_by_itself_and_can_be_switched_off(watch):
 def test_manager_and_wiring_for_the_signal():
     mgr = (ROOT / 'src/awg31mgr').read_text()
     assert "'server_silent'" in mgr and "'server_back'" in mgr and '(no handshakes)' in mgr and "'watch-set'" in mgr
-    admin = (ROOT / 'src/awg31admin.py').read_text()
+    admin = whole('admin')
     assert "'server_silent', 'server_back'" in admin and "'blocking':'server'" in admin
     assert 'watch-set' in sudo_list('AWG31_SUDO_COMMANDS') and 'watch-set' not in sudo_list('AWG31_BOT_SUDO_COMMANDS')
 

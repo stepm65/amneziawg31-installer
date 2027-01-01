@@ -130,6 +130,8 @@ def test_a_restore_waits_for_the_restart_and_shows_the_result(ui):
     done = client.get(f'/maintenance?tab=restore&restored={unit}').text
     assert ('backup-restore-status', {'unit': unit}) in calls
     assert 'Восстановлено из копии awg31-20261210T071415Z-14d48db9b8.tar.gz (awg0)' in done and 'awg31-20261210T083609Z-706e269b2c.tar.gz' in done
+    answers['now']['uplinks'] = {'awg0': ['eth0', 'ens3']}                                   # 1.27.1
+    assert 'awg0: сетевой карты eth0 на этом сервере нет, интернет клиентов идёт через ens3.' in client.get(f'/maintenance?tab=restore&restored={unit}').text
     answers['now'] = {'ok': False, 'error': 'Backup checksum mismatch'}
     assert 'Восстановление не удалось, прежнее состояние возвращено: Контрольные суммы копии не совпадают: файл повреждён' in client.get(f'/maintenance?tab=restore&restored={unit}').text
     app.ctl = original

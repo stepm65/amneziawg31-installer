@@ -14,6 +14,7 @@ from test_v015 import ctl, db  # noqa: F401  (pytest fixture)
 from test_v030 import Reply  # noqa: F401
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
 from dates import seen
+from websource import whole  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 mgr = SourceFileLoader('awg31mgr_v037', str(ROOT / 'src/awg31mgr')).load_module()
@@ -335,9 +336,9 @@ def test_profile_ops_are_wired():
     manager = (ROOT / 'src/awg31mgr').read_text()
     for op in ('profile-preview', 'profile-apply', 'profile-undo', 'profile-undo-info', 'geo-status', 'geo-refresh', 'routing-services'):
         assert f' {op} ' in sudoers and f"'{op}'" in manager, op
-    admin_text = (ROOT / 'src/awg31admin.py').read_text()
+    admin_text = whole('admin')
     assert "'routing_lists_refreshed', 'routing_services_changed', 'profile_undone'" in admin_text
-    assert "'routing-services'" in (ROOT / 'src/awg31ctl').read_text()
+    assert "'routing-services'" in whole('ctl')
 
 
 # ------------------------------------------------------------------ server profiles (panel)

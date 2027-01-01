@@ -44,6 +44,8 @@ jobs:
             # HWE kernels are built with a newer gcc than the base system: offer the ones the release has.
             for v in 13 14 15; do apt-get -y -qq install --no-install-recommends "gcc-$v" >/dev/null 2>&1 || :; done
           else
+            # When the mirror list of Rocky answers with nothing, its main site is used.
+            (dnf -y -q makecache || sed -i 's/^mirrorlist=/#mirrorlist=/; s/^#baseurl=/baseurl=/' /etc/yum.repos.d/rocky*.repo)
             dnf -y -q install git python3 make gcc elfutils-libelf-devel bc diffutils ${{ matrix.headers }} >/dev/null
           fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4

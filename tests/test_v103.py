@@ -78,5 +78,5 @@ def test_installation_and_updates_carry_the_parts():
     assert 'for part in "$ROOT"/src/webparts/*.py; do assets+=("webparts/${part##*/}"); done' in ui_script
     assert '/opt/awg31-panel/webparts/routing.py' in (ROOT / 'tests/smoke/check_install.sh').read_text()
     # The lint job checks web.py with its parts as one module.
-    assert 'python3 tests/websource.py | python3 -m ruff check --stdin-filename src/web_full.py -' in \
+    assert 'for name in web ctl admin; do python3 tests/websource.py "$name" | python3 -m ruff check' in \
         (ROOT / '.github/workflows/test.yml').read_text()

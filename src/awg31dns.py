@@ -435,7 +435,9 @@ def tls_rules(iface, address):
     into = f'-i {iface} -d {address}/32'
     return ([('mangle', 'INPUT', f'{into} -p {p} -m {p} --dport {NOWHERE} {MARK} -j ACCEPT') for p in ('tcp', 'udp')]
             + [('filter', 'INPUT', f'{into} -p {p} -m {p} --dport {NOWHERE} {MARK} -j REJECT --reject-with {how}') for p, how in (('tcp', 'tcp-reset'), ('udp', 'icmp-port-unreachable'))]
-            + [('nat', 'PREROUTING', f'-i {iface} -p {p} -m {p} --dport {DOT} {MARK} -j {tls_chain(iface)}') for p in ('tcp', 'udp')])
+            + [('nat', 'PREROUTING', f'-i {iface} -p {p} -m {p} --dport {DOT} {MARK} -j {tls_chain(iface)}') for p in ('tcp', 'udp')]
+            # 1.27.1: whatever was not turned to us leaves the server here, and does not.
+            + [('filter', 'FORWARD', f'-i {iface} -p {p} -m {p} --dport {port} {MARK} -j {tls_chain(iface)}') for p in ('tcp', 'udp') for port in (53, DOT)])
 
 
 def unprotected(server):
@@ -461,10 +463,79 @@ def redirected(servers):
         for iface in servers:
             mine = [x for x in listed if f' -i {iface} ' in x][:2]
             if len(mine) < 2 or not all('--comment awg31-dns' in x for x in mine): return False
+    strict = strict_servers() & set(servers)
+    listed = [x.replace('"', '') for x in tables('-t', 'filter', '-S', 'FORWARD').stdout.splitlines()] if strict else []
+    for iface in strict:
+        mine = [x for x in listed if f' -i {iface} ' in x][:4]
+        if len(mine) < 4 or not all('--comment awg31-dns' in x for x in mine): return False
     return True
 
 
+def attributes(data):
+    """Netlink attributes: {type: value}."""
+    found, at = {}, 0
+    while at + 4 <= len(data):
+        size, kind = struct.unpack_from('=HH', data, at)
+        if size < 4: break
+        found[kind & 0x3fff] = data[at + 4:at + size]
+        at += (size + 3) & ~3
+    return found
+
+
+def flow_ends(data):
+    """(protocol, source, destination, destination port) of a tuple of conntrack, IPv4 only."""
+    parts = attributes(data); ip, proto = attributes(parts.get(1, b'')), attributes(parts.get(2, b''))
+    if len(ip.get(1, b'')) != 4 or len(ip.get(2, b'')) != 4 or len(proto.get(3, b'')) != 2: return None
+    return proto.get(1, b'\0')[0], ipaddress.ip_address(ip[1]), ipaddress.ip_address(ip[2]), int.from_bytes(proto[3], 'big')
+
+
+def stale_flow(wanted, turned, orig, reply):
+    """Is this a DNS conversation that goes the former way? turned: the requests come to us from now on.
+    wanted: [(the address of the server, the networks of its clients that are protected)]."""
+    if not orig or not reply or orig[3] not in (53, DOT): return False
+    _, source, target, _ = orig
+    for address, nets in wanted:
+        if any(source in net for net in nets):
+            ours = str(reply[1]) == address                  # who answers
+            return not ours and not any(target in ipaddress.ip_network(x) for x in PRIVATE) if turned else ours and str(target) != address
+    return False
+
+
+def forget(servers, turned):
+    """1.27.1: the kernel leads a conversation the way it began. A router that asks from one port all the time would go
+    past the filter for as long as it asks, so DNS conversations of the former way are forgotten."""
+    wanted = [(s['server_ip'], [ipaddress.ip_network(net, strict=False) for c in s['clients'] if c['mode'] != 'off' for net in (c['ip'] + '/32', *c['nets'])]) for s in servers.values()]
+    request = lambda kind, flags, body=b'': struct.pack('=IHHII', 20 + len(body), 0x100 | kind, flags, 1, 0) + struct.pack('=BBH', socket.AF_INET, 0, 0) + body  # noqa: E731
+    gone = []
+    try:
+        with socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 12) as sock:                # NETLINK_NETFILTER
+            sock.settimeout(5); sock.bind((0, 0)); sock.send(request(1, 0x301)); going = True
+            while going:
+                data, at = sock.recv(1 << 18), 0
+                while at + 16 <= len(data):
+                    size, kind = struct.unpack_from('=IH', data, at)
+                    if size < 16 or kind in (2, 3): going = False; break                   # an error, or the end
+                    inside = attributes(data[at + 20:at + size])
+                    if stale_flow(wanted, turned, flow_ends(inside.get(1, b'')), flow_ends(inside.get(2, b''))):
+                        gone.append(b''.join(struct.pack('=HH', len(inside[k]) + 4, k | flag) + inside[k] + b'\0' * (-len(inside[k]) % 4) for k, flag in ((1, 0x8000), (18, 0)) if k in inside))
+                    at += (size + 3) & ~3
+            for flow in gone: sock.send(request(2, 1, flow))
+    except (OSError, ValueError, struct.error) as exc: print(f'conntrack: {exc}', file=sys.stderr)
+    return len(gone)
+
+
 def drop_rule(table, line): tables('-t', table, '-D', *line.replace('"', '').split()[1:])
+
+
+def swap(table, chains, entries):
+    """The rules of a table change in one step (1.27.1): no request meets an empty chain and gets past the filter."""
+    lines = [f'*{table}', *(f':{name} - [0:0]' for name in chains), *(f'-A {name} {rule}' for name, rules in chains.items() for rule in rules)]
+    for where, rule in entries:                              # to the top again: a restarted VPN puts its own rules there
+        if not tables('-t', table, '-C', where, *rule.split()).returncode: lines.append(f'-D {where} {rule}')
+        lines.append(f'-I {where} 1 {rule}')
+    try: done = subprocess.run(['iptables-restore', '-w', '5', '--noflush'], input='\n'.join([*lines, 'COMMIT', '']), capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired) as exc: raise RuntimeError(f'iptables: {exc}') from None
+    if done.returncode: raise RuntimeError(f'iptables: {done.stderr.strip()[:160]}')
 
 
 def redirect_on(servers, port, others=()):
@@ -473,22 +544,16 @@ def redirect_on(servers, port, others=()):
             for table in ('filter', 'mangle'):
                 for line in tables('-t', table, '-S', 'INPUT').stdout.splitlines():
                     if '--comment awg31-dns' in line.replace('"', '') and f' -i {iface} ' in line and f'--dport {port} ' not in line: drop_rule(table, line)
-            name = tls_chain(iface)
-            tables('-t', 'nat', '-N', name)
-            tables('-t', 'nat', '-F', name, check=True)
-            for rule in (*unprotected(server), *(f'-d {net} -j RETURN' for net in PRIVATE), *(f'-p {p} -j DNAT --to-destination {server["server_ip"]}:{NOWHERE}' for p in ('udp', 'tcp'))):
-                tables('-t', 'nat', '-A', name, *rule.split(), check=True)
-            for table, where, rule in tls_rules(iface, server['server_ip']):
-                tables('-t', table, '-D', where, *rule.split())
-                tables('-t', table, '-I', where, '1', *rule.split(), check=True)
-        name = chain(iface)
-        tables('-t', 'nat', '-N', name)
-        tables('-t', 'nat', '-F', name, check=True)
-        for rule in chain_rules(server, port, iface in others): tables('-t', 'nat', '-A', name, *rule.split(), check=True)
-        for table, where, rule in entry_rules(iface, server['server_ip'], port):
-            tables('-t', table, '-D', where, *rule.split())
-            tables('-t', table, '-I', where, '1', *rule.split(), check=True)
+        chains, entries = {'nat': {chain(iface): chain_rules(server, port, iface in others)}}, entry_rules(iface, server['server_ip'], port)
+        if server.get('strict'):
+            free = [*unprotected(server), *(f'-d {net} -j RETURN' for net in PRIVATE)]
+            chains['nat'][tls_chain(iface)] = [*free, *(f'-p {p} -j DNAT --to-destination {server["server_ip"]}:{NOWHERE}' for p in ('udp', 'tcp'))]
+            chains['filter'] = {tls_chain(iface): [*free, '-j REJECT --reject-with icmp-port-unreachable']}
+            entries = tls_rules(iface, server['server_ip']) + entries
+        for table in ('mangle', 'filter', 'nat'):            # the redirect is the last thing
+            swap(table, chains.get(table, {}), [(where, rule) for name, where, rule in entries if name == table])
         firewalld(iface, server['server_ip'], port, True)
+    forget(servers, True)
 
 
 def strict_servers():
@@ -883,6 +948,7 @@ class Service:
             self.count_asked()
             self.ruled &= self.strict
             redirect_off(self.ruled); self.counters = {}
+            forget({k: s for k, s in self.servers.items() if k not in self.ruled}, False)
         self.directed = on
 
     def hold(self, servers):

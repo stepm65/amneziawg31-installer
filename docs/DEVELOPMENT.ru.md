@@ -10,7 +10,11 @@ python -m pytest -q
 
 Пакеты Python закреплены в `src/requirements.txt` с хешами; чтобы обновить их, поменяйте диапазоны в `src/requirements.in` и выполните `bash scripts/lock-requirements.sh` (нужен `uv`), затем тесты на Python 3.12 и на самом новом.
 
-Панель: `src/web.py` содержит ядро (настройки, вход, сеансы, каркас страницы) и выполняет части из `src/webparts/` — по файлу на раздел — в своём пространстве имён, в порядке `web.PARTS` (маршруты сопоставляются в порядке добавления). У части нет своих импортов, она пользуется любым именем панели; тесты подменяют `web.ctl` и подобное и достают до каждой части. Тексты — в `src/locales/{ru,en}.json`, ошибки контроллера — в `src/locales/controller-errors.json`, чистые вспомогательные функции — в `src/panelkit.py`. Линтер для web.py вместе с частями как одного модуля: `python3 tests/websource.py | ruff check --stdin-filename src/web_full.py -`.
+Панель: `src/web.py` содержит ядро (настройки, вход, сеансы, каркас страницы) и выполняет части из `src/webparts/` — по файлу на раздел — в своём пространстве имён, в порядке `web.PARTS` (маршруты сопоставляются в порядке добавления). У части нет своих импортов, она пользуется любым именем панели; тесты подменяют `web.ctl` и подобное и достают до каждой части. Тексты — в `src/locales/{ru,en}.json`, ошибки контроллера — в `src/locales/controller-errors.json`, чистые вспомогательные функции — в `src/panelkit.py`.
+
+Так же устроены контроллер и инструменты root: `src/awg31ctl` с частями в `src/ctl/` и `src/awg31admin.py` с частями в `src/admin/`. На сервере их части лежат в `/usr/local/libexec/awg31/{ctl,admin}`, ставит их `scripts/install-parts.sh` — раньше самих программ. Новый файл части нужно добавить в `PARTS` программы.
+
+Линтер для программы вместе с частями как одного модуля (`web`, `ctl` или `admin`): `python3 tests/websource.py ctl | ruff check --stdin-filename src/ctl_full.py -`. Тесты, которым нужен весь текст программы, берут его из `websource.whole('ctl')`.
 
 Светлая тема выводится из тёмной скриптом: после правок `src/panel.css` или `src/md3.css` выполните `python3 scripts/light-theme.py` (тест проверяет, что сгенерированная часть `md3.css` актуальна). Браузерные тесты идут в Chromium; `AWG31_TEST_BROWSERS=chromium,firefox,webkit` добавляет Firefox и WebKit (нужен `python -m playwright install firefox webkit`).
 

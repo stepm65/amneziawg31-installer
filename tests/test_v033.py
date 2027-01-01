@@ -12,7 +12,7 @@ from test_telegram_bot import sudo_list
 from test_v015 import ctl, db, row  # noqa: F401  (pytest fixture)
 from test_v018 import OwnersController, obot, to  # noqa: F401  (pytest fixture)
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
-from websource import web_source
+from websource import web_source, whole
 
 ROOT = Path(__file__).resolve().parents[1]
 START = datetime(2026, 12, 7, 12, 0, tzinfo=timezone.utc)
@@ -190,7 +190,7 @@ def test_the_manager_reports_both_and_the_ops_are_allowed():
     mgr = (ROOT / 'src/awg31mgr').read_text()
     assert "'config_shared'" in mgr and "'subscription_other_device'" in mgr and "'share-set'" in mgr
     assert 'share-set' in sudo_list('AWG31_SUDO_COMMANDS') and 'share-set' not in sudo_list('AWG31_BOT_SUDO_COMMANDS')
-    admin = (ROOT / 'src/awg31admin.py').read_text()
+    admin = whole('admin')
     for event in ('config_shared', 'share_guard_changed', 'share_mark_changed', 'subscription_other_device', 'subscription_unbound'):
         assert f"'{event}'" in admin
 
@@ -284,7 +284,7 @@ def test_actions_keep_their_distance_and_line_up():
 
 def test_audit_events_used_by_the_panel_exist():
     web = web_source()
-    admin = (ROOT / 'src/awg31admin.py').read_text()
+    admin = whole('admin')
     valid = set(re.findall(r"'([a-z_]+)'", re.search(r'VALID_AUDIT = \{(.*?)\}', admin, re.S).group(1)))
     used = set(re.findall(r"audit_event\('([a-z_]+)',", web))
     assert used <= valid, used - valid

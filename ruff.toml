@@ -13,3 +13,8 @@ select = ["E9", "F"]
 # them together as one module (tests/websource.py), where these two rules apply again.
 "src/web.py" = ["F401", "F821"]
 "src/webparts/*" = ["F821"]
+# 1.27.1: the same for the controller and the administrative part.
+"src/awg31ctl" = ["F401", "F821"]
+"src/awg31admin.py" = ["F401", "F821"]
+"src/ctl/*" = ["F821"]
+"src/admin/*" = ["F821"]

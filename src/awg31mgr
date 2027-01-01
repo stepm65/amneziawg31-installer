@@ -605,7 +605,8 @@ def main():
                 except ValueError: continue
                 if found.get('ok'):
                     return {'ok':True,'restored':str(found.get('restored',''))[:80],'interfaces':[str(x)[:8] for x in found.get('interfaces',[])][:8],
-                            'pre_restore_backup':str(found.get('pre_restore_backup',''))[:80]}
+                            'pre_restore_backup':str(found.get('pre_restore_backup',''))[:80],
+                            'uplinks':{str(k)[:8]:[str(x)[:15] for x in v][:2] for k,v in (found.get('uplinks') or {}).items()}}
             if line.startswith('ERROR:'):
                 return {'ok':False,'error':line[6:].strip()[:300]}
         return {'ok':False}

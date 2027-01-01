@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'src'))
 import awg31dns as dns  # noqa: E402
 from test_workflows import token, ui  # noqa: F401,E402
+from websource import whole  # noqa: E402
 
 
 @pytest.fixture
@@ -208,6 +209,7 @@ def running(home, monkeypatch):
     monkeypatch.setattr(dns.shutil, 'which', lambda name: '/usr/sbin/' + name)
     monkeypatch.setattr(dns, 'ask', lambda server, name, port, **k: 0 if name == dns.PROBE else world.code)
     monkeypatch.setattr(dns, 'redirect_on', lambda servers, port, others: world.rules.append('on'))
+    monkeypatch.setattr(dns, 'forget', lambda servers, turned: 0)
     monkeypatch.setattr(dns, 'redirect_off', lambda keep=(): world.rules.append('off' + (' but ' + ','.join(sorted(keep)) if keep else '')))
     monkeypatch.setattr(dns, 'redirected', lambda servers: True)
     monkeypatch.setattr(dns, 'asked_counts', lambda: dict(world.asked))
@@ -305,12 +307,20 @@ def test_after_a_restart_strict_mode_comes_before_unbound(running):
     assert running.step() == ('error', 'start', False) and running.rules == ['on'] and dns.strict_servers() == {'awg0'}
 
 
+def restored(args, more):
+    """What was asked of iptables, one rule a line; iptables-restore gets a table in one step (1.27.1)."""
+    if args[0] != 'iptables-restore': return [' '.join(args[3:]) if args[0] == 'iptables' else ' '.join(args)]
+    first, *lines = more['input'].splitlines()
+    assert args[1:] == ['-w', '5', '--noflush'] and lines.pop() == 'COMMIT' and first[0] == '*'
+    return [f'-t {first[1:]} {x}' for x in lines]
+
+
 def test_the_rules_of_strict_mode(monkeypatch):
     done, listed = [], {'nat': '-N AWG31-DNS-awg0\n-N AWG31-DNS-awg0-TLS\n-N AWG31-DNS-awg1\n-A PREROUTING -i awg0 -p udp -m udp --dport 53 -m comment --comment awg31-dns -j AWG31-DNS-awg0\n'
                         '-A PREROUTING -i awg1 -p udp -m udp --dport 53 -m comment --comment awg31-dns -j AWG31-DNS-awg1\n',
                         'filter': '-A INPUT -d 10.9.0.1/32 -i awg0 -p udp -m udp --dport 5335 -m comment --comment awg31-dns -j ACCEPT\n', 'mangle': ''}
     def run(args, **k):
-        done.append(' '.join(args[3:]))
+        done.extend(restored(args, k))
         return subprocess.CompletedProcess(args, 0, listed.get(args[4], '') if '-S' in args else '', '')
     monkeypatch.setattr(dns.subprocess, 'run', run); monkeypatch.setattr(dns.shutil, 'which', lambda name: None)
     dns.redirect_off({'awg0'})
@@ -346,7 +356,7 @@ def test_the_rules_are_put_in_and_taken_away(monkeypatch):
     answer = {'nat': '-N AWG31-DNS-awg0\n-A PREROUTING -i awg0 -p udp -m udp --dport 53 -m comment --comment awg31-dns -j AWG31-DNS-awg0\n-A PREROUTING -j DOCKER\n-A AWG31-DNS-awg0 -j DNAT --to-destination 10.9.0.1\n',
               'filter': '-A INPUT -d 10.9.0.1/32 -i awg0 -p udp -m udp --dport 53 -m comment --comment "awg31-dns" -j ACCEPT\n-A INPUT -i awg0 -j DROP\n', 'mangle': ''}
     def run(args, **k):
-        done.append(' '.join(args[3:]) if args[0] == 'iptables' else ' '.join(args))
+        done.extend(restored(args, k))
         table = args[4] if '-S' in args else ''
         return subprocess.CompletedProcess(args, 0, answer.get(table, ''), '')
     monkeypatch.setattr(dns.subprocess, 'run', run); monkeypatch.setattr(dns.shutil, 'which', lambda name: None)
@@ -436,12 +446,12 @@ def test_the_part_of_a_client(panel):
 def test_it_is_installed_updated_backed_up_and_removed():
     read = lambda name: (ROOT / name).read_text(encoding='utf-8')
     for name in ('scripts/setup-wizard.sh', 'scripts/upgrade-core.sh', 'scripts/uninstall.sh', 'scripts/awg31-snapshot.py'): assert 'awg31dns.py' in read(name) and 'awg31-dns.service' in read(name), name
-    assert "sources['dns/settings.json']=dns" in read('src/awg31admin.py') and "DNS='dns/settings.json'" in read('scripts/restore-backup.py')
+    assert "sources['dns/settings.json']=dns" in whole('admin') and "DNS='dns/settings.json'" in read('scripts/restore-backup.py')
     unit = read('scripts/awg31-dns.service')
     assert 'ExecStopPost=-/usr/bin/python3 /usr/local/sbin/awg31dns.py clear' in unit and 'OOMScoreAdjust=600' in unit
     commands = read('scripts/sudoers.sh').split('AWG31_BOT_SUDO_COMMANDS')[0]
     assert all(f' {x}' in commands.replace('\n', ' ') for x in ('dns-status', 'dns-set', 'dns-rule', 'dns-list', 'client-dns')) and 'dns-' not in read('scripts/sudoers.sh').split('AWG31_BOT_SUDO_COMMANDS=(')[1].split(')')[0]
-    assert "'dns_mode'" in read('src/awg31ctl')
+    assert "'dns_mode'" in whole('ctl')
 
 
 def test_another_dns_server_on_port_53_is_no_obstacle(running, monkeypatch):

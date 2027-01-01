@@ -16,6 +16,7 @@ from test_v015 import ctl, db, row  # noqa: F401  (pytest fixture)
 from test_v017 import rotating  # noqa: F401  (pytest fixture)
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
 from importlib.machinery import SourceFileLoader
+from websource import whole  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -201,7 +202,7 @@ def test_panel_wiring_for_move_and_random_subnet(ui):
     panel = sudo_list('AWG31_SUDO_COMMANDS')
     assert 'client-move' in panel and 'client-move' not in sudo_list('AWG31_BOT_SUDO_COMMANDS')
     assert not {'client-export', 'client-import'} & (panel | sudo_list('AWG31_BOT_SUDO_COMMANDS'))
-    assert "'client_moved'" in (ROOT / 'src/awg31admin.py').read_text()
+    assert "'client_moved'" in whole('admin')
 
 
 def test_subscription_link_follows_a_moved_client(ui, tmp_path):

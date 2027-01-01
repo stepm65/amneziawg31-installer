@@ -10,6 +10,7 @@ from test_password_guards import admin  # noqa: F401  (pytest fixture)
 from test_v015 import ctl, db, row  # noqa: F401  (pytest fixture)
 from test_v030 import geo, COUNTRY  # noqa: F401  (pytest fixture)
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
+from websource import whole  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -68,7 +69,7 @@ def test_the_ops_are_wired_for_the_panel_only():
     manager = (ROOT / 'src/awg31mgr').read_text()
     assert "'routing-check'" in manager and 'admin.routing_check_prepare(payload)' in manager
     assert 'routing-check' in sudo_list('AWG31_SUDO_COMMANDS') and 'routing-check' not in sudo_list('AWG31_BOT_SUDO_COMMANDS')
-    assert "'routing-check'" in (ROOT / 'src/awg31ctl').read_text()
+    assert "'routing-check'" in whole('ctl')
 
 
 def routing_page(ui, rule):

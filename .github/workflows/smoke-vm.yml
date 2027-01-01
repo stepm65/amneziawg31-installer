@@ -17,9 +17,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # When the mirror list of Rocky answers with nothing, its main site is used.
           - name: rocky9
             images: https://dl.rockylinux.org/pub/rocky/9/images/x86_64/Rocky-9-GenericCloud-Base.latest.x86_64.qcow2
-            update: dnf -y -q update kernel kernel-core kernel-modules && dnf -y -q install tar
+            update: >-
+              (dnf -y -q makecache || sed -i 's/^mirrorlist=/#mirrorlist=/; s/^#baseurl=/baseurl=/' /etc/yum.repos.d/rocky*.repo) && dnf -y -q update kernel kernel-core kernel-modules && dnf -y -q install tar
             # 1.0.2: Nginx too, on port 443 (SELinux Enforcing), with the unattended SELinux consent.
             nginx: 'yes'
             # 0.38: from the previous release, whose panel ran on the system Python 3.9: the update moves it to 3.12.
@@ -27,7 +29,8 @@ jobs:
           - name: rocky10
             # Rocky 10 needs an x86-64-v3 CPU: -cpu host on the runner provides it.
             images: https://dl.rockylinux.org/pub/rocky/10/images/x86_64/Rocky-10-GenericCloud-Base.latest.x86_64.qcow2
-            update: dnf -y -q update kernel kernel-core kernel-modules && dnf -y -q install tar
+            update: >-
+              (dnf -y -q makecache || sed -i 's/^mirrorlist=/#mirrorlist=/; s/^#baseurl=/baseurl=/' /etc/yum.repos.d/rocky*.repo) && dnf -y -q update kernel kernel-core kernel-modules && dnf -y -q install tar
             nginx: 'yes'
             # A fresh installation: no release before 1.0 promised Rocky 10.
             from_previous: 'no'

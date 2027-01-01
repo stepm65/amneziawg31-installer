@@ -2,7 +2,7 @@
 import re
 import subprocess
 from pathlib import Path
-from websource import web_source
+from websource import web_source, whole
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,7 +38,7 @@ def test_every_console_command_in_the_readme_exists():
 
 def test_backups_keep_one_format():
     restore = (ROOT / 'scripts/restore-backup.py').read_text()
-    admin = (ROOT / 'src/awg31admin.py').read_text()
+    admin = whole('admin')
     assert "manifest.get('format')!='awg31-backup-v1'" in restore and "'format':'awg31-backup-v1'" in admin
 
 

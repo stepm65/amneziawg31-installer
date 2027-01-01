@@ -1001,6 +1001,7 @@
  "restore_slow": "The panel did not restart within 90 seconds.",
  "restore_see": "Show the result",
  "restore_done": "Restored from backup {name} ({servers}). The previous state is saved in backup {safe}, which can be restored the same way.",
+ "restore_uplink": "{iface}: this server has no network card {former}, so the clients reach the internet through {now}.",
  "restore_failed": "The restore failed and the previous state is back: {error}",
  "restore_unknown": "The result of the restore is not in the journal.",
  "restore_encrypted": "Encrypted",

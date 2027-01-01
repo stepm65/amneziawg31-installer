@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from test_v015 import ctl, db  # noqa: F401  (pytest fixture)
+from websource import whole  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 R1 = '{"mode":"only","lan":false,"countries":[],"asns":[],"networks":["10.9.0.0/16"],"domains":[],"limit":2000}'
@@ -85,7 +86,7 @@ def test_the_library_goes_into_backups_and_comes_back():
     restore = importlib.util.module_from_spec(spec); spec.loader.exec_module(restore)
     assert restore.target_files(['awg0'], False, True)['routing/library.json'] == restore.BASE / 'routing-library.json'
     assert 'routing/library.json' not in restore.target_files(['awg0'])
-    admin = (ROOT / 'src/awg31admin.py').read_text()
+    admin = whole('admin')
     assert "sources['routing/library.json']=library" in admin
     manager = (ROOT / 'src/awg31mgr').read_text()
     assert "'AWG31_ROUTING_LIBRARY':str(BASE/'routing-library.json')" in manager

@@ -9,6 +9,7 @@ from test_password_guards import admin  # noqa: F401  (pytest fixture)
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
 from test_telegram_bot import sudo_list, env, message, press, bot_module, ADMIN, STRANGER  # noqa: F401
 from test_v015 import ctl, db, row  # noqa: F401  (pytest fixture)
+from websource import whole  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 WEEKDAYS = {'days': [0, 1, 2, 3, 4], 'from': '07:00', 'to': '22:00', 'tz': 'Europe/Moscow'}
@@ -274,6 +275,6 @@ def test_telegram_tab_has_requests_and_messages(ui):
 def test_new_operations_are_wired():
     panel, bot = set(sudo_list('AWG31_SUDO_COMMANDS')), set(sudo_list('AWG31_BOT_SUDO_COMMANDS'))
     assert 'telegram-broadcast' in panel and 'telegram-broadcast' not in bot
-    admin_source = (ROOT / 'src/awg31admin.py').read_text()
+    admin_source = whole('admin')
     for event in ('access_request_granted', 'access_request_refused', 'owners_broadcast'):
         assert f"'{event}'" in admin_source

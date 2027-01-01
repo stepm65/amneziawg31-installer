@@ -13,6 +13,7 @@ import pytest
 from test_telegram_bot import FakeController, bot_module, sudo_list, FakeApi, ADMIN, TOKEN  # noqa: F401
 from test_v017 import nginx
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
+from websource import whole  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -246,7 +247,7 @@ def test_the_bot_tells_the_administrators(tmp_path):
 
 
 def test_one_time_link_terms_are_at_most_a_day():
-    ctl = (ROOT / 'src/awg31ctl').read_text()
+    ctl = whole('ctl')
     assert 'ONCE_HOURS = (1, 2, 4, 8, 12, 24)' in ctl and 'ONCE_HOURS = (1, 2, 4, 8, 12, 24)' in (ROOT / 'src/webparts/once.py').read_text()
     ru = json.loads((ROOT / 'src/locales/ru.json').read_text())
     assert [ru[f'once_h{n}'] for n in (1, 2, 4, 8, 12, 24)][1:] == ['2 часа', '4 часа', '8 часов', '12 часов', '24 часа']

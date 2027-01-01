@@ -19,7 +19,7 @@ from test_telegram_bot import FakeController, bot_module, press, sudo_list, Fake
 from test_v015 import ctl, db, row  # noqa: F401  (pytest fixture)
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
 from dates import seen
-from websource import web_source
+from websource import web_source, whole
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -167,14 +167,14 @@ def test_packet_probe_counts_incoming_and_answers(db, monkeypatch):
 # ------------------------------------------------------------------ wiring
 def test_new_operations_are_wired_and_allowed_to_the_right_users():
     mgr = (ROOT / 'src/awg31mgr').read_text()
-    controller = (ROOT / 'src/awg31ctl').read_text()
+    controller = whole('ctl')
     panel, bot = sudo_list('AWG31_SUDO_COMMANDS'), sudo_list('AWG31_BOT_SUDO_COMMANDS')
     ops = ('sub-token', 'sub-fetch', 'rotate', 'rotate-schedule', 'mask-apply', 'probe')
     for op in ops:
         assert f"'{op}'" in mgr and f"'{op}'" in controller, op
     assert set(ops) <= panel and {'probe', 'rotate'} <= bot
     assert not {'sub-token', 'sub-fetch', 'mask-apply', 'rotate-schedule'} & bot
-    admin = (ROOT / 'src/awg31admin.py').read_text()
+    admin = whole('admin')
     for event in ('server_rotated', 'server_rotate_failed', 'mask_profile_applied', 'subscription_created',
                   'subscription_revoked', 'packet_probe'):
         assert f"'{event}'" in admin, event
@@ -191,7 +191,7 @@ def test_mss_clamp_switch_adds_mangle_rules(db):
     on = '\n'.join(ctl.firewall_lines({**cfg, 'mss_clamp': 'on'}, net, []))
     assert rule not in off and rule.replace('-I FORWARD 1', '-D FORWARD') in off     # a stale rule is cleaned up
     assert rule in on and rule.replace('-o awg0', '-i awg0') in on
-    assert "'mss_clamp': 'on'" in (ROOT / 'src/awg31ctl').read_text()             # new servers start with it on
+    assert "'mss_clamp': 'on'" in whole('ctl')             # new servers start with it on
 
 
 def test_sysctl_hardening_is_written_and_removed():

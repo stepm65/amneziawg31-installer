@@ -16,6 +16,7 @@ from test_v010_features import auth  # noqa: F401
 from test_v024 import record, with_users
 from authenticator import Authenticator, wa
 from test_workflows import token, ui  # noqa: F401
+from websource import whole  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 SP = '\u00a0'
@@ -151,7 +152,7 @@ def test_where_a_passkey_is_not_enough(root):
 def test_the_new_operations_are_wired():
     panel, bot = sudo_list('AWG31_SUDO_COMMANDS'), sudo_list('AWG31_BOT_SUDO_COMMANDS')
     assert {'access-policy-set', 'confirm-begin'} <= set(panel) and not {'access-policy-set', 'confirm-begin'} & set(bot)
-    admin, source = (ROOT / 'src/awg31admin.py').read_text(), ''.join(p.read_text() for p in (ROOT / 'src/webparts').glob('*.py'))
+    admin, source = whole('admin'), ''.join(p.read_text() for p in (ROOT / 'src/webparts').glob('*.py'))
     ops = set(__import__('re').findall(r'data-confirm-op=\\?"?([a-z-]+)', source))
     listed = admin.split('CONFIRM_OPS=(')[1].split(')')[0]
     assert ops == {x.strip(" '\n") for x in listed.split(',')}

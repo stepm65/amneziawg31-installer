@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
-from websource import web_source
+from websource import web_source, whole
 
 ROOT = Path(__file__).resolve().parents[1]
 ctl = SourceFileLoader('awg31ctl_v093', str(ROOT / 'src' / 'awg31ctl')).load_module()
@@ -934,7 +934,7 @@ def test_profile_carries_the_switches_and_old_profiles_still_import():
 def test_restore_never_brings_back_an_old_password():
     script = (ROOT / 'scripts/restore-backup.py').read_text()
     guard = script.index("if AUTH.exists():\n        desired.pop('auth/auth.json')")
-    assert guard < script.index('stop_services()\n        # An older SQLite WAL')
+    assert guard < script.index('stop_services()\n        if full:')
 
 
 def test_nginx_site_has_hsts_login_limit_and_optional_allow_list():
@@ -1002,8 +1002,9 @@ def test_no_function_is_defined_twice():
     # A second definition silently replaces the first (0.42 found duration_text that way).
     import ast
     from collections import Counter
+    split = {'src/web.py': 'web', 'src/awg31ctl': 'ctl', 'src/awg31admin.py': 'admin'}
     for name in ('src/web.py', 'src/awg31ctl', 'src/awg31mgr', 'src/awg31admin.py', 'src/awg31bot.py', 'src/awg31client.py'):
-        tree = ast.parse(web_source() if name == 'src/web.py' else (ROOT / name).read_text())   # 1.0.3: with its parts
+        tree = ast.parse(whole(split[name]) if name in split else (ROOT / name).read_text())   # 1.0.3: with its parts
         seen = Counter(node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))
         assert not {k: v for k, v in seen.items() if v > 1}, name
 

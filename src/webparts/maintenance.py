@@ -388,7 +388,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                           +f'<label class="tg-custom" data-tg-custom><span>{h(t("tg_custom_hint"))}</span>'
                           +f'<input name="digest_custom" value="{h(current if custom else "")}" placeholder="30 8 * * 1-5" spellcheck="false" autocomplete="off"></label>')
                 cards=''
-                for group,glyph,events in TG_EVENT_GROUPS:
+                for kind,glyph,events in TG_EVENT_GROUPS:
                     items=''
                     for event in events:
                         on=chosen.get(event)
@@ -400,8 +400,8 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                                    f'aria-label="{h(t("tg_e_"+event))}, %"><span>%</span></label></div>')
                         items+=check
                     count=sum(1 for e in events if chosen.get(e))
-                    title=h(t('tg_g_'+group))
-                    cards+=(f'<fieldset class="tg-card" data-tg-group="{h(group)}"><legend class="tg-legend">{title}</legend>'
+                    title=h(t('tg_g_'+kind))
+                    cards+=(f'<fieldset class="tg-card" data-tg-group="{h(kind)}"><legend class="tg-legend">{title}</legend>'
                             f'<div class="tg-card-head" aria-hidden="false">{icon(glyph,17)}<strong aria-hidden="true">{title}</strong>'
                             f'<span class="tg-count" data-tg-count>{count}/{len(events)}</span>'
                             f'<input type="checkbox" class="tg-group-toggle" data-tg-all aria-label="{h(t("tg_all"))}: {title}"'
@@ -718,6 +718,8 @@ def restore_progress(request, t):
     if state.get('ok'):
         text = t('restore_done').format(name=state.get('restored', ''), servers=', '.join(state.get('interfaces') or []),
                                         safe=state.get('pre_restore_backup', ''))
+        for iface, (former, now) in sorted((state.get('uplinks') or {}).items()):        # 1.27.1: another machine, another network card
+            text += ' ' + t('restore_uplink').format(iface=iface, former=former or '—', now=now)
         return f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(text)}</span></p>'
     if state.get('error'):
         return f'<div class="maint-warning is-error" role="alert">{icon("alert",20)}<p>{h(t("restore_failed").format(error=controller_message(lang_of(request), state["error"])))}</p></div>'

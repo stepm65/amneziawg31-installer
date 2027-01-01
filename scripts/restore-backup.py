@@ -211,6 +211,31 @@ def target_files(ifaces, owners=False, library=False, dns=False):
     return result
 
 
+def settle(raw,ifaces,manager):
+    """1.27.1: the network card of another machine has another name. NAT on a card that is not here gives clients a
+    connection without internet, so a full tunnel takes the card of this machine's default route."""
+    moved={};full=False
+    cards=Path(os.environ.get('AWG31_SYS_NET','/sys/class/net'))
+    with tempfile.TemporaryDirectory(prefix='awg31-restore-settle-') as temp:
+        for iface in ifaces:
+            key=f'databases/{iface}.sqlite3';db=Path(temp)/(iface+'.sqlite3')
+            db.write_bytes(raw[key])
+            con=sqlite3.connect(db)
+            try:
+                config=dict(con.execute("SELECT key,value FROM config WHERE key IN ('mode','uplink')").fetchall())
+                if config.get('mode')!='full':continue
+                full=True;former=str(config.get('uplink') or '')
+                here=manager.default_uplink()
+                if not here or former and (cards/former).exists():continue
+                con.execute('PRAGMA journal_mode=DELETE')                       # one file, as in the archive
+                con.execute("INSERT OR REPLACE INTO config (key,value) VALUES ('uplink',?)",(here,));con.commit()
+            finally:con.close()
+            raw[key]=db.read_bytes()
+            raw[f'configs/{iface}.conf']=server_file(iface,db)
+            moved[iface]=[former,here]
+    return moved,full
+
+
 def atomic_write(path,data,mode,owner=None):
     path.parent.mkdir(parents=True,exist_ok=True)
     fd,temp=tempfile.mkstemp(prefix='.awg31-restore-',dir=path.parent)
@@ -221,6 +246,21 @@ def atomic_write(path,data,mode,owner=None):
         os.replace(temp,path)
     finally:
         Path(temp).unlink(missing_ok=True)
+
+
+def installed():
+    """The programs of this server: (awg31admin, awg31mgr)."""
+    import importlib.util
+    module_path=Path('/usr/local/sbin/awg31admin.py')
+    spec=importlib.util.spec_from_file_location('awg31admin_recovery',module_path)
+    if not spec or not spec.loader:raise ValueError('Installed admin module not found')
+    mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
+    from importlib.machinery import SourceFileLoader
+    loader=SourceFileLoader('awg31mgr_recovery','/usr/local/sbin/awg31mgr')
+    manager=importlib.util.module_from_spec(importlib.util.spec_from_loader('awg31mgr_recovery',loader))
+    sys.modules['awg31mgr_recovery']=manager
+    loader.exec_module(manager)
+    return mod,manager
 
 
 def apply(name,secret=None):
@@ -236,19 +276,11 @@ def apply(name,secret=None):
     if existing-set(ifaces):
         raise ValueError('Backup lacks existing interfaces: '+', '.join(sorted(existing-set(ifaces))))
     # Safety snapshot of all current files BEFORE modifying anything.
-    import importlib.util
-    module_path=Path('/usr/local/sbin/awg31admin.py')
-    spec=importlib.util.spec_from_file_location('awg31admin_recovery',module_path)
-    if not spec or not spec.loader:raise ValueError('Installed admin module not found')
-    mod=importlib.util.module_from_spec(spec);spec.loader.exec_module(mod)
-    from importlib.machinery import SourceFileLoader
-    loader=SourceFileLoader('awg31mgr_recovery','/usr/local/sbin/awg31mgr')
-    manager=importlib.util.module_from_spec(importlib.util.spec_from_loader('awg31mgr_recovery',loader))
-    sys.modules['awg31mgr_recovery']=manager
-    loader.exec_module(manager)
+    mod,manager=installed()
     # The safety snapshot must never be refused because the archive limit is
     # reached: that would make restoring impossible exactly when 30 copies exist.
     safe_copy=mod.create_backup(manager, enforce_limit=False)
+    moved,full=settle(raw,ifaces,manager)
     prior={}
     owners={}
     for key,path in target_files(sorted(existing),True,True,True).items():
@@ -257,8 +289,9 @@ def apply(name,secret=None):
             stat=path.stat();owners[key]=(stat.st_uid,stat.st_gid,stat.st_mode & 0o777)
     # Existing service state matters: don't silently enable previously stopped interfaces.
     active={iface:execute('systemctl','is-active','--quiet',f'awg-quick@{iface}.service',check=False).returncode==0 for iface in ifaces}
-    # On an empty destination we must start the restored instances; on existing destination only restart ones formerly up.
-    if not existing:active={iface:True for iface in ifaces}
+    # A server that was not here starts, now and after a reboot; one that was here only when it was running.
+    fresh=[iface for iface in ifaces if iface not in existing]
+    for iface in fresh:active[iface]=True
     panel_running=execute('systemctl','is-active','--quiet','awg31-panel.service',check=False).returncode==0
     network_running=execute('systemctl','is-active','--quiet','awg31-network.service',check=False).returncode==0
     changed=[]
@@ -269,6 +302,7 @@ def apply(name,secret=None):
         execute('systemctl','stop','awg31-panel.service',check=False)
     try:
         stop_services()
+        if full:manager.forwarding_on()
         # An older SQLite WAL must not be replayed into the restored database.
         for key,path in desired.items():
             if key.startswith('databases/') and path.exists():
@@ -286,24 +320,28 @@ def apply(name,secret=None):
             atomic_write(path,raw[key],mode,owner)
             changed.append(key)
         for iface in ifaces:
-            if active[iface]:execute('systemctl','start',f'awg-quick@{iface}.service')
+            if active[iface]:execute('systemctl',*(('enable','--now') if iface in fresh else ('start',)),f'awg-quick@{iface}.service')
         if panel_running:execute('systemctl','start','awg31-panel.service')
         execute('systemctl','start','awg31-sampler.timer',check=False)
         if network_running:execute('systemctl','start','awg31-network.service',check=False)
     except Exception:
         stop_services()
+        for iface in fresh:execute('systemctl','disable',f'awg-quick@{iface}.service',check=False)
         for key in changed:
             path=desired[key]
             if key in prior:
                 old=owners[key];atomic_write(path,prior[key],old[2],old[:2])
             else:path.unlink(missing_ok=True)
         for iface in ifaces:
-            if active[iface]:execute('systemctl','start',f'awg-quick@{iface}.service',check=False)
+            if active[iface] and iface in existing:execute('systemctl','start',f'awg-quick@{iface}.service',check=False)
         if panel_running:execute('systemctl','start','awg31-panel.service',check=False)
         execute('systemctl','start','awg31-sampler.timer',check=False)
         if network_running:execute('systemctl','start','awg31-network.service',check=False)
         raise
-    print(json.dumps({'ok':True,'restored':name,'pre_restore_backup':safe_copy['name'],'interfaces':ifaces}))
+    result={'ok':True,'restored':name,'pre_restore_backup':safe_copy['name'],'interfaces':ifaces}
+    if moved:result['uplinks']=moved
+    manager.sync_firewall('settings',result)                                    # the ports of the restored servers, if the console keeps them open
+    print(json.dumps(result))
 
 
 def main():

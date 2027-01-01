@@ -985,6 +985,9 @@ for lang in ru en controller-errors; do
 done
 # 1.0.3: the pages and routes of the panel are in webparts/, run by web.py.
 [[ -f /opt/awg31-panel/webparts/routing.py && -f /opt/awg31-panel/webparts/maintenance.py ]] || fail 'the parts of web.py are not installed'
+# 1.27.1: so are those of the controller and of the root-only tools.
+[[ "$(find /usr/local/libexec/awg31/ctl /usr/local/libexec/awg31/admin -name '*.py' -printf '%U:%m %f\n' | sort)" == "$(find "$ROOT/src/ctl" "$ROOT/src/admin" -name '*.py' -printf '0:644 %f\n' | sort)" ]] \
+  || { ls -laR /usr/local/libexec/awg31/ctl /usr/local/libexec/awg31/admin; fail 'the parts of awg31ctl and awg31admin.py are not installed'; }
 
 step '0.27: backup check, databases, metrics'
 panel_call backup-create '{}' | grep -q '^0 ' || fail 'the panel cannot make a backup'
@@ -1298,6 +1301,10 @@ grep -qx 'opt/awg31-panel/web.py' <<<"$listing" || fail 'the snapshot lacks the 
 if [[ "$current" == 1.0.[3-9]* || "$current" == 1.[1-9]* ]]; then
     grep -qx 'opt/awg31-panel/webparts/routing.py' <<<"$listing" || fail 'the snapshot lacks the parts of the panel'
 fi
+if [[ "$current" == 1.27.[1-9]* || "$current" == 1.2[89].* || "$current" == 1.[3-9][0-9]* || "$current" == [2-9].* ]]; then
+    grep -qx 'usr/local/libexec/awg31/ctl/routing.py' <<<"$listing" || fail 'the snapshot lacks the parts of awg31ctl'
+    grep -qx 'usr/local/libexec/awg31/admin/copies.py' <<<"$listing" || fail 'the snapshot lacks the parts of awg31admin.py'
+fi
 if grep -q '\.venv/' <<<"$listing"; then fail 'the snapshot holds the virtualenv'; fi
 # Only a newer release may be installed from the panel, and only with the password.
 reply="$(PW="$panel_password" V="v$current" python3 -c 'import json,os; print(json.dumps({"action":"update","target":os.environ["V"],"password":os.environ["PW"]}))')"
@@ -1411,7 +1418,29 @@ except OSError: print("silent")' "$1" "$2"; }
 awg31 dns strict-on awg0
 for _ in $(seq 20); do [[ "$(tcpto 1.1.1.1 853)" == refused ]] && break; sleep 1; done
 [[ "$(tcpto 1.1.1.1 853)" == refused ]] || { iptables-save | grep -i awg31-dns; fail 'DNS over TLS goes past the filter in strict mode'; }
-[[ "$(dnsask "$ads")" == 3 ]] || fail 'the filter does not work in strict mode'
+[[ "$(dnsask "$ads")" == 3 || "$(dnsask "$ads")" == 3 ]] || { iptables-save | grep -i awg31-dns; fail 'the filter does not work in strict mode'; }
+# 1.27.1: the rules are put in anew in one step, and no request slips through meanwhile.
+cat > /tmp/dns-again.py <<'AGAIN'
+import re, subprocess, sys, time
+from importlib.machinery import SourceFileLoader
+sys.dont_write_bytecode = True; sys.path.insert(0, '/usr/local/sbin')
+import awg31dns
+servers = awg31dns.plan(SourceFileLoader('awg31mgr_smoke', '/usr/local/sbin/awg31mgr').load_module())['servers']
+rules = subprocess.run(['iptables', '-w', '-t', 'mangle', '-S', 'INPUT'], capture_output=True, text=True, check=True).stdout
+port = next(int(p) for p in re.findall(r'--dport (\d+) -m comment --comment "?awg31-dns', rules) if int(p) != awg31dns.NOWHERE)
+end, times = time.time() + 12, 0
+while time.time() < end: awg31dns.redirect_on(servers, port); times += 1
+print('the rules were put in', times, 'times')
+AGAIN
+python3 /tmp/dns-again.py & again=$!
+codes="$(ip netns exec dnscl python3 -c 'import collections, sys, time
+sys.dont_write_bytecode = True; sys.path.insert(0, "/usr/local/sbin"); import awg31dns
+end, seen = time.time() + 12, collections.Counter()
+while time.time() < end: seen[str(awg31dns.ask("1.1.1.1", sys.argv[1], timeout=1))] += 1
+print(dict(seen))' "$ads")"
+wait "$again" || fail 'the rules of the filter cannot be put in anew'
+rm -f /tmp/dns-again.py; echo "answers meanwhile: $codes"
+if grep -q "'0'" <<<"$codes" || ! grep -q "'3'" <<<"$codes"; then fail 'requests get past the filter while its rules change'; fi
 for _ in $(seq 5); do now="$(dnsask example.com)"; [[ "$now" == 0 ]] && break; done
 [[ "$now" == 0 ]] || fail 'usual sites do not open in strict mode'
 systemctl stop awg31-dns.service
@@ -1428,6 +1457,26 @@ if iptables-save | grep -q 'AWG31-DNS-awg0-TLS'; then fail 'rules of strict mode
 awg31 dns strict-on awg0; sleep 5                           # the uninstallation takes its rules away as well
 echo '{}' | "$MGR" guard-status | python3 -c 'import json,sys; s=json.load(sys.stdin); print(s); assert s["dns"]["strict"] == ["awg0"] and s["backup"]["at"] > 0 and "kind" in s["cert"]' || fail 'the state of the protection is wrong'
 ip netns del dnscl; rm -f /tmp/dnscl0.conf
+
+step 'A backup for another server (1.27.1): two servers, a foreign network card, clients with their files'
+# The network card oldcard0 exists only until the purge: on the new server it has another name, as eth0 and ens3.
+ip link add oldcard0 type dummy
+set_uplink(){ python3 -c 'import json,sys; print(json.dumps({"interface": "awg0", "mode": "full", "uplink": sys.argv[1]}))' "$1" | "$MGR" settings >/dev/null; }
+set_uplink oldcard0
+iptables -w -t nat -S POSTROUTING | grep -q -- '-o oldcard0 -j MASQUERADE' || fail 'awg0 does not use the card of the test'
+echo '{"interface":"awg7","subnet":"10.97.0.0/24","port":"51997","mtu":"1280","endpoint":"203.0.113.10","dns":"1.1.1.1","mode":"split","uplink":"oldcard0"}' | "$MGR" server-create >/dev/null
+MOVE=/root/awg31-smoke-move; rm -rf "$MOVE"; install -d -m 700 "$MOVE"
+for iface in awg0 awg7; do
+    echo "{\"interface\":\"$iface\",\"name\":\"mover\"}" | "$MGR" add >/dev/null
+    echo "{\"interface\":\"$iface\",\"name\":\"mover\"}" | "$MGR" download | python3 -c 'import json,re,sys
+text = json.load(sys.stdin)["config"]
+print(re.sub(r"(?m)^Endpoint = .*:(\d+)$", r"Endpoint = 127.0.0.1:\1\nPersistentKeepalive = 5", re.sub(r"(?m)^PersistentKeepalive.*\n?", "", text)))' > "$MOVE/$iface.conf"
+done
+awg31 backup-encryption off >/dev/null
+AWG31_BACKUP_PASSPHRASE='smoke passphrase of the move' awg31 backup-encryption on >/dev/null
+moving="$("$MGR" backup-create | python3 -c 'import json,sys; print(json.load(sys.stdin)["name"])')"
+cp "/var/backups/awg31-panel/full/$moving" "$MOVE/"
+"$MGR" list <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; print(sorted((c["name"],c["public_key"],c["ip"]) for c in json.load(sys.stdin)["clients"]))' > "$MOVE/clients"
 
 step 'Uninstall with purge'
 bash /usr/local/libexec/awg31/scripts/uninstall.sh --purge --yes
@@ -1447,6 +1496,8 @@ for path in /opt/awg31-panel /etc/awg31-panel /var/lib/awg31-panel /usr/local/bi
     [[ ! -e "$path" ]] || fail "left behind: $path"
 done
 
+ip link del oldcard0
+
 step 'Fresh installation over stray files from a failed first attempt'
 install -d /opt/awg31-panel
 cp "$ROOT/src/web.py" /opt/awg31-panel/web.py
@@ -1465,6 +1516,49 @@ AWG31_PANEL_PORT=18082 \
   AWG31_TELEGRAM_NOTIFY=server,backups bash "$ROOT/install.sh"
 panel 18082 || fail 'panel does not answer after reinstall'
 awg show awg0 >/dev/null || fail 'awg0 is not up after reinstall'
+
+step 'The backup of the former server on this fresh one (1.27.1): the clients connect with their old files'
+fresh_key="$(awg show awg0 public-key)"
+install -d -m 700 /var/backups/awg31-panel/full
+install -m 600 "$MOVE/$moving" /var/backups/awg31-panel/full/
+if awg31 restore-check "$moving" >/dev/null 2>&1; then fail 'the sealed backup opened without its passphrase'; fi
+AWG31_BACKUP_PASSPHRASE='smoke passphrase of the move' awg31 backup-encryption on >/dev/null
+awg31 restore-check "$moving" | tee "$MOVE/said"
+grep -q 'awg7: 1 clients' "$MOVE/said" || fail 'the check does not tell what the backup holds'
+awg31 restore "$moving" <<<RESTORE | tee "$MOVE/said"
+card="$(ip -4 route show default | sed -nE 's/.* dev ([^ ]+).*/\1/p' | head -1)"
+tail -1 "$MOVE/said" | python3 -c 'import json,sys; r=json.load(sys.stdin); assert r["interfaces"]==["awg0","awg7"] and r["uplinks"]=={"awg0":["oldcard0",sys.argv[1]]}, r' "$card" || fail 'the network card was not replaced'
+before_move="$(tail -1 "$MOVE/said" | python3 -c 'import json,sys; print(json.load(sys.stdin)["pre_restore_backup"])')"
+panel_wakes(){ for _ in $(seq 30); do if panel "$1" 2>/dev/null; then return 0; fi; sleep 1; done; journalctl -u awg31-panel.service --no-pager -n 30; return 1; }
+panel_wakes 18082 || fail 'panel is down after the restore on another server'
+[[ "$(awg show awg0 public-key)" != "$fresh_key" ]] || fail 'the keys of the former server did not come back'
+"$MGR" list <<<'{"interface":"awg0"}' | python3 -c 'import json,sys; print(sorted((c["name"],c["public_key"],c["ip"]) for c in json.load(sys.stdin)["clients"]))' | cmp - "$MOVE/clients" || fail 'the clients differ after the move'
+nat="$(iptables -w -t nat -S POSTROUTING)"
+grep -q -- "-o $card -j MASQUERADE" <<<"$nat" || fail "no NAT through $card after the move"
+if grep -q oldcard0 <<<"$nat" || grep -q oldcard0 "$CONF"; then fail 'the card of the former server is still in the rules'; fi
+[[ "$(sysctl -n net.ipv4.ip_forward)" == 1 ]] || fail 'no forwarding after the move'
+for iface in awg0 awg7; do
+    systemctl is-active --quiet "awg-quick@$iface.service" || fail "$iface is not running after the move"
+    systemctl is-enabled --quiet "awg-quick@$iface.service" || fail "$iface will not start after a reboot"
+    ip netns add mover
+    ip link add mover0 type amneziawg
+    awg setconf mover0 <(awg-quick strip "$MOVE/$iface.conf")
+    ip link set mover0 netns mover
+    ip -n mover addr add "$(sed -nE 's/^Address = ([0-9.]+).*/\1\/32/p' "$MOVE/$iface.conf")" dev mover0
+    ip -n mover link set mover0 mtu 1280 up
+    ip -n mover route add default dev mover0
+    ip netns exec mover ping -4 -n -c 5 -W 2 "$(ip -4 -o addr show dev "$iface" | awk 'NR==1 {split($4,a,"/");print a[1]}')" \
+      || { awg show "$iface"; ip netns exec mover awg show; fail "the old client of $iface does not connect to the new server"; }
+    ip netns del mover
+done
+# And back to what the fresh installation had, for the rest of the checks.
+echo '{"interface":"awg7","confirm":"awg7"}' | "$MGR" server-delete >/dev/null
+awg31 restore "$before_move" <<<RESTORE >/dev/null
+[[ "$(awg show awg0 public-key)" == "$fresh_key" ]] || fail 'the state before the move did not come back'
+panel_wakes 18082 || fail 'panel is down after going back'
+awg31 backup-encryption off >/dev/null
+awg31 dns off awg0
+rm -rf "$MOVE"
 
 step 'Telegram bot enabled by the unattended installer, then switched off'
 systemctl is-active --quiet awg31-bot.service || fail 'the installer did not start the bot'

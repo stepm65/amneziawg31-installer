@@ -8,6 +8,7 @@ from test_telegram_bot import sudo_list
 from test_v015 import ctl, db, row  # noqa: F401  (pytest fixture)
 from test_v030 import geo  # noqa: F401  (pytest fixture)
 from test_workflows import ui, token  # noqa: F401  (pytest fixture)
+from websource import whole  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 EXCEPT_ZZ = {'mode': 'except', 'lan': True, 'countries': 'zz', 'limit': 2000}
@@ -73,7 +74,7 @@ def test_ops_are_wired():
     assert "op in ('add','add-batch') and not payload.get('routing_skip')" in manager
     for op in ('routing-templates', 'routing-batch'):
         assert op in sudo_list('AWG31_SUDO_COMMANDS') and op not in sudo_list('AWG31_BOT_SUDO_COMMANDS')
-    assert "'routing_template_changed'" in (ROOT / 'src/awg31admin.py').read_text()
+    assert "'routing_template_changed'" in whole('admin')
 
 
 def fake_panel(ui, templates=(), clients=()):

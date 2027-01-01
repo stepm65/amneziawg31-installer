@@ -551,6 +551,7 @@ fi
 step 34 files
 install -d -o root -g root -m 700 /etc/awg31-panel /var/lib/awg31-panel /etc/amnezia/amneziawg
 install -d -o root -g root -m 755 /opt/awg31-panel
+bash "$DIR/scripts/install-parts.sh" "$DIR/src"
 install -o root -g root -m 755 "$DIR/src/awg31ctl" /usr/local/sbin/awg31ctl
 install -o root -g root -m 755 "$DIR/src/awg31mgr" /usr/local/sbin/awg31mgr
 install -o root -g root -m 644 "$DIR/src/awg31admin.py" /usr/local/sbin/awg31admin.py

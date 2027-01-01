@@ -26,7 +26,7 @@ for f in ru en controller-errors; do
 done
 compgen -G "$DIR/src/fonts/*.woff2" >/dev/null || die 'Missing src/fonts/*.woff2'
 "$APP/.venv/bin/python3" -m py_compile "$DIR/src/web.py" "$DIR"/src/webparts/*.py "$DIR/src/panelkit.py" "$DIR/src/amnezialink.py" "$DIR/src/quicinitial.py" "$DIR/src/awg31import.py" "$DIR/src/awg31webauthn.py"
-python3 -m py_compile "$DIR/src/awg31ctl" "$DIR/src/awg31mgr" "$DIR/src/awg31admin.py" "$DIR/src/awg31dns.py" "$DIR/src/awg31helper" "$DIR/src/awg31client.py"
+python3 -m py_compile "$DIR"/src/ctl/*.py "$DIR"/src/admin/*.py "$DIR/src/awg31ctl" "$DIR/src/awg31mgr" "$DIR/src/awg31admin.py" "$DIR/src/awg31dns.py" "$DIR/src/awg31helper" "$DIR/src/awg31client.py"
 # A snapshot of the whole installed program (and, as recovery material, the
 # databases and server configurations): a failed update returns to it at once,
 # and `sudo awg31 rollback` returns to it later. The newest five are kept.
@@ -42,6 +42,7 @@ restore(){
 completed=0
 trap 'if [[ $completed -eq 0 ]]; then restore; fi' EXIT
 say 'Updating root-only controller and multi-server manager'
+bash "$DIR/scripts/install-parts.sh" "$DIR/src"          # before the programs that run them
 install -o root -g root -m 755 "$DIR/src/awg31ctl" "$CTR"
 install -o root -g root -m 755 "$DIR/src/awg31mgr" "$MGR"
 install -o root -g root -m 644 "$DIR/src/awg31admin.py" /usr/local/sbin/awg31admin.py
