@@ -3752,7 +3752,8 @@
  "guard_update_ok": "Всё свежее",
  "guard_update_none": "Новых версий нет",
  "guard_update_new": "Вышла новая версия",
- "guard_module": "Есть новый модуль ядра",
+ "guard_module": "Есть новая версия",
  "dns_strict_is_on": "Включён",
- "dns_strict_is_off": "Выключен"
+ "dns_strict_is_off": "Выключен",
+ "guard_module_name": "Модуль ядра"
 }

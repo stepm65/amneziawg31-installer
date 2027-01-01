@@ -3752,7 +3752,8 @@
  "guard_update_ok": "Up to date",
  "guard_update_none": "No new versions",
  "guard_update_new": "A new version is out",
- "guard_module": "There is a new kernel module",
+ "guard_module": "There is a new version",
  "dns_strict_is_on": "On",
- "dns_strict_is_off": "Off"
+ "dns_strict_is_off": "Off",
+ "guard_module_name": "Kernel module"
 }

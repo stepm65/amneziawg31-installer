@@ -60,7 +60,7 @@ def guard_tiles(data, t, lang, now=None):
     tiles.append(('archive', 'guard_backup', page_when(made) if made else t('guard_backup_none'), t('guard_backup_late' if late else 'guard_backup_' + (often if often in ('daily', 'weekly') else 'off')),
                   'warn' if late or not made or often == 'off' else 'ok', '/maintenance?tab=backups'))
     newer = newer_release()
-    tiles.append(('arrow-up', 'guard_update', newer or t('guard_update_ok'), t('guard_update_new' if newer else 'guard_module' if data.get('module_due') else 'guard_update_none'), 'warn' if newer or data.get('module_due') else 'ok', '/maintenance?tab=update'))
+    tiles.append(('arrow-up', 'guard_update', newer or t('guard_module_name' if data.get('module_due') else 'guard_update_ok'), t('guard_update_new' if newer else 'guard_module' if data.get('module_due') else 'guard_update_none'), 'warn' if newer or data.get('module_due') else 'ok', '/maintenance?tab=update'))
     return tiles
 
 

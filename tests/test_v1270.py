@@ -75,7 +75,7 @@ def guard(**more):
     ({'dns': {'on': ['awg0'], 'strict': ['awg0'], 'state': {'phase': 'error', 'held': ['awg0']}}}, 'crit', ('Sites do not open for the clients',)),
     ({'backup': {'at': 0, 'frequency': 'off'}}, 'warn', ('No backups', 'The schedule is off')),
     ({'backup': {'at': 1_700_000_000, 'frequency': 'weekly'}}, 'warn', ('No new backup for longer',)),
-    ({'module_due': True}, 'warn', ('There is a new kernel module',))])
+    ({'module_due': True}, 'warn', ('Kernel module', 'There is a new version'))])
 def test_the_overview_says_what_protects_the_server(ui, monkeypatch, change, level, words):  # noqa: F811
     app, client, _ = ui
     old = app.ctl
