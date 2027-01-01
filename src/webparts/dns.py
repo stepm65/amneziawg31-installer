@@ -9,7 +9,7 @@ DNS_SIZE = {'light': 104, 'pro': 241, 'threats': 125}                    # thous
 def dns_number(n, lang): return f'{int(n):,}'.replace(',', '\u202f' if lang == 'ru' else ',')
 
 
-DNS_PARTS = (('sum', 'activity', 'dns_p_sum'), ('level', 'shield', 'dns_what'), ('lists', 'file', 'dns_own'), ('rules', 'check', 'dns_rules'), ('clients', 'users', 'clients'), ('upstream', 'globe', 'dns_part_who'))
+DNS_PARTS = (('sum', 'activity', 'dns_p_sum'), ('level', 'shield', 'dns_what'), ('lists', 'file', 'dns_own'), ('rules', 'check', 'dns_rules'), ('clients', 'users', 'clients'), ('upstream', 'globe', 'dns_part_who'), ('strict', 'lock', 'dns_strict'))
 
 
 def dns_url(iface, part=''): return f'/servers/{iface}/dns' + (f'?part={part}' if part else '')
@@ -37,14 +37,15 @@ def dns_state(data, t):
     now = data['state']
     phase, detail = now.get('phase', ''), str(now.get('detail', ''))
     if not data['on']: return '', '', '', False
+    shut = data.get('strict') and (now.get('held') or phase == 'stopped')
     if phase in ('install', 'download', 'build', 'starting', 'off', 'stopped'):
         key = 'starting' if phase in ('off', 'stopped') else phase
-        return 'info', t('dns_s_' + key), t('dns_s_wait'), True
+        return 'error' if shut else 'info', t('dns_s_' + key), t('dns_s_shut' if shut else 'dns_s_wait'), True
     if phase == 'error':
         kind, *numbers = detail.split(':')
         words = t('dns_e_' + (kind if kind in ('universe', 'install', 'memory', 'port', 'upstream', 'firewall') else 'start'))
         if kind == 'memory' and len(numbers) == 2: words = words.format(need=numbers[0], free=numbers[1])
-        return 'error', words, t('dns_e_direct'), kind not in ('universe', 'memory', 'port')
+        return 'error', words, t('dns_e_shut' if data.get('strict') and now.get('held') else 'dns_e_direct'), kind not in ('universe', 'memory', 'port')
     if detail.startswith('memory'):
         numbers = detail.split(':')[1:]
         return 'warn', t('dns_e_memory').format(need=numbers[0], free=numbers[1]) if len(numbers) == 2 else t('dns_e_start'), t('dns_e_former'), False
@@ -131,6 +132,10 @@ def dns_page(request, iface):
     now_dns = ', '.join(data['client_dns']) or '—'
     ask = dns_form(request, post + 'set', '<label class="field dns-narrow"><span>' + h(t('dns_upstream')) + '</span><select name="upstream">' + ''.join(
         f'<option value="{k}"{" selected" if k == data["upstream"] else ""}>{h(t("dns_u_" + k).format(dns=now_dns))}</option>' for k in DNS_UPSTREAMS) + f'</select><small>{h(t("dns_upstream_hint"))}</small></label>', t('save'))
+    strict = bool(data.get('strict'))
+    shut = (''.join(f'<p>{h(t(k))}</p>' for k in ('dns_strict_what', 'dns_strict_price', 'dns_strict_limits')) + f'<p class="info-line">{h(t("dns_strict_console").format(iface=iface))}</p>'
+            + dns_form(request, post + 'set', f'<input type="hidden" name="strict" value="{0 if strict else 1}"><input type="hidden" name="part" value="strict">', t('dns_strict_off' if strict else 'dns_strict_on'),
+                       confirm='' if strict else t('dns_strict_confirm').format(iface=iface), kind='secondary' if strict else 'primary'))
     top = ''
     if data['top']:
         top = f'<h3 class="dns-top-title">{h(t("dns_top"))}</h3>' + mb_table([t('dns_address'), t('dns_asked_by'), t('dns_day_short'), ''],
@@ -138,15 +143,16 @@ def dns_page(request, iface):
     share = 100 * data['blocked'] / data['asked'] if data['asked'] else 0
     if part == 'sum' and data['on']:
         body = (mb_stats((t('dns_asked_short'), number(data['asked'])), (t('dns_day_short'), number(data['blocked'])), (t('dns_share'), f'{share:.0f} %' if share >= 1 or not data['blocked'] else '<1 %'), (t('dns_with'), f'{len(data["clients"]) - bare} / {len(data["clients"])}'))
-                + f'<p class="info-line">{h(t("dns_what"))}: {h(chosen)}</p>'
+                + f'<p class="info-line">{h(t("dns_what"))}: {h(chosen)}{" · " + h(t("dns_strict")) if strict else ""}</p>'
                 + top + f'<p class="info-line">{h(t("dns_private"))}</p>' + switch)
     elif part == 'sum':
         body = f'<p>{h(t("dns_intro_text"))}</p><p class="info-line">{h(t("dns_intro_limits"))}</p>' + switch
     else:
-        body = {'level': choose, 'lists': dns_list_rows(request, data, iface, t, lang) + add + f'<p class="info-line">{h(t("dns_shared"))}</p>', 'rules': by_hand, 'clients': people, 'upstream': ask}[part]
+        body = {'level': choose, 'lists': dns_list_rows(request, data, iface, t, lang) + add + f'<p class="info-line">{h(t("dns_shared"))}</p>', 'rules': by_hand, 'clients': people, 'upstream': ask, 'strict': shut}[part]
     glyph, label = next((g, k) for key, g, k in DNS_PARTS if key == part)
     title = t('dns_intro') if part == 'sum' and not data['on'] else t({'sum': 'dns_row', 'upstream': 'dns_who'}.get(part, label))
-    mark = f'<span class="mb-dot mb-{"unknown" if not data["on"] else "poor" if kind in ("error", "warn") else "ok"}">{h(t("dns_is_on" if data["on"] else "dns_is_off"))}</span>'
+    if part == 'strict': mark = f'<span class="mb-dot mb-{"ok" if strict else "unknown"}">{h(t("dns_strict_is_on" if strict else "dns_strict_is_off"))}</span>'
+    else: mark = f'<span class="mb-dot mb-{"unknown" if not data["on"] else "poor" if kind in ("error", "warn") else "ok"}">{h(t("dns_is_on" if data["on"] else "dns_is_off"))}</span>'
     # The same frame as the settings of a server: the parts on the left, a list of them on a phone.
     rail = ''.join(f'<a href="{h(dns_url(iface, k))}"{" aria-current=page" if k == part else ""}>{icon(g, 17)}{h(t(name))}</a>' for k, g, name in DNS_PARTS)
     options_ = ''.join(f'<option value="{h(dns_url(iface, k))}"{" selected" if k == part else ""}>{h(t(name))}</option>' for k, _, name in DNS_PARTS)
@@ -192,10 +198,12 @@ async def dns_set(request: Request, interface: str):
     sent = {}
     if 'on' in form: sent['on'] = form.get('on') == '1'
     if form.get('level_present') == '1': sent.update(level=str(form.get('level', '')), threats=form.get('threats') == '1')
+    if 'strict' in form: sent['strict'] = form.get('strict') == '1'
     if 'upstream' in form: sent['upstream'] = str(form.get('upstream', ''))
     if not sent: raise HTTPException(422)
     try: ctl('dns-set', {'interface': interface, **sent})
     except RuntimeError as exc: return error_page(request, 'DNS', exc)
+    if 'strict' in sent: return dns_back(request, interface, 'strict', 'strict_on' if sent['strict'] else 'strict_off')
     return dns_back(request, interface, '', ('on' if sent['on'] else 'off') if 'on' in sent else 'saved')
 
 

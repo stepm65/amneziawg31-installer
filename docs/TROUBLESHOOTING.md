@@ -78,6 +78,10 @@ The AmneziaWG module is built by DKMS for each kernel. The console checks a new 
 
 `sudo awg31 nginx` sets up the panel's HTTPS site. Run it again to switch to another certificate (Let's Encrypt, your own files, self-signed), another port or name: since 1.0.1 it offers to replace the current site and keeps it in `/root` (it comes back if the new setup fails). If another Nginx site already answers for the same name on the same port (one you made yourself, for example), it names that file and offers to turn it off the same way; without that, Nginx would keep only one of the two.
 
+Since 1.27 the panel watches how long the certificate lasts: the overview shows it, and the bot writes when a
+renewal was missed. To check the renewal: `sudo certbot renew --dry-run`. Usually port 80 is closed in the
+provider's firewall, or the domain does not point to the server any more.
+
 ## Clients cannot connect
 
 1. `sudo awg31 status` shows whether the server runs.

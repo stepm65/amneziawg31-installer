@@ -15,6 +15,8 @@ Before every update a **snapshot** of the program is saved in `/var/backups/awg3
 
 ## Update channels
 
+> Since 1.27 the development branch is frozen: there are no new dev builds, and a server on a release does not show the choice of a channel. If a server runs a dev build, choose “Main channel” and update.
+
 Since 1.26, Maintenance → Update lets you choose where new versions come from:
 
 - **Main channel:** the releases, `vX.Y.Z`. This is the setting from the start.

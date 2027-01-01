@@ -57,7 +57,7 @@ EVENTS = {
     'server_state': 'server', 'module': 'server', 'kernel': 'server', 'panel': 'server',
     'client_auto': 'clients', 'client_expiring': 'clients', 'client_quota': 'clients',
     'login': 'security', 'login_failed': 'security', 'password': 'security', 'owner_export': 'security',
-    'totp_recovery': 'security', 'invite': 'clients', 'owner_limit': 'clients', 'shared': 'clients', 'update': 'server', 'rotation': 'server', 'blocking': 'server', 'dns': 'server',
+    'totp_recovery': 'security', 'invite': 'clients', 'owner_limit': 'clients', 'shared': 'clients', 'update': 'server', 'rotation': 'server', 'blocking': 'server', 'dns': 'server', 'cert': 'server',
     'backup_created': 'backups', 'backup_failed': 'backups', 'upload_failed': 'backups', 'verify_failed': 'backups',
     'cpu': 'system', 'memory': 'system', 'disk': 'system',
     'allow_missing': 'ports', 'udp_diff': 'ports', 'fw_undo': 'ports',
@@ -306,6 +306,10 @@ TEXT = {
                      'Проверьте входящие пакеты (📡 в меню сервера) или смените порт (🔀).'),
         'n_back': '✅ Клиенты снова подключаются: {target}.',
         'n_dns_failed': '🛡 Блокировка рекламы через DNS не работает: {target}. Интернет у клиентов есть: они спрашивают свой обычный DNS. Подробности в панели: сервер → DNS.',
+        'n_dns_failed_strict': '🛑 DNS-фильтр не работает: {target}. Включён строгий режим, поэтому у клиентов этих серверов сайты сейчас не открываются. Подробности в панели: сервер → DNS. Пустить клиентов к их обычному DNS: <code>sudo awg31 dns strict-off awg0</code> (укажите свой сервер).',
+        'n_cert_late': '🔒 Сертификат панели {host} не продлился вовремя, осталось дней: {days}. Проверьте на сервере: <code>sudo certbot renew --dry-run</code>. Для собственного сертификата замените файл или запустите <code>sudo awg31 nginx</code>.',
+        'n_cert_expired': '🔒 Сертификат панели {host} истёк: браузер будет предупреждать, ссылки подписок могут не работать. Проверьте на сервере: <code>sudo certbot renew</code> или <code>sudo awg31 nginx</code>.',
+        'n_cert_renewed': '✅ Сертификат панели {host} продлён, осталось дней: {days}.',
         'n_dns_back': '✅ Блокировка рекламы через DNS снова работает: {target}.',
         'n_shared': ('👥 Похоже, одним конфигом <b>{name}</b> пользуются несколько устройств: за 15 минут адрес '
                      'несколько раз перескакивал между {networks} сетями. {action}'),
@@ -492,6 +496,10 @@ TEXT = {
                      'Check incoming packets (📡 in the server menu) or change the port (🔀).'),
         'n_back': '✅ Clients connect again: {target}.',
         'n_dns_failed': '🛡 Blocking ads through DNS does not work: {target}. The clients are online: they ask their usual DNS. Details in the panel: server → DNS.',
+        'n_dns_failed_strict': '🛑 The DNS filter does not work: {target}. Strict mode is on, so sites do not open for the clients of these servers now. Details in the panel: server → DNS. To let the clients use their usual DNS: <code>sudo awg31 dns strict-off awg0</code> (name your server).',
+        'n_cert_late': '🔒 The certificate of the panel {host} was not renewed in time, days left: {days}. Check on the server: <code>sudo certbot renew --dry-run</code>. For a certificate of your own replace the file or run <code>sudo awg31 nginx</code>.',
+        'n_cert_expired': '🔒 The certificate of the panel {host} has expired: browsers will warn, and subscription links may not work. Check on the server: <code>sudo certbot renew</code> or <code>sudo awg31 nginx</code>.',
+        'n_cert_renewed': '✅ The certificate of the panel {host} is renewed, days left: {days}.',
         'n_dns_back': '✅ Blocking ads through DNS works again: {target}.',
         'n_shared': ('👥 The configuration <b>{name}</b> seems to be used on several devices: within 15 minutes its address '
                      'jumped back and forth between {networks} networks. {action}'),
@@ -2001,7 +2009,11 @@ class Bot:
                 self.notify(self.t(key, target=target or '?'))
             elif event in ('server_silent', 'server_back') and self.on('blocking'):
                 self.notify(self.t('n_silent' if event == 'server_silent' else 'n_back', target=html.escape(target)))
-            elif event in ('dns_failed', 'dns_back') and self.on('dns'):
+            elif event in ('cert_expiring', 'cert_renewed') and self.on('cert'):
+                host, _, left = target.partition(': ')
+                days = re.match(r'([0-9]+) days', left)
+                self.notify(self.t('n_cert_renewed' if event == 'cert_renewed' else 'n_cert_late' if days else 'n_cert_expired', host=html.escape(host), days=days[1] if days else '0'))
+            elif event in ('dns_failed', 'dns_failed_strict', 'dns_back') and self.on('dns'):
                 self.notify(self.t('n_' + event, target=html.escape(target)))
             elif event == 'config_shared':
                 self.config_shared(target)

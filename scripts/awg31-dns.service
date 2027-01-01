@@ -8,7 +8,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=simple
 ExecStart=/usr/bin/python3 /usr/local/sbin/awg31dns.py serve
-# However the service ends, the clients talk to the DNS of their own configuration again.
+# However the service ends, the clients talk to the DNS of their own configuration again (not on a server in strict mode).
 ExecStopPost=-/usr/bin/python3 /usr/local/sbin/awg31dns.py clear
 Restart=always
 RestartSec=5

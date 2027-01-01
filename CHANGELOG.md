@@ -3,6 +3,15 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.27.0] — 2027-01-01
+
+- **DNS filter: strict mode.** When the filter failed, the clients went back to their usual DNS, and ads opened again. In strict mode there is no way around: while the filter does not work, sites do not open for the clients. Encrypted DNS on port 853, which Android moves to by itself, is closed too. It is turned on for each server: server → DNS → “Strict mode”. To turn it off from the console: `sudo awg31 dns strict-off awg0`.
+- **The overview shows what protects the server:** how long the certificate lasts, the state of the DNS filter, the last backup and updates.
+- **The panel watches its certificate.** When it was not renewed in time, the bot says so, and again a week before the end, two days before it and when it has expired. It also says when the certificate is renewed after that.
+- The button “Open” is back in the table of groups on a phone.
+- **The development channel is closed:** there will be no new `dev` builds. If a server runs a `dev` build, choose “Main channel” in Maintenance → Update and update to this version.
+- The Python packages of the panel are updated: FastAPI 0.170.9, AnyIO 4.17.0, annotated-types 0.9.0.
+
 ## [1.26.4] — 2026-12-28
 
 - **A ping under 100 ms is green with a threshold below 200 ms too.** Yellow used to begin at half of the threshold: at 75 ms with a threshold of 150. Now it begins at 100 ms, or at three quarters of a threshold below 134 ms. Red still begins at the threshold itself, and warnings do not change.

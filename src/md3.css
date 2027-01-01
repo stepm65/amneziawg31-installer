@@ -3403,6 +3403,18 @@ text:is(.lat-ok,.lat-poor,.lat-down) {fill:currentColor}
 .backup-holds {font-size:12.5px;white-space:nowrap}
 @media (max-width:640px) {.backup-facts {grid-template-columns:1fr 1fr} .backup-report .table-scroll {overflow:visible} .backup-report .backup-diff {min-width:0;display:block} .backup-diff thead {display:none} .backup-diff :is(tbody,tr,td) {display:block} .backup-diff tr {padding:12px 14px;border-bottom:1px solid var(--line)} .backup-diff tbody tr:last-child {border-bottom:0} .backup-diff td {padding:4px 0;border:0;white-space:normal} .backup-diff td:nth-child(2),.backup-diff td:nth-child(3) {display:inline-block;width:49%} .backup-diff td:nth-child(n+2)::before {content:attr(data-label);display:block;color:var(--muted);font-size:12px}}
 
+/* 1.27: what protects the server, in one line under its state. */
+.guard-strip {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px;margin:14px 0 0}
+.guard-tile {display:flex;flex-direction:column;gap:6px;padding:16px 18px;border:1px solid var(--stroke);border-radius:16px;background:var(--panel);color:var(--text);text-decoration:none;min-width:0}
+.guard-tile:hover {border-color:var(--muted2);background:var(--panel-2)}
+.guard-name {display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.guard-tile strong {font-size:18px;font-weight:600;overflow-wrap:anywhere} .guard-tile small {font-size:13px;line-height:1.4;color:var(--muted)}
+.guard-tile[data-level="ok"] .guard-name svg {color:var(--ok)}
+.guard-tile[data-level="warn"] {border-color:rgba(248,180,68,.45)} .guard-tile[data-level="warn"] strong,.guard-tile[data-level="warn"] .guard-name svg {color:var(--warn)}
+.guard-tile[data-level="crit"] {border-color:rgba(255,180,171,.45)} .guard-tile[data-level="crit"] strong,.guard-tile[data-level="crit"] .guard-name svg {color:var(--crit)}
+@media (max-width:1180px) {.guard-strip {grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:560px) {.guard-strip {gap:10px} .guard-tile {padding:13px 14px} .guard-tile strong {font-size:16px} .guard-tile small {font-size:12px}
+  #groups th:nth-child(3),#groups td:nth-child(3),#groups th:nth-child(4),#groups td:nth-child(4) {display:none} #groups table {min-width:0} #groups td.actions-cell {text-align:right}}
 /* 1.19: the logs. */
 .lg .an-bar input:not([type=checkbox]){height:42px;width:200px;border-radius:10px;border:1px solid var(--stroke);background:var(--panel-2);color:var(--text);font:inherit;font-size:13px;padding:0 14px}
 .lg .an-bar .check-field{margin:0}
@@ -4811,6 +4823,15 @@ text:is(.lat-ok,.lat-poor,.lat-down){fill:currentColor}
 .backup-diff td{border:0}
 .backup-diff td:nth-child(n+2)::before{color:var(--muted)}
 }
+.guard-tile{border:1px solid var(--stroke);background:var(--panel);color:var(--text)}
+.guard-tile:hover{border-color:var(--muted2);background:var(--panel-2)}
+.guard-name{color:var(--muted)}
+.guard-tile small{color:var(--muted)}
+.guard-tile[data-level="ok"] .guard-name svg{color:var(--ok-ink,var(--ok))}
+.guard-tile[data-level="warn"]{border-color:rgba(248,180,68,.45)}
+.guard-tile[data-level="warn"] strong,.guard-tile[data-level="warn"] .guard-name svg{color:var(--warn-ink,var(--warn))}
+.guard-tile[data-level="crit"]{border-color:rgba(255,180,171,.45)}
+.guard-tile[data-level="crit"] strong,.guard-tile[data-level="crit"] .guard-name svg{color:var(--crit-ink,var(--crit))}
 .lg .an-bar input:not([type=checkbox]){border:1px solid var(--stroke);background:var(--panel-2);color:var(--text)}
 .lg-list{border-top:1px solid var(--stroke)}
 .lg-row{border-bottom:1px solid var(--stroke)}

@@ -42,7 +42,7 @@ ADMIN = {'servers', 'server-create', 'client-move', 'server-start', 'server-stop
          'audit-search','logging-status','logging-set','logs-read','logs-view','logs-text','logs-errors','logs-storage','logs-limits','logs-clean','logs-forward','logs-forward-status','logs-forward-set','telegram-logs','handshake-debug','support-report','port-status',
          'firewall-preview','firewall-apply','firewall-confirm','firewall-revert',
          'owners','groups','group-set','owner-set','owner-delete','owner-device-add','clients-import','snapshot-delete','snapshot-keep','account-set','account-delete','session-save','access-policy-set','confirm-begin','passkey-add','passkey-delete','passkey-used',
-         'backup-verify','backup-import','backup-restore-status','db-status','db-vacuum','metrics','metrics-set','telegram-broadcast','routes-refresh','geo-status','geo-refresh','dns-status','dns-set','dns-rule','dns-list'}
+         'backup-verify','backup-import','backup-restore-status','db-status','db-vacuum','metrics','metrics-set','telegram-broadcast','routes-refresh','geo-status','geo-refresh','dns-status','dns-set','dns-rule','dns-list','guard-status'}
 # Ops that may give a client an owner, and ops that must know which owners are blocked.
 OWNER_OPS = {'add', 'client-policy', 'client-batch'}
 BLOCK_AWARE = {'enable', 'client-batch'}
@@ -524,6 +524,7 @@ def main():
     if op=='update-check-set': return admin.update_check_set(data)
     if op=='update-found': return admin.update_found(data)
     if op=='update-start': return admin.update_start(data)
+    if op=='guard-status': return admin.guard_status(me,dns_part())
     if op=='module-status': return admin.module_status(data)
     if op=='module-update-start': return admin.module_update_start(data)
     if op=='panel-allow': return admin.panel_allow_state(me)
@@ -696,6 +697,8 @@ def main():
         except (OSError,ValueError,RuntimeError,sqlite3.Error) as exc: routes={'ok':False,'error':str(exc)[:150]}
         try: dns_part().ensure()                         # after a restored backup or a rollback the service follows the settings
         except (OSError,ValueError,RuntimeError,subprocess.SubprocessError) as exc: print(f'dns: {exc}',file=sys.stderr)
+        try: admin.cert_watch()
+        except (OSError,ValueError,subprocess.SubprocessError) as exc: print(f'certificate: {exc}',file=sys.stderr)
         try: host=admin.sample_host_metrics()
         except (OSError,ValueError,sqlite3.Error) as exc: host={'ok':False,'error':str(exc)[:150]}
         return {'ok':True,'servers':results,'owners':owners['changed'],'host':host,'routes':routes}

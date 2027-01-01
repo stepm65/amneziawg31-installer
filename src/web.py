@@ -207,7 +207,7 @@ def controller_message(lang, message):
 NOTIFY_GROUPS = ('server', 'clients', 'security', 'backups')
 # The Telegram notification cards: (group, icon, events). Same keys as awg31bot.EVENTS.
 TG_EVENT_GROUPS = (
-    ('server', 'server', ('server_state', 'module', 'kernel', 'panel', 'update', 'rotation', 'blocking', 'dns')),
+    ('server', 'server', ('server_state', 'module', 'kernel', 'panel', 'update', 'rotation', 'blocking', 'dns', 'cert')),
     ('clients', 'users', ('client_auto', 'client_expiring', 'client_quota', 'invite', 'owner_limit', 'shared')),
     ('security', 'shield', ('login', 'login_failed', 'password', 'owner_export', 'totp_recovery')),
     ('backups', 'archive', ('backup_created', 'backup_failed', 'upload_failed', 'verify_failed')),
@@ -222,7 +222,7 @@ READ_ONLY_OPS = frozenset({'servers', 'list', 'owners', 'status', 'diagnostics',
                            'backup-policy', 'backup-encryption', 'backup-remote', 'telegram-status', 'audit-list',
                            'audit-search', 'logging-status', 'logs-read', 'sessions', 'db-status', 'metrics',
                            'geo-status', 'profile-undo-info', 'client-check', 'client-network-preview', 'port-status', 'analytics', 'access-live', 'insight', 'world',
-                           'logs-view', 'logs-text', 'logs-storage', 'logs-forward-status', 'dns-status', 'groups'})
+                           'logs-view', 'logs-text', 'logs-storage', 'logs-forward-status', 'dns-status', 'groups', 'guard-status'})
 _REQUEST_CACHE = contextvars.ContextVar('awg31_ctl_cache', default=None)
 
 

@@ -115,7 +115,7 @@ def test_nobody_uses_it_and_wrong_settings(home):
     (home.path / 'dns.json').write_text(json.dumps({'servers': {'awg0': {'on': 'yes', 'level': 'x'}, '../x': {'on': True}}, 'upstream': 'evil', 'rules': {'allow': ['a"b.example', 5], 'block': 'x'},
                                                     'lists': [{'id': '../../etc/passwd', 'url': ''}, {'id': 'own-00000001', 'url': 'http://x.example'}]}))
     data = dns.load()
-    assert data == {'servers': {'awg0': {'on': False, 'level': 'light', 'threats': True}}, 'upstream': '', 'rules': {'allow': [], 'block': []}, 'lists': []}
+    assert data == {'servers': {'awg0': {'on': False, 'level': 'light', 'threats': True, 'strict': False}}, 'upstream': '', 'rules': {'allow': [], 'block': []}, 'lists': []}
 
 
 def test_operations_of_the_panel(home, monkeypatch):
@@ -126,7 +126,7 @@ def test_operations_of_the_panel(home, monkeypatch):
     run('dns-set', on=True)
     assert ('enable', '--now') in home_said and dns.load()['upstream'] == 'cloudflare' and run('dns-status')['state'] == {'phase': 'stopped'}
     run('dns-set', level='pro', threats=False)
-    assert dns.load()['servers']['awg0'] == {'on': True, 'level': 'pro', 'threats': False}
+    assert dns.load()['servers']['awg0'] == {'on': True, 'level': 'pro', 'threats': False, 'strict': False}
     assert run('dns-rule', kind='allow', domains='https://A.example/ b.example')['domains'] == ['a.example', 'b.example']
     run('dns-rule', kind='block', domains='a.example')
     assert dns.load()['rules'] == {'allow': ['b.example'], 'block': ['a.example']}
@@ -144,7 +144,7 @@ def test_operations_of_the_panel(home, monkeypatch):
     assert [x['on'] for x in dns.load()['lists']] == [False, True, True] and not (home.path / f'dns/{own[3]["id"]}.txt').exists()
     run('dns-list', action='refresh', id=own[1]['id'])
     assert dns.notes()[own[1]['id']]['asked'] == 1
-    for wrong in (dict(on='yes'), dict(level='all'), dict(upstream='8.8.8.8')):
+    for wrong in (dict(on='yes'), dict(level='all'), dict(upstream='8.8.8.8'), dict(strict='yes')):
         with pytest.raises(ValueError): run('dns-set', **wrong)
     run('dns-set', on=False)
     assert home_said[-2] == ('disable', '--now') and home_said[-1]['event'] == 'dns_changed'
@@ -208,7 +208,7 @@ def running(home, monkeypatch):
     monkeypatch.setattr(dns.shutil, 'which', lambda name: '/usr/sbin/' + name)
     monkeypatch.setattr(dns, 'ask', lambda server, name, port, **k: 0 if name == dns.PROBE else world.code)
     monkeypatch.setattr(dns, 'redirect_on', lambda servers, port, others: world.rules.append('on'))
-    monkeypatch.setattr(dns, 'redirect_off', lambda: world.rules.append('off'))
+    monkeypatch.setattr(dns, 'redirect_off', lambda keep=(): world.rules.append('off' + (' but ' + ','.join(sorted(keep)) if keep else '')))
     monkeypatch.setattr(dns, 'redirected', lambda servers: True)
     monkeypatch.setattr(dns, 'asked_counts', lambda: dict(world.asked))
     monkeypatch.setattr(dns, 'memory_free', lambda: world.free)
@@ -270,6 +270,61 @@ def test_a_firewall_in_between_is_noticed(running):
         state = running.step(5)
     assert state == ('error', 'firewall', False) and running.rules[-1] == 'off'
     assert running.step(60)[1] == 'firewall' and running.step(1800) == ('run', '', True)
+
+
+def strict(on):
+    data = dns.load(); data['servers']['awg0']['strict'] = on; dns.save(data)
+
+
+def test_strict_mode_keeps_the_requests_when_the_filter_fails(running):
+    strict(True)
+    running.fail = True                                                                      # it never worked here: nobody is cut off
+    assert running.step() == ('error', 'start', False) and 'on' not in running.rules and [x['event'] for x in home_said if isinstance(x, dict)] == ['dns_failed_strict']
+    running.fail = False; running.step(20); home_said.clear(); running.rules.clear()
+    (dns.UNBOUND_DIR / 'awg31.conf').write_text('worked')
+    running.code = None                                                                      # the DNS behind it is gone
+    for _ in range(4): running.step(20)
+    assert running.service.detail == 'upstream' and running.rules == ['off but awg0'] and running.service.ruled == {'awg0'}
+    assert dns.read_json(dns.RUN / 'status.json', {})['held'] == ['awg0']
+    assert [(x['event'], x['target']) for x in home_said if isinstance(x, dict)] == [('dns_failed_strict', 'awg0: upstream')]
+    strict(False); running.step(20)                                                          # turned off while it is broken: free at once
+    assert running.rules == ['off but awg0', 'off'] and not running.service.ruled
+    strict(True); running.step(3)
+    assert running.rules[-1] == 'on' and not running.service.directed and running.service.ruled == {'awg0'}
+    running.code = 0
+    assert running.step(20) == ('run', '', True) and running.starts == 2                     # the switch itself restarts nothing
+    before = len(running.rules); strict(False); running.step(3)
+    assert running.rules[before:] == ['off', 'on'] and running.starts == 2
+    data = dns.load(); data['servers']['awg0'].update(on=False, strict=True); dns.save(data); running.step()
+    assert running.rules[-1] == 'off' and dns.strict_servers() == set()
+
+
+def test_after_a_restart_strict_mode_comes_before_unbound(running):
+    strict(True); (dns.UNBOUND_DIR).mkdir(parents=True); (dns.UNBOUND_DIR / 'awg31.conf').write_text('worked')
+    running.fail = True
+    assert running.step() == ('error', 'start', False) and running.rules == ['on'] and dns.strict_servers() == {'awg0'}
+
+
+def test_the_rules_of_strict_mode(monkeypatch):
+    done, listed = [], {'nat': '-N AWG31-DNS-awg0\n-N AWG31-DNS-awg0-TLS\n-N AWG31-DNS-awg1\n-A PREROUTING -i awg0 -p udp -m udp --dport 53 -m comment --comment awg31-dns -j AWG31-DNS-awg0\n'
+                        '-A PREROUTING -i awg1 -p udp -m udp --dport 53 -m comment --comment awg31-dns -j AWG31-DNS-awg1\n',
+                        'filter': '-A INPUT -d 10.9.0.1/32 -i awg0 -p udp -m udp --dport 5335 -m comment --comment awg31-dns -j ACCEPT\n', 'mangle': ''}
+    def run(args, **k):
+        done.append(' '.join(args[3:]))
+        return subprocess.CompletedProcess(args, 0, listed.get(args[4], '') if '-S' in args else '', '')
+    monkeypatch.setattr(dns.subprocess, 'run', run); monkeypatch.setattr(dns.shutil, 'which', lambda name: None)
+    dns.redirect_off({'awg0'})
+    assert [x for x in done if ' -D ' in x or ' -X ' in x] == ['-t nat -D PREROUTING -i awg1 -p udp -m udp --dport 53 -m comment --comment awg31-dns -j AWG31-DNS-awg1', '-t nat -X AWG31-DNS-awg1']
+    done.clear()
+    server = {'server_ip': '10.9.0.1', 'dns': ['1.1.1.1'], 'strict': True, 'clients': [{'ip': '10.9.0.4', 'nets': [], 'mode': 'off'}]}
+    dns.redirect_on({'awg0': server}, 5453)
+    assert '-t filter -D INPUT -d 10.9.0.1/32 -i awg0 -p udp -m udp --dport 5335 -m comment --comment awg31-dns -j ACCEPT' in done      # the port of the former Unbound
+    inside = [x.split('TLS ')[1] for x in done if x.startswith('-t nat -A AWG31-DNS-awg0-TLS')]
+    assert inside[0] == '-s 10.9.0.4/32 -j RETURN' and inside[-2:] == ['-p udp -j DNAT --to-destination 10.9.0.1:9', '-p tcp -j DNAT --to-destination 10.9.0.1:9']
+    assert any('INPUT 1 -i awg0 -d 10.9.0.1/32 -p tcp -m tcp --dport 9' in x and x.endswith('REJECT --reject-with tcp-reset') for x in done)
+    assert any('PREROUTING 1 -i awg0 -p tcp -m tcp --dport 853' in x for x in done) and done[-1].startswith('-t nat -I PREROUTING 1 -i awg0 -p udp -m udp --dport 53 ')
+    monkeypatch.setattr(dns, 'tables', lambda *a, **k: types.SimpleNamespace(stdout='  7 420 ACCEPT udp -- awg0 * 0.0.0.0/0 10.9.0.1 udp dpt:5335 /* awg31-dns */\n  3 1 ACCEPT udp -- awg0 * 0.0.0.0/0 10.9.0.1 udp dpt:9 /* awg31-dns */\n'))
+    assert dns.asked_counts() == {'awg0': 7}
 
 
 def test_a_package_that_cannot_be_installed_says_why(monkeypatch):
@@ -447,3 +502,16 @@ def test_numbers_of_the_former_version_are_taken_over_once(home):
     for _ in range(2):
         dns.adopt_former(home.manager)
         assert list(dns.day_stats('awg0', clients)['by_client'].values()) == [7]
+
+
+def test_strict_mode_in_the_panel(panel):
+    page = panel.http.get('/servers/awg0/dns?part=strict').text
+    assert 'Turn strict mode on' in page and 'sudo awg31 dns strict-off awg0' in page and 'data-confirm="Turn strict mode on for awg0?' in page
+    form = dict(csrf=token(panel.http.get('/servers/awg0/dns')), strict='1', part='strict')
+    sent = panel.http.post('/servers/awg0/dns/set', data=form)
+    assert panel.sent[-1] == ('dns-set', {'strict': True}) and 'Strict mode is on.' in sent.text and 'part=strict' in str(sent.url)
+    panel.state.update(strict=True, state=dict(phase='error', detail='upstream', held=['awg0']))
+    page = panel.http.get('/servers/awg0/dns').text
+    assert 'Sites do not open for the clients now' in page and 'They ask the DNS' not in page and 'Turn strict mode off' in panel.http.get('/servers/awg0/dns?part=strict').text
+    panel.state.update(state=dict(phase='stopped'))
+    assert 'Until it is ready sites do not open' in panel.http.get('/servers/awg0/dns').text

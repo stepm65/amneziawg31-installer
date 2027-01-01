@@ -157,12 +157,14 @@ def dev(number, version=(1, 26, 0)): return dict(tag=f'dev-{number}', number=num
     ('stable', '1.26.0', 57, 'v1.25.0', 60, ''), ('stable', '1.26.0', 57, 'v1.26.0', 60, 'v1.26.0'),
     ('dev', '1.25.0', 0, 'v1.25.0', 57, 'dev-57'), ('dev', '1.26.0', 57, 'v1.25.0', 57, ''), ('dev', '1.26.0', 57, 'v1.25.0', 58, 'dev-58'),
     ('dev', '1.26.0', 57, 'v1.26.0', 57, ''), ('dev', '1.26.0', 57, 'v1.27.0', 58, 'v1.27.0'), ('dev', '1.27.0', 0, 'v1.27.0', 58, ''),
-    ('dev', '1.26.0', 57, 'v1.26.0', None, 'v1.26.0')])
+    ('dev', '1.26.0', 57, 'v1.26.0', None, 'v1.26.0'),
+    ('frozen', '1.26.0', 57, 'v1.26.0', 57, 'v1.26.0'), ('frozen', '1.27.0', 0, 'v1.27.0', (58, (1, 27, 0)), ''), ('frozen', '1.26.0', 20, 'v1.26.0', 57, 'v1.26.0')])
 def test_what_is_offered(panel, monkeypatch, channel, installed, build, release, built, offer):  # noqa: F811
     app, _, save = panel
-    save(channel=channel)
+    monkeypatch.setattr(app, 'DEV_OPEN', channel != 'frozen')
+    save(channel='stable' if channel == 'stable' else 'dev')
     monkeypatch.setattr(app, 'panel_version', lambda: installed); monkeypatch.setattr(app, 'panel_build', lambda: build)
-    app._latest.update(tag=release, dev=dev(built) if built else None)
+    app._latest.update(tag=release, dev=(dev(*built) if isinstance(built, tuple) else dev(built)) if built else None)
     assert app.newer_release() == offer
 
 
@@ -205,6 +207,9 @@ def test_the_channel_is_chosen_in_the_panel(panel, monkeypatch):  # noqa: F811
     monkeypatch.setattr(app, 'ctl', ctl)
     monkeypatch.setattr(app, 'panel_version', lambda: '1.26.0' if build[0] else '1.25.0'); monkeypatch.setattr(app, 'panel_build', lambda: build[0])
     monkeypatch.setattr(app, '_fetch_latest_release', lambda force=False: app._latest.update(tag='v1.25.0', history={}, checked=1.0, dev=dev(57)) or True)
+    assert 'release-channel' not in client.get('/maintenance?tab=update').text        # 1.27: the branch is frozen, nobody is invited
+    save(channel='dev'); assert 'Ветка разработки заморожена' in client.get('/maintenance?tab=update').text; save(channel='stable')
+    monkeypatch.setattr(app, 'DEV_OPEN', True)
     page = client.get('/maintenance?tab=update')
     assert 'name="channel" value="stable" checked' in page.text
     form = dict(csrf=token(page), channel='dev')

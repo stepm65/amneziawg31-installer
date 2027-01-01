@@ -876,7 +876,7 @@ def infrastructure_overview(request: Request, view: str = ''):
         <div class="period-switch" role="group" aria-label="{'Период графиков' if ru else 'Chart period'}" data-period-switch>{periods}</div>
         <span class="infra-pulse"><i></i>{'Автообновление 5 с' if ru else 'Live · 5 s'}</span></div>
     </section>'''
-    host=f'''{status}<div class="infra-section-head"><h2>{'Система' if ru else 'System'}</h2></div>
+    host=f'''{status}{guard_strip(request,t,lang)}<div class="infra-section-head"><h2>{'Система' if ru else 'System'}</h2></div>
       <div class="host-kpi-grid">{cards}</div>
       <div class="host-chart-grid"><section class="host-traffic-panel">
         <div class="host-panel-head"><div><span class="host-panel-eyebrow">{'СЕТЬ / ВНЕШНИЙ ИНТЕРФЕЙС' if ru else 'NETWORK / WAN'}</span>

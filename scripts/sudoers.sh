@@ -23,7 +23,7 @@ AWG31_SUDO_COMMANDS=(
   backup-encryption backup-encryption-set backup-encryption-change backup-key-new backup-key-use backup-remote
   backup-remote-set backup-remote-test
   audit-search logging-status logging-set logs-read handshake-debug support-report
-  dns-status dns-set dns-rule dns-list client-dns
+  guard-status dns-status dns-set dns-rule dns-list client-dns
   logs-view logs-text logs-storage logs-limits logs-clean logs-forward-status logs-forward-set telegram-logs
 )
 

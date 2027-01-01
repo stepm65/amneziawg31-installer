@@ -492,7 +492,8 @@
   "Could not set the three-minute way back; the old list stays": "Не удалось завести возврат через 3 минуты; остался прежний список",
   "Nginx is not set up for the panel (sudo awg31 nginx)": "Nginx для панели не настроен (sudo awg31 nginx)",
   "Run as root": "Запустите от имени root",
-  "Usage: awg31dns.py serve|clear": "Использование: awg31dns.py serve|clear",
+  "Usage: awg31dns.py serve|clear [--all]": "Использование: awg31dns.py serve|clear [--all]",
+  "The certificate cannot be read": "Сертификат не читается",
   "Invalid DNS settings": "Неверные настройки DNS в архиве"
  }
 }

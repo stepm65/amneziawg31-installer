@@ -274,6 +274,8 @@ The client page has a chart of download and upload over 24 hours, 7 days or 30 d
 
 **When something breaks** the clients stay online. Requests are sent to Unbound only while it answers. When it stopped, the DNS behind it is silent or a firewall is in the way, the rules are taken away at once, the clients ask the DNS of their configurations, and the bot tells the administrators. The reason is on the page and in `journalctl -u awg31-dns`. From the console: `sudo awg31 dns`, `sudo awg31 dns off awg0`.
 
+**Strict mode (since 1.27).** A server can do the opposite: while the filter does not work, sites do not open for its clients, and the usual DNS is no way around it. DNS on port 853 (DoT, DoQ), which Android moves to by itself, is closed too. Apps with DNS inside HTTPS still get past, and the clients “Without protection” are not concerned. When the protection is turned on for the very first time, sites open as usual while Unbound is installed and the lists are downloaded. Right after the server boots, until the service has started, the usual DNS works for a few seconds too. Turn it on in DNS → Strict mode or with `sudo awg31 dns strict-on awg0`, and off with `sudo awg31 dns strict-off awg0`.
+
 If only some networks go through the VPN, DNS requests do not reach the server. Set “Client DNS” in its settings to its VPN address and give the clients new configurations.
 
 ## When the port gets blocked

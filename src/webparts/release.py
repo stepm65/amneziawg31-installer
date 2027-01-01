@@ -58,6 +58,9 @@ def release_signed_in():
     if release_settings()['login'] and time.time() - _latest['tried'] > 60: release_check()
 
 
+DEV_OPEN = False          # 1.27: the dev branch is frozen: no new builds, so nobody is invited to them
+
+
 def newer_release():
     """What this server can go to: a newer published release or, on the dev channel, a newer build of that branch."""
     if not release_allowed(): return ''
@@ -65,8 +68,9 @@ def newer_release():
     if not installed: return ''
     dev = _latest.get('dev') if release_settings()['channel'] == 'dev' else None
     # The builds of a version come before its release; on the dev channel that release brings nothing more.
-    release = _latest['tag'] if latest and (latest > installed or latest == installed and build and dev is None) else ''
-    if dev and dev['version'] >= installed and dev['number'] > build and (not latest or dev['version'] >= latest): return dev['tag']
+    release = _latest['tag'] if latest and (latest > installed or latest == installed and build and (dev is None or not DEV_OPEN)) else ''
+    if not DEV_OPEN and release: return release
+    if dev and dev['version'] >= installed and dev['number'] > build and (DEV_OPEN or dev['version'] > installed or build) and (not latest or dev['version'] >= latest): return dev['tag']
     return release
 
 
@@ -138,8 +142,9 @@ def release_start():
 def channel_form(request, t):
     """Maintenance -> Update: where new versions come from."""
     chosen = release_settings()['channel']
+    if not DEV_OPEN and chosen != 'dev' and not panel_build(): return ''
     cards = ''.join(f'<label class="allow-mode"><input type="radio" name="channel" value="{key}"{" checked" if key == chosen else ""}>'
-                    f'<span><strong>{h(t("ch_" + key))}</strong><small>{h(t("ch_" + key + "_hint"))}</small></span></label>' for key in RELEASE_CHANNELS)
+                    f'<span><strong>{h(t("ch_" + key))}</strong><small>{h(t("ch_dev_frozen" if key == "dev" and not DEV_OPEN else "ch_" + key + "_hint"))}</small></span></label>' for key in RELEASE_CHANNELS)
     return (f'<section class="maint-form-panel" id="release-channel"><h3>{icon("download",18)}{h(t("ch_title"))}</h3>'
             f'<form method="post" action="/maintenance/update/channel">{csrf(request)}<div class="allow-modes" role="radiogroup" aria-label="{h(t("ch_title"))}">{cards}</div>'
             f'<div class="release-save"><button class="btn btn-primary" type="submit">{icon("check",16)}{h(t("save"))}</button></div></form></section>')

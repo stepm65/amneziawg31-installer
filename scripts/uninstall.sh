@@ -61,6 +61,7 @@ for unit in awg31-panel.service awg31-sampler.service awg31-kernel-check.service
 done
 # 1.26: after the sampler, which starts it again while the settings say so.
 systemctl disable --now awg31-dns.service >/dev/null 2>&1 || :
+python3 /usr/local/sbin/awg31dns.py clear --all >/dev/null 2>&1 || :          # a server in strict mode keeps its rules until now
 for name in "${interfaces[@]}"; do
     # PostDown in the configuration removes this server's firewall rules and NAT.
     systemctl disable --now "awg-quick@$name.service" >/dev/null 2>&1 || :

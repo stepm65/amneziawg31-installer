@@ -8,6 +8,8 @@ configuration of Unbound, runs it as a child and sends the DNS requests of the c
 What keeps the internet of the clients working whatever happens here:
 * requests are redirected only while Unbound answers; when it stops, is replaced or cannot reach the DNS it asks,
   the rules are taken away first and the clients talk to the DNS of their own configuration again;
+  A server in strict mode (1.27) chose the opposite: its clients get no DNS until Unbound answers again, and DNS over TLS
+  is refused to them, because Android moves to it by itself;
 * a list that did not download, is damaged or suddenly lost most of its lines never replaces the one in use;
 * Unbound listens on the VPN addresses only.
 
@@ -62,6 +64,7 @@ MEMORY = (18, 0.00056)                   # MB: measured with Unbound 1.19, a bas
 PRIVATE = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10')
 CANARY = 'use-application-dns.net'       # Firefox keeps to the DNS of the system when this name does not exist
 PROBED = ('example.com', 'cloudflare.com', 'wikipedia.org')
+DOT, NOWHERE = 853, 9                    # DNS over TLS; the port it is sent to in strict mode, refused there
 PORTS = (5335, 5453, 15335, 25335)       # Unbound listens on the first free one: port 53 may belong to another DNS server
 STATS = 30                               # seconds between the numbers Unbound reports
 PROBE = 'probe.awg31.internal'
@@ -102,7 +105,7 @@ def load():
     for name, item in (raw.get('servers') or {}).items() if isinstance(raw.get('servers'), dict) else ():
         if re.fullmatch(r'awg(?:0|[1-9][0-9]?)', str(name)) and isinstance(item, dict):
             servers[name] = {'on': item.get('on') is True, 'level': item.get('level') if item.get('level') in LEVELS else 'light',
-                             'threats': item.get('threats') is not False}
+                             'threats': item.get('threats') is not False, 'strict': item.get('strict') is True}
     rules = raw.get('rules') if isinstance(raw.get('rules'), dict) else {}
     clean = lambda kind: sorted({d for d in rules.get(kind) or () if isinstance(d, str) and DOMAIN.fullmatch(d)})[:MAX_RULES]
     own = []
@@ -271,7 +274,7 @@ def plan(manager, data=None):
         try: facts = server_facts(manager, iface)
         except (sqlite3.Error, KeyError, OSError) as exc:
             print(f'{iface}: {exc}', file=sys.stderr); continue
-        servers[iface] = {**facts, **{k: item[k] for k in ('level', 'threats')}}
+        servers[iface] = {**facts, **{k: item[k] for k in ('level', 'threats', 'strict')}}
     if not servers: return None
     used = set()
     for s in servers.values():
@@ -409,6 +412,7 @@ MARK = '-m comment --comment awg31-dns'
 
 
 def chain(iface): return f'AWG31-DNS-{iface}'
+def tls_chain(iface): return chain(iface) + '-TLS'
 
 
 def tables(*args, check=False):
@@ -426,6 +430,18 @@ def entry_rules(iface, address, port):
             + [('nat', 'PREROUTING', f'-i {iface} -p {p} -m {p} --dport 53 {MARK} -j {chain(iface)}') for p in ('tcp', 'udp')])
 
 
+def tls_rules(iface, address):
+    """Strict mode: DNS over TLS ends here with a refusal, so a phone goes back to the usual DNS at once."""
+    into = f'-i {iface} -d {address}/32'
+    return ([('mangle', 'INPUT', f'{into} -p {p} -m {p} --dport {NOWHERE} {MARK} -j ACCEPT') for p in ('tcp', 'udp')]
+            + [('filter', 'INPUT', f'{into} -p {p} -m {p} --dport {NOWHERE} {MARK} -j REJECT --reject-with {how}') for p, how in (('tcp', 'tcp-reset'), ('udp', 'icmp-port-unreachable'))]
+            + [('nat', 'PREROUTING', f'-i {iface} -p {p} -m {p} --dport {DOT} {MARK} -j {tls_chain(iface)}') for p in ('tcp', 'udp')])
+
+
+def unprotected(server):
+    return [f'-s {ipaddress.ip_network(net, strict=False)} -j RETURN' for c in server['clients'] if c['mode'] == 'off' for net in (c['ip'] + '/32', *c['nets'])]
+
+
 def chain_rules(server, port, other=False):
     """Where the requests of the clients go; the first rule that fits decides. other: port 53 here belongs to another DNS server.
 
@@ -433,7 +449,7 @@ def chain_rules(server, port, other=False):
     ours = lambda where='': [f'{where}-p {p} -j DNAT --to-destination {server["server_ip"]}:{port}' for p in ('udp', 'tcp')]  # noqa: E731
     here = f'-d {server["server_ip"]}/32 '
     private = [a for a in server['dns'] if ipaddress.ip_address(a).is_private and a != server['server_ip']]
-    left = [f'-s {ipaddress.ip_network(net, strict=False)} -j RETURN' for c in server['clients'] if c['mode'] == 'off' for net in (c['ip'] + '/32', *c['nets'])]
+    left = unprotected(server)
     return [*([] if other else ours(here)), *left, *([] if not other else ours(here) if server['server_ip'] in server['dns'] else [f'{here}-j RETURN']),
             *(rule for a in private for rule in ours(f'-d {a}/32 ')), *(f'-d {net} -j RETURN' for net in PRIVATE), *ours()]
 
@@ -448,8 +464,23 @@ def redirected(servers):
     return True
 
 
+def drop_rule(table, line): tables('-t', table, '-D', *line.replace('"', '').split()[1:])
+
+
 def redirect_on(servers, port, others=()):
     for iface, server in servers.items():
+        if server.get('strict'):                             # may still be in place from before, perhaps for another port
+            for table in ('filter', 'mangle'):
+                for line in tables('-t', table, '-S', 'INPUT').stdout.splitlines():
+                    if '--comment awg31-dns' in line.replace('"', '') and f' -i {iface} ' in line and f'--dport {port} ' not in line: drop_rule(table, line)
+            name = tls_chain(iface)
+            tables('-t', 'nat', '-N', name)
+            tables('-t', 'nat', '-F', name, check=True)
+            for rule in (*unprotected(server), *(f'-d {net} -j RETURN' for net in PRIVATE), *(f'-p {p} -j DNAT --to-destination {server["server_ip"]}:{NOWHERE}' for p in ('udp', 'tcp'))):
+                tables('-t', 'nat', '-A', name, *rule.split(), check=True)
+            for table, where, rule in tls_rules(iface, server['server_ip']):
+                tables('-t', table, '-D', where, *rule.split())
+                tables('-t', table, '-I', where, '1', *rule.split(), check=True)
         name = chain(iface)
         tables('-t', 'nat', '-N', name)
         tables('-t', 'nat', '-F', name, check=True)
@@ -460,18 +491,25 @@ def redirect_on(servers, port, others=()):
         firewalld(iface, server['server_ip'], port, True)
 
 
-def redirect_off():
-    """Take away every rule of ours, whatever settings made it. The redirect goes first."""
+def strict_servers():
+    """Servers whose clients must not get past the filter, by the settings."""
+    return {k for k, s in load()['servers'].items() if s['on'] and s['strict']}
+
+
+def redirect_off(keep=()):
+    """Take away every rule of ours, whatever settings made it, but for the servers to keep. The redirect goes first."""
+    stay = {n for iface in keep for n in (chain(iface), tls_chain(iface))}
     for table in ('nat', 'filter', 'mangle'):
         try: listed = tables('-t', table, '-S').stdout.splitlines()
         except RuntimeError as exc: print(exc, file=sys.stderr); continue
         chains = []
         for line in listed:
             if line.startswith('-A ') and '--comment awg31-dns' in line.replace('"', ''):
-                tables('-t', table, '-D', *line.replace('"', '').split()[1:])
+                if any(f' -i {iface} ' in line for iface in keep): continue
+                drop_rule(table, line)
                 found = re.search(r'-d ([0-9.]+)/32 -i (awg\d+) -p udp .*--dport (\d+)', line)
                 if table == 'filter' and found: firewalld(found.group(2), found.group(1), found.group(3), False)
-            elif line.startswith('-N AWG31-DNS-'): chains.append(line.split()[1])
+            elif line.startswith('-N AWG31-DNS-') and line.split()[1] not in stay: chains.append(line.split()[1])
         for name in chains:
             tables('-t', table, '-F', name); tables('-t', table, '-X', name)
 
@@ -495,7 +533,7 @@ def asked_counts():
     except RuntimeError: return found
     for line in listed.splitlines():
         words = line.split()
-        if 'awg31-dns' in line and 'udp' in line and len(words) > 6 and words[0].isdigit(): found[words[5]] = int(words[0])
+        if 'awg31-dns' in line and 'udp' in line and f'dpt:{NOWHERE} ' not in line and len(words) > 6 and words[0].isdigit(): found[words[5]] = int(words[0])
     return found
 
 
@@ -592,11 +630,11 @@ def dns_status(manager, payload):
     iface = payload['interface']
     data = load()
     facts = server_facts(manager, iface)
-    mine = data['servers'].get(iface) or {'on': False, 'level': 'light', 'threats': True}
+    mine = data['servers'].get(iface) or {'on': False, 'level': 'light', 'threats': True, 'strict': False}
     only = str(payload.get('client') or '')
     if only and only not in {c['name'] for c in facts['clients']}: raise ValueError('Клиент не найден')
     wanted = {'servers': {iface: facts}}
-    result = {'on': mine['on'], 'level': mine['level'], 'threats': mine['threats'], 'upstream': data['upstream'] or suggested(facts), 'rules': data['rules'],
+    result = {'on': mine['on'], 'level': mine['level'], 'threats': mine['threats'], 'strict': mine['strict'], 'upstream': data['upstream'] or suggested(facts), 'rules': data['rules'],
               'lists': list_rows(data), 'state': state() if any(s['on'] for s in data['servers'].values()) else {'phase': 'off'},
               'client_dns': client_dns(wanted), 'server_ip': facts['server_ip'], 'mode': facts['mode'], 'dns': facts['dns'],
               'others': sorted(k for k, s in data['servers'].items() if s['on'] and k != iface and k in manager.interfaces()),
@@ -635,7 +673,7 @@ def dns_set(manager, payload, admin):
     iface = payload['interface']
     data = load()
     was = any(s['on'] for s in data['servers'].values())
-    mine = data['servers'].setdefault(iface, {'on': False, 'level': 'light', 'threats': True})
+    mine = data['servers'].setdefault(iface, {'on': False, 'level': 'light', 'threats': True, 'strict': False})
     said = []
     if 'on' in payload:
         if type(payload['on']) is not bool: raise ValueError('Неверные настройки DNS')
@@ -647,6 +685,9 @@ def dns_set(manager, payload, admin):
     if 'threats' in payload:
         if type(payload['threats']) is not bool: raise ValueError('Неверные настройки DNS')
         mine['threats'] = payload['threats']; said.append(f'threats {"on" if mine["threats"] else "off"}')
+    if 'strict' in payload:
+        if type(payload['strict']) is not bool: raise ValueError('Неверные настройки DNS')
+        mine['strict'] = payload['strict']; said.append(f'strict {"on" if mine["strict"] else "off"}')
     if 'upstream' in payload:
         if payload['upstream'] not in UPSTREAMS: raise ValueError('Неверные настройки DNS')
         data['upstream'] = payload['upstream']; said.append(data['upstream'])
@@ -786,6 +827,8 @@ class Service:
         self.port = 0                                        # where that Unbound listens
         self.others = set()                                  # where another DNS server holds port 53
         self.directed = False
+        self.strict = set()                                  # servers whose clients get no other DNS
+        self.ruled = set()                                   # servers with rules in place, whether Unbound answers or not
         self.phase, self.detail = 'starting', ''
         self.hits, self.lock = {}, threading.Lock()
         self.counters = {}
@@ -811,7 +854,7 @@ class Service:
         if self.child and self.child.poll() is None:
             try: size = next(int(x.split()[1]) // 1024 for x in Path(f'/proc/{self.child.pid}/status').read_text().splitlines() if x.startswith('VmRSS'))
             except (OSError, StopIteration, ValueError): pass
-        try: write_file(RUN / 'status.json', json.dumps({'phase': phase, 'detail': detail, 'at': time.time(), 'redirect': self.directed, 'memory': size, 'domains': self.count,
+        try: write_file(RUN / 'status.json', json.dumps({'phase': phase, 'detail': detail, 'at': time.time(), 'redirect': self.directed, 'held': sorted(self.ruled) if not self.directed else [], 'memory': size, 'domains': self.count,
                                                          'servers': sorted(self.servers), 'fetching': bool(self.fetching and self.fetching.is_alive())}), 0o644)
         except OSError as exc: print(f'status: {exc}', file=sys.stderr)
 
@@ -819,7 +862,8 @@ class Service:
         """One message when the protection stops working and one when it is back."""
         if broken == self.alarmed: return
         self.alarmed = broken
-        try: self.admin.audit({'event': 'dns_failed' if broken else 'dns_back', 'target': (', '.join(self.servers) or 'DNS') + (f': {why}' if why else '')[:90]})
+        strict = broken and ', '.join(sorted(self.strict))
+        try: self.admin.audit({'event': 'dns_failed_strict' if strict else 'dns_failed' if broken else 'dns_back', 'target': (strict or ', '.join(self.servers) or 'DNS') + (f': {why}' if why else '')[:90]})
         except (OSError, ValueError) as exc: print(f'audit: {exc}', file=sys.stderr)
 
     def due(self, name, seconds):
@@ -834,9 +878,23 @@ class Service:
             self.count_asked()
             self.others = other_dns(self.servers)
             redirect_on(self.servers, self.port, self.others); self.counters = {}
+            self.ruled = set(self.servers)
         else:
-            self.count_asked(); redirect_off(); self.counters = {}
+            self.count_asked()
+            self.ruled &= self.strict
+            redirect_off(self.ruled); self.counters = {}
         self.directed = on
+
+    def hold(self, servers):
+        """Strict mode without a working Unbound: the requests stay with us and get no answer."""
+        if self.directed: return
+        if self.ruled - self.strict: self.ruled &= self.strict; redirect_off(self.ruled)
+        # Not before Unbound worked here once: turning the protection on must not cut anybody off while it is installed.
+        if not self.strict or not (UNBOUND_DIR / 'awg31.conf').is_file(): return
+        if self.strict - self.ruled or self.due('held', 10) and not redirected(self.strict):
+            mine = {k: s for k, s in servers.items() if k in self.strict}
+            redirect_on(mine, self.port or PORTS[0], other_dns(mine))
+            self.ruled = set(mine)
 
     def count_asked(self):
         if not self.directed: return {}
@@ -936,11 +994,13 @@ class Service:
     # -- the loop
     def step(self):
         wanted = plan(self.manager)
+        self.strict = {k for k, s in wanted['servers'].items() if s['strict']} if wanted else set()
         if not wanted:
-            if self.directed: self.direct(False)
+            if self.directed or self.ruled: self.direct(False)
             self.end_child(); self.servers, self.made = {}, ''
             return self.say('off')
         self.clients = {k: v['clients'] for k, v in wanted['servers'].items()}
+        self.hold(wanted['servers'])
         if not shutil.which('unbound'):
             if self.due('install', 600):
                 self.say('install')
@@ -956,7 +1016,7 @@ class Service:
         needed = [*wanted['lists'], *(x['id'] for x in wanted['own'])]
         if not self.made and any(k not in ready for k in wanted['lists']) and self.fetching and self.fetching.is_alive(): return self.say('download')
         # A name or the state of a client changes nothing here; its address, networks and choice do.
-        facts = {k: {**v, 'clients': [(c['ip'], c['nets'], c['mode']) for c in v['clients'] if c['nets'] or c['mode']]} for k, v in wanted['servers'].items()}
+        facts = {k: {**{x: y for x, y in v.items() if x != 'strict'}, 'clients': [(c['ip'], c['nets'], c['mode']) for c in v['clients'] if c['nets'] or c['mode']]} for k, v in wanted['servers'].items()}
         print_ = hashlib.sha256(json.dumps([facts, wanted['upstream'], wanted['rules'], [(k, ready.get(k)) for k in needed]], sort_keys=True).encode()).hexdigest()
         alive = self.child is not None and self.child.poll() is None
         if self.child is not None and not alive:
@@ -1003,15 +1063,22 @@ class Service:
             self.waiting = 0
             if self.unseen >= 2:
                 self.shut_until, self.unseen = time.monotonic() + 1800, 0
-                self.direct(False)
+                if self.directed: self.direct(False)
         if time.monotonic() < self.shut_until:
             self.alarm(True, 'firewall')
             return self.say('error', 'firewall')
         if self.directed and self.due('rules', 10) and (not redirected(self.servers) or other_dns(self.servers) != self.others): self.direct(True)
+        if self.turned(wanted) and self.directed: self.direct(False)
         if not self.directed: self.direct(True)
         if self.alarmed: self.alarm(False)
         empty = [k for k in (*wanted['lists'], *(x['id'] for x in wanted['own'])) if k not in ready]
         self.say('run', 'lists' if empty else (self.trouble if self.trouble.startswith('memory') else ''))
+
+    def turned(self, wanted):
+        """Strict mode was switched on or off: the rules change, Unbound does not."""
+        changed = [k for k, s in wanted['servers'].items() if k in self.servers and self.servers[k].get('strict') != s['strict']]
+        for k in changed: self.servers[k] = {**self.servers[k], 'strict': wanted['servers'][k]['strict']}
+        return bool(changed)
 
     trouble = ''
     blocker = ''
@@ -1056,12 +1123,13 @@ def load_part(name, path):
 
 def main():
     if os.geteuid() != 0: raise SystemExit('Run as root')
+    if sys.argv[1:] == ['clear', '--all']: return redirect_off()
     if sys.argv[1:] == ['clear']:                            # after the service ended, however it ended
-        redirect_off()
+        redirect_off(strict_servers())                       # strict: no other DNS until the service is back
         return
-    if sys.argv[1:] != ['serve']: raise SystemExit('Usage: awg31dns.py serve|clear')
+    if sys.argv[1:] != ['serve']: raise SystemExit('Usage: awg31dns.py serve|clear [--all]')
     os.umask(0o077)
-    redirect_off()                                           # rules of a run that was killed
+    redirect_off(strict_servers())                           # rules of a run that was killed
     running = Service(load_part('awg31mgr_dns', SBIN / 'awg31mgr'), load_part('awg31admin_dns', SBIN / 'awg31admin.py'))
     for name in (signal.SIGTERM, signal.SIGINT): signal.signal(name, lambda *_: (running.stop.set(), running.wake.set()))
     running.loop()

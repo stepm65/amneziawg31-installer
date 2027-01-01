@@ -1379,8 +1379,8 @@ if systemctl is-active --quiet unbound.service; then fail 'the DNS server of the
 kill -0 "$other" || fail 'the other DNS server was stopped'
 ss -Hlntup | grep unbound | awk '{print $5}' | grep -vE "^10\.|^172\.|^192\.168\." && fail 'DNS listens outside of the VPN' || :
 echo '{"interface":"awg0","name":"dnscheck","mode":"off"}' | "$MGR" client-dns >/dev/null
-for _ in $(seq 20); do [[ "$(dnsask "$ads")" == 0 ]] && break; sleep 1; done
-[[ "$(dnsask "$ads")" == 0 ]] || fail 'a client without protection still has it'
+for _ in $(seq 20); do now="$(dnsask "$ads")"; [[ "$now" == 0 ]] && break; sleep 1; done     # asked outside: an answer may get lost
+[[ "$now" == 0 ]] || fail 'a client without protection still has it'
 echo '{"interface":"awg0","name":"dnscheck","mode":""}' | "$MGR" client-dns >/dev/null
 echo "{\"kind\":\"block\",\"domains\":\"example.org\"}" | "$MGR" dns-rule >/dev/null
 for _ in $(seq 20); do [[ "$(dnsask www.example.org)" == 3 ]] && break; sleep 1; done
@@ -1402,6 +1402,31 @@ awg31 dns off awg0
 if iptables-save | grep -qi 'awg31-dns'; then fail 'rules were left behind'; fi
 awg31 dns on awg0
 for _ in $(seq 40); do [[ "$(dnsphase)" == run*True ]] && break; sleep 2; done
+# 1.27, strict mode: nothing gets past the filter, whether it works or not.
+tcpto(){ ip netns exec dnscl python3 -c 'import socket,sys
+s = socket.socket(); s.settimeout(4)
+try: s.connect((sys.argv[1], int(sys.argv[2]))); print("open")
+except ConnectionRefusedError: print("refused")
+except OSError: print("silent")' "$1" "$2"; }
+awg31 dns strict-on awg0
+for _ in $(seq 20); do [[ "$(tcpto 1.1.1.1 853)" == refused ]] && break; sleep 1; done
+[[ "$(tcpto 1.1.1.1 853)" == refused ]] || { iptables-save | grep -i awg31-dns; fail 'DNS over TLS goes past the filter in strict mode'; }
+[[ "$(dnsask "$ads")" == 3 ]] || fail 'the filter does not work in strict mode'
+for _ in $(seq 5); do now="$(dnsask example.com)"; [[ "$now" == 0 ]] && break; done
+[[ "$now" == 0 ]] || fail 'usual sites do not open in strict mode'
+systemctl stop awg31-dns.service
+[[ "$(dnsask example.com)" == None && "$(dnsask "$ads" 9.9.9.9)" == None ]] || { iptables-save | grep -i awg31-dns; fail 'a client gets past a filter that does not work'; }
+systemctl start awg31-dns.service; sleep 2
+[[ "$(dnsask "$ads")" != 0 ]] || fail 'a client gets past a filter that starts'
+for _ in $(seq 40); do [[ "$(dnsphase)" == run*True ]] && break; sleep 2; done
+[[ "$(dnsask "$ads")" == 3 ]] || fail 'the filter did not come back in strict mode'
+systemctl stop awg31-dns.service; awg31 dns strict-off awg0; systemctl start awg31-dns.service
+for _ in $(seq 20); do now="$(dnsask example.com)"; [[ "$now" == 0 ]] && break; sleep 1; done
+[[ "$now" == 0 ]] || fail 'no DNS after strict mode was turned off'
+for _ in $(seq 40); do [[ "$(dnsphase)" == run*True ]] && break; sleep 2; done
+if iptables-save | grep -q 'AWG31-DNS-awg0-TLS'; then fail 'rules of strict mode were left behind'; fi
+awg31 dns strict-on awg0; sleep 5                           # the uninstallation takes its rules away as well
+echo '{}' | "$MGR" guard-status | python3 -c 'import json,sys; s=json.load(sys.stdin); print(s); assert s["dns"]["strict"] == ["awg0"] and s["backup"]["at"] > 0 and "kind" in s["cert"]' || fail 'the state of the protection is wrong'
 ip netns del dnscl; rm -f /tmp/dnscl0.conf
 
 step 'Uninstall with purge'
