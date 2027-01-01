@@ -298,7 +298,7 @@ def insight_sites(con, days, now, offset):
                     "SELECT start,finish,target FROM monitor_incidents WHERE peer=? AND kind='down' AND (finish IS NULL OR finish>?)", (peers[name], start)) if in_network(r[2], vpn) or in_network(r[2], scope)]
         usual = max(60, body.get('opts', {}).get('interval', 300))
         samples = [(at, json.loads(raw)) for at, raw in con.execute('SELECT at,body FROM nx_samples WHERE pair=? AND at>=? ORDER BY at', (row['id'], start))]
-        parts, counts, hours, causes = [], {}, [[0, 0, 0] for _ in range(24)], {}
+        parts, counts, spent, hours, causes = [], {}, {}, [[0, 0, 0] for _ in range(24)], {}
         for at, sample, step in nx_steps(samples, usual):
             state = sample.get('status', 'unknown')
             if state in ('empty', 'one'):
@@ -311,6 +311,7 @@ def insight_sites(con, days, now, offset):
                     silent = body['b' if sample['flows'][0][0] else 'a']
                     causes['silent', silent, ''] = causes.get(('silent', silent, ''), 0)+1
             counts[state] = counts.get(state, 0)+1
+            spent[state] = spent.get(state, 0)+step                  # 1.27.2: a share of the time, not of the samples
             if parts and parts[-1][2] == state and at-parts[-1][1] <= step*2.5: parts[-1][1] = at
             else: parts.append([at-step, at, state])
             flows = sample.get('flows') or []
@@ -320,12 +321,13 @@ def insight_sites(con, days, now, offset):
         if not counts.get('both') and not counts.get('one') and counts.get('lost'):
             # There was never any exchange to lose.
             counts['empty'] = counts.get('empty', 0)+counts.pop('lost')
+            spent['empty'] = spent.get('empty', 0)+spent.pop('lost')
             parts, causes = [[a, b, 'empty' if s == 'lost' else s] for a, b, s in parts], {}
         def stretch(state):
             found = [b-a for a, b, s in parts if s == state]
             return dict(count=len(found), total=sum(found), longest=max(found, default=0))
         cause = max(causes, key=causes.get) if causes else None
-        pairs.append(dict(id=row['id'], label=body['label'], a=body['a'], b=body['b'], left=body['left'], right=body['right'], counts=counts, parts=parts[-2000:],
+        pairs.append(dict(id=row['id'], label=body['label'], a=body['a'], b=body['b'], left=body['left'], right=body['right'], counts=counts, spent=spent, parts=parts[-2000:],
                           one=stretch('one'), lost=stretch('lost'), hours=[[a*8/t if t else 0, b*8/t if t else 0] for a, b, t in hours],
                           sent=[sum(c[0] for c in hours), sum(c[1] for c in hours)], cause=list(cause) if cause else None))
     return dict(pairs=pairs, start=start, end=now)

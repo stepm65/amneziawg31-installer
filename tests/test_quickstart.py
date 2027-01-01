@@ -182,11 +182,9 @@ def github(tmp_path):
     if built.returncode != 0:
         pytest.skip('release archive needs the VERSION file to be committed: ' + built.stderr.strip()[:120])
     shutil.copy(fake / 'assets' / f'awg31-console-{tag}.tar.gz', fake / 'main.tar.gz')
-    (fake / 'latest.json').write_text('{\n  "url": "x",\n  "tag_name": "%s",\n  "name": "r"\n}\n' % tag)
+    (fake / 'latest.json').write_text(listed(tag) + '\n')
     # GitHub's list, pretty-printed as the API sends it; the newest version is not first.
-    (fake / 'releases.json').write_text('[\n  {\n    "tag_name": "v0.31",\n    "draft": false\n  },\n'
-                                        '  {\n    "tag_name": "v0.9.9",\n    "draft": false\n  },\n'
-                                        '  {\n    "tag_name": "%s",\n    "draft": false\n  }\n]\n' % tag)
+    (fake / 'releases.json').write_text('[\n' + ',\n'.join(listed(x) for x in ('v0.31', 'v0.9.9', tag)) + '\n]\n')
     bin_dir = tmp_path / 'bin'
     bin_dir.mkdir()
     (bin_dir / 'curl').write_text(FAKE_CURL)
@@ -240,13 +238,16 @@ def test_default_installs_the_latest_release_after_verifying_it(github):
 def test_the_highest_version_wins_over_the_latest_mark(github):
     # 0.32.1: an older version published later takes GitHub's "Latest" mark; the list decides.
     fake, tag, run = github
-    (fake / 'latest.json').write_text('{\n  "tag_name": "v0.31"\n}\n')
+    (fake / 'latest.json').write_text(listed('v0.31') + '\n')
+    # 1.27.2: nor do a pre-release, a draft and a release whose files are not there yet, although their numbers are higher.
+    (fake / 'releases.json').write_text('[\n' + ',\n'.join((listed('v99.0.0', prerelease=True), listed('v98.0.0', draft=True), listed('v97.0.0', files=()),
+                                        listed('v96.0.0', files=('', '.sha256')), listed(tag), listed('v0.9.9', files=('', '.sha256')))) + '\n]\n')
     result = run()
     assert result.returncode == 0, result.stderr
     assert f'Downloading release {tag}' in result.stdout and 'dev-latest' not in result.stdout
     # Without the list (an outage of that call), the "Latest" release is still asked.
     (fake / 'releases.json').unlink()
-    (fake / 'latest.json').write_text('{\n  "tag_name": "%s"\n}\n' % tag)
+    (fake / 'latest.json').write_text(listed(tag) + '\n')
     (fake / 'requests.log').unlink()
     result = run()
     assert result.returncode == 0 and f'Downloading release {tag}' in result.stdout
@@ -342,19 +343,22 @@ case "$2" in
     case "$*" in
       *"--json name"*) cat "$GH_STATE/name" ;;
       *"--json body"*) cat "$GH_STATE/body" ;;
+      *"--json isDraft"*) [[ -f "$GH_STATE/draft" ]] && cat "$GH_STATE/draft" ;;
       *"--json assets"*) [[ -f "$GH_STATE/assets" ]] && cat "$GH_STATE/assets" ;;
     esac ;;
   edit)
     shift 3
     while (($#)); do
       case "$1" in
+        --draft) echo true > "$GH_STATE/draft" ;;
+        --draft=false) echo false > "$GH_STATE/draft" ;;
         --title) printf '%s' "$2" > "$GH_STATE/name"; shift ;;
         --notes-file) cat "$2" > "$GH_STATE/body"; shift ;;
       esac
       shift
     done ;;
   create) touch "$GH_STATE/exists" ;;
-  upload) ;;
+  upload) [[ -f "$GH_STATE/lost" ]] || printf '%s\n' awg31-console-v1.2.3.tar.gz{,.sha256,.sigstore.json} > "$GH_STATE/assets" ;;
   list)
     case "$*" in
       *isDraft*) [[ -f "$GH_STATE/tags" ]] && cat "$GH_STATE/tags" ;;
@@ -362,6 +366,12 @@ case "$2" in
     esac ;;
 esac
 '''
+
+
+def listed(tag, *, files=('', '.sha256', '.sigstore.json'), draft=False, prerelease=False):
+    """One release the way the API prints it."""
+    links = ',\n'.join('      {\n        "state": "uploaded",\n        "browser_download_url": "https://github.com/stepm65/amneziawg31-installer/releases/download/%s/awg31-console-%s.tar.gz%s"\n      }' % (tag, tag, end) for end in files)
+    return '  {\n    "tag_name": "%s",\n    "draft": %s,\n    "prerelease": %s,\n    "assets": [\n%s\n    ]\n  }' % (tag, str(draft).lower(), str(prerelease).lower(), links)
 
 
 def publish(tmp_path, *, exists, name='', body='', keep_state=False):
@@ -463,3 +473,43 @@ def test_published_files_are_not_replaced_by_a_second_run(tmp_path):
     result, calls, _, _ = publish(tmp_path, exists=True, name='v1.2.3', body='notes', keep_state=True)
     upload = [line for line in calls.splitlines() if line.startswith('release upload')]
     assert len(upload) == 1 and upload[0].endswith('.tar.gz.sigstore.json --clobber')
+
+
+def test_a_release_without_files_waits_as_a_draft(tmp_path):
+    """1.27.2: servers saw a release made on github.com some minutes before they could download it."""
+    state = tmp_path / 'gh'
+    state.mkdir()
+    (state / 'draft').write_text('false\n'); (state / 'exists').write_text('')
+    (tmp_path / 'hold').mkdir()
+    (tmp_path / 'hold/gh').write_text(FAKE_GH); (tmp_path / 'hold/gh').chmod(0o755)
+    env = {**os.environ, 'PATH': f'{tmp_path}/hold:{os.environ["PATH"]}', 'GH_STATE': str(state)}
+    hold = lambda tag='v1.2.3': subprocess.run(['bash', str(ROOT / 'scripts/publish-release.sh'), '--hold', tag], capture_output=True, text=True, env=env)  # noqa: E731
+    assert hold().returncode == 0 and (state / 'draft').read_text() == 'true\n'
+    (state / 'lost').write_text('')                                            # the upload did not work: it stays hidden
+    result, _, _, _ = publish(tmp_path, exists=True, keep_state=True)
+    assert result.returncode == 1 and 'stays a draft' in result.stderr and (state / 'draft').read_text() == 'true\n'
+    (state / 'lost').unlink(); (state / 'calls.log').unlink()
+    for name in ('ghbin', 'dist'): shutil.rmtree(tmp_path / name)
+    result, calls, _, _ = publish(tmp_path, exists=True, keep_state=True)
+    assert result.returncode == 0 and (state / 'draft').read_text() == 'false\n'
+    assert calls.index('release upload') < calls.index('--draft=false')
+    assert hold().returncode == 0 and (state / 'draft').read_text() == 'false\n'      # a complete release is never hidden
+    (state / 'exists').unlink()
+    assert hold().returncode == 0 and hold('v1.2').returncode == 1                    # a tag alone: nothing to hide
+
+
+def test_the_release_waits_for_the_checks_of_its_commit():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location('release_checks', ROOT / 'scripts/release-checks.py')
+    checks = importlib.util.module_from_spec(spec); spec.loader.exec_module(checks)
+    good = [dict(name=n, status='completed', conclusion='success') for n in checks.REQUIRED]
+    assert checks.verdict(good) == (set(), set()) and checks.verdict([])[1] == set(checks.REQUIRED)
+    again = dict(name='fresh', status='in_progress', conclusion=None)
+    assert checks.verdict([*good, again]) == (set(), set())                            # the tag started it once more
+    rest = [x for x in good if x['name'] != 'fresh']
+    bad = dict(name='fresh', status='completed', conclusion='failure')
+    assert checks.verdict([*rest, bad]) == ({'fresh'}, set()) and checks.verdict([*rest, bad, again]) == (set(), {'fresh'})
+    workflow = (ROOT / '.github/workflows/release.yml').read_text()
+    for step in ('--hold "$GITHUB_REF_NAME"', 'release-checks.py "$GITHUB_SHA"', 'changelog-section.py "$GITHUB_REF_NAME" "$file"'): assert step in workflow
+    jobs = ''.join((ROOT / '.github/workflows' / f'{n}.yml').read_text() for n in ('test', 'smoke-install', 'smoke-vm'))
+    for name in checks.REQUIRED: assert re.search(r'\b' + name.split(' ')[0] + r'\b', jobs), name

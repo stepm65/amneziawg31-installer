@@ -28,6 +28,7 @@ LIBRARY='routing/library.json'                    # routing templates and servic
 DNS='dns/settings.json'                    # 1.26, optional
 VALID_NAME=re.compile(r'^awg31-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.tar\.gz(?:\.gpg)?$')
 VALID_IFACE=re.compile(r'^awg(?:0|[1-9][0-9]?)$')
+NOT_BACK=' | NOT PUT BACK: '                   # awg31mgr cuts the message of a failed restore here
 MAX_ARCHIVE=20*1024*1024
 MAX_CONTENT=20*1024*1024
 
@@ -236,6 +237,24 @@ def settle(raw,ifaces,manager):
     return moved,full
 
 
+FORWARD=Path(os.environ.get('AWG31_IP_FORWARD','/proc/sys/net/ipv4/ip_forward'))
+FORWARD_KEPT=Path(os.environ.get('AWG31_FORWARD_CONF','/etc/sysctl.d/96-awg31-ipv4.conf'))
+
+
+def forwarding():
+    """Forwarding as it is now and after a reboot; None where that cannot be read."""
+    try:now=FORWARD.read_text().strip()
+    except OSError:now=None
+    return now,FORWARD_KEPT.read_bytes() if FORWARD_KEPT.is_file() else None
+
+
+def forwarding_back(before):
+    now,kept=before
+    if kept is None:FORWARD_KEPT.unlink(missing_ok=True)
+    elif forwarding()[1]!=kept:atomic_write(FORWARD_KEPT,kept,0o644,(0,0))
+    if now in ('0','1') and forwarding()[0]!=now:FORWARD.write_text(now+'\n')
+
+
 def atomic_write(path,data,mode,owner=None):
     path.parent.mkdir(parents=True,exist_ok=True)
     fd,temp=tempfile.mkstemp(prefix='.awg31-restore-',dir=path.parent)
@@ -294,6 +313,8 @@ def apply(name,secret=None):
     for iface in fresh:active[iface]=True
     panel_running=execute('systemctl','is-active','--quiet','awg31-panel.service',check=False).returncode==0
     network_running=execute('systemctl','is-active','--quiet','awg31-network.service',check=False).returncode==0
+    sampler_running=execute('systemctl','is-active','--quiet','awg31-sampler.timer',check=False).returncode==0
+    routed=forwarding()
     changed=[]
     def stop_services():
         if network_running:execute('systemctl','stop','awg31-network.service')
@@ -322,21 +343,33 @@ def apply(name,secret=None):
         for iface in ifaces:
             if active[iface]:execute('systemctl',*(('enable','--now') if iface in fresh else ('start',)),f'awg-quick@{iface}.service')
         if panel_running:execute('systemctl','start','awg31-panel.service')
-        execute('systemctl','start','awg31-sampler.timer',check=False)
+        if sampler_running:execute('systemctl','start','awg31-sampler.timer',check=False)
         if network_running:execute('systemctl','start','awg31-network.service',check=False)
-    except Exception:
-        stop_services()
+    except Exception as exc:
+        # 1.27.2: every step back is tried, whatever became of the one before, and those that failed are named.
+        left=[]
+        def back(what,step,*args,**more):
+            try:
+                done=step(*args,**more)
+                if getattr(done,'returncode',0):left.append(what)
+            except (OSError,ValueError,subprocess.SubprocessError) as problem:
+                print(f'{what}: {problem}',file=sys.stderr);left.append(what)
+        def start(unit):back(unit,execute,'systemctl','start',unit,check=False)
+        try:stop_services()
+        except (OSError,subprocess.SubprocessError) as problem:print(problem,file=sys.stderr)
         for iface in fresh:execute('systemctl','disable',f'awg-quick@{iface}.service',check=False)
         for key in changed:
             path=desired[key]
             if key in prior:
-                old=owners[key];atomic_write(path,prior[key],old[2],old[:2])
-            else:path.unlink(missing_ok=True)
+                old=owners[key];back(str(path),atomic_write,path,prior[key],old[2],old[:2])
+            else:back(str(path),path.unlink,missing_ok=True)
+        if full:back('net.ipv4.ip_forward',forwarding_back,routed)
         for iface in ifaces:
-            if active[iface] and iface in existing:execute('systemctl','start',f'awg-quick@{iface}.service',check=False)
-        if panel_running:execute('systemctl','start','awg31-panel.service',check=False)
-        execute('systemctl','start','awg31-sampler.timer',check=False)
-        if network_running:execute('systemctl','start','awg31-network.service',check=False)
+            if active[iface] and iface in existing:start(f'awg-quick@{iface}.service')
+        if panel_running:start('awg31-panel.service')
+        if sampler_running:start('awg31-sampler.timer')
+        if network_running:start('awg31-network.service')
+        if left:raise ValueError(f'{exc}{NOT_BACK}{", ".join(left)}') from exc
         raise
     result={'ok':True,'restored':name,'pre_restore_backup':safe_copy['name'],'interfaces':ifaces}
     if moved:result['uplinks']=moved

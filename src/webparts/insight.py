@@ -287,8 +287,8 @@ def in_rate(value, lang):
 
 
 def in_share(p):
-    known = sum(p['counts'].get(k, 0) for k in ('both', 'one', 'lost'))
-    return 100 * p['counts'].get('both', 0) / known if known else None
+    known = sum(p['spent'].get(k, 0) for k in ('both', 'one', 'lost'))
+    return 100 * p['spent'].get('both', 0) / known if known else None
 
 
 def in_cause(p, it):
@@ -317,13 +317,13 @@ def in_sites(view, servers):
     bar = an_filters(view, servers, None, an_t(view.req), ('7', '30'), mb_link(view.url(csv=1), 'CSV', 'btn btn-secondary', 'download'))
     failed = mb_div('cp-notice cp-error', h(view.mt('failed') + ' · ' + ', '.join(failed))) if failed else ''
     if not pairs: return mb_card(failed, mb_div('an in', bar, mb_div('mb-box', h(it('sites_none')))))
-    counts = {k: sum(p['counts'].get(k, 0) for p in pairs) for k in ('both', 'one', 'lost')}
-    known = sum(counts.values())
+    spent = {k: sum(p['spent'].get(k, 0) for p in pairs) for k in ('both', 'one', 'lost')}
+    known = sum(spent.values())
     one, lost = ([p[k] for p in pairs] for k in ('one', 'lost'))
     ways = [(p['sent'][i], ' → '.join(in_ends(p) if i == 0 else in_ends(p)[::-1])) for p in pairs for i in (0, 1)]
     most, everything = max(ways), sum(w[0] for w in ways)
     tiles = ''.join(f'<div><small>{h(a)}</small><strong class="{css}">{h(b)}</strong><small>{h(c)}</small></div>' for a, b, c, css in (
-        (it('s_both'), quality_figure(100 * counts['both'] / known if known else None, lang, 1, '%'), it('s_both_hint'), ''),
+        (it('s_both'), quality_figure(100 * spent['both'] / known if known else None, lang, 1, '%'), it('s_both_hint'), ''),
         (it('s_one'), it('times', n=sum(s['count'] for s in one)), it('s_longest', v=duration_text(max(s['longest'] for s in one), lang)) if any(s['count'] for s in one) else it('s_never'), 'in-warn' if any(s['count'] for s in one) else ''),
         (it('s_lost'), it('times', n=sum(s['count'] for s in lost)), it('s_total', v=duration_text(sum(s['total'] for s in lost), lang)) if any(s['count'] for s in lost) else it('s_never'), 'in-bad' if any(s['count'] for s in lost) else ''),
         (it('s_most'), most[1] if everything else '—', it('s_part', v=f'{100 * most[0] / everything:.0f}') if everything else it('cause_quiet'), 'in-small')))

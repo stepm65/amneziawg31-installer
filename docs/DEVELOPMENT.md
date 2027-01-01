@@ -20,6 +20,6 @@ The light theme is derived from the dark one by a script: after editing `src/pan
 
 Every Monday the "Weekly upkeep" workflow builds the pinned module against the newest kernels of every supported system (`tests/kmod/build-check.sh`, with the installer's own `scripts/kmod-source.sh`), checks upstream AmneziaWG (`tests/upkeep/upstream.sh`) and the Python packages (`tests/upkeep/python-outdated.py`), and keeps one issue, "Еженедельная проверка", with what it found. Run it by hand from the Actions tab (Run workflow).
 
-Releases are built by GitHub Actions: set the number in `VERSION`, then push a tag `vX.Y.Z` or publish a release with that tag on github.com, and the workflow runs the tests, builds `awg31-console-vX.Y.Z.tar.gz` with its `.sha256` and publishes the release.
+Releases are built by GitHub Actions: set the number in `VERSION`, then push a tag `vX.Y.Z` or publish a release with that tag on github.com, and the workflow runs the tests, builds `awg31-console-vX.Y.Z.tar.gz` with its `.sha256` and publishes the release. A release published on github.com becomes a draft until its files are uploaded (about six minutes), and nothing is published from a commit whose required checks did not pass. The text of the release also takes in the versions before it that never got a release.
 
 Third-party components and font licences are listed in [THIRD_PARTY.md](../THIRD_PARTY.md).

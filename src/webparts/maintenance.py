@@ -720,9 +720,15 @@ def restore_progress(request, t):
                                         safe=state.get('pre_restore_backup', ''))
         for iface, (former, now) in sorted((state.get('uplinks') or {}).items()):        # 1.27.1: another machine, another network card
             text += ' ' + t('restore_uplink').format(iface=iface, former=former or '—', now=now)
+        if state.get('check_ports'):                     # 1.27.2: the data is back, whether the clients reach the ports is not known
+            ports = '/servers/' + (state.get('interfaces') or ['awg0'])[0] + '/ports'
+            return (f'<div class="maint-warning restore-remarks" role="alert">{icon("alert",20)}<div><strong>{h(t("restore_remarks"))}</strong><p>{h(t("restore_ports"))}</p><p>{h(text)}</p></div>'
+                    f'<a class="btn btn-secondary" href="{h(ports)}">{icon("shield",16)}{h(t("restore_ports_open"))}</a></div>')
         return f'<p class="bulk-notice" role="status">{icon("check",16)}<span>{h(text)}</span></p>'
     if state.get('error'):
-        return f'<div class="maint-warning is-error" role="alert">{icon("alert",20)}<p>{h(t("restore_failed").format(error=controller_message(lang_of(request), state["error"])))}</p></div>'
+        error = controller_message(lang_of(request), state['error'])
+        text = t('restore_failed_left').format(error=error, left=state['left']) if state.get('left') else t('restore_failed').format(error=error)
+        return f'<div class="maint-warning is-error" role="alert">{icon("alert",20)}<p>{h(text)}</p></div>'
     return f'<p class="bulk-notice" role="status">{icon("info",16)}<span>{h(t("restore_unknown"))}</span></p>'
 
 

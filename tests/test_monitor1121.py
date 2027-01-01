@@ -79,13 +79,14 @@ def test_release_pages_and_partial_history(ui,monkeypatch):
              dict(tag_name='v1.12.0'),dict(tag_name='v9.0.0',draft=True),dict(tag_name='v8.0.0',prerelease=True)]
     page1 += [dict(tag_name='v0.9.9')]*26
     page2 = [dict(tag_name=v) for v in ['v1.11.1','v1.11.2','v1.11.0','v1.12.0']]
+    files = lambda rows: [dict(x,assets=[dict(name=f"awg31-console-{x['tag_name']}.tar.gz{end}") for end in ('','.sha256')]) for x in rows]  # noqa: E731
     def urlopen(req,timeout):
         if '&page=' in req.full_url:
             assert req.full_url.endswith('&page=2')
             if not page2:
                 raise TimeoutError()
-            return io.BytesIO(json.dumps(page2).encode())
-        return io.BytesIO(json.dumps(page1).encode())
+            return io.BytesIO(json.dumps(files(page2)).encode())
+        return io.BytesIO(json.dumps(files(page1)).encode())
     monkeypatch.setattr('urllib.request.urlopen',urlopen)
     t = lambda k:app.tr('ru',k)
     assert app._fetch_latest_release() and not app._latest['partial']

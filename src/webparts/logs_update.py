@@ -132,6 +132,18 @@ def release_notes_text(body, lang='en', limit=4000):
     return text[:limit] + ('…' if len(text) > limit else '')
 
 
+def release_parts(item):
+    """1.27.2: a release also tells about the versions before it that never got one, each under "### X.Y.Z"."""
+    body = re.sub(r'\r\n?', '\n', str(item.get('body') or ''))
+    own, skipped = [], {}
+    for block in re.split(r'(?m)^(?=## )', body):
+        head = block.split('\n', 1)[0]
+        first, *rest = re.split(r'(?m)^### (\d+\.\d+\.\d+)[ \t]*$', block)
+        own.append(first)
+        for name, text in zip(rest[::2], rest[1::2]): skipped[name] = skipped.get(name, '') + head + '\n' + text.strip() + '\n\n'
+    return [dict(item, body=''.join(own)) if skipped else item, *(dict(tag='v' + name, body=text) for name, text in skipped.items())]
+
+
 def release_range(version, newer, t, lang):
     start, end = _version_tuple(version), _version_tuple(newer)
     dev = _latest.get('dev') if newer.startswith('dev-') else None
@@ -140,6 +152,9 @@ def release_range(version, newer, t, lang):
     if dev: releases = [dev]
     elif not releases or releases[0]['tag'] != newer:
         releases = [dict(tag=newer, body=_latest.get('body'))]
+    told = {item['tag'] for item in releases}
+    releases = [part for item in releases for i, part in enumerate(release_parts(item))
+                if not i or part['tag'] not in told and start and _version_tuple(part['tag']) > start]
     rows = []
     for i, item in enumerate(releases):
         notes = (release_notes_text(item['body'], lang, limit=65536) if item.get('body') is not None
@@ -152,7 +167,7 @@ def release_range(version, newer, t, lang):
         lines = re.split(r'(?m)^[-*] ', notes)
         bullets = [x.strip() for x in lines if x.strip()]
         first = bullets[0].splitlines()[0] if bullets else t('rel_empty')
-        title = first.split('. ')[0].rstrip('.') if len(bullets)>1 else ''
+        title = first.split('. ')[0].rstrip('.:') if len(bullets)>1 else ''
         if len(title) > 85:
             title = title[:82].rsplit(' ', 1)[0] + '…'
         body = ''.join(f'<li>{h(line)}</li>' for line in bullets) or f'<li>{h(t("rel_empty"))}</li>'

@@ -606,6 +606,7 @@ def asked_counts():
 def stats_db():
     lists_dir().mkdir(parents=True, exist_ok=True, mode=0o700)
     con = sqlite3.connect(lists_dir() / 'stats.sqlite3', timeout=10)
+    con.execute('PRAGMA secure_delete=ON')                   # what is forgotten is not left in the file
     # 1.26.2: by the client that asked. The address may belong to somebody else tomorrow.
     con.execute('CREATE TABLE IF NOT EXISTS stops (hour INTEGER, iface TEXT, client TEXT, domain TEXT, n INTEGER, PRIMARY KEY (hour, iface, client, domain)) WITHOUT ROWID')
     con.execute('CREATE TABLE IF NOT EXISTS asked (hour INTEGER, iface TEXT, n INTEGER, PRIMARY KEY (hour, iface)) WITHOUT ROWID')
@@ -620,8 +621,16 @@ def flush(hits, asked, now=None):
             con.execute('INSERT INTO stops VALUES (?,?,?,?,?) ON CONFLICT(hour,iface,client,domain) DO UPDATE SET n=n+excluded.n', (hour, iface, client, domain, n))
         for iface, n in asked.items():
             con.execute('INSERT INTO asked VALUES (?,?,?) ON CONFLICT(hour,iface) DO UPDATE SET n=n+excluded.n', (hour, iface, n))
-        con.execute('DELETE FROM stops WHERE hour<?', (hour - KEEP_HOURS,))
-        con.execute('DELETE FROM asked WHERE hour<?', (hour - KEEP_HOURS,))
+    expire(now)
+
+
+def expire(now=None):
+    """1.27.2: what is older than two days goes, also when nobody asks and when the service is off."""
+    if not (lists_dir() / 'stats.sqlite3').is_file(): return
+    hour = int(now or time.time()) // 3600
+    with closing(stats_db()) as con, con:
+        for (name,) in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('stops','asked','hits')").fetchall():
+            con.execute(f'DELETE FROM {name} WHERE hour<?', (hour - KEEP_HOURS,))
 
 
 def owner_of(clients, ip):
@@ -639,12 +648,14 @@ def adopt_former(manager):
     if not (lists_dir() / 'stats.sqlite3').is_file(): return
     with closing(stats_db()) as con, con:
         if not con.execute("SELECT 1 FROM sqlite_master WHERE name='hits'").fetchone(): return
+        unread = False
         for iface in manager.interfaces():
             try: clients = server_facts(manager, iface)['clients']
-            except (sqlite3.Error, KeyError, OSError): continue
+            except (sqlite3.Error, KeyError, OSError): unread = True; continue            # 1.27.2: kept for the next start
             for hour, ip, domain, n in con.execute('SELECT hour,ip,domain,n FROM hits WHERE iface=?', (iface,)).fetchall():
                 con.execute('INSERT INTO stops VALUES (?,?,?,?,?) ON CONFLICT(hour,iface,client,domain) DO UPDATE SET n=n+excluded.n', (hour, iface, owner_of(clients, ip), domain, n))
-        con.execute('DROP TABLE hits')
+            con.execute('DELETE FROM hits WHERE iface=?', (iface,))
+        if not unread: con.execute('DROP TABLE hits')
 
 
 def day_stats(iface, clients, only='', now=None):
@@ -728,6 +739,8 @@ def follow(data, was):
 
 def ensure():
     """Once a minute: a restored backup or a rollback changed the settings without asking for the service."""
+    try: expire()
+    except (sqlite3.Error, OSError) as exc: print(f'dns statistics: {exc}', file=sys.stderr)
     wanted = any(s['on'] for s in load()['servers'].values())
     enabled = Path(f'/etc/systemd/system/multi-user.target.wants/{UNIT}').exists()
     if wanted and not enabled and Path(f'/etc/systemd/system/{UNIT}').exists(): service('enable', '--now')

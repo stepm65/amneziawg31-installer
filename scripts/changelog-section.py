@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Print the section of one version from a changelog: `## [0.28.0] — date` up to the next `## [`.
 A section may cover a range (`## [0.22.0–0.22.1]`). Prints nothing (exit 1) when there is none.
-Usage: changelog-section.py VERSION FILE"""
+With AFTER also the versions between the two that were never published (1.27.2), each under `### X.Y.Z`.
+Usage: changelog-section.py VERSION FILE [AFTER]"""
 import re
 import sys
 
@@ -25,11 +26,21 @@ def section(version, text):
     return '\n'.join(out).strip()
 
 
+def sections(version, text, after):
+    """The section of the version and, below it, those of the versions skipped since `after`, the newest first."""
+    found = section(version, text)
+    if not found: return ''
+    for low, high in re.findall(r'(?m)^## \[([0-9]+\.[0-9]+\.[0-9]+)(?:[–-]([0-9]+\.[0-9]+\.[0-9]+))?\]', text):
+        name = high or low
+        if version_key(after) < version_key(low) and version_key(name) < version_key(version): found += f'\n\n### {name}\n\n{section(name, text)}'
+    return found
+
+
 if __name__ == '__main__':
-    if len(sys.argv) != 3:
+    if len(sys.argv) not in (3, 4):
         sys.exit(__doc__)
     try:
-        body = section(sys.argv[1].lstrip('v'), open(sys.argv[2], encoding='utf-8').read())
+        body = sections(sys.argv[1].lstrip('v'), open(sys.argv[2], encoding='utf-8').read(), (sys.argv[3:] or [sys.argv[1]])[0].lstrip('v'))
     except (OSError, ValueError) as exc:
         sys.exit(f'changelog: {exc}')
     if not body:

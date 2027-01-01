@@ -88,6 +88,13 @@ def panel_build():
     return int(found.group(1)) if found else 0
 
 
+def release_ready(item, version):
+    """1.27.2: may servers be offered this release? Not before its archive, the sum and (since 1.23) the signature are uploaded."""
+    have = {a.get('name') for a in item.get('assets') or [] if isinstance(a, dict) and a.get('state', 'uploaded') == 'uploaded'}
+    archive = f'awg31-console-v{".".join(map(str, version))}.tar.gz'
+    return {archive, archive + '.sha256', *([archive + '.sigstore.json'] if version >= (1, 23, 0) else [])} <= have
+
+
 def _fetch_latest_release(force=False):
     import urllib.request
     try:
@@ -116,7 +123,7 @@ def _fetch_latest_release(force=False):
                     continue
                 tag = str(item.get('tag_name', ''))
                 version = _version_tuple(tag)
-                if not version:
+                if not version or version > installed and not release_ready(item, version):
                     continue
                 link = str(item.get('html_url', ''))
                 history.setdefault(version, dict(tag=tag, body=str(item.get('body') or '')[:65536],

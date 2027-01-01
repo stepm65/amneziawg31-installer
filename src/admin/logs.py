@@ -437,13 +437,15 @@ def logs_forward_set(data):
 def audit_after(stamp,mark):
     """Every entry written after the last one that was sent, the oldest first. The rotated files count too.
     mark: the digest of that entry; its place decides, because two entries may be written out of the order of their times."""
-    found=[]
+    found,later=[],[]                                  # by their times; everything in the newer files
     for path in reversed(audit_files()):
         lines=[x for x in _audit_read(path) if x.strip()]
         place=next((i for i in range(len(lines)-1,-1,-1) if mark and audit_mark(lines[i])==mark),None)
-        if place is not None: return lines[place+1:]+found
+        if place is not None: return lines[place+1:]+later
+        later=lines+later
         found=[x for x in lines if _audit_stamp(x)>stamp]+found
-        if lines and '' < _audit_stamp(lines[0])<=stamp: break          # the rest is older still
+        # 1.27.2: with a mark the search goes on: the times in a file may be out of order, its place may not.
+        if not mark and lines and '' < _audit_stamp(lines[0])<=stamp: break          # the rest is older still
     return found
 
 

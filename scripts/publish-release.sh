@@ -6,7 +6,21 @@
 #     title or description is filled in (text the author wrote is never replaced).
 # The title is the version alone (the tag, e.g. v1.2.3): it reads best in the list.
 # Usage: scripts/publish-release.sh vX.Y.Z DIST_DIR   (needs the gh CLI and GH_TOKEN)
+#        scripts/publish-release.sh --hold vX.Y.Z     a release without its files becomes a draft until they are there
 set -Eeuo pipefail
+complete(){  # are the archive, its sum and its signature all there?
+    local have; have="$(gh release view "$1" --json assets --jq '.assets[]|select(.state==null or .state=="uploaded")|.name' 2>/dev/null || :)"
+    grep -qxF -- "awg31-console-$1.tar.gz" <<<"$have" && grep -qxF -- "awg31-console-$1.tar.gz.sha256" <<<"$have" && grep -qxF -- "awg31-console-$1.tar.gz.sigstore.json" <<<"$have"
+}
+if [[ "${1:-}" == --hold ]]; then
+    # 1.27.2: a release made on github.com is public at once, while its files take minutes: servers saw a version they could not download.
+    [[ "${2:-}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Invalid tag: ${2:-}" >&2; exit 1; }
+    if [[ "$(gh release view "$2" --json isDraft --jq .isDraft 2>/dev/null || :)" == false ]] && ! complete "$2"; then
+        gh release edit "$2" --draft
+        echo "The release $2 is a draft until its files are checked and uploaded"
+    fi
+    exit 0
+fi
 tag="${1:?usage: publish-release.sh vX.Y.Z DIST_DIR}"
 dist="${2:?usage: publish-release.sh vX.Y.Z DIST_DIR}"
 repo="${GITHUB_REPOSITORY:-stepm65/amneziawg31-installer}"
@@ -19,12 +33,16 @@ old_title="AmneziaWG 3.1 Console ${tag#v}"
 notes="$(mktemp)"
 trap 'rm -f -- "$notes"' EXIT
 root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+# 1.27.2: a version that never got a release is told about in the next one: servers come from the release before.
+before="$( (gh release list --limit 200 --json tagName,isDraft,isPrerelease --jq '.[]|select((.isDraft or .isPrerelease)|not)|.tagName' 2>/dev/null || :; echo "$tag") |
+           { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || :; } | sort -Vu | sed "/^${tag//./\\.}\$/,\$d" | tail -n1)"
+before="${before:-$tag}"
 {
     # What is new: the section of this version from the changelogs, when there is one.
-    if english="$(python3 "$root/scripts/changelog-section.py" "$tag" "$root/CHANGELOG.md" 2>/dev/null)"; then
+    if english="$(python3 "$root/scripts/changelog-section.py" "$tag" "$root/CHANGELOG.md" "$before" 2>/dev/null)"; then
         printf "## What's new\n\n%s\n\n" "$english"
     fi
-    if russian="$(python3 "$root/scripts/changelog-section.py" "$tag" "$root/CHANGELOG.ru.md" 2>/dev/null)"; then
+    if russian="$(python3 "$root/scripts/changelog-section.py" "$tag" "$root/CHANGELOG.ru.md" "$before" 2>/dev/null)"; then
         printf '## Что нового\n\n%s\n\n' "$russian"
     fi
     cat <<NOTES
@@ -47,8 +65,7 @@ if gh release view "$tag" >/dev/null 2>&1; then
     # Files already published stay: replacing them deletes them first, and an update that
     # downloads at that moment gets a 404. A half-published pair is replaced whole,
     # so the checksum always belongs to the archive next to it.
-    have="$(gh release view "$tag" --json assets --jq '.assets[].name' 2>/dev/null || :)"
-    if grep -qxF -- "$asset" <<<"$have" && grep -qxF -- "$asset.sha256" <<<"$have" && grep -qxF -- "$asset.sigstore.json" <<<"$have"; then
+    if complete "$tag"; then
         echo "The release $tag already has $asset, its checksum and its signature; they stay as they are"
     else
         gh release upload "$tag" "$dist/$asset" "$dist/$asset.sha256" "$dist/$asset.sigstore.json" --clobber
@@ -61,6 +78,10 @@ if gh release view "$tag" >/dev/null 2>&1; then
     fi
     if [[ -z "${current_notes//[[:space:]]/}" ]]; then
         gh release edit "$tag" --notes-file "$notes"
+    fi
+    if [[ "$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || :)" == true ]]; then
+        complete "$tag" || { echo "The files of $tag did not arrive; the release stays a draft" >&2; exit 1; }
+        gh release edit "$tag" --draft=false
     fi
 else
     gh release create "$tag" "$dist/$asset" "$dist/$asset.sha256" "$dist/$asset.sigstore.json" --verify-tag --title "$title" --notes-file "$notes"

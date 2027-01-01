@@ -3415,6 +3415,9 @@ text:is(.lat-ok,.lat-poor,.lat-down) {fill:currentColor}
 @media (max-width:1180px) {.guard-strip {grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media (max-width:560px) {.guard-strip {gap:10px} .guard-tile {padding:13px 14px} .guard-tile strong {font-size:16px} .guard-tile small {font-size:12px}
   #groups th:nth-child(3),#groups td:nth-child(3),#groups th:nth-child(4),#groups td:nth-child(4) {display:none} #groups table {min-width:0} #groups td.actions-cell {text-align:right}}
+.restore-remarks > div {flex:1;display:grid;gap:6px}
+.restore-remarks .btn {flex:none;align-self:center}
+@media (max-width:700px) {.restore-remarks {flex-wrap:wrap} .restore-remarks > div {min-width:calc(100% - 40px)} .restore-remarks .btn {margin-left:auto}}
 /* 1.19: the logs. */
 .lg .an-bar input:not([type=checkbox]){height:42px;width:200px;border-radius:10px;border:1px solid var(--stroke);background:var(--panel-2);color:var(--text);font:inherit;font-size:13px;padding:0 14px}
 .lg .an-bar .check-field{margin:0}

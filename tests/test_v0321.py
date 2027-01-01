@@ -15,6 +15,7 @@ def test_the_panel_hint_takes_the_highest_version(ui, monkeypatch):
                 {'tag_name': 'v0.30.0', 'body': 'old'},
                 {'tag_name': 'v9.2.0', 'body': 'new', 'html_url': 'https://github.com/stepm65/amneziawg31-installer/releases/tag/v9.2.0'},
                 {'tag_name': 'v9.10.0', 'body': 'newest', 'html_url': 'https://github.com/stepm65/amneziawg31-installer/releases/tag/v9.10.0'}]
+    for x in releases: x['assets'] = [{'name': f"awg31-console-{x['tag_name']}.tar.gz{end}", 'state': 'uploaded'} for end in ('', '.sha256', '.sigstore.json')]
     seen = []
     def urlopen(request, timeout):
         seen.append(request.full_url)
@@ -23,6 +24,10 @@ def test_the_panel_hint_takes_the_highest_version(ui, monkeypatch):
     assert app._fetch_latest_release() is True
     assert app._latest['tag'] == 'v9.10.0' and app._latest['body'] == 'newest' and app._latest['url'].endswith('/v9.10.0')
     assert seen == ['https://api.github.com/repos/stepm65/amneziawg31-installer/releases?per_page=30']
+    # 1.27.2: a version whose files are not there yet is not offered, the one below it is.
+    for files in ([], releases[-1]['assets'][:2], [*releases[-1]['assets'][:2], {**releases[-1]['assets'][2], 'state': 'starter'}]):
+        releases[-1]['assets'] = files
+        assert app._fetch_latest_release() is True and app._latest['tag'] == 'v9.2.0'
     releases[:] = [{'tag_name': 'v0.31'}]
     assert app._fetch_latest_release() is False
 

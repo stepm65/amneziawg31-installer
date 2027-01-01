@@ -78,7 +78,7 @@ def test_installation_and_updates_carry_the_parts():
 # ------------------------------------------------------------------ a backup restored on another server
 def backup(folder, monkeypatch, **changes):
     (folder / 'net').mkdir(exist_ok=True); (folder / 'net/ens3').mkdir(exist_ok=True)
-    for key, value in (('AWG31_BACKUP_DIR', folder), ('AWG31_CTL', ROOT / 'src/awg31ctl'), ('AWG31_SYS_NET', folder / 'net')): monkeypatch.setenv(key, str(value))
+    for key, value in (('AWG31_IP_FORWARD', folder / 'ip_forward'), ('AWG31_FORWARD_CONF', folder / 'forward.conf'), ('AWG31_BACKUP_DIR', folder), ('AWG31_CTL', ROOT / 'src/awg31ctl'), ('AWG31_SYS_NET', folder / 'net')): monkeypatch.setenv(key, str(value))
     spec = importlib.util.spec_from_file_location('restore_v1271', ROOT / 'scripts/restore-backup.py')
     restore = importlib.util.module_from_spec(spec); spec.loader.exec_module(restore)
     archive(folder, monkeypatch, **changes)

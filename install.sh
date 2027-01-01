@@ -175,6 +175,22 @@ fetch(){  # url output max-seconds
     curl --fail --location --silent --show-error --retry 2 --connect-timeout 8 --max-time "$3" "$1" -o "$2"
 }
 
+ready_releases(){
+    # 1.27.2: the tags in an answer of the GitHub API that may be installed: no draft, no pre-release, and the
+    # archive, its sum and (since 1.23) its signature are uploaded. The links of the files follow their release.
+    awk 'function flush(){ if (tag != "" && !bad && (tag in tgz) && (tag in sum) && (sig[tag] || old)) print tag }
+        match($0, /^[[:space:]]*"tag_name"[[:space:]]*:[[:space:]]*"/) {
+            flush(); tag = substr($0, RSTART + RLENGTH); sub(/".*/, "", tag); bad = tag !~ /^v[0-9]+\.[0-9]+\.[0-9]+$/
+            split(substr(tag, 2), n, "."); old = n[1] + 0 < 1 || (n[1] + 0 == 1 && n[2] + 0 < 23) }
+        /^[[:space:]]*"(draft|prerelease)"[[:space:]]*:[[:space:]]*true/ { bad = 1 }
+        match($0, /^[[:space:]]*"browser_download_url"[[:space:]]*:[[:space:]]*"/) {
+            url = substr($0, RSTART + RLENGTH); sub(/".*/, "", url); sub(/.*\//, "", url)
+            if (url == "awg31-console-" tag ".tar.gz") tgz[tag] = 1
+            if (url == "awg31-console-" tag ".tar.gz.sha256") sum[tag] = 1
+            if (url == "awg31-console-" tag ".tar.gz.sigstore.json") sig[tag] = 1 }
+        END { flush() }'
+}
+
 latest_release(){
     # Prints the newest release tag, or nothing when none is published.
     # The highest vX.Y.Z among the published releases decides, not GitHub's "Latest" mark:
@@ -183,12 +199,12 @@ latest_release(){
     body="$(curl --fail --silent --location --connect-timeout 8 --max-time 20 \
               -H 'Accept: application/vnd.github+json' \
               "https://api.github.com/repos/$REPO/releases?per_page=50" 2>/dev/null || :)"
-    tag="$(printf '%s\n' "$body" | sed -nE 's/^[[:space:]]*"tag_name"[[:space:]]*:[[:space:]]*"(v[0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' | sort -V | tail -n1)"
+    tag="$(printf '%s\n' "$body" | ready_releases | sort -V | tail -n1)"
     if [[ -z "$tag" ]]; then
         body="$(curl --fail --silent --location --connect-timeout 8 --max-time 20 \
                   -H 'Accept: application/vnd.github+json' \
                   "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null || :)"
-        tag="$(printf '%s\n' "$body" | sed -nE 's/^[[:space:]]*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1)"
+        tag="$(printf '%s\n' "$body" | ready_releases | head -n1)"
     fi
     if [[ -z "$tag" ]]; then
         # API rate limit or outage: the web redirect names the tag as well.
@@ -211,6 +227,8 @@ on_dev_channel(){  # chosen in Maintenance -> Update of the panel
 
 # 1.23: who built the archive. The sum lies next to it and could be replaced together with it; the signature is
 # made by GitHub Actions for this repository and this tag. AWG31_ATTESTATION=skip goes on without the check.
+signature_tools(){ command -v python3 >/dev/null 2>&1 && command -v openssl >/dev/null 2>&1; }
+
 verify_signature(){  # archive tag
     local tool=/usr/local/libexec/awg31/scripts/verify-release.py status=0 output branch=main
     if [[ "${AWG31_ATTESTATION:-}" == skip ]]; then say 'WARNING: the signature of the release is not checked (AWG31_ATTESTATION=skip)'; return 0; fi
@@ -225,10 +243,15 @@ verify_signature(){  # archive tag
         tool="$WORK/verify-release.py"
         fetch "https://raw.githubusercontent.com/$REPO/$branch/scripts/verify-release.py" "$tool" 60 || die 'Cannot download the program that checks the signature'
     fi
-    if ! command -v python3 >/dev/null 2>&1 || ! command -v openssl >/dev/null 2>&1; then
-        [[ "${AWG31_ATTESTATION:-}" != require && ! -d /opt/awg31-panel ]] || die 'python3 and openssl are required to check the signature of the release'
-        say 'WARNING: no python3 or openssl here yet, so the signature of the release is not checked; the SHA256 sum is'
-        return 0
+    if ! signature_tools; then
+        # 1.27.2: the console needs both anyway. A dry run changes nothing and installs nothing.
+        if [[ "$DRY_RUN" == 1 ]]; then say 'WARNING: no python3 or openssl here, so this dry run did not check the signature of the release'; return 0; fi
+        say 'Installing python3 and openssl: they check the signature of the release'
+        if command -v apt-get >/dev/null 2>&1; then
+            { DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=180 -qq update && DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=180 -y -qq install python3 openssl; } </dev/null >/dev/null 2>&1 || :
+        elif command -v dnf >/dev/null 2>&1; then dnf -y -q install python3 openssl </dev/null >/dev/null 2>&1 || :; fi
+        hash -r
+        signature_tools || die 'python3 and openssl are needed to check the signature of the release and could not be installed. Install them and start again. Nothing was installed. To go on without this check: AWG31_ATTESTATION=skip'
     fi
     output="$(python3 -I "$tool" "$1" "$2" --repo "$REPO" 2>&1)" || status=$?
     [[ "$status" == 0 ]] || die "$output. Nothing was installed. To go on without this check: AWG31_ATTESTATION=skip"
@@ -257,7 +280,7 @@ download_project(){
         else
             say "Downloading release $tag and its SHA256 sum"
         fi
-        fetch "$url/$asset" "$WORK/$asset" 180 || die "Release $tag not found"
+        fetch "$url/$asset" "$WORK/$asset" 180 || die "Release $tag not found, or its files are still being uploaded: then try again in a few minutes"
         fetch "$url/$asset.sha256" "$WORK/$asset.sha256" 30 || die "SHA256 file for $tag is missing; refusing to install"
         [[ "$(wc -l < "$WORK/$asset.sha256")" -le 1 ]] || die 'Malformed checksum file'
         grep -Eq "^[0-9a-f]{64}  ${asset//./\\.}\$" "$WORK/$asset.sha256" || die 'Unexpected checksum format'

@@ -16,9 +16,26 @@ concurrency:
   group: release-${{ github.ref_name }}
   cancel-in-progress: false
 jobs:
+  # 1.27.2: a release published on github.com has no files yet; it waits as a draft, so that no server is offered it.
+  hold:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
+        with:
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/publish-release.sh --hold "$GITHUB_REF_NAME"
   # The packages the tests need come from PyPI: they run in a job of their own, which may not publish anything.
   test:
+    needs: hold
     runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      checks: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
         with:
@@ -36,6 +53,13 @@ jobs:
             echo "::error::VERSION is $(cat VERSION) but the tag is $GITHUB_REF_NAME"
             exit 1
           fi
+      - name: Both changelogs must have this version
+        run: for file in CHANGELOG.md CHANGELOG.ru.md; do python3 scripts/changelog-section.py "$GITHUB_REF_NAME" "$file" >/dev/null || { echo "::error::$file has no section for $GITHUB_REF_NAME"; exit 1; }; done
+      # The same checks main asks for. A commit that came from main passed them long ago, then this takes a second.
+      - name: The installations of this commit must have passed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release-checks.py "$GITHUB_SHA"
       - name: Tests
         run: |
           python -m pip install -r src/requirements.txt

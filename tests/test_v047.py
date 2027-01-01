@@ -132,6 +132,13 @@ def test_a_restore_waits_for_the_restart_and_shows_the_result(ui):
     assert 'Восстановлено из копии awg31-20261210T071415Z-14d48db9b8.tar.gz (awg0)' in done and 'awg31-20261210T083609Z-706e269b2c.tar.gz' in done
     answers['now']['uplinks'] = {'awg0': ['eth0', 'ens3']}                                   # 1.27.1
     assert 'awg0: сетевой карты eth0 на этом сервере нет, интернет клиентов идёт через ens3.' in client.get(f'/maintenance?tab=restore&restored={unit}').text
+    # 1.27.2: the data is back, but the firewall rules are not in place.
+    answers['now']['check_ports'] = True
+    remarks = client.get(f'/maintenance?tab=restore&restored={unit}').text
+    assert 'Восстановление завершено с замечаниями' in remarks and 'href="/servers/awg0/ports"' in remarks and 'Проверить порты' in remarks and 'ens3' in remarks
+    answers['now'] = {'ok': False, 'error': 'Backup checksum mismatch', 'left': 'net.ipv4.ip_forward, awg31-panel.service'}
+    failed = client.get(f'/maintenance?tab=restore&restored={unit}').text
+    assert 'Не всё удалось вернуть как было: net.ipv4.ip_forward, awg31-panel.service' in failed and 'прежнее состояние возвращено' not in failed
     answers['now'] = {'ok': False, 'error': 'Backup checksum mismatch'}
     assert 'Восстановление не удалось, прежнее состояние возвращено: Контрольные суммы копии не совпадают: файл повреждён' in client.get(f'/maintenance?tab=restore&restored={unit}').text
     app.ctl = original

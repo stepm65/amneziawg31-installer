@@ -3,6 +3,18 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.27.2] — 2027-01-01
+
+- **An update is offered only when its files are ready.** The panel and the console saw a new version some minutes before it could be downloaded, and an update at that time ended with an error. `sudo awg31 update` no longer offers pre-releases.
+- **“What's new” skips no version.** When a version had no release of its own, its changes are shown with the next one.
+- **Restoring a backup reports remarks.** When the data is back but the firewall rules could not be updated, the panel says so and offers to check the ports.
+- **A restore that fails puts the network back completely.** IPv4 forwarding and the monitoring timer stay as they were. If something could not be put back, the panel names it.
+- **DNS filter:** the names of stopped sites are deleted after two days, also when the filter is off or nobody asks.
+- **Exchange between sites:** the share of the time is counted by minutes, not by the number of samples. It could be wrong when the samples were taken at different intervals.
+- **The first installation checks the signature on a minimal system too:** when `python3` or `openssl` is missing, the installer installs them first.
+- Forwarding of the action journal loses no entries when the journal file is rotated.
+- Updating from 1.26.0 and 1.26.1 keeps the statistics of the DNS filter when the database of one of the servers could not be read.
+
 ## [1.27.1] — 2027-01-01
 
 - **Restoring a backup on another server is fixed:**

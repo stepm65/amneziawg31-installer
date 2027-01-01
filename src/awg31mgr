@@ -606,9 +606,11 @@ def main():
                 if found.get('ok'):
                     return {'ok':True,'restored':str(found.get('restored',''))[:80],'interfaces':[str(x)[:8] for x in found.get('interfaces',[])][:8],
                             'pre_restore_backup':str(found.get('pre_restore_backup',''))[:80],
-                            'uplinks':{str(k)[:8]:[str(x)[:15] for x in v][:2] for k,v in (found.get('uplinks') or {}).items()}}
+                            'uplinks':{str(k)[:8]:[str(x)[:15] for x in v][:2] for k,v in (found.get('uplinks') or {}).items()},
+                            'check_ports':bool(found.get('firewall_warning'))}
             if line.startswith('ERROR:'):
-                return {'ok':False,'error':line[6:].strip()[:300]}
+                error,_,left=line[6:].strip().partition(' | NOT PUT BACK: ')
+                return {'ok':False,'error':error[:300],**({'left':left[:300]} if left else {})}
         return {'ok':False}
     if op=='backup-import':
         # 0.47: an uploaded archive stays only when the restore script accepts it.
