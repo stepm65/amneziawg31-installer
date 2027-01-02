@@ -5,7 +5,7 @@ LIMIT_HOURS=(0,8,24,168,720)                       # 0: no limit
 CONFIRM_OPS=('account-set','account-delete','telegram-connect','telegram-disconnect','telegram-set','backup-encryption-set',
              'backup-encryption-change','backup-key-new','backup-key-use','backup-remote-set','metrics-set','logs-limits','logs-clean','logs-forward-set',
              'update-start','module-update-start','panel-allow-set','access-policy-set',
-             'backup-export','backup-delete','backup-import','backup-restore','server-delete','snapshot-delete')
+             'backup-export','backup-delete','backup-import','backup-restore','server-delete','snapshot-delete','node-access-set','node-add','node-delete')
 CONFIRM_TTL=180
 PASSKEY_PROOF='awg31-passkey:'                     # what the panel sends in place of the password
 _PROVEN=set()

@@ -92,6 +92,22 @@ if [[ "$DRY_RUN" != 1 ]] && wiz_resume_found; then
         RESUME_VPN=1
     fi
 fi
+# 2.0: a VPN server, or a management panel that looks after several of them and has no VPN of its own.
+if [[ "$RESUME" != 1 ]]; then
+    WIZ_ROLE="${AWG31_ROLE:-server}"
+    if [[ -z "${AWG31_ROLE:-}" && "$UNATTENDED" != 1 ]]; then
+        if [[ "$UI" == whiptail ]]; then ui_role
+        else
+            echo "$(ui_t role_text)"
+            read -r -p "1) $(ui_t role_server)  2) $(ui_t role_manager) [1]: " reply
+            [[ "$reply" != 2 ]] || WIZ_ROLE=manager
+        fi
+    fi
+else
+    WIZ_ROLE="$(wiz_resume_load; printf '%s' "${WIZ_ROLE:-server}")"
+fi
+[[ "$WIZ_ROLE" == server || "$WIZ_ROLE" == manager ]] || die 'AWG31_ROLE: server / manager'
+[[ ! -e /etc/awg31-panel/role.json || "$RESUME" == 1 ]] || die "$(L 'Найдены данные панели управления, перезапись запрещена' 'Data of a management panel found; not overwriting')"
 if [[ "$RESUME_VPN" != 1 ]]; then
     [[ -e /etc/amnezia/amneziawg/awg0.conf || -e /var/lib/awg31-panel/state.sqlite3 ]] && die "$(L 'Найдены существующие настройки awg0, перезапись запрещена' 'Existing awg0 settings found; they are not overwritten')"
     if ip link show awg0 >/dev/null 2>&1; then die "$(L 'Интерфейс awg0 уже существует' 'Interface awg0 already exists')"; fi
@@ -148,6 +164,10 @@ WIZ_PASSWORD='' WIZ_TG_TOKEN='' WIZ_TG_ADMINS='' WIZ_TG_NAME='' WIZ_BACKUP_ENC='
 # Without questions nobody may see the passphrase, so there it is on only when asked for.
 WIZ_BACKUP_ENC="${AWG31_BACKUP_ENCRYPTION:-$([[ "$UNATTENDED" == 1 ]] && echo no || echo yes)}"
 [[ "$WIZ_BACKUP_ENC" == yes || "$WIZ_BACKUP_ENC" == no ]] || die 'AWG31_BACKUP_ENCRYPTION: yes / no'
+if [[ "$WIZ_ROLE" == manager ]]; then
+    MODE=split FIRST_CLIENT='' PORT=0
+    [[ "$UNATTENDED" == 1 ]] || NGINX_MODE=letsencrypt
+fi
 if [[ "$RESUME" == 1 ]]; then
     lang_now="$WIZ_LANG"
     wiz_resume_load                  # the answers of the interrupted installation replace the defaults
@@ -242,7 +262,9 @@ text_telegram() {
 }
 text_questions() {  # quick | full
     local address
-    if [[ "$1" == quick ]]; then
+    if [[ "$WIZ_ROLE" == manager ]]; then
+        if [[ "$1" == full ]]; then ask PANEL_PORT "$(ui_t q_panel)" "$PANEL_PORT"; fi
+    elif [[ "$1" == quick ]]; then
         ask address "$(ui_t q_addr)" "${ENDPOINT_DOMAIN:-$ENDPOINT}"
         address="${address// /}"
         if wiz_is_ipv4 "$address"; then ENDPOINT="$address" ENDPOINT_DOMAIN=''; else ENDPOINT_DOMAIN="${address,,}"; fi
@@ -269,12 +291,16 @@ text_questions() {  # quick | full
     fi
     if [[ "$UNATTENDED" != 1 && "$1" == full ]]; then text_telegram; fi
     if [[ "$UNATTENDED" != 1 && -n "$WIZ_FIREWALL" && "$WIZ_FIREWALL" != iptables* ]]; then
-        if confirm "$(ui_f q_firewall "$WIZ_FIREWALL")" yes_default; then AWG31_OPEN_FIREWALL=yes; else AWG31_OPEN_FIREWALL=no; fi
+        if confirm "$([[ "$WIZ_ROLE" == manager ]] && ui_f q_firewall_manager "$WIZ_FIREWALL" || ui_f q_firewall "$WIZ_FIREWALL")" yes_default; then AWG31_OPEN_FIREWALL=yes; else AWG31_OPEN_FIREWALL=no; fi
     fi
 }
 
 # Pure validation; aborts before any package installation or system file change.
 validate_values() {
+if [[ "$WIZ_ROLE" == manager ]]; then
+    [[ "$ADMIN_NAME" =~ ^[a-z][a-z0-9_.-]{1,31}$ ]] || die "$(ui_t login_bad)"
+    return 0
+fi
 export AWG31_SUBNET="$SUBNET" AWG31_PORT="$PORT" AWG31_MTU="$MTU" AWG31_ENDPOINT="$ENDPOINT" AWG31_ENDPOINT_DOMAIN="$ENDPOINT_DOMAIN" AWG31_DNS="$DNS" AWG31_MODE="$MODE" AWG31_UPLINK="$UPLINK" AWG31_PANEL_PORT="$PANEL_PORT" AWG31_FIRST_CLIENT="$FIRST_CLIENT" AWG31_ADMIN_NAME="$ADMIN_NAME"
 python3 - "$DIR/src" <<'PY'
 import importlib.util,ipaddress,json,os,pathlib,subprocess,sys
@@ -351,14 +377,15 @@ check_nginx() {
     fi
 }
 wizard_check() {
-    need_number "$(ui_t i_port)" "$PORT" 1 65535
+    [[ "$WIZ_ROLE" != manager ]] || PORT=0
+    [[ "$WIZ_ROLE" == manager ]] || need_number "$(ui_t i_port)" "$PORT" 1 65535
     need_number "$(ui_t i_mtu)" "$MTU" 576 1420
     need_number "$(ui_t i_panel)" "$PANEL_PORT" 1 65535
     [[ -z "$FIRST_CLIENT" || "$FIRST_CLIENT" =~ ^[A-Za-z0-9][A-Za-z0-9_-]{0,31}$ ]] || die "$(L 'Имя первого клиента: латиница, цифры, - и _, до 32 символов' 'First client name: Latin letters, digits, - and _, up to 32 characters')"
     [[ "$NGINX_MODE" == none ]] || check_nginx
     validate_values
     if ss -H -ltn "sport = :$((10#$PANEL_PORT))" | grep . >/dev/null; then die "$(L 'TCP-порт панели уже занят' 'The panel TCP port is already in use')"; fi
-    if ss -H -lun "sport = :$((10#$PORT))" | grep . >/dev/null; then die "$(L 'UDP-порт VPN уже занят' 'The VPN UDP port is already in use')"; fi
+    if [[ "$WIZ_ROLE" != manager ]] && ss -H -lun "sport = :$((10#$PORT))" | grep . >/dev/null; then die "$(L 'UDP-порт VPN уже занят' 'The VPN UDP port is already in use')"; fi
 }
 # What is wrong with the settings, in a line or three (empty: nothing).
 wizard_problem() {
@@ -411,6 +438,7 @@ extra_questions() {
 }
 
 review_iptables() {
+    if [[ "$WIZ_ROLE" == manager && "$WIZ_FIREWALL" == iptables* ]]; then AWG31_OPEN_FIREWALL=no; return 0; fi      # the note at the end names the ports
     [[ "$WIZ_FIREWALL" == iptables* && "$AWG31_OPEN_FIREWALL" == yes ]] || return 0
     local summary height width args=(--dev "$UPLINK" --udp "$PORT")
     if [[ "$NGINX_MODE" != none ]]; then
@@ -513,7 +541,9 @@ export AWG31_OPEN_FIREWALL
 [[ "$RESUME_VPN" == 1 ]] || validate_values >/dev/null
 
 # ---- the installation: everything below changes the server
-if [[ "$UI" == whiptail && "${WIZ_SECURE_BOOT:-}" == enabled && "${WIZ_MODULE_BUILT:-0}" != 1 ]]; then
+if [[ "$WIZ_ROLE" == manager ]]; then
+    [[ "$UI" != whiptail ]] || ui_progress_start deps
+elif [[ "$UI" == whiptail && "${WIZ_SECURE_BOOT:-}" == enabled && "${WIZ_MODULE_BUILT:-0}" != 1 ]]; then
     # mokutil asks for a password on the terminal: the module build runs in plain sight.
     clear 2>/dev/null || :
     say "$(ui_t sb_visible)"
@@ -526,11 +556,12 @@ else
     bash "$DIR/scripts/prepare-awg31.sh" || die "$(ui_t prepare_failed)"
 fi
 step 25 deps
-awg31_install_packages
+if [[ "$WIZ_ROLE" == manager ]]; then awg31_install_panel_packages; else awg31_install_packages; fi
 # 0.38: Python 3.11+ for the panel (on Rocky Linux 9 python3.12 from AppStream; the system 3.9 stays as it is).
 # 1.26: there are no packages for an older one, so the installation stops here, before the files of the panel and awg0 are made.
 PANEL_PY="$(awg31_panel_python)" || die "$(L 'Панели нужен Python 3.11 или новее, а здесь только' 'The panel needs Python 3.11 or newer; this system has only') $("$PANEL_PY" -V 2>&1). $(L 'Установите python3.12 и запустите установку снова' 'Install python3.12 and start the installation again')"
 
+if [[ "$WIZ_ROLE" != manager ]]; then
 step 30 module
 command -v dkms >/dev/null || die "$(L 'Отсутствует DKMS' 'DKMS is missing')"
 command -v awg >/dev/null || die "$(L 'Отсутствует awg (требуется amneziawg-tools 3.1)' 'awg is missing (amneziawg-tools 3.1 is needed)')"
@@ -546,6 +577,7 @@ if ! dkms status -m amneziawg | grep -F "$(uname -r)" >/dev/null; then
 fi
 if ! systemctl list-unit-files 'awg-quick@.service' --no-legend | grep 'awg-quick@' >/dev/null; then
     die "$(L 'Отсутствует systemd unit awg-quick@.service' 'The systemd unit awg-quick@.service is missing')"
+fi
 fi
 
 step 34 files
@@ -598,11 +630,15 @@ if [[ "$MODE" == 'full' ]]; then
     [[ "$(sysctl -n net.ipv4.ip_forward)" == '1' ]] || die "$(L 'IPv4 forwarding не включился' 'IPv4 forwarding did not turn on')"
 fi
 
-step 62 net   # rp_filter, redirects, SYN cookies
-awg31_network_sysctl
-
-step 66 vpn
-if wiz_done vpn; then
+if [[ "$WIZ_ROLE" == manager ]]; then
+    (umask 022; printf '{"role": "manager"}\n' > /etc/awg31-panel/role.json)
+else
+    step 62 net   # rp_filter, redirects, SYN cookies
+    awg31_network_sysctl
+    step 66 vpn
+fi
+if [[ "$WIZ_ROLE" == manager ]]; then :
+elif wiz_done vpn; then
     # Created by the interrupted run: never again (keys, clients and the database stay).
     awg show awg0 >/dev/null 2>&1 || systemctl start awg-quick@awg0.service || :
     awg show awg0 >/dev/null || die "$(L 'awg0 не отвечает после запуска' 'awg0 does not answer after the start')"
@@ -738,17 +774,22 @@ install -o root -g root -m 755 "$DIR/scripts/kernel-check.sh" /usr/local/libexec
 install -o root -g root -m 755 "$DIR/scripts/module-update.sh" "$DIR/scripts/kmod-source.sh" /usr/local/libexec/awg31/scripts/
 install -o root -g root -m 644 "$DIR/scripts/module-pins.sh" /usr/local/libexec/awg31/scripts/module-pins.sh
 install -o root -g root -m 755 "$DIR/scripts/kmod-compat.py" "$DIR/scripts/module-preflight.py" /usr/local/libexec/awg31/scripts/
-for unit in awg31-dns.service awg31-network.service awg31-sampler.service awg31-sampler.timer awg31-kernel-check.service awg31-kernel-check.timer awg31-backup.service; do
+for unit in awg31-nodes.service awg31-dns.service awg31-network.service awg31-sampler.service awg31-sampler.timer awg31-kernel-check.service awg31-kernel-check.timer awg31-backup.service; do
     install -o root -g root -m 644 "$DIR/scripts/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
-systemctl enable --now awg31-sampler.timer awg31-kernel-check.timer
-systemctl enable awg31-network.service
-systemctl restart awg31-network.service
+if [[ "$WIZ_ROLE" == manager ]]; then
+    systemctl enable --now awg31-sampler.timer
+    systemctl enable awg31-nodes.service            # starts with the first node
+else
+    systemctl enable --now awg31-sampler.timer awg31-kernel-check.timer
+    systemctl enable awg31-network.service
+    systemctl restart awg31-network.service
+fi
 
 # An active host firewall silently drops the VPN port (and the HTTPS ports) unless they are opened.
 # Asked with the questions; done before Nginx, because Let's Encrypt checks the domain on TCP/80.
-FIREWALL_NOTE="$(L "Откройте UDP $PORT в firewall провайдера и сервера." "Open UDP $PORT in the provider and server firewalls.")"
+FIREWALL_NOTE="$(L "Откройте $(wiz_fw_ports) в firewall провайдера и сервера." "Open $(wiz_fw_ports) in the provider and server firewalls.")"
 open_ports() {
     [[ "$WIZ_FIREWALL" != conflict && "$WIZ_POLICY" != unknown ]] || return 0
     local tool="$1" ports done_ok=1 rule
@@ -757,7 +798,7 @@ open_ports() {
         FIREWALL_NOTE="$(L "ВНИМАНИЕ: $tool активен, $ports в нём НЕ открыты — VPN не заработает, пока вы их не откроете." "WARNING: $tool is active and $ports are NOT open in it: the VPN does not work until you open them.")"
         return 0
     fi
-    for rule in "$PORT/udp" $([[ "$NGINX_MODE" == none ]] || echo "$NGINX_HTTPS_PORT/tcp") $([[ "$NGINX_MODE" != letsencrypt ]] || echo 80/tcp); do
+    for rule in $([[ "$WIZ_ROLE" == manager ]] || echo "$PORT/udp") $([[ "$NGINX_MODE" == none ]] || echo "$NGINX_HTTPS_PORT/tcp") $([[ "$NGINX_MODE" != letsencrypt ]] || echo 80/tcp); do
         if [[ "$tool" == ufw ]]; then
             ufw allow "$rule" >/dev/null || done_ok=0
         else
@@ -772,7 +813,8 @@ open_ports() {
     fi
 }
 step 90 firewall
-if [[ "$WIZ_FIREWALL" == iptables* ]]; then
+if [[ "$WIZ_ROLE" == manager && ( "$WIZ_FIREWALL" == iptables* || "$NGINX_MODE" == none ) ]]; then :
+elif [[ "$WIZ_FIREWALL" == iptables* ]]; then
     FIREWALL_NOTE="$(L 'Проверьте правила' 'Review the rules') · sudo awg31 firewall"
     if [[ "$AWG31_OPEN_FIREWALL" == yes ]]; then
         fw_args=(install --backend "$WIZ_FIREWALL")
@@ -873,8 +915,11 @@ wiz_resume_clear
 final_head() { echo "AmneziaWG 3.1 Console $(cat "$DIR/VERSION" 2>/dev/null || :)"; }
 final_lines() {   # $1 = no: the sign-in name is already on the screen, above (with the password)
     local address="${ENDPOINT_DOMAIN:-$ENDPOINT}"
-    echo "$(ui_f sum_vpn "$PORT" "$SUBNET")"
-    echo "$(ui_f sum_addr "$address")"
+    if [[ "$WIZ_ROLE" == manager ]]; then echo "$(ui_t fin_manager)"
+    else
+        echo "$(ui_f sum_vpn "$PORT" "$SUBNET")"
+        echo "$(ui_f sum_addr "$address")"
+    fi
     echo "$(ui_f fin_panel "$PANEL_PORT")"
     case "$NGINX_RESULT" in
         ready)   echo "$(ui_f fin_https "$NGINX_HOST" "$NGINX_HTTPS_PORT")" ;;
@@ -897,7 +942,8 @@ final_lines() {   # $1 = no: the sign-in name is already on the screen, above (w
     echo "$(ui_t fin_menu)"
     echo
     echo "$FIREWALL_NOTE"
-    if [[ "$MODE" == 'full' ]]; then
+    if [[ "$WIZ_ROLE" == manager ]]; then echo "$(ui_t fin_nodes)"
+    elif [[ "$MODE" == 'full' ]]; then
         echo "$(L 'Режим «весь интернет через сервер»: IPv6 на клиентах не туннелируется — отключите его или заблокируйте.' 'Mode “all internet through the server”: client IPv6 is not tunnelled; turn it off or block it.')"
     else
         echo "$(L 'Режим «только сеть VPN»: через VPN идёт только связь между клиентами.' 'Mode “VPN network only”: only the traffic between clients goes through the VPN.')"

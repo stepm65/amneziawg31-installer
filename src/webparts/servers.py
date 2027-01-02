@@ -820,6 +820,7 @@ def _dashboard_plot(name, title, subtitle='', height=144, ru=True, toolbar=True)
 def infrastructure_overview(request: Request, view: str = ''):
     if not logged(request): return RedirectResponse('/login')
     if view not in ('','network'): raise HTTPException(404)
+    if is_manager(): return nodes_page(request)
     lang=lang_of(request);t=lambda k:tr(lang,k)
     ru=lang=='ru'
     servers=[x for x in server_list() if SERVER_RE.fullmatch(x.get('interface',''))]

@@ -7,7 +7,7 @@ import subprocess
 import sys
 import time
 
-REQUIRED = ('lint', 'test (3.9)', 'test (3.12)', 'test (3.14)', 'fresh', 'rocky9', 'rocky10', 'ubuntu2604')
+REQUIRED = ('lint', 'test (3.9)', 'test (3.12)', 'test (3.14)', 'fresh', 'manager', 'rocky9', 'rocky10', 'ubuntu2604')
 
 
 def verdict(runs):

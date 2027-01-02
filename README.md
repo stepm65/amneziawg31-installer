@@ -105,6 +105,7 @@ Prefer to read the code first? Clone the repository and run `sudo bash install.s
 - [What stays the same in 1.x](docs/STABILITY.md) — commands, installer options, data, backups, client links and metrics kept until 2.0; updating to 1.0
 - [Installation in detail](docs/INSTALL.md) — unattended installation, answers file, dry run, every variable, checksums and attestation, an interrupted installation
 - [The panel](docs/PANEL.md) — screenshots and every feature: logs, metrics, I1–I5, routing, subscriptions, blocking, owners, import, profiles
+- [A management panel for several servers](docs/NODES.md) — a separate server without a VPN that shows all your nodes (2.0)
 - [Telegram bot](docs/TELEGRAM.md) — connecting, what it can do, notifications, roles, client owners, invitations, access requests
 - [Update and rollback](docs/UPDATE.md) — updating in the console and in the panel, snapshots, rollback
 - [Security notes and files](docs/SECURITY-NOTES.md) — where things live on the server, keys, backups and encryption, accounts, sessions, passkeys

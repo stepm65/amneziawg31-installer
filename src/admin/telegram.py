@@ -10,7 +10,7 @@ TELEGRAM_EVENTS={
     'server_state':'server','module':'server','kernel':'server','panel':'server',
     'client_auto':'clients','client_expiring':'clients','client_quota':'clients',
     'login':'security','login_failed':'security','password':'security','owner_export':'security',
-    'totp_recovery':'security','invite':'clients','owner_limit':'clients','shared':'clients','update':'server','rotation':'server','blocking':'server','dns':'server','cert':'server',
+    'totp_recovery':'security','invite':'clients','owner_limit':'clients','shared':'clients','update':'server','rotation':'server','blocking':'server','dns':'server','cert':'server','node':'server',
     'backup_created':'backups','backup_failed':'backups','upload_failed':'backups','verify_failed':'backups',
     'cpu':'system','memory':'system','disk':'system',
     'allow_missing':'ports','udp_diff':'ports','fw_undo':'ports',

@@ -4,6 +4,8 @@
 
 Version 1.0 marks the console as stable. Releases follow [semantic versioning](https://semver.org): `1.x.Y` fixes problems, `1.X.0` adds features, and everything listed below keeps working the same way until 2.0. Anything else (the panel's pages and their addresses, the JSON between the panel and the controller, file layout inside `/opt/awg31-panel`) is internal and may change in any release.
 
+**Version 2.0 keeps everything listed here.** It adds a [management panel for several servers](NODES.md); updating from 1.x is the usual update, and VPN servers work as before even if you need no management panel. The same promise then holds for 2.x.
+
 ## Kept in every 1.x release
 
 - **Console commands:** every `sudo awg31 …` command listed in the README, with its arguments. New commands may appear; none of these is removed or changes its meaning.

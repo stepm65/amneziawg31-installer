@@ -1018,6 +1018,23 @@ reply="$(PW="$panel_password" python3 -c 'import json,os; print(json.dumps({"ena
 panel_call metrics-set "$reply" | grep -q '^0 ' || fail 'metrics cannot be turned off'
 [[ "$(curl --noproxy '*' -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $metrics_token" http://127.0.0.1:18081/metrics)" == 404 ]] || fail 'metrics still answer when off'
 
+step '2.0: what this server tells a management panel'
+openssl req -x509 -newkey rsa:2048 -nodes -days 60 -keyout /tmp/node-key.pem -out /tmp/node-ca.pem -subj '/CN=Smoke CA' >/dev/null 2>&1
+openssl req -newkey rsa:2048 -nodes -keyout /tmp/node-site.key -out /tmp/node-site.csr -subj '/CN=node.example.org' >/dev/null 2>&1
+openssl x509 -req -in /tmp/node-site.csr -CA /tmp/node-ca.pem -CAkey /tmp/node-key.pem -CAcreateserial -days 60 -out /tmp/node-site.pem >/dev/null 2>&1
+printf '# AWG31 managed virtual host\nserver {\n    listen 8443 ssl;\n    server_name node.example.org;\n    ssl_certificate /tmp/node-site.pem;\n    location = /login {\n    }\n}\n' > /tmp/node-site.conf
+reply="$(PW="$panel_password" python3 -c 'import json,os; print(json.dumps({"enabled": True, "address": "203.0.113.77", "password": os.environ["PW"]}))')"
+echo '{"enabled": true, "address": "203.0.113.77", "password": "wrong-password-0"}' | { AWG31_NGINX_SITE=/tmp/node-site.conf "$MGR" node-access-set 2>&1 || :; } | grep -q 'Incorrect' || fail 'a node key was made without the password'
+node_token="$(AWG31_NGINX_SITE=/tmp/node-site.conf "$MGR" node-access-set <<<"$reply" | python3 -c 'import base64,json,sys; k=json.load(sys.stdin)["key"].split(":",1)[1]; d=json.loads(base64.urlsafe_b64decode(k+"="*(-len(k)%4))); assert (d["h"],d["p"])==("node.example.org",8443); print(d["t"])')"
+[[ "$(stat -c '%U:%G %a' /etc/awg31-panel/node-access.json)" == 'root:awgpanel 640' ]] || fail 'the access of the management panel has wrong owner or mode'
+node_ask(){ curl --noproxy '*' -s -o /tmp/node-says -w '%{http_code}' -H "Authorization: Bearer $1" -H "X-Real-IP: $2" http://127.0.0.1:18081/node/v1/status; }
+[[ "$(node_ask wrong 203.0.113.77)" == 401 && "$(node_ask "$node_token" 203.0.113.78)" == 403 ]] || fail 'the node answers a wrong key or address'
+[[ "$(node_ask "$node_token" 203.0.113.77)" == 200 ]] || { cat /tmp/node-says; journalctl -u awg31-panel -n 20 --no-pager; fail 'the node does not answer the management panel'; }
+PYTHONDONTWRITEBYTECODE=1 python3 -c 'import json,sys; sys.path.insert(0,"/usr/local/libexec/awg31"); import awg31nodes as n; raw=open("/tmp/node-says").read(); d=n.clean(json.loads(raw)); print({**d,"clients":len(d["clients"]),"events":len(d["events"])}); assert d["servers"][0]["running"] and any(c["name"]=="ci-client" and c["ip"] for c in d["clients"]) and d["events"] and len(d["node"])==24 and "PrivateKey" not in raw' || fail 'the answer of the node is not complete'
+PW="$panel_password" python3 -c 'import json,os; print(json.dumps({"enabled": False, "password": os.environ["PW"]}))' | "$MGR" node-access-set >/dev/null || fail 'the key cannot be revoked'
+[[ "$(node_ask "$node_token" 203.0.113.77)" == 404 && ! -e /etc/awg31-panel/node-access.json ]] || fail 'the node answers after the key was revoked'
+rm -f /tmp/node-*
+
 step '0.28: access schedule'
 # A window on another weekday (in UTC) is closed now: the sampler switches the client off, removing the schedule brings it back.
 other_day="$(python3 -c 'import datetime; print((datetime.datetime.now(datetime.timezone.utc).weekday()+3)%7)')"

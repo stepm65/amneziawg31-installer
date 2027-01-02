@@ -419,7 +419,14 @@ r = json.load(sys.stdin)
 print("Imported %d clients, owners created: %d" % (len(r["created"]), r.get("owners_created", 0)))
 for name, why in (r.get("skipped") or {}).items(): print("  skipped %s: %s" % (name, why))'
     ;;
-  doctor) bash /usr/local/libexec/awg31/scripts/kernel-check.sh; /usr/local/sbin/awg31mgr diagnostics ;;
+  doctor)
+    if [[ -f /etc/awg31-panel/role.json ]]; then             # 2.0: a management panel has no module and no VPN
+        for unit in awg31-panel awg31-helper awg31-nodes awg31-sampler.timer; do echo "$unit: $(systemctl is-active "$unit" 2>/dev/null || :)"; done
+        /usr/local/sbin/awg31mgr nodes </dev/null | python3 -c 'import json, sys
+for n in json.load(sys.stdin)["nodes"]: print("node", n["name"], "·", n["state"], n.get("error", ""))'
+        exit 0
+    fi
+    bash /usr/local/libexec/awg31/scripts/kernel-check.sh; /usr/local/sbin/awg31mgr diagnostics ;;
   # 1.1: the pinned AmneziaWG module instead of the loaded one (a few seconds without VPN; --check only looks).
   module-update) shift || true; exec bash /usr/local/libexec/awg31/scripts/module-update.sh "$@" ;;
 

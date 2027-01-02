@@ -43,6 +43,7 @@ for arg in "$@"; do
     esac
 done
 
+[[ ! -f /etc/awg31-panel/role.json ]] || { say "$(L 'Это панель управления: модуля AmneziaWG здесь нет' 'This is a management panel: there is no AmneziaWG module here')"; exit 0; }
 loaded="$(cat /sys/module/amneziawg/version 2>/dev/null || :)"
 running="$(uname -r)"
 if [[ "$mode" == check ]]; then

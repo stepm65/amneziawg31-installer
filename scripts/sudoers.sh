@@ -24,6 +24,7 @@ AWG31_SUDO_COMMANDS=(
   backup-remote-set backup-remote-test
   audit-search logging-status logging-set logs-read handshake-debug support-report
   guard-status dns-status dns-set dns-rule dns-list client-dns
+  node-access node-access-set node-status nodes node-preview node-add node-edit node-delete nodes-ask
   logs-view logs-text logs-storage logs-limits logs-clean logs-dns logs-forward-status logs-forward-set telegram-logs
 )
 
@@ -32,7 +33,7 @@ AWG31_SUDO_COMMANDS=(
 AWG31_BOT_SUDO_COMMANDS=(
   servers server-start server-stop server-restart
   list add download enable disable delete client-policy client-rekey client-invite invite-redeem probe rotate owners owner-device-add
-  diagnostics analytics insight logs-errors backup-create backup-list backup-export-encrypted audit audit-list
+  diagnostics analytics insight logs-errors backup-create backup-list backup-export-encrypted audit audit-list nodes
 )
 
 # shellcheck disable=SC2120  # the manager path is optional; tests pass another one

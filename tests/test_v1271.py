@@ -55,7 +55,7 @@ def test_installed_programs_find_their_parts(tmp_path):
     sbin.mkdir(); lib.mkdir(); (lib / 'ctl').mkdir(); (lib / 'ctl/former.py').write_text('x = 1')
     for _ in range(2):                                                                  # an update replaces the whole folder
         subprocess.run(['bash', str(ROOT / 'scripts/install-parts.sh'), str(ROOT / 'src')], check=True, env={'PATH': '/usr/sbin:/usr/bin:/bin', 'AWG31_PARTS_ROOT': str(lib)})
-    assert sorted(x.name for x in lib.iterdir()) == ['admin', 'ctl'] and not (lib / 'ctl/former.py').exists()
+    assert sorted(x.name for x in lib.iterdir()) == ['admin', 'awg31nodes.py', 'ctl'] and not (lib / 'ctl/former.py').exists()
     assert sorted(p.stem for p in (lib / 'ctl').glob('*.py')) == sorted(parts('ctl')) and oct((lib / 'ctl/routing.py').stat().st_mode)[-3:] == '644'
     for name in ('awg31ctl', 'awg31admin.py'):
         (sbin / name).write_text((ROOT / 'src' / name).read_text().replace('/usr/local/libexec/awg31', str(lib)))

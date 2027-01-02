@@ -4578,3 +4578,24 @@ const awgPace = (mbit) => mbit < .00005 ? 0 : mbit < 1 ? 1 : mbit < 5 ? 2 : mbit
     window.addEventListener('pageshow', () => svg.classList.remove('is-leaving'));
   }
 }
+
+// 2.0: the nodes. The page asks for itself again; an open menu, a chosen text or a field in use are left alone.
+(() => {
+  const part = document.querySelector('[data-nodes-live]');
+  if (!part) return;
+  setInterval(async () => {
+    if (document.hidden || part.contains(document.activeElement) || part.querySelector('details[open]') || String(getSelection())) return;
+    const clock = part.querySelector('[data-nodes-clock]');
+    try {
+      const answer = await fetch(location.href,{cache:'no-store'});
+      const next = answer.ok && !answer.redirected && new DOMParser().parseFromString(await answer.text(),'text/html');
+      const fresh = next && next.querySelector('[data-nodes-live]');
+      if (!fresh) throw new Error();
+      part.replaceChildren(...fresh.childNodes);
+      const menu = document.querySelector('.instance-nav-list'), other = next.querySelector('.instance-nav-list');
+      if (menu && other && !menu.contains(document.activeElement)) menu.replaceChildren(...other.childNodes);
+    } catch {
+      if (clock) { clock.classList.add('is-stale'); clock.textContent = clock.dataset.fail; }
+    }
+  }, Number(part.dataset.nodesLive) * 1000);
+})();

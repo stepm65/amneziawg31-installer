@@ -59,6 +59,7 @@ done
 for unit in awg31-panel.service awg31-sampler.service awg31-kernel-check.service awg31-backup.service; do
     systemctl stop "$unit" >/dev/null 2>&1 || :
 done
+systemctl disable --now awg31-nodes.service >/dev/null 2>&1 || :          # also after the sampler, which starts it again
 # 1.26: after the sampler, which starts it again while the settings say so.
 systemctl disable --now awg31-dns.service >/dev/null 2>&1 || :
 python3 /usr/local/sbin/awg31dns.py clear --all >/dev/null 2>&1 || :          # a server in strict mode keeps its rules until now
@@ -74,7 +75,8 @@ if [[ -f /etc/awg31-panel/firewall.json || -f /run/awg31-firewall-pending.json |
 fi
 rm -f /etc/systemd/system/awg31-firewall.service
 rm -f /run/awg31-port-health.json
-rm -f /etc/systemd/system/awg31-dns.service /etc/systemd/system/awg31-network.service /etc/systemd/system/awg31-panel.service /etc/systemd/system/awg31-sampler.service \
+rm -rf /var/lib/private/awg31-nodes /var/lib/awg31-nodes /etc/awg31-panel/nodes.json /etc/awg31-panel/node-access.json /etc/awg31-panel/role.json /var/lib/awg31-panel/nodes-told.json     # 2.0: keys of other servers do not outlive the software
+rm -f /etc/systemd/system/awg31-nodes.service /etc/systemd/system/awg31-dns.service /etc/systemd/system/awg31-network.service /etc/systemd/system/awg31-panel.service /etc/systemd/system/awg31-sampler.service \
       /etc/systemd/system/awg31-sampler.timer /etc/systemd/system/awg31-kernel-check.service \
       /etc/systemd/system/awg31-kernel-check.timer /etc/systemd/system/awg31-backup.service \
       /etc/systemd/system/awg31-backup.timer /etc/systemd/system/awg31-bot.service /etc/systemd/system/awg31-helper.service

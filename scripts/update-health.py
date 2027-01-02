@@ -28,7 +28,7 @@ CONF = ROOT / 'etc/amnezia/amneziawg'
 APP = ROOT / 'opt/awg31-panel'
 LIB = ROOT / 'usr/local/libexec/awg31'
 UNITS = ROOT / 'etc/systemd/system'
-SERVICES = ('awg31-panel.service', 'awg31-helper.service', 'awg31-bot.service', 'awg31-network.service',
+SERVICES = ('awg31-panel.service', 'awg31-helper.service', 'awg31-nodes.service', 'awg31-bot.service', 'awg31-network.service',
             'awg31-sampler.timer', 'awg31-kernel-check.timer', 'awg31-backup.timer', 'nginx.service')
 ORDER = ('vpn', 'clients', 'routes', 'rules', 'dns', 'panel', 'services', 'files')
 FITTED = ('awg31-panel.service', 'awg31-bot.service')                              # these get limits that fit the systemd of the server

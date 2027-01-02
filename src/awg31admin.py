@@ -47,7 +47,8 @@ VALID_AUDIT = {'login_success', 'login_failed', 'password_changed', 'client_adde
                'client_routes_updated', 'country_lists_failed',
                'config_shared', 'routing_template_changed', 'share_guard_changed', 'share_mark_changed', 'subscription_other_device', 'subscription_unbound',
                'routing_lists_refreshed', 'routing_services_changed', 'profile_undone', 'snapshot_keep_changed',
-               'dns_changed', 'dns_failed', 'dns_failed_strict', 'dns_back', 'cert_expiring', 'cert_renewed', 'client_dns_changed'}
+               'dns_changed', 'dns_failed', 'dns_failed_strict', 'dns_back', 'cert_expiring', 'cert_renewed', 'client_dns_changed',
+               'node_access_changed', 'node_added', 'node_changed', 'node_deleted', 'node_down', 'node_up'}
 ACCOUNT_RE=re.compile(r'^[a-z][a-z0-9_.-]{1,31}$')
 ROLES=('admin','viewer')
 MAX_ACCOUNTS=20
@@ -55,7 +56,7 @@ MAX_ACCOUNTS=20
 
 # 1.27.1: the rest lives in admin/*.py. The parts run here, in this namespace and in this order, exactly as if they
 # were written below. Installed they are in /usr/local/libexec/awg31/admin; Python keeps them compiled next to them.
-PARTS = ('host', 'base', 'accounts', 'confirm', 'telegram', 'encryption', 'remote', 'verify', 'metrics', 'copies', 'log_settings', 'logs', 'updates', 'guard', 'allow', 'owners', 'groups', 'imports', 'geo')
+PARTS = ('host', 'base', 'accounts', 'confirm', 'telegram', 'encryption', 'remote', 'verify', 'metrics', 'copies', 'log_settings', 'logs', 'updates', 'guard', 'allow', 'owners', 'groups', 'imports', 'geo', 'nodes')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('admin') / f'{_part}.py'
     if not _path.is_file(): _path = Path('/usr/local/libexec/awg31/admin') / f'{_part}.py'

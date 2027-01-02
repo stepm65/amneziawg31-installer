@@ -30,6 +30,12 @@ def finder_items(request):
     def named(key, note, url, *words):
         """A thing of the panel itself: found by its name and words in both languages."""
         add(t(key), note, url, *(TEXT[code].get(k, '') for code in TEXT for k in (key, *words)))
+    if is_manager():
+        manager_finder(request, add, named)
+        for _, group, _, parts in MAINT_GROUPS:
+            for key, label in parts:
+                if (admin or key in VIEWER_TABS) and key not in MANAGER_HIDDEN_TABS: named(label, f'{t("nav_maintenance_short")} · {t(group)}', f'/maintenance?tab={key}#part-{key}', FINDER_MAINT.get(key, ''))
+        return found
     named('nav_overview', '', '/', 'fd_w_load')
     named('home_tree', t('nav_overview'), '/?view=network')
     named('all_servers', '', '/servers')

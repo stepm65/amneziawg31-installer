@@ -23,6 +23,9 @@ jobs:
           # An installation many releases old is updated straight to this one, then every check runs on it.
           - name: from-v0.32.0
             from: v0.32.0
+          # 2.0: a management panel, without a VPN.
+          - name: manager
+            from: ''
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4
@@ -37,7 +40,11 @@ jobs:
         run: |
           sudo apt-get install -y -qq openssh-server
           sudo systemctl start ssh
+      - name: Install, exercise and purge a management panel
+        if: matrix.name == 'manager'
+        run: sudo env CI=true bash tests/smoke/check_manager.sh
       - name: Install, exercise and purge
+        if: matrix.name != 'manager'
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: sudo env CI=true GITHUB_TOKEN="$GITHUB_TOKEN" AWG31_SMOKE_FROM="${{ matrix.from }}" AWG31_SMOKE_ROLLBACK=no bash tests/smoke/check_install.sh

@@ -1,0 +1,42 @@
+[Unit]
+Description=AmneziaWG 3.1 Console: asks the nodes of this management panel how they are
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/awg31-panel/nodes.json
+
+[Service]
+Type=simple
+# A user that exists only while the service runs; the list of nodes is handed over by systemd.
+DynamicUser=yes
+LoadCredential=nodes:/etc/awg31-panel/nodes.json
+StateDirectory=awg31-nodes
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/awg31/awg31nodes.py serve
+Restart=always
+RestartSec=10
+UMask=0077
+NoNewPrivileges=true
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+ProtectHostname=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+RestrictNamespaces=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryMax=300M
+
+[Install]
+WantedBy=multi-user.target

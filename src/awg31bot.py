@@ -57,7 +57,7 @@ EVENTS = {
     'server_state': 'server', 'module': 'server', 'kernel': 'server', 'panel': 'server',
     'client_auto': 'clients', 'client_expiring': 'clients', 'client_quota': 'clients',
     'login': 'security', 'login_failed': 'security', 'password': 'security', 'owner_export': 'security',
-    'totp_recovery': 'security', 'invite': 'clients', 'owner_limit': 'clients', 'shared': 'clients', 'update': 'server', 'rotation': 'server', 'blocking': 'server', 'dns': 'server', 'cert': 'server',
+    'totp_recovery': 'security', 'invite': 'clients', 'owner_limit': 'clients', 'shared': 'clients', 'update': 'server', 'rotation': 'server', 'blocking': 'server', 'dns': 'server', 'cert': 'server', 'node': 'server',
     'backup_created': 'backups', 'backup_failed': 'backups', 'upload_failed': 'backups', 'verify_failed': 'backups',
     'cpu': 'system', 'memory': 'system', 'disk': 'system',
     'allow_missing': 'ports', 'udp_diff': 'ports', 'fw_undo': 'ports',
@@ -310,6 +310,12 @@ TEXT = {
         'n_dns_failed_strict': '🛑 DNS-фильтр не работает: {target}. Включён строгий режим, поэтому у клиентов этих серверов сайты сейчас не открываются. Подробности в панели: сервер → DNS. Пустить клиентов к их обычному DNS: <code>sudo awg31 dns strict-off awg0</code> (укажите свой сервер).',
         'n_cert_late': '🔒 Сертификат панели {host} не продлился вовремя, осталось дней: {days}. Проверьте на сервере: <code>sudo certbot renew --dry-run</code>. Для собственного сертификата замените файл или запустите <code>sudo awg31 nginx</code>.',
         'n_cert_expired': '🔒 Сертификат панели {host} истёк: браузер будет предупреждать, ссылки подписок могут не работать. Проверьте на сервере: <code>sudo certbot renew</code> или <code>sudo awg31 nginx</code>.',
+        'n_node_down': '🔴 <b>{name}</b>: узел не на связи.\nПричина: {why}.',
+        'n_node_up': '🟢 <b>{name}</b>: узел снова на связи, не было {n} мин.',
+        'nd_title': '<b>Узлы</b>: на связи {up} из {all}', 'nd_people': 'Клиенты онлайн: {on} из {all}', 'nd_none': 'Узлов пока нет. Добавьте их в панели управления.',
+        'nd_row': '{icon} <b>{name}</b> · онлайн {on} из {all}{note}', 'nd_gone': '{icon} <b>{name}</b> · {note}', 'nd_stopped': 'остановлен {names}', 'nd_disk': 'диск {n} %', 'nd_paused': 'на паузе', 'nd_wait': 'ждём ответа',
+        'nd_hint': 'Отправьте имя клиента, и бот покажет, на каком узле он сейчас.', 'nd_nobody': 'Клиентов с таким именем нет.', 'nd_found_on': '🟢 <b>{name}</b> · {where}', 'nd_found_off': '⚪️ <b>{name}</b> · не в сети, был {when}',
+        'nd_found_never': '⚪️ <b>{name}</b> · ещё не подключался', 'nd_more': '…и ещё {n}',
         'n_cert_renewed': '✅ Сертификат панели {host} продлён, осталось дней: {days}.',
         'n_dns_back': '✅ Блокировка рекламы через DNS снова работает: {target}.',
         'n_shared': ('👥 Похоже, одним конфигом <b>{name}</b> пользуются несколько устройств: за 15 минут адрес '
@@ -501,6 +507,12 @@ TEXT = {
         'n_dns_failed_strict': '🛑 The DNS filter does not work: {target}. Strict mode is on, so sites do not open for the clients of these servers now. Details in the panel: server → DNS. To let the clients use their usual DNS: <code>sudo awg31 dns strict-off awg0</code> (name your server).',
         'n_cert_late': '🔒 The certificate of the panel {host} was not renewed in time, days left: {days}. Check on the server: <code>sudo certbot renew --dry-run</code>. For a certificate of your own replace the file or run <code>sudo awg31 nginx</code>.',
         'n_cert_expired': '🔒 The certificate of the panel {host} has expired: browsers will warn, and subscription links may not work. Check on the server: <code>sudo certbot renew</code> or <code>sudo awg31 nginx</code>.',
+        'n_node_down': '🔴 <b>{name}</b>: the node is gone.\nReason: {why}.',
+        'n_node_up': '🟢 <b>{name}</b>: the node is back after {n} min.',
+        'nd_title': '<b>Nodes</b>: {up} of {all} connected', 'nd_people': 'Clients online: {on} of {all}', 'nd_none': 'No nodes yet. Add them in the management panel.',
+        'nd_row': '{icon} <b>{name}</b> · {on} of {all} online{note}', 'nd_gone': '{icon} <b>{name}</b> · {note}', 'nd_stopped': 'stopped: {names}', 'nd_disk': 'disk {n}%', 'nd_paused': 'paused', 'nd_wait': 'waiting for an answer',
+        'nd_hint': 'Send the name of a client to see which node it is on now.', 'nd_nobody': 'No client with this name.', 'nd_found_on': '🟢 <b>{name}</b> · {where}', 'nd_found_off': '⚪️ <b>{name}</b> · offline, last seen {when}',
+        'nd_found_never': '⚪️ <b>{name}</b> · never connected', 'nd_more': '…and {n} more',
         'n_cert_renewed': '✅ The certificate of the panel {host} is renewed, days left: {days}.',
         'n_dns_back': '✅ Blocking ads through DNS works again: {target}.',
         'n_shared': ('👥 The configuration <b>{name}</b> seems to be used on several devices: within 15 minutes its address '
@@ -684,6 +696,7 @@ class Bot:
         self.ctl = controller
         self.state_path = Path(state_path)
         self.clock = clock
+        self.manager = None          # 2.0: asked once
         self.pending = {}            # admin id -> (kind, iface, name, deadline)
         self.own_actions = {}        # things the bot did itself: no notification about them
         self.state = self._load_state()
@@ -766,8 +779,77 @@ class Bot:
             raise BotError(TEXT[self.config['lang']]['no_servers'])
         return servers[0]['interface']
 
+    # ------------------------------------------------------------ 2.0: on a management panel
+    NODE_WHY = {'name': ('домен не найден', 'the domain is not found'), 'timeout': ('не отвечает', 'no answer'), 'refused': ('порт закрыт', 'the port is closed'),
+                'network': ('сервер недоступен', 'the server cannot be reached'), 'certificate': ('сертификат недействителен', 'the certificate is not valid'),
+                'tls': ('ошибка защищённого соединения', 'the secure connection failed'), 'key': ('ключ не принят', 'the key is refused'), 'denied': ('узел не пускает с этого адреса', 'the node refuses this address'),
+                'off': ('доступ на узле отключён', 'access is off on the node')}
+
+    def managing(self):
+        """A management panel has nodes instead of servers of its own; the role is given at the installation."""
+        if self.manager is None:
+            try: self.ctl('nodes', {})
+            except BotError as exc:
+                if 'not a management panel' in str(exc): self.manager = False
+                return False
+            self.manager = True
+        return self.manager
+
+    def node_why(self, word):
+        return self.NODE_WHY.get(word, ('ошибка', 'an error'))[self.config.get('lang', 'ru') == 'en']
+
+    def node_people(self, nodes):
+        """{name: [(client, node, online)]}: the same name on several nodes is one client."""
+        found = {}
+        for n in nodes:
+            data = n.get('data') or {}
+            for c in data.get('clients', []):
+                on = n['state'] == 'ok' and c['enabled'] and c['handshake'] and data['at'] - c['handshake'] <= 180
+                found.setdefault(c['name'].casefold(), []).append((c, n, bool(on)))
+        return found
+
+    def screen_nodes(self):
+        nodes = [n for n in self.ctl('nodes', {}).get('nodes', [])]
+        buttons = [[(self.t('b_refresh'), 'm'), (self.t('b_backup'), 'bk')]]
+        if not nodes: return self.t('nd_none'), buttons
+        rows, watched = [], [n for n in nodes if n['state'] != 'off']
+        for n in sorted(nodes, key=lambda n: ({'down': 0}.get(n['state'], 1), n['name'].casefold())):
+            data = n.get('data')
+            if n['state'] != 'ok' or not data:
+                rows.append(self.t('nd_gone', icon={'down': '🔴', 'off': '⏸'}.get(n['state'], '⚪️'), name=n['name'],
+                                   note=self.node_why(n.get('error')) if n['state'] == 'down' else self.t('nd_paused' if n['state'] == 'off' else 'nd_wait')))
+                continue
+            notes = []
+            stopped = [s['interface'] for s in data['servers'] if not s['running']]
+            if stopped: notes.append(self.t('nd_stopped', names=', '.join(stopped)))
+            if (data['host'].get('disk') or 0) >= 90: notes.append(self.t('nd_disk', n=round(data['host']['disk'])))
+            rows.append(self.t('nd_row', icon='🟡' if notes else '🟢', name=n['name'], on=sum(s['online'] for s in data['servers']), all=sum(s['clients'] for s in data['servers']),
+                               note=' · ' + '; '.join(html.unescape(x) for x in notes) if notes else ''))
+        people = self.node_people(watched)
+        head = [self.t('nd_title', up=sum(n['state'] == 'ok' for n in watched), all=len(watched)), self.t('nd_people', on=sum(any(x[2] for x in v) for v in people.values()), all=len(people))]
+        return '\n'.join([*head, '', *rows, '', self.t('nd_hint')]), buttons
+
+    def screen_find(self, text):
+        """Where is this client now?"""
+        found = [v for k, v in sorted(self.node_people(self.ctl('nodes', {}).get('nodes', [])).items()) if text.casefold() in k]
+        lines = []
+        for rows in found[:10]:
+            on = [f'{n["name"]} · {c["interface"]}' for c, n, here in rows if here]; name = rows[0][0]['name']
+            last = max(c['handshake'] for c, _, _ in rows)
+            lines.append(self.t('nd_found_on', name=name, where=', '.join(on)) if on else self.t('nd_found_off', name=name, when=bot_when(datetime.fromtimestamp(last, timezone.utc).isoformat(), self.config.get('lang', 'ru')))
+                         if last else self.t('nd_found_never', name=name))
+        if len(found) > 10: lines.append(self.t('nd_more', n=len(found) - 10))
+        return '\n'.join(lines) or self.t('nd_nobody'), [[(self.t('b_menu'), 'm')]]
+
+    def manager_text(self, chat, text):
+        command = text.split()[0].split('@')[0].lower()
+        if command == '/backup': self.show(chat, *self.screen_backup())
+        elif text.startswith('/'): self.show(chat, *self.screen_nodes())
+        else: self.show(chat, *self.screen_find(text.strip()[:64]))
+
     # ------------------------------------------------------------ screens
     def screen_menu(self):
+        if self.managing(): return self.screen_nodes()
         return self.t('menu'), [[(self.t('b_servers'), 's'), (self.t('b_clients'), 'cl')],
                                 [(self.t('b_status'), 'st'), (self.t('b_backup'), 'bk')],
                                 [(self.t('b_broadcast'), 'bc'), (self.t('b_help'), 'h')]]
@@ -1466,6 +1548,9 @@ class Bot:
                 pass
 
     def on_text(self, chat, admin, text):
+        if self.managing():
+            self.manager_text(chat, text)
+            return
         if text.startswith('/'):
             self.pending.pop(admin, None)
             command = text.split()[0].split('@')[0].lower()
@@ -1540,6 +1625,7 @@ class Bot:
         kind = parts[0]
         if self.viewing and kind not in READ_KINDS:
             raise BotError(self.plain('read_only'))
+        if self.managing() and kind not in ('m', 'bk', 'bky'): kind = 'm'
         if kind in ('ra', 'rj') and len(parts) == 2 and re.fullmatch(r'[1-9][0-9]{2,14}', parts[1]):
             self.answer_request(chat, admin, int(parts[1]), kind == 'ra', message_id)
             return
@@ -2061,6 +2147,9 @@ class Bot:
                     self.notify(self.t('n_checked_bad', target=html.escape(way), what=what or '?') + self.insight_link('/maintenance?tab=update#update-health', self.t('n_release_open')))
             elif event in ('server_silent', 'server_back') and self.on('blocking'):
                 self.notify(self.t('n_silent' if event == 'server_silent' else 'n_back', target=html.escape(target)))
+            elif event in ('node_down', 'node_up') and self.on('node'):
+                name, _, rest = target.rpartition(': ')
+                self.notify(self.t('n_node_down', name=name, why=self.node_why(rest)) if event == 'node_down' else self.t('n_node_up', name=name, n=rest.split(' ')[0]))
             elif event in ('cert_expiring', 'cert_renewed') and self.on('cert'):
                 host, _, left = target.partition(': ')
                 days = re.match(r'([0-9]+) days', left)
@@ -2494,6 +2583,9 @@ class Bot:
     def maybe_digest(self, servers, snapshot):
         """The summary on the crontab schedule set in the panel (server local time)."""
         if not self.schedule_due('digest_minute', self.config.get('digest', 'off')):
+            return
+        if self.managing():
+            self.notify(self.screen_nodes()[0])
             return
         now = self.clock()
         since = self.state.get('digest_at')

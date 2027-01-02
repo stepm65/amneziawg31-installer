@@ -16,4 +16,5 @@ for name in ctl admin; do
     rm -rf -- "$TO/$name.old"
     python3 -m compileall -q "$TO/$name" >/dev/null || :          # kept compiled: the controller starts three times faster
 done
-if command -v restorecon >/dev/null 2>&1; then restorecon -R "$TO/ctl" "$TO/admin" 2>/dev/null || :; fi
+install -m 755 "$SRC/awg31nodes.py" "$TO/awg31nodes.py"               # 2.0: awg31-nodes.service of a management panel
+if command -v restorecon >/dev/null 2>&1; then restorecon -R "$TO/ctl" "$TO/admin" "$TO/awg31nodes.py" 2>/dev/null || :; fi

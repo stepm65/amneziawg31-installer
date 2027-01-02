@@ -119,8 +119,11 @@ else
 fi
 port="$(systemctl cat awg31-panel.service | sed -nE 's/.*--port ([0-9]+).*/\1/p' | tail -n1)"
 [[ "$port" =~ ^[0-9]+$ ]] || die 'Cannot detect localhost panel port'
-say 'Kernel network settings for VPN routing (/etc/sysctl.d/96-awg31-network.conf)'
-awg31_network_sysctl
+manager=0; if [[ -f /etc/awg31-panel/role.json ]]; then manager=1; fi            # 2.0: a management panel has no VPN
+if ((!manager)); then
+    say 'Kernel network settings for VPN routing (/etc/sysctl.d/96-awg31-network.conf)'
+    awg31_network_sysctl
+fi
 say 'Updating the control helper'
 awg31_install_helper "$DIR" || say 'WARNING: the control helper did not start; the panel keeps working through sudo'
 awg31_start_limited awg31-panel.service awg31_wait_panel "$port" || die 'Panel failed to start after the update'
@@ -167,13 +170,19 @@ install -o root -g root -m 755 "$DIR/scripts/kernel-check.sh" /usr/local/libexec
 install -o root -g root -m 755 "$DIR/scripts/module-update.sh" "$DIR/scripts/kmod-source.sh" /usr/local/libexec/awg31/scripts/
 install -o root -g root -m 644 "$DIR/scripts/module-pins.sh" /usr/local/libexec/awg31/scripts/module-pins.sh
 install -o root -g root -m 755 "$DIR/scripts/kmod-compat.py" "$DIR/scripts/module-preflight.py" /usr/local/libexec/awg31/scripts/
-for unit in awg31-dns.service awg31-network.service awg31-sampler.service awg31-sampler.timer awg31-kernel-check.service awg31-kernel-check.timer awg31-backup.service; do
+for unit in awg31-nodes.service awg31-dns.service awg31-network.service awg31-sampler.service awg31-sampler.timer awg31-kernel-check.service awg31-kernel-check.timer awg31-backup.service; do
     install -o root -g root -m 644 "$DIR/scripts/$unit" "/etc/systemd/system/$unit"
 done
 systemctl daemon-reload
-systemctl enable --now awg31-sampler.timer awg31-kernel-check.timer
-systemctl enable awg31-network.service
-systemctl restart awg31-network.service
+systemctl enable --now awg31-sampler.timer
+if ((manager)); then
+    systemctl enable awg31-nodes.service >/dev/null 2>&1 || :
+    systemctl restart awg31-nodes.service || say 'WARNING: awg31-nodes.service did not restart'
+else
+    systemctl enable --now awg31-kernel-check.timer
+    systemctl enable awg31-network.service
+    systemctl restart awg31-network.service
+fi
 # 1.26: the DNS of the clients, only where it is in use; the clients are on their usual DNS for that second.
 if systemctl is-enabled --quiet awg31-dns.service 2>/dev/null; then systemctl restart awg31-dns.service || say 'WARNING: awg31-dns.service did not restart'; fi
 say "Upgrade completed. Backup: $backup"

@@ -129,6 +129,12 @@ declare -A T_ru=(
   [s_user]='Пользователь и пароль панели' [s_panel]='Запуск веб-панели' [s_timers]='Службы и расписания'
   [s_nginx]='Nginx и HTTPS' [s_telegram]='Telegram-бот' [s_firewall]='Файрвол' [s_done]='Готово'
   [sb_visible]='Secure Boot включён: сборка модуля идёт без полосы прогресса — утилита mokutil может попросить придумать пароль для регистрации ключа.'
+  [role_title]='Что устанавливаем' [role_text]='VPN-сервер — обычная установка. Панель управления — отдельный сервер без VPN, который показывает состояние ваших VPN-серверов на одном экране.'
+  [role_server]='VPN-сервер (AmneziaWG и его панель)' [role_manager]='Панель управления несколькими серверами, без VPN'
+  [sum_role]='Панель управления узлами, без VPN' [sum_c_pkgs_manager]='пакеты: Python, curl, gnupg, sudo' [sum_c_services_manager]='службы awg31-panel, awg31-helper, awg31-nodes и таймер проверок'
+  [q_firewall_manager]='Включён %s. Открыть в нём порты HTTPS? [Y/n]'
+  [fin_manager]='Панель управления узлами: модуль ядра и VPN не установлены'
+  [fin_nodes]='Дальше: на каждом VPN-сервере версии 2.0 откройте «Обслуживание → Доступ → Панель управления», создайте ключ и добавьте его здесь. В ключе указывается постоянный IP-адрес этого сервера.'
   [fin_title]='Установка завершена'
   [fin_panel]='Панель: http://127.0.0.1:%s — открывается только с самого сервера' [fin_tunnel]='С вашего компьютера: ssh -L %s:127.0.0.1:%s root@%s, затем http://localhost:%s'
   [fin_https]='HTTPS: https://%s:%s' [fin_login]='Вход: %s'
@@ -290,6 +296,12 @@ declare -A T_en=(
   [s_user]='Panel user and password' [s_panel]='Starting the web panel' [s_timers]='Services and schedules'
   [s_nginx]='Nginx and HTTPS' [s_telegram]='Telegram bot' [s_firewall]='Firewall' [s_done]='Done'
   [sb_visible]='Secure Boot is on: the module build runs without the progress bar, as mokutil may ask you to make up a password for the key enrolment.'
+  [role_title]='What to install' [role_text]='A VPN server is the usual installation. A management panel is a separate server without a VPN that shows the state of your VPN servers on one screen.'
+  [role_server]='VPN server (AmneziaWG and its panel)' [role_manager]='Management panel for several servers, no VPN'
+  [sum_role]='Management panel for nodes, no VPN' [sum_c_pkgs_manager]='packages: Python, curl, gnupg, sudo' [sum_c_services_manager]='services awg31-panel, awg31-helper, awg31-nodes and the check timer'
+  [q_firewall_manager]='%s is active. Open the HTTPS ports in it? [Y/n]'
+  [fin_manager]='Management panel for nodes: no kernel module and no VPN were installed'
+  [fin_nodes]='Next: on every VPN server of version 2.0 open Maintenance → Access → Management panel, make a key and add it here. The key names the permanent IP address of this server.'
   [fin_title]='Installation finished'
   [fin_panel]='Panel: http://127.0.0.1:%s (from the server itself only)' [fin_tunnel]='From your computer: ssh -L %s:127.0.0.1:%s root@%s, then http://localhost:%s'
   [fin_https]='HTTPS: https://%s:%s' [fin_login]='Sign-in: %s'
@@ -357,13 +369,15 @@ wiz_syscheck() {
     wiz_check ok "$(ui_f chk_os "${AWG31_OS_PRETTY:-${AWG31_DISTRO:-Linux} ${AWG31_OS_VERSION:-}}")"
     wiz_check ok "$(ui_f chk_arch "$(uname -m)")"
     kernel="$(uname -r)"
-    if [[ "$(cat /sys/module/amneziawg/version 2>/dev/null || :)" == 3.1.* ]] ||
+    if [[ "${WIZ_ROLE:-server}" == manager ]]; then built=1
+    elif [[ "$(cat /sys/module/amneziawg/version 2>/dev/null || :)" == 3.1.* ]] ||
        dkms status -m amneziawg -v 1.0.0 2>/dev/null | grep -F "$kernel" | grep installed >/dev/null; then
         built=1; wiz_check ok "$(ui_f chk_kernel_built "$kernel")"
     elif [[ -d "/lib/modules/$kernel/build" ]]; then wiz_check ok "$(ui_f chk_kernel_headers "$kernel")"
     else wiz_check ok "$(ui_f chk_kernel_noheaders "$kernel")"; fi
     WIZ_MODULE_BUILT=$built
-    case "$(awg31_secure_boot 2>/dev/null || echo unknown)" in
+    case "$([[ "${WIZ_ROLE:-server}" == manager ]] && echo none || awg31_secure_boot 2>/dev/null || echo unknown)" in
+        none) WIZ_SECURE_BOOT=none ;;
         enabled) WIZ_SECURE_BOOT=enabled; wiz_check warn "$(ui_t chk_sb_on)" ;;
         disabled) WIZ_SECURE_BOOT=disabled; wiz_check ok "$(ui_t chk_sb_off)" ;;
         *) WIZ_SECURE_BOOT=unknown; wiz_check ok "$(ui_t chk_sb_unknown)" ;;
@@ -373,14 +387,14 @@ wiz_syscheck() {
     disk="$(df -Pk / 2>/dev/null | awk 'NR==2 {printf "%.1f", $4/1048576}')"
     if awk -v d="${disk:-0}" 'BEGIN {exit !(d >= 1)}'; then wiz_check ok "$(ui_f chk_disk "$disk")"
     else wiz_check fail "$(ui_f chk_disk_low "${disk:-0}")"; fi
-    if [[ "$built" == 0 ]] || ! command -v awg >/dev/null 2>&1; then
+    if [[ "${WIZ_ROLE:-server}" != manager ]] && { [[ "$built" == 0 ]] || ! command -v awg >/dev/null 2>&1; }; then
         if wiz_reachable https://github.com; then wiz_check ok "$(ui_t chk_github)"; else wiz_check fail "$(ui_t chk_github_fail)"; fi
     fi
     if [[ -z "${DEFAULT_UPLINK:-}" ]]; then wiz_check warn "$(ui_t chk_route_none)"
     elif [[ -z "${DEFAULT_IP:-}" ]]; then wiz_check warn "$(ui_t chk_ip_none)"
     else
         addr="$(ip -4 -o addr show dev "$DEFAULT_UPLINK" scope global 2>/dev/null | awk 'NR==1 {split($4,a,"/"); print a[1]}')"
-        if [[ -n "$addr" && "$addr" != "$DEFAULT_IP" ]] && wiz_private "$addr"; then
+        if [[ "${WIZ_ROLE:-server}" != manager && -n "$addr" && "$addr" != "$DEFAULT_IP" ]] && wiz_private "$addr"; then
             wiz_check warn "$(ui_f chk_ip_nat "$DEFAULT_IP" "$DEFAULT_UPLINK" "$addr")"
         else
             wiz_check ok "$(ui_f chk_ip "$DEFAULT_IP" "$DEFAULT_UPLINK")"
@@ -471,7 +485,8 @@ ui_allow_view() {
 # The ports the wizard opens in the active host firewall.
 wiz_fw_ports() {
     local ports="UDP $PORT"
-    if [[ "$NGINX_MODE" != none ]]; then ports+=", TCP $NGINX_HTTPS_PORT"; fi
+    if [[ "${WIZ_ROLE:-server}" == manager ]]; then ports="TCP $NGINX_HTTPS_PORT"
+    elif [[ "$NGINX_MODE" != none ]]; then ports+=", TCP $NGINX_HTTPS_PORT"; fi
     if [[ "$NGINX_MODE" == letsencrypt && "$NGINX_HTTPS_PORT" != 80 ]]; then ports+=", TCP 80"; fi
     printf '%s' "$ports"
 }
@@ -510,15 +525,19 @@ wiz_summary_text() {
         printf '\n\n'
     fi
     printf '%s\n' "$(ui_t sum_settings)"
-    printf '  • %s\n' "$(ui_f sum_vpn "$PORT" "$SUBNET")" "$(ui_f sum_addr "$addr")" "$(ui_f sum_dns "$DNS")" \
-        "$(ui_f sum_mode "$([[ "$MODE" == full ]] && ui_t mode_full_short || ui_t mode_split_short)" "$UPLINK" "$MTU")" \
-        "$(ui_f sum_panel "$PANEL_PORT" "$ADMIN_NAME" "$pass")" "$(ui_f sum_https "$https")" \
-        "$(ui_f sum_client "${FIRST_CLIENT:-$(ui_t v_none)}")" \
+    if [[ "${WIZ_ROLE:-server}" == manager ]]; then printf '  • %s\n' "$(ui_t sum_role)"
+    else
+        printf '  • %s\n' "$(ui_f sum_vpn "$PORT" "$SUBNET")" "$(ui_f sum_addr "$addr")" "$(ui_f sum_dns "$DNS")" \
+            "$(ui_f sum_mode "$([[ "$MODE" == full ]] && ui_t mode_full_short || ui_t mode_split_short)" "$UPLINK" "$MTU")" \
+            "$(ui_f sum_client "${FIRST_CLIENT:-$(ui_t v_none)}")"
+    fi
+    printf '  • %s\n' "$(ui_f sum_panel "$PANEL_PORT" "$ADMIN_NAME" "$pass")" "$(ui_f sum_https "$https")" \
         "$(ui_f sum_tg "$([[ -n "${WIZ_TG_TOKEN:-}" ]] && ui_f v_tg "$WIZ_TG_NAME" "${WIZ_TG_ADMINS//,/, }" || ui_t v_none)")" \
         "$(ui_f sum_backup "$([[ "${WIZ_BACKUP_ENC:-no}" == yes ]] && ui_t v_backup_on || ui_t v_backup_off)")"
     printf '\n%s\n' "$(ui_t sum_changes)"
-    printf '  • %s\n' "$(ui_t sum_c_pkgs)" "$([[ "${WIZ_MODULE_BUILT:-0}" == 1 ]] && ui_t sum_c_module_ready || ui_t sum_c_module)" \
-        "$(ui_t sum_c_services)" "$(ui_t sum_c_sysctl)"
+    if [[ "${WIZ_ROLE:-server}" == manager ]]; then printf '  • %s\n' "$(ui_t sum_c_pkgs_manager)" "$(ui_t sum_c_services_manager)"
+    else printf '  • %s\n' "$(ui_t sum_c_pkgs)" "$([[ "${WIZ_MODULE_BUILT:-0}" == 1 ]] && ui_t sum_c_module_ready || ui_t sum_c_module)" \
+        "$(ui_t sum_c_services)" "$(ui_t sum_c_sysctl)"; fi
     if [[ -n "${WIZ_FIREWALL:-}" && "${AWG31_OPEN_FIREWALL:-yes}" != no ]]; then printf '  • %s\n' "$(ui_f sum_c_fw "$(wiz_fw_ports)" "$WIZ_FIREWALL")"; fi
     if [[ "$NGINX_MODE" != none ]]; then printf '  • %s\n' "$(ui_f sum_c_nginx "$NGINX_HTTPS_PORT")"; fi
     if [[ "$NGINX_MODE" == letsencrypt ]]; then printf '  • %s\n' "$(ui_f sum_c_le "$NGINX_HOST")"; fi
@@ -537,6 +556,7 @@ wiz_answers_text() {
 # AmneziaWG 3.1 Console — answers of the setup wizard ($(date -u '+%Y-%m-%d %H:%M UTC'))
 # The same installation without questions: bash install.sh --answers FILE  (try first: --dry-run)
 # No password and no bot token here: a password is generated (or AWG31_PASSWORD_FILE), the bot token is yours to add.
+AWG31_ROLE=$(wiz_q "${WIZ_ROLE:-server}")
 AWG31_LANG=$(wiz_q "$WIZ_LANG")
 AWG31_SUBNET=$(wiz_q "$SUBNET")
 AWG31_PORT=$(wiz_q "$PORT")
@@ -573,7 +593,7 @@ EOF
 # The interrupted-installation state: every answer (the password and the token too), root only,
 # deleted when the installation finishes. RESUME_DIR/done lists the steps that must not run twice.
 RESUME_DIR="${AWG31_RESUME_DIR:-/var/lib/awg31-install}"
-WIZ_RESUME_VARS=(WIZ_LANG SUBNET PORT MTU ENDPOINT ENDPOINT_DOMAIN DNS MODE UPLINK PANEL_PORT FIRST_CLIENT ADMIN_NAME
+WIZ_RESUME_VARS=(WIZ_ROLE WIZ_LANG SUBNET PORT MTU ENDPOINT ENDPOINT_DOMAIN DNS MODE UPLINK PANEL_PORT FIRST_CLIENT ADMIN_NAME
                  NGINX_MODE NGINX_HOST NGINX_HTTPS_PORT NGINX_CERT NGINX_KEY NGINX_ALLOW NGINX_SELINUX_ACK
                  AWG31_OPEN_FIREWALL WIZ_PUBLIC_SUBS WIZ_PASSWORD WIZ_TG_TOKEN WIZ_TG_ADMINS WIZ_TG_NAME WIZ_BACKUP_ENC)
 wiz_resume_save() {
@@ -619,6 +639,11 @@ ui_language() {
     WIZ_LANG="$choice"
 }
 
+# A VPN server or a management panel (2.0).
+ui_role() {
+    WIZ_ROLE="$(wt --title "$(ui_t role_title)" --notags --menu "$(ui_t role_text)" 14 76 2 server "$(ui_t role_server)" manager "$(ui_t role_manager)")" || exit 1
+}
+
 # The check: what the wizard found. ✗ stops here.
 ui_syscheck() {
     local text
@@ -656,7 +681,7 @@ ui_address() {
 }
 
 ui_quick() {
-    ui_address
+    [[ "${WIZ_ROLE:-server}" == manager ]] || ui_address
     ui_password_screen
     ui_https_screen
 }
@@ -817,8 +842,8 @@ ui_group_items() {
                    printf '%s\n' allow "$(wiz_allow_label) · $(ui_t allow_view) →"
                fi
                printf '%s\n' panel "$(ui_t panel_local): 127.0.0.1:$PANEL_PORT" ;;
-        extra) printf '%s\n' client "$(ui_t i_client): ${FIRST_CLIENT:-$(ui_t v_none)}" \
-                              telegram "$(ui_t i_telegram): $([[ -n "${WIZ_TG_TOKEN:-}" ]] && echo "@$WIZ_TG_NAME" || ui_t v_none)" \
+        extra) [[ "${WIZ_ROLE:-server}" == manager ]] || printf '%s\n' client "$(ui_t i_client): ${FIRST_CLIENT:-$(ui_t v_none)}"
+               printf '%s\n' telegram "$(ui_t i_telegram): $([[ -n "${WIZ_TG_TOKEN:-}" ]] && echo "@$WIZ_TG_NAME" || ui_t v_none)" \
                               backup "$(ui_t i_backup): $([[ "${WIZ_BACKUP_ENC:-no}" == yes ]] && ui_t v_yes || ui_t v_no)"
                if [[ -n "$WIZ_FIREWALL" ]]; then
                    printf '%s\n' firewall "$(ui_f i_firewall "$WIZ_FIREWALL"): $([[ "$AWG31_OPEN_FIREWALL" == no ]] && ui_t v_no || ui_t v_yes)"
@@ -848,9 +873,10 @@ ui_configure() {
     local choice items https
     while :; do
         https="$(wiz_https_label)"
-        items=(connect "$(ui_t g_connect): ${ENDPOINT_DOMAIN:-$ENDPOINT} · UDP $PORT"
-               network "$(ui_t g_network): $SUBNET · $([[ "$MODE" == full ]] && ui_t mode_full_short || ui_t mode_split_short)"
-               panel "$(ui_t g_panel): $ADMIN_NAME · HTTPS $https"
+        items=()
+        [[ "${WIZ_ROLE:-server}" == manager ]] || items=(connect "$(ui_t g_connect): ${ENDPOINT_DOMAIN:-$ENDPOINT} · UDP $PORT"
+               network "$(ui_t g_network): $SUBNET · $([[ "$MODE" == full ]] && ui_t mode_full_short || ui_t mode_split_short)")
+        items+=(panel "$(ui_t g_panel): $ADMIN_NAME · HTTPS $https"
                extra "$(ui_t g_extra): $(ui_t i_client) ${FIRST_CLIENT:-$(ui_t v_none)}$([[ -z "${WIZ_TG_TOKEN:-}" ]] || echo " · Telegram @$WIZ_TG_NAME")"
                install "$(ui_t i_install)" cancel "$(ui_t i_cancel)")
         choice="$(wt --title "$(ui_t menu_title)" --default-item "${choice:-install}" --notags --menu "$(ui_t menu_text)" 18 78 6 "${items[@]}")" || choice=cancel

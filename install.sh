@@ -15,7 +15,8 @@
 # defaults do not fit, AWG31_SUBNET, AWG31_PORT, AWG31_MTU, AWG31_ENDPOINT,
 # AWG31_DNS, AWG31_MODE, AWG31_UPLINK, AWG31_PANEL_PORT, AWG31_FIRST_CLIENT,
 # AWG31_PASSWORD_FILE, AWG31_OPEN_FIREWALL=no, AWG31_RANDOM_SUBNET=1 (a random
-# 10.x.y.0/24 unless AWG31_SUBNET is given).
+# 10.x.y.0/24 unless AWG31_SUBNET is given). AWG31_ROLE=manager installs a management panel
+# without a VPN (2.0): only the sign-in, HTTPS, firewall, backup and Telegram answers count.
 #
 # Run it as root. Release archives are verified against the SHA256 sum
 # published next to them; a mismatch aborts before anything is unpacked.
@@ -82,7 +83,7 @@ read_answers() {
         [[ "$line" =~ ^(export[[:space:]]+)?(AWG31_[A-Z_]+)=(.*)$ ]] || die "Answers file, line $n: expected AWG31_NAME=value"
         key="${BASH_REMATCH[2]}" value="${BASH_REMATCH[3]}"
         case "$key" in
-            AWG31_LANG|AWG31_SUBNET|AWG31_RANDOM_SUBNET|AWG31_PORT|AWG31_MTU|AWG31_ENDPOINT|AWG31_ENDPOINT_DOMAIN|AWG31_DNS|\
+            AWG31_ROLE|AWG31_LANG|AWG31_SUBNET|AWG31_RANDOM_SUBNET|AWG31_PORT|AWG31_MTU|AWG31_ENDPOINT|AWG31_ENDPOINT_DOMAIN|AWG31_DNS|\
             AWG31_MODE|AWG31_UPLINK|AWG31_PANEL_PORT|AWG31_FIRST_CLIENT|AWG31_ADMIN_NAME|AWG31_PASSWORD_FILE|\
             AWG31_OPEN_FIREWALL|AWG31_PUBLIC_SUBSCRIPTIONS|AWG31_BACKUP_ENCRYPTION|AWG31_NGINX_CHOICE|AWG31_NGINX_HOST|AWG31_NGINX_HTTPS_PORT|AWG31_NGINX_CERT|\
             AWG31_NGINX_KEY|AWG31_NGINX_ALLOW|AWG31_TELEGRAM_TOKEN|AWG31_TELEGRAM_ADMINS|AWG31_TELEGRAM_LANG|\
@@ -353,7 +354,7 @@ if [[ -f /etc/systemd/system/awg31-panel.service && -f /etc/awg31-panel/auth.jso
     panel_installed=1
 fi
 vpn_data=0
-if [[ -f /var/lib/awg31-panel/state.sqlite3 || -e /etc/amnezia/amneziawg/awg0.conf || -d /var/lib/awg31-panel/servers ]]; then
+if [[ -f /var/lib/awg31-panel/state.sqlite3 || -e /etc/amnezia/amneziawg/awg0.conf || -d /var/lib/awg31-panel/servers || -f /etc/awg31-panel/role.json ]]; then
     vpn_data=1
 fi
 
@@ -389,7 +390,7 @@ if [[ "$MODE" == upgrade ]]; then
         done
     fi
     # 1.1: a newer pinned AmneziaWG module than the loaded one is not swapped here (that pauses the VPN).
-    if [[ -f "$PROJECT/scripts/module-update.sh" ]]; then
+    if [[ -f "$PROJECT/scripts/module-update.sh" && ! -f /etc/awg31-panel/role.json ]]; then
         set +e; bash "$PROJECT/scripts/module-update.sh" --check >/dev/null 2>&1; module_state=$?; set -e
         if [[ "$module_state" == 10 ]]; then
             say "A newer AmneziaWG kernel module is pinned: sudo awg31 module-update (or Maintenance -> Update in the panel); the VPN pauses for a few seconds"

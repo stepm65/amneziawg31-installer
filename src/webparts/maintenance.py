@@ -14,7 +14,7 @@ MAINT_GROUPS = (
                                                ('backup-encryption', 'maint_p_encryption'), ('restore', 'maint_restore'))),
     ('transfer', 'maint_g_transfer', 'file', (('profiles', 'maint_profiles'), ('import', 'maint_import'))),
     ('routing', 'maint_g_routing', 'route', (('templates', 'maint_p_templates'), ('service-sets', 'maint_p_service_sets'), ('lists', 'maint_lists'))),
-    ('access', 'maint_g_access', 'lock', (('security', 'maint_p_signin'), ('sessions', 'maint_p_sessions'), ('panel-allow', 'maint_p_panel_allow'), ('accounts', 'maint_accounts'),
+    ('access', 'maint_g_access', 'lock', (('security', 'maint_p_signin'), ('sessions', 'maint_p_sessions'), ('panel-allow', 'maint_p_panel_allow'), ('node-access', 'nd_access'), ('accounts', 'maint_accounts'),
                                          ('telegram', 'maint_telegram'), ('telegram-requests', 'maint_p_tg_requests'),
                                          ('telegram-broadcast', 'maint_p_tg_broadcast'))),
     ('logs', 'maint_g_logs', 'logs', (('audit', 'maint_audit'), ('logs', 'maint_p_services'), ('connections', 'maint_p_connections'),
@@ -46,7 +46,7 @@ DIAG_LABELS = {
     'loaded_module':('maint_mod_loaded','shield'), 'dkms':('maint_dkms','hard-drive'),
     'device':('maint_device','server'), 'forwarding':('maint_forward','route'),
     'service':('maint_service','activity'), 'secure_boot':('maint_secureboot','lock'),
-    'panel':('maint_panel','globe'), 'upload_shaping':('maint_upload','activity'),
+    'panel':('maint_panel','globe'), 'helper':('nd_d_helper','settings'), 'watch':('nd_d_watch','activity'), 'upload_shaping':('maint_upload','activity'),
     'mode':('maint_mode','globe'), 'uplink':('maint_uplink','network'), 'nat':('maint_nat','route'),
     'history':('maint_history','hard-drive'),
 }
@@ -93,7 +93,8 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
     tab=MAINT_ALIASES.get(tab,tab)
     known={key for key, _, _ in MAINTENANCE_TABS}
     if tab not in known: raise HTTPException(status_code=404,detail='Unknown maintenance section')
-    allowed=lambda key: is_admin(request) or key in VIEWER_TABS
+    if is_manager() and tab in MANAGER_HIDDEN_TABS: raise HTTPException(status_code=404,detail='Unknown maintenance section')
+    allowed=lambda key: (is_admin(request) or key in VIEWER_TABS) and not (is_manager() and key in MANAGER_HIDDEN_TABS)
     if not allowed(tab): raise HTTPException(status_code=403,detail=t('viewer_denied'))
     group=next(g for g in MAINT_GROUPS if tab in {k for k,_ in g[3]})
     parts=[(k,label) for k,label in group[3] if allowed(k)]
@@ -117,7 +118,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
     info_key={
         'diagnostics':'maint_diagnostics_hint','backups':'maint_backups_hint','restore':'maint_restore_hint',
         'backup-schedule':'maint_p_schedule_hint','backup-encryption':'maint_p_encryption_hint',
-        'profiles':'maint_profile_hint','lists':'route_lists_intro','templates':'maint_p_templates_hint','service-sets':'maint_p_service_sets_hint','security':'maint_security_hint','sessions':'maint_p_sessions_hint','panel-allow':'maint_p_panel_allow_hint',
+        'profiles':'maint_profile_hint','lists':'route_lists_intro','templates':'maint_p_templates_hint','service-sets':'maint_p_service_sets_hint','security':'maint_security_hint','sessions':'maint_p_sessions_hint','panel-allow':'maint_p_panel_allow_hint','node-access':'nd_access_hint',
         'audit':'maint_audit_hint','import':'maint_import_hint',
         'accounts':'maint_accounts_hint','metrics':'maint_metrics_hint',
         'telegram':'maint_telegram_hint','telegram-requests':'maint_p_tg_requests_hint','telegram-broadcast':'maint_p_tg_broadcast_hint',
@@ -140,7 +141,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
             passed=sum(v.get('ok') is True for _,v in items)
             if tab=='diagnostics':
                 core_keys=('kernel','installed_module','loaded_module','dkms','secure_boot')
-                runtime_keys=('device','service','mode','uplink','nat','forwarding','panel','upload_shaping','history')
+                runtime_keys=('helper','watch','device','service','mode','uplink','nat','forwarding','panel','upload_shaping','history')
                 known_keys=set(core_keys+runtime_keys)
                 def diag_group(title,keys):
                     rows=''.join(diagnostic_card(lang,k,diag[k]) for k in keys if k in diag)
@@ -312,6 +313,8 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
             body+=passkeys_section(request,t,lang)+confirm_settings_section(request,t)+'<!--part:sessions-->'+panel_sessions_section(request,t,lang)+session_settings_section(request,t)
         elif tab=='panel-allow':
             body+=panel_allow_tab(request,t,lang)
+        elif tab=='node-access':
+            body+=node_access_tab(request,t,lang)
         elif tab=='accounts':
             body+=accounts_tab(request,t,lang)
         elif tab=='metrics':
@@ -376,7 +379,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                     tg_row(t('tg_api'),t('tg_api_hint'),f'<input name="api_base" value="{h(api_value)}" placeholder="https://api.telegram.org" spellcheck="false" autocomplete="off">'),
                 ))
                 groups=bot.get('notify') or {}
-                chosen=bot.get('events') or {e:bool(groups.get(g,g!='ports' and e!='mon_ip')) for g,_,events in TG_EVENT_GROUPS for e in events}
+                chosen=bot.get('events') or {e:bool(groups.get(g,g!='ports' and e!='mon_ip')) for g,_,events in tg_event_groups() for e in events}
                 limits=bot.get('thresholds') or {}
                 presets=dict(TG_SCHEDULES)
                 current={'daily':'0 9 * * *','weekly':'0 9 * * 1'}.get(bot.get('digest','off'),bot.get('digest','off'))
@@ -388,7 +391,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                           +f'<label class="tg-custom" data-tg-custom><span>{h(t("tg_custom_hint"))}</span>'
                           +f'<input name="digest_custom" value="{h(current if custom else "")}" placeholder="30 8 * * 1-5" spellcheck="false" autocomplete="off"></label>')
                 cards=''
-                for kind,glyph,events in TG_EVENT_GROUPS:
+                for kind,glyph,events in tg_event_groups():
                     items=''
                     for event in events:
                         on=chosen.get(event)
@@ -411,7 +414,7 @@ def maintenance(request: Request, tab: str = 'diagnostics'):
                     tg_row(t('tg_backup_file'),t('tg_backup_file_on') if bot.get('encrypted_backups') else t('tg_backup_file_off'),
                            tg_switch('backup_file',bot.get('backup_file'),t('tg_backup_file'))),
                     f'<div class="tg-row tg-row-events"><div class="tg-row-text"><strong>{h(t("tg_events"))}</strong><small>{h(t("tg_events_hint"))}</small></div>'
-                    f'<div class="tg-cards">{cards}</div></div>{monitor_telegram(bot,t)}',
+                    f'<div class="tg-cards">{cards}</div></div>{"" if is_manager() else monitor_telegram(bot,t)}',
                 ))
                 tabs=tabs.replace('@@STATE@@',state)
                 body+=(f'<section class="tg-block">{notice_html}'
@@ -938,7 +941,7 @@ async def telegram_update(request: Request):
             digest=str(form.get('digest_custom','')).strip() if preset=='custom' else preset,
             enabled=form.get('enabled')=='1', backup_file=form.get('backup_file')=='1',
             api_base=str(form.get('api_base','')).strip(), token=str(form.get('token','')).strip(),
-            events={event:form.get('ev_'+event)=='1' for _,_,events in TG_EVENT_GROUPS for event in events},
+            events={event:form.get('ev_'+event)=='1' for _,_,events in tg_event_groups() for event in events},
             thresholds={event:str(form.get('th_'+event,'')).strip() for event in TG_THRESHOLD_EVENTS})
     else:                                   # an older page still open in a browser tab
         payload.update(digest=str(form.get('digest','off')),

@@ -26,6 +26,7 @@ AUTH=Path(os.environ.get('AWG31_AUTH','/etc/awg31-panel/auth.json'))
 OWNERS='databases/owners.sqlite3'                 # owners and their shared limits (0.20), optional
 LIBRARY='routing/library.json'                    # routing templates and service sets of every server (0.40), optional
 DNS='dns/settings.json'                    # 1.26, optional
+NODES='nodes/nodes.json'                       # 2.0: a management panel
 VALID_NAME=re.compile(r'^awg31-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.tar\.gz(?:\.gpg)?$')
 VALID_IFACE=re.compile(r'^awg(?:0|[1-9][0-9]?)$')
 NOT_BACK=' | NOT PUT BACK: '                   # awg31mgr cuts the message of a failed restore here
@@ -132,7 +133,7 @@ def validate(name,secret=None,contents=None):
                     raise ValueError('Unsafe backup archive member')
                 if not (m.name=='manifest.json' or m.name=='auth/auth.json' or
                         re.fullmatch(r'configs/awg(?:0|[1-9][0-9]?)\.conf',m.name) or
-                        re.fullmatch(r'databases/awg(?:0|[1-9][0-9]?)\.sqlite3',m.name) or m.name in (OWNERS,LIBRARY,DNS)):
+                        re.fullmatch(r'databases/awg(?:0|[1-9][0-9]?)\.sqlite3',m.name) or m.name in (OWNERS,LIBRARY,DNS,NODES)):
                     raise ValueError('Unexpected backup path')
                 total_size+=m.size
                 if total_size>48*1024*1024:raise ValueError('Backup uncompressed size limit exceeded')
@@ -145,7 +146,7 @@ def validate(name,secret=None,contents=None):
         raise ValueError('Invalid backup archive') from e
     if manifest.get('format')!='awg31-backup-v1':raise ValueError('Unsupported backup format')
     ifaces=manifest.get('interfaces')
-    if not isinstance(ifaces,list) or not ifaces or len(set(ifaces))!=len(ifaces) or len(ifaces)>8 or any(not isinstance(x,str) or not VALID_IFACE.fullmatch(x) for x in ifaces):
+    if not isinstance(ifaces,list) or not ifaces and manifest.get('role')!='manager' or len(set(ifaces))!=len(ifaces) or len(ifaces)>8 or any(not isinstance(x,str) or not VALID_IFACE.fullmatch(x) for x in ifaces):
         raise ValueError('Invalid server inventory')
     required={'auth/auth.json'}|{f'configs/{x}.conf' for x in ifaces}|{f'databases/{x}.sqlite3' for x in ifaces}
     digests=manifest.get('files')
@@ -153,6 +154,7 @@ def validate(name,secret=None,contents=None):
     if isinstance(digests,dict) and OWNERS in digests: required|={OWNERS}
     if isinstance(digests,dict) and LIBRARY in digests: required|={LIBRARY}
     if isinstance(digests,dict) and DNS in digests: required|={DNS}
+    if isinstance(digests,dict) and NODES in digests: required|={NODES}
     if not isinstance(digests,dict) or set(digests)!=required or set(raw)!=(required|{'manifest.json'}):
         raise ValueError('Backup manifest does not match files')
     for key in required:
@@ -167,6 +169,10 @@ def validate(name,secret=None,contents=None):
         try: dns=json.loads(raw[DNS])
         except (ValueError,UnicodeError): dns=None
         if not isinstance(dns,dict) or not isinstance(dns.get('servers',{}),dict): raise ValueError('Invalid DNS settings')
+    if NODES in raw:
+        try: nodes=json.loads(raw[NODES])
+        except (ValueError,UnicodeError): nodes=None
+        if not isinstance(nodes,dict) or not isinstance(nodes.get('nodes'),list) or not all(isinstance(n,dict) for n in nodes['nodes']): raise ValueError('Invalid list of nodes')
     auth=json.loads(raw['auth/auth.json'])
     if not isinstance(auth,dict) or not all(k in auth for k in ('salt','password_hash','session_key')):
         raise ValueError('Invalid backup authentication file')
@@ -201,15 +207,21 @@ def validate(name,secret=None,contents=None):
     return manifest,raw
 
 
-def target_files(ifaces, owners=False, library=False, dns=False):
+def target_files(ifaces, owners=False, library=False, dns=False, nodes=False):
     result={'auth/auth.json':AUTH}
     if owners: result[OWNERS]=BASE/'owners.sqlite3'
     if library: result[LIBRARY]=BASE/'routing-library.json'
     if dns: result[DNS]=BASE/'dns.json'
+    if nodes: result[NODES]=AUTH.with_name('nodes.json')
     for x in ifaces:
         result[f'configs/{x}.conf']=CONF/(x+'.conf')
         result[f'databases/{x}.sqlite3']=BASE/'state.sqlite3' if x=='awg0' else BASE/'servers'/(x+'.sqlite3')
     return result
+
+
+def managing():
+    try:return json.loads(AUTH.with_name('role.json').read_text()).get('role')=='manager'
+    except (OSError,ValueError,AttributeError):return False
 
 
 def settle(raw,ifaces,manager):
@@ -285,7 +297,11 @@ def installed():
 def apply(name,secret=None):
     manifest,raw=validate(name,secret)
     ifaces=manifest['interfaces']
-    desired=target_files(ifaces,OWNERS in raw,LIBRARY in raw,DNS in raw)
+    desired=target_files(ifaces,OWNERS in raw,LIBRARY in raw,DNS in raw,NODES in raw)
+    # 2.0: a management panel and a VPN server keep different things.
+    if managing()!=(manifest.get('role')=='manager'):
+        raise ValueError('This is a backup of a VPN server; this server is a management panel' if managing() else
+                         'This is a backup of a management panel; restore it on a management panel')
     # An old archive must not bring back an old administrator password or
     # session key: panel credentials are restored only when none exist.
     if AUTH.exists():
@@ -302,7 +318,7 @@ def apply(name,secret=None):
     moved,full=settle(raw,ifaces,manager)
     prior={}
     owners={}
-    for key,path in target_files(sorted(existing),True,True,True).items():
+    for key,path in target_files(sorted(existing),True,True,True,True).items():
         if path.exists():
             prior[key]=path.read_bytes()
             stat=path.stat();owners[key]=(stat.st_uid,stat.st_gid,stat.st_mode & 0o777)
@@ -371,6 +387,7 @@ def apply(name,secret=None):
         if network_running:start('awg31-network.service')
         if left:raise ValueError(f'{exc}{NOT_BACK}{", ".join(left)}') from exc
         raise
+    if NODES in raw:execute('systemctl','restart','awg31-nodes.service',check=False)
     result={'ok':True,'restored':name,'pre_restore_backup':safe_copy['name'],'interfaces':ifaces}
     if moved:result['uplinks']=moved
     manager.sync_firewall('settings',result)                                    # the ports of the restored servers, if the console keeps them open

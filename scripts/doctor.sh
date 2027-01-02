@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 set -uo pipefail
+if [[ -f /etc/awg31-panel/role.json ]]; then
+    printf '%s\n' '== Management panel (no VPN here) =='
+    uname -r
+    for unit in awg31-panel awg31-helper awg31-nodes awg31-sampler.timer; do printf '%s: %s\n' "$unit" "$(systemctl is-active "$unit" 2>&1 || :)"; done
+    journalctl -u awg31-nodes -u awg31-panel -n 20 --no-pager 2>&1 || true
+    exit 0
+fi
 printf '%s\n' '== OS / kernel =='
 cat /etc/os-release | grep -E '^(NAME|VERSION_ID)=' || true
 uname -r

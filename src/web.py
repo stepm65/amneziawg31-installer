@@ -1,4 +1,5 @@
 """Bilingual charcoal/amber AWG 3.1 console. Unprivileged; localhost only."""
+import asyncio  # noqa: F401
 import contextvars
 import copy
 import csv
@@ -40,8 +41,9 @@ from panelkit import (  # noqa: F401
     log_hint, log_source_name, log_alert, mass_verdict, mass_message, mass_back, worse_message,
 )
 from fastapi import FastAPI, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response  # noqa: F401
 from fastapi.exception_handlers import http_exception_handler
+from starlette.concurrency import run_in_threadpool  # noqa: F401
 from starlette.middleware.sessions import SessionMiddleware
 
 AUTH_FILE = Path(os.environ.get('AWG31_AUTH', '/etc/awg31-panel/auth.json'))
@@ -214,7 +216,7 @@ def controller_message(lang, message):
 NOTIFY_GROUPS = ('server', 'clients', 'security', 'backups')
 # The Telegram notification cards: (group, icon, events). Same keys as awg31bot.EVENTS.
 TG_EVENT_GROUPS = (
-    ('server', 'server', ('server_state', 'module', 'kernel', 'panel', 'update', 'rotation', 'blocking', 'dns', 'cert')),
+    ('server', 'server', ('server_state', 'module', 'kernel', 'panel', 'update', 'rotation', 'blocking', 'dns', 'cert', 'node')),
     ('clients', 'users', ('client_auto', 'client_expiring', 'client_quota', 'invite', 'owner_limit', 'shared')),
     ('security', 'shield', ('login', 'login_failed', 'password', 'owner_export', 'totp_recovery')),
     ('backups', 'archive', ('backup_created', 'backup_failed', 'upload_failed', 'verify_failed')),
@@ -229,7 +231,7 @@ READ_ONLY_OPS = frozenset({'servers', 'list', 'owners', 'status', 'diagnostics',
                            'backup-policy', 'backup-encryption', 'backup-remote', 'telegram-status', 'audit-list',
                            'audit-search', 'logging-status', 'logs-read', 'sessions', 'db-status', 'metrics',
                            'geo-status', 'profile-undo-info', 'client-check', 'client-network-preview', 'port-status', 'analytics', 'access-live', 'insight', 'world',
-                           'logs-view', 'logs-text', 'logs-storage', 'logs-forward-status', 'dns-status', 'groups', 'guard-status'})
+                           'logs-view', 'logs-text', 'logs-storage', 'logs-forward-status', 'dns-status', 'groups', 'guard-status', 'nodes', 'node-access'})
 _REQUEST_CACHE = contextvars.ContextVar('awg31_ctl_cache', default=None)
 
 
@@ -601,7 +603,7 @@ def page(title, content, request, *, heading_action=''):
         active = ((href == '/' and path == '/') or (href == '/servers' and path == '/servers')
                   or (nav_key == 'maintenance' and path.startswith('/maintenance'))
                   or (nav_key == 'monitor' and path == '/monitor') or
-                  (nav_key == 'owners' and path.startswith('/owners')))
+                  (nav_key == 'owners' and path.startswith('/owners')) or (nav_key == 'nodes' and path in ('/nodes', '/nodes/add', '/nodes/check')) or (nav_key in ('node-clients', 'node-events') and path == '/' + nav_key))
         return (f'<a class="side-link{" side-active" if active else ""}" href="{h(href)}" '
                 f'data-nav-key="{h(nav_key)}" title="{h(label)}"'
                 f'{" aria-current=page" if active else ""}>'
@@ -639,6 +641,10 @@ def page(title, content, request, *, heading_action=''):
             f'<small>{h(item.get("subnet",""))}</small></span>'
             f'<span class="instance-nav-chevron">{icon("chevron-right",16)}</span></a>'
             for item in available if SERVER_RE.fullmatch(item.get('interface','')))
+        menu = manager_sidebar(request, t, nav_link) if is_manager() else f'''<div class="nav-group"><div class="nav-group-label">{h(t('nav_scope_global'))}</div>{top_links}</div>
+            <div class="nav-group nav-server-group"><div class="nav-group-label">{h('ЭКЗЕМПЛЯРЫ' if lang=='ru' else 'INSTANCES')}
+              <span class="instance-count">{len(available)}</span></div>
+              <div class="instance-nav-list">{server_links}</div></div>'''
         sidebar = f'''<aside class="sidebar" id="app-sidebar" aria-label="{h(t('dashboard'))}">
           <div class="sidebar-header"><span class="sidebar-nav-caption">AWG CONSOLE</span>
           <button type="button" id="sidebar-collapse" class="sidebar-collapse" aria-expanded="true"
@@ -646,10 +652,7 @@ def page(title, content, request, *, heading_action=''):
           <button type="button" class="sidebar-mobile-close" id="sidebar-mobile-close"
             aria-label="{h(t('nav_close'))}">{icon('chevron-left',18)}</button></div>
           <nav class="sidebar-navigation" aria-label="{h(t('dashboard'))}">
-            <div class="nav-group"><div class="nav-group-label">{h(t('nav_scope_global'))}</div>{top_links}</div>
-            <div class="nav-group nav-server-group"><div class="nav-group-label">{h('ЭКЗЕМПЛЯРЫ' if lang=='ru' else 'INSTANCES')}
-              <span class="instance-count">{len(available)}</span></div>
-              <div class="instance-nav-list">{server_links}</div></div>
+            {menu}
             <div class="nav-group"><div class="nav-group-label">{h(t('nav_group_system'))}</div>
               {nav_link(t('nav_maintenance_short'),'/maintenance?tab=diagnostics','settings','maintenance')}</div>
           </nav>{version_block()}</aside>'''
@@ -765,7 +768,7 @@ def javascript():
 
 # 1.0.3: the pages and routes live in webparts/*.py. They run here, in this module's namespace and in
 # this order (routes are matched in the order they are added), exactly as if they were written below.
-PARTS = ('zone', 'telemetry', 'signin', 'access', 'servers', 'home', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs', 'finder', 'groups', 'pings', 'dns')
+PARTS = ('zone', 'telemetry', 'signin', 'access', 'servers', 'home', 'clients', 'network', 'diagnostics', 'monitor', 'monitor_board', 'monitor_reports', 'network_tools', 'ports', 'delivery', 'maintenance', 'release', 'logs_update', 'owners_import', 'once', 'panel_allow', 'accounts', 'metrics_telegram', 'routing', 'profiles', 'settings', 'topology', 'world', 'analytics', 'insight', 'logs', 'finder', 'groups', 'pings', 'dns', 'nodes')
 for _part in PARTS:
     _path = Path(__file__).resolve().with_name('webparts') / f'{_part}.py'
     exec(compile(_path.read_text(encoding='utf-8'), str(_path), 'exec'), globals())

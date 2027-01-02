@@ -49,6 +49,18 @@ awg31_kernel_extra() {
   modinfo -k "$kernel" xt_conntrack >/dev/null 2>&1 && return 0
   awg31_die "kernel-modules-extra-$kernel is not on the mirror yet, and the VPN needs its xt_conntrack module. Nothing is broken: run the installation again in an hour or two. / Пакета kernel-modules-extra-$kernel ещё нет на зеркале, а без модуля xt_conntrack из него VPN не запустится. Ничего не сломано: запустите установку ещё раз через час-два."
 }
+# 2.0: what a management panel needs; no compiler, no kernel headers, no module.
+awg31_install_panel_packages() {
+  if [[ "$AWG31_OS_FAMILY" == deb ]]; then
+    apt-get -o Acquire::ForceIPv4=true update
+    DEBIAN_FRONTEND=readline apt-get -o Acquire::ForceIPv4=true install -y --no-install-recommends \
+      curl ca-certificates python3 python3-venv python3-pip iproute2 iptables sudo gnupg openssl
+  else
+    awg31_rocky_repos
+    dnf -y install curl ca-certificates python3 python3-pip iproute iptables sudo gnupg2 openssl tar
+  fi
+  python3 -c 'import venv, ensurepip' || awg31_die 'Python venv/ensurepip unavailable on this OS image'
+}
 awg31_install_packages() {
   [[ -d "/lib/modules/$(uname -r)/build" || -d "/usr/src/kernels/$(uname -r)" ]] || :
   if [[ "$AWG31_OS_FAMILY" == deb ]]; then

@@ -42,6 +42,7 @@ curl -Ls https://raw.githubusercontent.com/stepm65/amneziawg31-installer/main/in
 | `AWG31_NGINX_CHOICE` | `0` (без Nginx); `1` — самоподписанный, `2` — свой сертификат, `3` — Let's Encrypt; для `1`–`3` нужен ещё `AWG31_NGINX_HOST` (для `3` — домен), для `2` — `AWG31_NGINX_CERT`, `AWG31_NGINX_KEY` |
 | `AWG31_NGINX_ALLOW` | пусто — всем; или IPv4-адреса/подсети через запятую, которым открыта панель |
 | `AWG31_TELEGRAM_TOKEN`, `AWG31_TELEGRAM_ADMINS` | не заданы: без бота (см. [Telegram-бот](TELEGRAM.ru.md)) |
+| `AWG31_ROLE` | `server`; `manager` — [панель управления](NODES.ru.md) без VPN: параметры VPN не нужны |
 | `AWG31_LANG` | `ru`; `en` — сообщения на английском |
 
 ## Контрольная сумма и подпись

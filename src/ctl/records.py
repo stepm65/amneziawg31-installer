@@ -119,7 +119,7 @@ def metrics_snapshot(con):
         clients.append({'name': p['name'], 'enabled': bool(p['enabled']), 'used': int(p.get('used_bytes') or 0),
                         'limit': int(p.get('traffic_limit_bytes') or 0), 'handshake': int(live.get('handshake') or 0),
                         'received': int(live.get('received') or 0), 'sent': int(live.get('sent') or 0),
-                        'group': p.get('group_name') or '', 'links': link_metrics(p, now)})
+                        'group': p.get('group_name') or '', 'ip': p['ip'], 'owner': p.get('owner_id') or '', 'links': link_metrics(p, now)})
     cycle = con.execute('SELECT at,data FROM monitor_cycles ORDER BY at DESC LIMIT 1').fetchone()
     incidents = con.execute('SELECT COUNT(*) FROM monitor_incidents WHERE finish IS NULL').fetchone()[0]
     running = subprocess.run(['ip', 'link', 'show', IFACE], capture_output=True).returncode == 0

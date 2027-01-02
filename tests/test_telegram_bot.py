@@ -72,6 +72,8 @@ class FakeController:
             raise bot_module.BotError('controller error (not permitted or unavailable)')
         data = data or {}
         iface = data.get('interface', 'awg0')
+        if command == 'nodes':
+            raise bot_module.BotError('This server is not a management panel')
         if command == 'servers':
             return {'servers': [{'interface': i, 'running': r, 'subnet': '10.8.0.0/24', 'port': 51820, 'mode': 'full',
                                  'clients': len(self.clients[i])} for i, r in self.running.items()]}

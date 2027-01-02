@@ -47,6 +47,8 @@ def _collect(manager):
     if library and library.is_file() and not library.is_symlink(): sources['routing/library.json']=library   # 0.40: shared by every server
     dns=Path(base)/'dns.json' if base else None
     if dns and dns.is_file() and not dns.is_symlink(): sources['dns/settings.json']=dns            # 1.26: the lists are downloaded again
+    # 2.0: the keys of the nodes, on a management panel only
+    if is_manager() and nodes_file().is_file() and not nodes_file().is_symlink(): sources['nodes/nodes.json']=nodes_file()
     return sources
 
 
@@ -70,6 +72,7 @@ def create_backup(manager, *, enforce_limit=True):
     try:
         manifest={'format':'awg31-backup-v1','created_at':datetime.now(timezone.utc).isoformat(),
                   'files':{},'interfaces':manager.interfaces(),'version':_installed_version()}
+        if is_manager(): manifest['role']='manager'
         with tarfile.open(archive,'w:gz',format=tarfile.PAX_FORMAT) as tf:
             for name_in_archive,path in _collect(manager).items():
                 if not path.is_file() or path.is_symlink(): raise ValueError('Invalid backup source')
@@ -178,6 +181,16 @@ def diagnose(manager,iface):
             **history_waiting(manager),
             **route_checks(manager,iface),
             'next_kernel':next_kernel_state()}
+
+
+def diagnose_panel():
+    """2.0: a management panel has no module and no interface to check."""
+    def unit(name):
+        cp=subprocess.run(['systemctl','is-active',name],capture_output=True,text=True,timeout=10,check=False)
+        return {'ok':cp.returncode==0,'output':cp.stdout.strip()[:60] or 'unknown'}
+    names=nodes_list()['nodes']
+    return {'kernel':{'ok':True,'output':os.uname().release},'panel':unit('awg31-panel.service'),'helper':unit('awg31-helper.service'),
+            **({'watch':unit('awg31-nodes.service')} if any(n['state']!='off' for n in names) else {})}
 
 
 def route_checks(manager,iface):

@@ -3,6 +3,16 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [2.0.0] — 2027-01-02
+
+- **A management panel for several servers.** It is installed on a separate server without a VPN and shows all your nodes on one screen: their state, VPN servers, clients, speed, load and version. The installer asks first what to install. Instructions: [docs/NODES.md](docs/NODES.md).
+  - **Clients of the same name on several nodes are one line:** it shows which nodes have the client and where it is now. All configurations can be listed separately too.
+  - **The events** of all nodes are in one list.
+  - **The bot of the management panel** tells when a node is gone or back, and answers a client's name with the node it is on.
+  - A node can be paused while you work on it.
+- **A node is added with one key.** The key is made on the node itself: Maintenance → Access → Management panel. It only lets the other side look, works from one address and is revoked with one button. The panel of the node needs a domain name and a valid certificate.
+- A node hands over no keys, no configurations and no public addresses of clients. The servers go on by themselves even when the management panel is down.
+
 ## [1.29.0] — 2027-01-02
 
 - **An outage of a site is one message.** When the router of a site is gone, the bot lists the devices behind it in the message about it instead of writing about each one.
