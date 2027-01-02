@@ -45,14 +45,20 @@ def cert_watch(now=None):
     except (OSError,ValueError): known={}
     if not isinstance(known,dict): known={}
     if 0<=now-float(known.get('at') or 0)<3600: return None
-    cert=cert_status(now); stage,told=int(cert.get('stage') or 0),int(known.get('told') or 0)
+    cert=cert_status(now)
+    # 2.0: whoever renewed the file (certbot, acme.sh, a person), Nginx shows the new certificate within the hour.
+    mark=[cert.get('host',''),cert.get('until',0)]
+    if cert.get('until') and isinstance(known.get('mark'),list) and known['mark']!=mark:
+        if subprocess.run(['nginx','-t'],capture_output=True,timeout=30,check=False).returncode==0:
+            subprocess.run(['nginx','-s','reload'],capture_output=True,timeout=30,check=False)
+    stage,told=int(cert.get('stage') or 0),int(known.get('told') or 0)
     if stage>told and not cert.get('unreadable'):
         audit({'event':'cert_expiring','target':f'{cert["host"] or "HTTPS"}: {cert["days"]} days left' if stage<4 else f'{cert["host"] or "HTTPS"}: expired'})
         told=stage
     elif told and not stage and cert['kind']!='none':
         audit({'event':'cert_renewed','target':f'{cert["host"] or "HTTPS"}: {cert["days"]} days left'}); told=0
     elif cert['kind']=='none': told=0
-    _atomic_private_file(file,json.dumps({'at':now,'told':told})+'\n')
+    _atomic_private_file(file,json.dumps({'at':now,'told':told,'mark':mark})+'\n')
     return cert
 
 

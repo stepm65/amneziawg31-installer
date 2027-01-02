@@ -97,6 +97,11 @@ declare -A T_ru=(
   [tg_none]='Сообщение не пришло за две минуты. Попробуйте ещё раз или впишите ID вручную.' [tg_bad_ids]='ID: числа через запятую, не больше 10.'
   [v_tg]='@%s, администраторы %s'
   [https_host]='Домен или IPv4 для HTTPS (без схемы и порта)' [https_port]='Публичный TCP-порт HTTPS'
+  [cert_ready]='Готовый сертификат: %s (ещё %s дн.)' [cert_found]='На сервере найдены готовые сертификаты: можно взять любой из них.'
+  [cert_host]='Домен панели. Сертификат выдан для: %s'
+  [cert_missing]='Файл сертификата или ключа не найден. Укажите полный путь.' [cert_unreadable]='Это не сертификат в формате PEM.' [cert_expired]='Сертификат истёк или истекает в течение суток.'
+  [cert_key]='Ключ не подходит к этому сертификату или защищён паролем.' [cert_host_bad]='Сертификат не подходит для домена %s: браузер покажет предупреждение. Введите другой домен или выберите другой сертификат.'
+  [cert_ok]='Сертификат подходит: %s, ещё %s дн.'
   [https_cert]='Путь к сертификату PEM (fullchain)' [https_key]='Путь к приватному ключу PEM'
   [pass_text]='Пароль администратора веб-панели.' [pass_gen]='Сгенерировать (покажу в конце один раз, копия — в файле для root)' [pass_own]='Задать свой…'
   [pass_input]='Пароль, не короче 12 символов' [pass_repeat]='Повторите пароль'
@@ -264,6 +269,11 @@ declare -A T_en=(
   [tg_none]='No message came within two minutes. Try again or type the ID.' [tg_bad_ids]='IDs: numbers separated by commas, 10 at most.'
   [v_tg]='@%s, administrators %s'
   [https_host]='Domain or IPv4 for HTTPS (no scheme, no port)' [https_port]='Public HTTPS TCP port'
+  [cert_ready]='Certificate on this server: %s (%s days left)' [cert_found]='Certificates were found on this server: any of them can be used.'
+  [cert_host]='The domain of the panel. The certificate is for: %s'
+  [cert_missing]='The certificate or the key file was not found. Give the full path.' [cert_unreadable]='This is not a certificate in the PEM format.' [cert_expired]='The certificate has expired or ends within a day.'
+  [cert_key]='The key does not belong to this certificate or is locked with a password.' [cert_host_bad]='The certificate is not for the domain %s: browsers will show a warning. Enter another domain or choose another certificate.'
+  [cert_ok]='The certificate fits: %s, %s days left'
   [https_cert]='Path to the PEM certificate (fullchain)' [https_key]='Path to the PEM private key'
   [pass_text]='Password of the web panel administrator.' [pass_gen]='Generate (shown once at the end, a copy in a file for root)' [pass_own]='Set my own…'
   [pass_input]='Password, at least 12 characters' [pass_repeat]='Repeat the password'
@@ -446,6 +456,41 @@ wiz_dns_value() {
     esac
 }
 wiz_is_ipv4() { [[ "$1" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]]; }
+# 2.0: certificates that are already here (scripts/find-certs.py), one tab-separated line each: file, key, days, names.
+wiz_certs_find() {
+    [[ -z "${WIZ_CERTS_DONE:-}" ]] || return 0
+    WIZ_CERTS_DONE=1 WIZ_CERTS=()
+    local selinux=no
+    [[ "$(getenforce 2>/dev/null || :)" != Enforcing ]] || selinux=yes
+    mapfile -t WIZ_CERTS < <(AWG31_SELINUX=$selinux python3 "$DIR/scripts/find-certs.py" list 2>/dev/null || :)
+}
+# wiz_cert_field N FIELD: 1 file, 2 key, 3 days, 4 names.
+wiz_cert_field() { cut -f"$2" <<<"${WIZ_CERTS[$1]}"; }
+wiz_cert_label() {
+    local names; names="$(wiz_cert_field "$1" 4)"
+    if [[ ${#names} -gt 34 ]]; then names="${names:0:33}…"; fi
+    ui_f cert_ready "${names// /, }" "$(wiz_cert_field "$1" 3)"
+}
+# The name to offer for the panel: the domain already given when the certificate covers it, else its first full name.
+wiz_cert_host() {  # CERT KEY NAMES
+    local name
+    for name in "${NGINX_HOST:-}" "${ENDPOINT_DOMAIN:-}"; do
+        if [[ -n "$name" ]] && wiz_cert_check "$1" "$2" "$name" >/dev/null; then printf '%s' "$name"; return 0; fi
+    done
+    for name in $3; do [[ "$name" == *'*'* ]] || { printf '%s' "$name"; return 0; }; done
+    return 0
+}
+# Prints "days<TAB>names", or the text of what is wrong and returns 1.
+wiz_cert_check() {  # CERT KEY [HOST]
+    local out
+    if out="$(python3 "$DIR/scripts/find-certs.py" check "$@" 2>&1)"; then printf '%s' "$out"; return 0; fi
+    case "$out" in
+        missing|unreadable|expired|key) ui_t "cert_$out" ;;
+        host) ui_f cert_host_bad "$3" ;;
+        *) printf '%s' "${out##*$'\n'}" ;;
+    esac
+    return 1
+}
 # The HTTPS choice in words; "long" adds the address and who may open the panel.
 wiz_https_label() {
     local label n
@@ -711,27 +756,46 @@ ui_password_screen() {
 }
 
 ui_https_screen() {
-    local choice value current="$NGINX_MODE"
+    local choice value current="$NGINX_MODE" items=() n names='' problem text
+    wiz_certs_find
+    text="$(ui_t https_text)"
+    for n in "${!WIZ_CERTS[@]}"; do
+        items+=("cert$n" "$(wiz_cert_label "$n")")
+        if [[ -z "$NGINX_HOST" || "$NGINX_CERT" == "$(wiz_cert_field "$n" 1)" ]] && [[ "$current" != cert* ]]; then current="cert$n"; fi
+    done
+    if [[ ${#items[@]} -gt 0 ]]; then text+=$'\n'"$(ui_t cert_found)"; fi
     # A domain for clients makes Let's Encrypt the natural choice.
     [[ "$current" != none || -z "${ENDPOINT_DOMAIN:-}" ]] || current=letsencrypt
-    choice="$(ui_choice "$(ui_t i_https)" "$(ui_t https_text)" "$current" \
+    choice="$(ui_choice "$(ui_t i_https)" "$text" "$current" "${items[@]}" \
               none "$(ui_t https_none)" letsencrypt "$(ui_t https_le)" self-signed "$(ui_t https_self)" existing "$(ui_t https_own)")" || return 0
-    NGINX_MODE="$choice"
+    if [[ "$choice" == cert* ]]; then
+        n="${choice#cert}"
+        NGINX_MODE=existing NGINX_CERT="$(wiz_cert_field "$n" 1)" NGINX_KEY="$(wiz_cert_field "$n" 2)"; names="$(wiz_cert_field "$n" 4)"
+    else NGINX_MODE="$choice"; fi
     [[ "$NGINX_MODE" == none ]] && return 0
+    # An own certificate: the files first, checked at once, then a domain it is for.
+    while [[ "$NGINX_MODE" == existing && -z "$names" ]]; do
+        value="$(ui_input "$(ui_t i_https)" "$(ui_t https_cert)" "${NGINX_CERT:-/etc/letsencrypt/live/${NGINX_HOST:-${ENDPOINT_DOMAIN:-vpn.example.net}}/fullchain.pem}")" || { NGINX_MODE=none; return 0; }
+        NGINX_CERT="$value"
+        value="$(ui_input "$(ui_t i_https)" "$(ui_t https_key)" "${NGINX_KEY:-${NGINX_CERT%/*}/privkey.pem}")" || { NGINX_MODE=none; return 0; }
+        NGINX_KEY="$value"
+        if value="$(wiz_cert_check "$NGINX_CERT" "$NGINX_KEY")"; then names="${value#*$'\t'}"; names="${names:--}"
+        else ui_msg "$(ui_t error_title)" "$value"; fi
+    done
     while :; do
         if [[ "$NGINX_MODE" == letsencrypt ]]; then
             value="$(ui_input "$(ui_t i_https)" "$(ui_t https_le_host)" "${NGINX_HOST:-${ENDPOINT_DOMAIN:-}}")" || return 0
             if wiz_is_ipv4 "$value" || [[ -z "$value" ]]; then ui_msg "$(ui_t error_title)" "$(ui_t le_ip)"; continue; fi
+        elif [[ "$NGINX_MODE" == existing ]]; then
+            value="$(ui_input "$(ui_t i_https)" "$(ui_f cert_host "${names// /, }")" "$(wiz_cert_host "$NGINX_CERT" "$NGINX_KEY" "$names")")" || { NGINX_MODE=none; return 0; }
+            value="${value// /}"
+            if ! problem="$(wiz_cert_check "$NGINX_CERT" "$NGINX_KEY" "${value:--}")"; then ui_msg "$(ui_t error_title)" "$problem"; continue; fi
         else
             value="$(ui_input "$(ui_t i_https)" "$(ui_t https_host)" "${NGINX_HOST:-${ENDPOINT_DOMAIN:-$ENDPOINT}}")" || return 0
         fi
         NGINX_HOST="${value,,}"; break
     done
     value="$(ui_input "$(ui_t i_https)" "$(ui_t https_port)" "$NGINX_HTTPS_PORT")" && NGINX_HTTPS_PORT="$value"
-    if [[ "$NGINX_MODE" == existing ]]; then
-        value="$(ui_input "$(ui_t i_https)" "$(ui_t https_cert)" "${NGINX_CERT:-/etc/letsencrypt/live/${NGINX_HOST}/fullchain.pem}")" && NGINX_CERT="$value"
-        value="$(ui_input "$(ui_t i_https)" "$(ui_t https_key)" "${NGINX_KEY:-/etc/letsencrypt/live/${NGINX_HOST}/privkey.pem}")" && NGINX_KEY="$value"
-    fi
     ui_allow_screen
 }
 

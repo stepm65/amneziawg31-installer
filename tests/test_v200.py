@@ -340,3 +340,118 @@ def test_the_wizard_installs_a_role(role):
               'NGINX_HOST=panel.example.org NGINX_HTTPS_PORT=443 WIZ_FIREWALL=ufw WIZ_LOG=x FIRST_CLIENT=""; wiz_summary_text; echo; echo "PORTS $(wiz_fw_ports)"')
     out = subprocess.run(['bash', '-c', script], capture_output=True, text=True, env=env, check=True).stdout
     assert ('awg0' in out) == (role == 'server') and ('dkms' in out) == (role == 'server') and out.strip().endswith('PORTS TCP 443, TCP 80' if role == 'manager' else 'PORTS UDP 51820, TCP 443, TCP 80')
+
+
+# ------------------------------------------------------------------ certificates that are on the server already
+@pytest.fixture(scope='module')
+def machine(tmp_path_factory):
+    """A server with certificates of certbot, acme.sh, another panel and a site of Nginx, and some that are no use."""
+    root = tmp_path_factory.mktemp('machine'); ssl_ = lambda *a: subprocess.run(['openssl', *map(str, a)], check=True, capture_output=True, cwd=root)
+    ssl_('req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '900', '-keyout', 'ca.key', '-out', 'ca.pem', '-subj', '/CN=CA')
+
+    def give(cert, key, names, days=60, signed=True):
+        cert, key = root / cert, root / key; cert.parent.mkdir(parents=True, exist_ok=True); key.parent.mkdir(parents=True, exist_ok=True)
+        (root / 'ext').write_text('subjectAltName=' + ','.join('DNS:' + n for n in names))
+        ssl_('req', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', 'csr', '-subj', '/CN=' + names[0])
+        ssl_('x509', '-req', '-in', 'csr', *(('-CA', 'ca.pem', '-CAkey', 'ca.key', '-CAcreateserial') if signed else ('-signkey', key)), '-days', str(days), '-out', cert, '-extfile', 'ext')
+    live = 'etc/letsencrypt/live/'
+    give(live + 'panel.example.org/fullchain.pem', live + 'panel.example.org/privkey.pem', ['panel.example.org', 'www.example.org'])
+    give(live + 'old.example.org/fullchain.pem', live + 'old.example.org/privkey.pem', ['old.example.org'], days=0)
+    give(live + 'mixed.example.org/fullchain.pem', live + 'mixed.example.org/privkey.pem', ['mixed.example.org'])
+    (root / live / 'mixed.example.org/privkey.pem').write_bytes((root / live / 'panel.example.org/privkey.pem').read_bytes())
+    give('root/.acme.sh/wild.example.net_ecc/fullchain.cer', 'root/.acme.sh/wild.example.net_ecc/wild.example.net.key', ['*.example.net'], days=80)
+    give('root/cert/self.example.org/fullchain.pem', 'root/cert/self.example.org/privkey.pem', ['self.example.org'], signed=False)
+    give('srv/tls/shop.crt', 'srv/tls/shop.key', ['shop.example.com'], days=30)
+    give('srv/bad name/x.crt', 'srv/bad name/x.key', ['bad.example.com'])
+    (root / 'etc/nginx/conf.d').mkdir(parents=True)
+    (root / 'etc/nginx/conf.d/shop.conf').write_text('server {\n  ssl_certificate /srv/tls/shop.crt;\n  ssl_certificate_key /srv/tls/shop.key;\n  # ssl_certificate /nowhere;\n}\n'
+                                                     'server {\n  ssl_certificate /etc/letsencrypt/live/panel.example.org/fullchain.pem;\n  ssl_certificate_key /etc/letsencrypt/live/panel.example.org/privkey.pem;\n}\n')
+    return root
+
+
+def find(machine, *args, **env):
+    return subprocess.run([sys.executable, str(ROOT / 'scripts/find-certs.py'), *args], capture_output=True, text=True, env={'PATH': '/usr/bin:/bin', 'AWG31_CERT_ROOT': str(machine), **env})
+
+
+def test_certificates_on_the_server_are_found(machine):
+    rows = [line.split('\t') for line in find(machine, 'list').stdout.splitlines()]
+    assert [r[3] for r in rows] == ['*.example.net', 'panel.example.org www.example.org', 'shop.example.com'] and rows[1][0] == '/etc/letsencrypt/live/panel.example.org/fullchain.pem' and rows[2][2] in ('29', '30')
+    assert '*.example.net' not in find(machine, 'list', AWG31_SELINUX='yes').stdout                       # Nginx could not read it there
+    good = ('/etc/letsencrypt/live/panel.example.org/fullchain.pem', '/etc/letsencrypt/live/panel.example.org/privkey.pem')
+    assert find(machine, 'check', *good, 'WWW.example.org').returncode == 0
+    for args, word in (((*good, 'vpn.example.org'), 'host'), ((good[0], '/srv/tls/shop.key'), 'key'), (('/x', '/y'), 'missing'), ((good[1], good[1]), 'unreadable')):
+        out = find(machine, 'check', *args); assert out.returncode == 1 and out.stderr.strip() == word
+    acme = ('/root/.acme.sh/wild.example.net_ecc/fullchain.cer', '/root/.acme.sh/wild.example.net_ecc/wild.example.net.key')
+    assert find(machine, 'check', *acme, 'vpn.example.net').returncode == 0 and find(machine, 'check', *acme, 'a.b.example.net').returncode == 1 and find(machine, 'check', *acme, 'example.net').returncode == 1
+    assert find(machine, 'list', AWG31_CERT_ROOT='/nonexistent').stdout == ''
+
+
+def wizard(tmp_path, machine, answers, before=''):
+    from test_wizard_ui import run, show
+    script = f'DIR="{ROOT}"\n{before}\nui_https_screen\n' + show(['NGINX_MODE', 'NGINX_HOST', 'NGINX_CERT', 'NGINX_KEY'])
+    out, calls = run(tmp_path, script, answers, {'AWG31_CERT_ROOT': str(machine)}); assert out.returncode == 0, out.stderr
+    return out.stdout, calls
+
+
+def test_the_wizard_offers_a_certificate_that_is_here(machine, tmp_path):
+    out, calls = wizard(tmp_path, machine, ['cert1', 'panel.example.org', '443', 'all'])
+    assert 'NGINX_MODE=existing NGINX_HOST=panel.example.org NGINX_CERT=/etc/letsencrypt/live/panel.example.org/fullchain.pem NGINX_KEY=/etc/letsencrypt/live/panel.example.org/privkey.pem' in out
+    assert 'Готовый сертификат: panel.example.org, www.example.org' in calls and 'найдены готовые сертификаты' in calls
+    for mode in ('none', 'letsencrypt'):                                # a management panel starts from Let's Encrypt
+        (tmp_path / mode).mkdir(); _, calls = wizard(tmp_path / mode, machine, ['none'], f'NGINX_MODE={mode}')
+        assert calls.count(' ON') == 1 and 'cert0 Готовый сертификат: *.example.net' in calls.split(' ON')[0]
+
+
+def test_a_domain_the_certificate_is_not_for_is_refused(machine, tmp_path):
+    out, calls = wizard(tmp_path, machine, ['cert0', 'vpn.example.org', 'vpn.example.net', '443', 'all'], 'ENDPOINT_DOMAIN=vpn.example.org')
+    assert 'NGINX_HOST=vpn.example.net' in out and 'не подходит для домена vpn.example.org' in calls
+
+
+def test_paths_typed_by_hand_are_checked_at_once(machine, tmp_path):
+    out, calls = wizard(tmp_path, machine, ['existing', '/srv/tls/shop.crt', '/nowhere', '/srv/tls/shop.crt', '/srv/tls/shop.key', 'shop.example.com', '443', 'all'])
+    assert 'NGINX_MODE=existing NGINX_HOST=shop.example.com NGINX_CERT=/srv/tls/shop.crt' in out and 'не найден' in calls
+
+
+def test_nothing_changes_where_there_is_no_certificate(tmp_path):
+    out, calls = wizard(tmp_path, '/nonexistent', ['none']); assert 'NGINX_MODE=none' in out and 'Готовый сертификат' not in calls
+
+
+def test_nginx_follows_a_renewed_certificate(root, monkeypatch):
+    monkeypatch.setenv('AWG31_CERT_STATE', str(root.tmp / 'cert.json')); until = [1_900_000_000]; start = 1_890_000_000
+    monkeypatch.setattr(root, 'cert_status', lambda now=None: {'kind': 'own', 'host': 'x.example.org', 'days': 50, 'stage': 0, 'until': until[0]})
+    for hour in range(3): root.cert_watch(start + hour * 3600)
+    assert root.calls == []
+    until[0] += 90 * 86400
+    for hour in range(3, 6): root.cert_watch(start + hour * 3600)
+    assert root.calls == [['nginx', '-t'], ['nginx', '-s', 'reload']]
+
+
+def functions(file, *names):
+    text = (ROOT / 'scripts' / file).read_text()
+    return '\n'.join(text[text.index(f'\n{n}() {{'):].split('\n}\n', 1)[0] + '\n}' for n in names)
+
+
+@pytest.mark.parametrize('typed, expected', [
+    ('\nvpn.example.net\n\nall\n', 'existing|vpn.example.net|/root/.acme.sh/wild.example.net_ecc/fullchain.cer'),         # Enter takes the first one found
+    ('5\nwrong.example.org\nwww.example.org\n443\nall\n', 'existing|www.example.org|/etc/letsencrypt/live/panel.example.org/fullchain.pem'),
+    ('2\n/srv/tls/shop.crt\n/nowhere\n/srv/tls/shop.crt\n/srv/tls/shop.key\n\n443\nall\n', 'existing|shop.example.com|/srv/tls/shop.crt'),
+    ('0\n', 'none||')])
+def test_the_plain_questions_offer_certificates_too(machine, typed, expected):
+    script = (f'set -Eeuo pipefail\nDIR="{ROOT}" WIZ_LANG=en UNATTENDED=0 NGINX_MODE=none NGINX_HOST="" NGINX_CERT="" NGINX_KEY="" NGINX_ALLOW="" NGINX_HTTPS_PORT=443 ENDPOINT_DOMAIN="" ENDPOINT=203.0.113.5\n'
+              f'source "{ROOT}/scripts/wizard-ui.sh"\nsay() {{ echo "$*"; }}\ndie() {{ echo "$*"; exit 9; }}\n' + functions('setup-wizard.sh', 'ask', 'text_https') + '\ntext_https\necho "RESULT $NGINX_MODE|$NGINX_HOST|$NGINX_CERT"')
+    out = subprocess.run(['bash', '-c', script], input=typed, capture_output=True, text=True, timeout=30, env={'PATH': '/usr/bin:/bin', 'AWG31_CERT_ROOT': str(machine)})
+    assert out.returncode == 0 and f'RESULT {expected}' in out.stdout, out.stdout + out.stderr
+
+
+def test_awg31_nginx_offers_them(machine):
+    import os
+    import pty
+    script = f'set -Eeuo pipefail; source "{ROOT}/scripts/setup-nginx.sh"; PROXY_INTERACTIVE=1; proxy_interactive; echo "RESULT $AWG31_PROXY_MODE|$AWG31_PROXY_HOST|$AWG31_PROXY_CERT|$AWG31_PROXY_KEY|"'
+    pid, fd = pty.fork()
+    if not pid: os.execve('/bin/bash', ['bash', '-c', script], {'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'AWG31_CERT_ROOT': str(machine), 'AWG31_NGINX_SITE': '/nonexistent'})
+    os.write(fd, b'5\n\n\n\n\n'); said = b''
+    try:
+        while piece := os.read(fd, 4096): said += piece
+    except OSError: pass
+    os.waitpid(pid, 0)
+    assert b'5 = panel.example.org www.example.org' in said and b'RESULT existing|panel.example.org|/etc/letsencrypt/live/panel.example.org/fullchain.pem|/etc/letsencrypt/live/panel.example.org/privkey.pem|' in said, said.decode()

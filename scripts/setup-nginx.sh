@@ -451,8 +451,20 @@ proxy_firewall_offer() {
     fi
 }
 proxy_interactive() {
-    local answer
-    proxy_ask answer "Reverse proxy: 0 = no Nginx, 1 = self-signed TLS, 2 = existing certificate/key, 3 = Let's Encrypt (a domain, TCP/80 open)" '0'
+    local answer certs=() item n offered=0 names='' host='vpn.example.net' why
+    # 2.0: certificates that are on this server already.
+    mapfile -t certs < <(AWG31_SELINUX="$([[ "$(getenforce 2>/dev/null || :)" == Enforcing ]] && echo yes || echo no)" python3 "$ROOT/scripts/find-certs.py" list 2>/dev/null || :)
+    if [[ ${#certs[@]} -gt 0 ]]; then
+        offered=4
+        proxy_log 'Certificates found on this server:'
+        for n in "${!certs[@]}"; do printf '  %s = %s (%s days left)\n' "$((n + 4))" "$(cut -f4 <<<"${certs[$n]}")" "$(cut -f3 <<<"${certs[$n]}")"; done
+    fi
+    proxy_ask answer "Reverse proxy: 0 = no Nginx, 1 = self-signed TLS, 2 = existing certificate/key, 3 = Let's Encrypt (a domain, TCP/80 open)$( ((offered)) && echo ', or the number of a certificate above')" "$offered"
+    if [[ "$answer" =~ ^[4-9]$ && -n "${certs[answer - 4]:-}" ]]; then
+        item="${certs[answer - 4]}" answer=2
+        AWG31_PROXY_CERT="$(cut -f1 <<<"$item")" AWG31_PROXY_KEY="$(cut -f2 <<<"$item")" names="$(cut -f4 <<<"$item")"
+        for item in $names; do [[ "$item" == *'*'* ]] || { host="$item"; break; }; done
+    fi
     case "$answer" in
         0) AWG31_PROXY_MODE=none ;;
         1) AWG31_PROXY_MODE=self-signed ;;
@@ -461,14 +473,17 @@ proxy_interactive() {
         *) proxy_die 'Enter 0, 1, 2 or 3' ;;
     esac
     if [[ "$AWG31_PROXY_MODE" != none ]]; then
-        proxy_ask AWG31_PROXY_HOST 'Domain or IPv4 for Nginx HTTPS (without https://)' 'vpn.example.net'
+        proxy_ask AWG31_PROXY_HOST 'Domain or IPv4 for Nginx HTTPS (without https://)' "$host"
         proxy_ask AWG31_PROXY_HTTPS_PORT 'Public HTTPS TCP port' '443'
         proxy_ask AWG31_PANEL_PORT 'Local panel TCP port' '8080'
         proxy_ask AWG31_PROXY_ALLOW 'IPv4 addresses/CIDRs allowed to open the panel, comma-separated (all = everyone)' "$(proxy_current_allow)"
         [[ "$AWG31_PROXY_ALLOW" != all ]] || AWG31_PROXY_ALLOW=''
-        if [[ "$AWG31_PROXY_MODE" == existing ]]; then
+        if [[ "$AWG31_PROXY_MODE" == existing && -z "$names" ]]; then
             proxy_ask AWG31_PROXY_CERT 'Absolute path to certificate/fullchain PEM' '/etc/letsencrypt/live/vpn.example.net/fullchain.pem'
             proxy_ask AWG31_PROXY_KEY 'Absolute path to unencrypted private key PEM' '/etc/letsencrypt/live/vpn.example.net/privkey.pem'
+        fi
+        if [[ "$AWG31_PROXY_MODE" == existing ]] && ! why="$(python3 "$ROOT/scripts/find-certs.py" check "$AWG31_PROXY_CERT" "$AWG31_PROXY_KEY" "$AWG31_PROXY_HOST" 2>&1)" && [[ "$why" == host ]]; then
+            proxy_ask_yes "The certificate is not for $AWG31_PROXY_HOST: browsers will warn, and a management panel will not accept it. Go on anyway?" || proxy_die 'Nothing changed'
         fi
         if [[ "$(getenforce 2>/dev/null || :)" == Enforcing ]] && command -v getsebool >/dev/null 2>&1 &&
            getsebool httpd_can_network_connect 2>/dev/null | grep -- '--> off' >/dev/null; then

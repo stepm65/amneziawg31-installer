@@ -29,6 +29,7 @@ bash "$ROOT/install.sh" | tee /tmp/manager-install.log
 if lsmod | grep -q '^amneziawg ' || command -v awg >/dev/null || ip link show awg0 >/dev/null 2>&1 || [[ -e /etc/amnezia/amneziawg/awg0.conf ]]; then fail 'a management panel got a VPN'; fi
 [[ "$(sysctl -n net.ipv4.ip_forward)" == "$forward_before" && ! -e /etc/sysctl.d/96-awg31-network.conf && ! -e /etc/sysctl.d/96-awg31-ipv4.conf ]] || fail 'the routing of the machine was changed'
 for unit in awg31-kernel-check.timer awg31-network.service; do ! systemctl is-enabled --quiet "$unit" 2>/dev/null || fail "$unit has nothing to do here"; done
+python3 /usr/local/libexec/awg31/scripts/find-certs.py list | grep -q '/root/ca/manager.pem.*manager.awg31.test' || fail 'the certificate of this server is not found'
 code(){ curl --noproxy '*' -s -o /tmp/manager-page -w '%{http_code}' "$@"; }
 [[ "$(code https://manager.awg31.test:9443/health)" == 200 ]] || fail 'the panel does not open over HTTPS'
 [[ "$(code https://manager.awg31.test:9443/servers)" == 404 && "$(code https://manager.awg31.test:9443/nodes)" == 401 || "$(code https://manager.awg31.test:9443/nodes)" == 303 ]] || fail 'the pages of a VPN server are open here'

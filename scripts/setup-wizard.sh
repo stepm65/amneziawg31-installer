@@ -198,8 +198,19 @@ text_https() {
     local current=0
     case "$NGINX_MODE" in self-signed) current=1 ;; existing) current=2 ;; letsencrypt) current=3 ;; esac
     say "$(ui_t q_https)"
+    local n names='' value count=0
+    if [[ "$UNATTENDED" != 1 ]]; then                    # 2.0: certificates that are here already are offered first
+        wiz_certs_find; count=${#WIZ_CERTS[@]}
+        for n in "${!WIZ_CERTS[@]}"; do echo "$((n + 4)) — $(wiz_cert_label "$n")"; done
+        if [[ "$count" -gt 0 && -z "$NGINX_HOST" ]]; then current=4; fi
+    fi
     while :; do
-        ask NGINX_CHOICE "$(ui_t q_nginx3)" "$current"
+        ask NGINX_CHOICE "$([[ "$count" == 0 ]] && ui_t q_nginx3 || echo "0-$((count + 3))")" "$current"
+        if [[ "$NGINX_CHOICE" =~ ^[4-9]$ && "$NGINX_CHOICE" -lt $((count + 4)) ]]; then
+            n=$((NGINX_CHOICE - 4)) NGINX_MODE=existing
+            NGINX_CERT="$(wiz_cert_field "$n" 1)" NGINX_KEY="$(wiz_cert_field "$n" 2)" names="$(wiz_cert_field "$n" 4)"
+            break
+        fi
         case "$NGINX_CHOICE" in
             0) NGINX_MODE=none ;;
             1) NGINX_MODE=self-signed ;;
@@ -217,11 +228,22 @@ text_https() {
             [[ "$UNATTENDED" != 1 ]] || die "$(ui_t le_ip)"
             echo "$(ui_t le_ip)"; NGINX_HOST=''
         done
+    elif [[ "$NGINX_MODE" == existing && "$UNATTENDED" != 1 ]]; then
+        while [[ -z "$names" ]]; do
+            ask NGINX_CERT "$(ui_t q_cert)" "${NGINX_CERT:-/etc/letsencrypt/live/${ENDPOINT_DOMAIN:-vpn.example.net}/fullchain.pem}"
+            ask NGINX_KEY "$(ui_t q_key)" "${NGINX_KEY:-${NGINX_CERT%/*}/privkey.pem}"
+            if value="$(wiz_cert_check "$NGINX_CERT" "$NGINX_KEY")"; then names="${value#*$'\t'}"; names="${names:--}"; else echo "$value"; fi
+        done
+        while :; do
+            ask NGINX_HOST "$(ui_f cert_host "${names// /, }")" "$(wiz_cert_host "$NGINX_CERT" "$NGINX_KEY" "$names")"
+            if value="$(wiz_cert_check "$NGINX_CERT" "$NGINX_KEY" "${NGINX_HOST:--}")"; then break; fi
+            echo "$value"; NGINX_HOST=''
+        done
     else
         ask NGINX_HOST "$(ui_t q_https_host)" "${NGINX_HOST:-${ENDPOINT_DOMAIN:-$ENDPOINT}}"
     fi
     ask NGINX_HTTPS_PORT "$(ui_t q_https_port)" "$NGINX_HTTPS_PORT"
-    if [[ "$NGINX_MODE" == existing ]]; then
+    if [[ "$NGINX_MODE" == existing && "$UNATTENDED" == 1 ]]; then
         ask NGINX_CERT "$(ui_t q_cert)" "${NGINX_CERT:-/etc/letsencrypt/live/vpn.example.net/fullchain.pem}"
         ask NGINX_KEY "$(ui_t q_key)" "${NGINX_KEY:-/etc/letsencrypt/live/vpn.example.net/privkey.pem}"
     fi
@@ -750,6 +772,7 @@ step 88 timers
 # Keep optional Nginx wizard installed even if user skips it initially.
 install -d -o root -g root -m 755 /usr/local/libexec/awg31/scripts
 install -o root -g root -m 755 "$DIR/scripts/setup-nginx.sh" /usr/local/libexec/awg31/scripts/setup-nginx.sh
+install -o root -g root -m 755 "$DIR/scripts/find-certs.py" /usr/local/libexec/awg31/scripts/find-certs.py
 install -o root -g root -m 755 "$DIR/scripts/acme-port.sh" /usr/local/libexec/awg31/scripts/acme-port.sh
 install -o root -g root -m 644 "$DIR/scripts/awg31native.py" /usr/local/libexec/awg31/scripts/
 install -o root -g root -m 755 "$DIR/scripts/awg31-firewall.py" /usr/local/libexec/awg31/scripts/

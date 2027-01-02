@@ -11,6 +11,8 @@ What is new in each release. The release script puts the section of its version 
   - **The bot of the management panel** tells when a node is gone or back, and answers a client's name with the node it is on.
   - A node can be paused while you work on it.
 - **A node is added with one key.** The key is made on the node itself: Maintenance → Access → Management panel. It only lets the other side look, works from one address and is revoked with one button. The panel of the node needs a domain name and a valid certificate.
+- **The installer offers a certificate that is here already.** It finds those of certbot, acme.sh, other panels and the sites of Nginx and Apache, shows the domain and the days left, and offers them first. Files given by hand are checked at once: the term, the key and the domain. `sudo awg31 nginx` does the same.
+  - When such a certificate is renewed, Nginx takes the new one by itself within an hour.
 - A node hands over no keys, no configurations and no public addresses of clients. The servers go on by themselves even when the management panel is down.
 
 ## [1.29.0] — 2027-01-02

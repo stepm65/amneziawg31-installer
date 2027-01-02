@@ -13,7 +13,7 @@ Since version 2.0 one separate server can show the state of all your VPN servers
 ## Steps
 
 1. Update the nodes to 2.0: `sudo awg31 update`.
-2. On the management server run the usual installation command and answer “What to install” with **“Management panel for several servers, no VPN”**. Without questions: `AWG31_ROLE=manager`.
+2. On the management server run the usual installation command and answer “What to install” with **“Management panel for several servers, no VPN”**. Without questions: `AWG31_ROLE=manager`. When the server already has a suitable certificate, the installer offers it.
 3. On a node open Maintenance → Access → Management panel, enter the IP address of the management server and press “Make a key”. The key is shown once.
 4. In the management panel press Nodes → Add a node, paste the key, check the data and name the node.
 5. Repeat steps 3 and 4 for every node.
