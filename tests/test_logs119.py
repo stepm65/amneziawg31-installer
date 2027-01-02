@@ -55,6 +55,9 @@ class Manager:
     def interfaces(): return ['awg0']
 
     @staticmethod
+    def dns_part(): return types.SimpleNamespace(storage=lambda: {'rows': 0, 'bytes': 0, 'oldest': 0, 'hours': 48, 'names': True})
+
+    @staticmethod
     def child(iface, op, data):
         import unittest.mock
         with closing(ctl.get_conn()) as con, unittest.mock.patch.object(ctl, 'read_json', lambda: data):

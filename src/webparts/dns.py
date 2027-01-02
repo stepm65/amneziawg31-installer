@@ -79,7 +79,8 @@ def dns_words(domains):
 
 def dns_page(request, iface):
     lang = lang_of(request); t = lambda key: tr(lang, key)
-    try: data = ctl('dns-status', {'interface': iface})
+    days = request.query_params.get('days', '1')
+    try: data = ctl('dns-status', {'interface': iface, 'hours': int(days) * 24 if days in ('1', '2', '7', '30') else 24})
     except RuntimeError as exc: return error_page(request, 'DNS', exc)
     post, number = f'/servers/{iface}/dns/', lambda x: dns_number(x, lang)
     part = request.query_params.get('part', 'sum')
@@ -136,15 +137,21 @@ def dns_page(request, iface):
     shut = (''.join(f'<p>{h(t(k))}</p>' for k in ('dns_strict_what', 'dns_strict_price', 'dns_strict_limits')) + f'<p class="info-line">{h(t("dns_strict_console").format(iface=iface))}</p>'
             + dns_form(request, post + 'set', f'<input type="hidden" name="strict" value="{0 if strict else 1}"><input type="hidden" name="part" value="strict">', t('dns_strict_off' if strict else 'dns_strict_on'),
                        confirm='' if strict else t('dns_strict_confirm').format(iface=iface), kind='secondary' if strict else 'primary'))
+    # 1.29: what is kept longer than a day can be looked at for longer.
+    kept, hours = data.get('stats') or {'hours': 48, 'names': True}, data.get('hours', 24)
+    span = '' if hours == 24 else '_long'
+    spans = [n for n in (24, 48, 168, 720) if n <= kept['hours'] and n != 48 or n == 48 == kept['hours']]
+    periods = mb_div('mb-pills', *(mb_link(dns_url(iface) + ('' if n == 24 else f'?days={n // 24}'), t('dns_days').format(n=n // 24), 'selected' if n == hours else 'item') for n in spans)) if len(spans) > 1 else ''
+    private = (t('dns_private_n').format(n=kept['hours'] // 24) if kept['names'] else t('dns_private_no')) + ' ' + t('dns_private_never')
     top = ''
     if data['top']:
-        top = f'<h3 class="dns-top-title">{h(t("dns_top"))}</h3>' + mb_table([t('dns_address'), t('dns_asked_by'), t('dns_day_short'), ''],
+        top = f'<h3 class="dns-top-title">{h(t("dns_top"))}</h3>' + mb_table([t('dns_address'), t('dns_asked_by'), t('dns_day_short' + span), ''],
                          [[f'<b>{h(x["domain"])}</b>', h(', '.join(x['clients']) or '—'), h(number(x['n'])), '' if x['domain'] in rules['allow'] else dns_allow(request, iface, x['domain'], t)] for x in data['top']], '')
     share = 100 * data['blocked'] / data['asked'] if data['asked'] else 0
     if part == 'sum' and data['on']:
-        body = (mb_stats((t('dns_asked_short'), number(data['asked'])), (t('dns_day_short'), number(data['blocked'])), (t('dns_share'), f'{share:.0f} %' if share >= 1 or not data['blocked'] else '<1 %'), (t('dns_with'), f'{len(data["clients"]) - bare} / {len(data["clients"])}'))
+        body = (periods + mb_stats((t('dns_asked_short' + span), number(data['asked'])), (t('dns_day_short' + span), number(data['blocked'])), (t('dns_share'), f'{share:.0f} %' if share >= 1 or not data['blocked'] else '<1 %'), (t('dns_with'), f'{len(data["clients"]) - bare} / {len(data["clients"])}'))
                 + f'<p class="info-line">{h(t("dns_what"))}: {h(chosen)}{" · " + h(t("dns_strict")) if strict else ""}</p>'
-                + top + f'<p class="info-line">{h(t("dns_private"))}</p>' + switch)
+                + top + f'<p class="info-line"><span>{h(private)} {mb_link("/maintenance?tab=log-storage#dns-keep", t("dns_private_set"))}</span></p>' + switch)
     elif part == 'sum':
         body = f'<p>{h(t("dns_intro_text"))}</p><p class="info-line">{h(t("dns_intro_limits"))}</p>' + switch
     else:

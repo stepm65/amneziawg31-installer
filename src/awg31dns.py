@@ -59,7 +59,8 @@ MAX_TEXT = 8 << 20                       # one list given as a file
 MAX_DOMAINS = 1_000_000
 REFRESH = 86400
 RETRY = 1800
-KEEP_HOURS = 48                          # what was stopped is forgotten after two days
+KEEP_HOURS = 48                          # what was stopped is forgotten after two days, unless another term is chosen (1.29)
+KEEP_CHOICES = (24, 48, 168, 720)
 MEMORY = (18, 0.00056)                   # MB: measured with Unbound 1.19, a base and what one address takes
 PRIVATE = ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '100.64.0.0/10')
 CANARY = 'use-application-dns.net'       # Firefox keeps to the DNS of the system when this name does not exist
@@ -115,7 +116,13 @@ def load():
         if url and not valid_url(url, quiet=True): continue
         own.append({'id': item['id'], 'name': clean_name(item.get('name')) or item['id'], 'url': url, 'on': item.get('on') is not False})
     return {'servers': servers, 'upstream': raw.get('upstream') if raw.get('upstream') in UPSTREAMS else '',
-            'rules': {'allow': clean('allow'), 'block': clean('block')}, 'lists': own}
+            'rules': {'allow': clean('allow'), 'block': clean('block')}, 'lists': own, 'stats': kept(raw.get('stats'))}
+
+
+def kept(raw):
+    """1.29: how long the counts stay, and whether the names of stopped sites are written down at all."""
+    raw = raw if isinstance(raw, dict) else {}
+    return {'hours': raw.get('hours') if raw.get('hours') in KEEP_CHOICES else KEEP_HOURS, 'names': raw.get('names') is not False}
 
 
 def save(data): write_file(settings_file(), json.dumps(data, ensure_ascii=False, indent=1) + '\n')
@@ -616,8 +623,10 @@ def stats_db():
 def flush(hits, asked, now=None):
     if not hits and not asked: return
     hour = int(now or time.time()) // 3600
+    names = load()['stats']['names']
     with closing(stats_db()) as con, con:
         for (iface, client, domain), n in hits.items():
+            if not names: domain = ''                        # counted, not named
             con.execute('INSERT INTO stops VALUES (?,?,?,?,?) ON CONFLICT(hour,iface,client,domain) DO UPDATE SET n=n+excluded.n', (hour, iface, client, domain, n))
         for iface, n in asked.items():
             con.execute('INSERT INTO asked VALUES (?,?,?) ON CONFLICT(hour,iface) DO UPDATE SET n=n+excluded.n', (hour, iface, n))
@@ -625,12 +634,49 @@ def flush(hits, asked, now=None):
 
 
 def expire(now=None):
-    """1.27.2: what is older than two days goes, also when nobody asks and when the service is off."""
+    """1.27.2: what is older than the term goes, also when nobody asks and when the service is off."""
     if not (lists_dir() / 'stats.sqlite3').is_file(): return
-    hour = int(now or time.time()) // 3600
+    hour, wanted = int(now or time.time()) // 3600, load()['stats']
     with closing(stats_db()) as con, con:
+        if not wanted['names']: forget_names(con)
         for (name,) in con.execute("SELECT name FROM sqlite_master WHERE type='table' AND name IN ('stops','asked','hits')").fetchall():
-            con.execute(f'DELETE FROM {name} WHERE hour<?', (hour - KEEP_HOURS,))
+            con.execute(f'DELETE FROM {name} WHERE hour<?', (hour - wanted['hours'],))
+
+
+def forget_names(con):
+    """The sums stay, the sites do not."""
+    if not con.execute("SELECT 1 FROM stops WHERE domain<>'' LIMIT 1").fetchone(): return
+    rows = con.execute('SELECT hour,iface,client,SUM(n) FROM stops GROUP BY hour,iface,client').fetchall()
+    con.execute('DELETE FROM stops')
+    con.executemany("INSERT INTO stops VALUES (?,?,?,'',?)", rows)
+
+
+def storage():
+    """For Maintenance, Storage: how much there is and since when."""
+    path, wanted = lists_dir() / 'stats.sqlite3', load()['stats']
+    found = {'rows': 0, 'bytes': 0, 'oldest': 0, **wanted}
+    if not path.is_file(): return found
+    with closing(stats_db()) as con:
+        rows, first = con.execute('SELECT COUNT(*),MIN(hour) FROM (SELECT hour FROM stops UNION ALL SELECT hour FROM asked)').fetchone()
+    return {**found, 'rows': rows, 'bytes': path.stat().st_size, 'oldest': (first or 0) * 3600}
+
+
+def clean(hours):
+    """Deletes what is older than so many hours (0: everything) and gives the space back."""
+    if not (lists_dir() / 'stats.sqlite3').is_file(): return 0
+    edge = int(time.time()) // 3600 - hours + (1 if not hours else 0)
+    with closing(stats_db()) as con:
+        with con: gone = sum(con.execute(f'DELETE FROM {name} WHERE hour<?', (edge,)).rowcount for name in ('stops', 'asked'))
+        con.execute('VACUUM')
+    return gone
+
+
+def keep(hours, names):
+    if type(hours) is not int or hours not in KEEP_CHOICES or type(names) is not bool: raise ValueError('Неверные настройки DNS')
+    data = load()
+    data['stats'] = {'hours': hours, 'names': names}
+    save(data)
+    expire()
 
 
 def owner_of(clients, ip):
@@ -658,10 +704,10 @@ def adopt_former(manager):
         if not unread: con.execute('DROP TABLE hits')
 
 
-def day_stats(iface, clients, only='', now=None):
-    """The last 24 hours: requests, stopped ones, what was stopped most and for whom."""
+def day_stats(iface, clients, only='', now=None, hours=24):
+    """The last 24 hours, or a longer stretch when it is kept: requests, stopped ones, what was stopped most and for whom."""
     if not (lists_dir() / 'stats.sqlite3').is_file(): return {'asked': 0, 'blocked': 0, 'top': [], 'by_client': {}}
-    since = int(now or time.time()) // 3600 - 23
+    since = int(now or time.time()) // 3600 - hours + 1
     with closing(stats_db()) as con:
         asked = con.execute('SELECT COALESCE(SUM(n),0) FROM asked WHERE iface=? AND hour>=?', (iface, since)).fetchone()[0]
         rows = con.execute('SELECT client,domain,SUM(n) FROM stops WHERE iface=? AND hour>=? GROUP BY client,domain', (iface, since)).fetchall()
@@ -710,13 +756,14 @@ def dns_status(manager, payload):
     only = str(payload.get('client') or '')
     if only and only not in {c['name'] for c in facts['clients']}: raise ValueError('Клиент не найден')
     wanted = {'servers': {iface: facts}}
+    hours = payload.get('hours') if payload.get('hours') in KEEP_CHOICES and payload['hours'] <= data['stats']['hours'] else 24
     result = {'on': mine['on'], 'level': mine['level'], 'threats': mine['threats'], 'strict': mine['strict'], 'upstream': data['upstream'] or suggested(facts), 'rules': data['rules'],
               'lists': list_rows(data), 'state': state() if any(s['on'] for s in data['servers'].values()) else {'phase': 'off'},
               'client_dns': client_dns(wanted), 'server_ip': facts['server_ip'], 'mode': facts['mode'], 'dns': facts['dns'],
               'others': sorted(k for k, s in data['servers'].items() if s['on'] and k != iface and k in manager.interfaces()),
               'clients': [{'name': c['name'], 'mode': c['mode'], 'enabled': c['enabled']} for c in facts['clients']],
               'installed': bool(shutil.which('unbound')), 'free': memory_free(), 'limits': {'own': MAX_OWN, 'rules': MAX_RULES},
-              **day_stats(iface, facts['clients'], only)}
+              'stats': data['stats'], 'hours': hours, **day_stats(iface, facts['clients'], only, hours=hours)}
     if only: result['client'] = next({'name': c['name'], 'mode': c['mode']} for c in facts['clients'] if c['name'] == only)
     return result
 

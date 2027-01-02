@@ -264,7 +264,7 @@ The client page has a chart of download and upload over 24 hours, 7 days or 30 d
 - **Your rules.** An address can always be allowed or always be blocked, together with everything inside it. Allowing wins over any list. Your lists and rules are shared by all servers with the protection on.
 - **Clients.** On the page of a client, Access and limits → Ads: as its server, strong or none. Devices in a network behind a client get what the client gets.
 - **Who answers.** Cloudflare, Google, Quad9 or Yandex over encrypted DNS, or the servers named in the clients' configurations, not encrypted.
-- **What is written down.** Only stopped addresses and who asked for them, for two days. The sites that clients open are not recorded.
+- **What is written down.** Only stopped addresses and who asked for them, for two days. Since 1.29 the term (1, 2, 7 or 30 days) is chosen in Maintenance → Logs → Storage; the statistics can be cleaned there, and the names of sites can be left out altogether, then only their number stays. The sites that clients open are not recorded.
 
 **What it cannot do.** Ads inside YouTube and some of those in social networks come from the same addresses as the videos, so they stay. Apps and browsers with an encrypted DNS of their own can go past it; Firefox stays on the DNS of the system by default.
 

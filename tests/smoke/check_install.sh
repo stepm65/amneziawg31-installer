@@ -1423,6 +1423,16 @@ for _ in $(seq 20); do [[ "$(dnsask www.example.org)" == 3 ]] && break; sleep 1;
 [[ "$(dnsask www.example.org)" == 3 && "$(dnsask "$ads")" == 3 ]] || fail 'a rule added by hand does not work'
 sleep 35
 echo '{"interface":"awg0"}' | "$MGR" dns-status | python3 -c 'import json,sys; s=json.load(sys.stdin); print(s["asked"], s["blocked"], s["top"]); assert s["blocked"] >= 3 and s["top"][0]["clients"] == ["dnscheck"], s' || { journalctl -u awg31-dns -n 30 --no-pager; fail 'the numbers of the day are wrong'; }
+# 1.29: how long these counts stay and whether sites are named is the administrator's choice; the sums survive it.
+stored(){ echo '{}' | panel_mgr logs-storage | python3 -c 'import json,sys; d=json.load(sys.stdin)["dns"]; print(d["rows"], d["hours"], d["names"])'; }
+[[ "$(stored)" =~ ^[1-9][0-9]*\ 48\ True$ ]] || fail "the storage page does not count the DNS statistics: $(stored)"
+if echo '{"hours":5,"names":true}' | panel_mgr logs-dns >/dev/null 2>&1; then fail 'a wrong term for the DNS statistics was taken'; fi
+echo '{"hours":168,"names":false}' | panel_mgr logs-dns >/dev/null || fail 'the term of the DNS statistics was not saved'
+[[ "$(stored)" =~ ^[1-9][0-9]*\ 168\ False$ ]] || fail "the DNS statistics were not kept as asked: $(stored)"
+echo '{"interface":"awg0","hours":168}' | "$MGR" dns-status | python3 -c 'import json,sys; s=json.load(sys.stdin); assert s["blocked"] >= 3 and s["top"] == [] and s["hours"] == 168, s'
+if grep -rqaF "$ads" /var/lib/awg31-panel/dns/stats.sqlite3; then fail 'a site is still named in the DNS statistics'; fi
+echo '{"what":"dns","keep":0}' | panel_mgr logs-clean | grep -q '"ok": true' || fail 'the DNS statistics cannot be cleaned'
+echo '{"hours":48,"names":true}' | panel_mgr logs-dns >/dev/null
 # Unbound that dies, a service that is killed: the client always has an answer.
 pkill -9 -x unbound; sleep 1
 [[ "$(dnsask example.com)" == 0 || "$(dnsask example.com)" == 0 ]] || fail 'no DNS after Unbound died'

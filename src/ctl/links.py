@@ -529,7 +529,7 @@ def nx_cycle():
                 peers = nx_targets(con,pair)
                 planned = any(w['start']<now+60 and diagnostic_key(p) in w['members'] for p in peers for w in work)
                 paused |= planned and opts['maintenance']
-                muted = planned and opts['mute']
+                muted = planned and opts['mute'] or bool(clients_away(con,{pair['a'],pair['b']}))
                 if not paused and pair['identity']==nx_identity(peers):
                     watching[pid]=peers
             except ValueError:

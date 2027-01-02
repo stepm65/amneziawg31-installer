@@ -230,7 +230,7 @@ def _audit_stamp(line):
     except (ValueError,KeyError,TypeError): return ''
 
 
-LOG_KEEP={'journal':(168,24,1),'audit':(30,90,180,365),'connections':(30,7,1,0),'traffic':(30,7,0)}      # hours for the journal, days for the rest
+LOG_KEEP={'journal':(168,24,1),'audit':(30,90,180,365),'connections':(30,7,1,0),'traffic':(30,7,0),'dns':(7,1,0)}      # hours for the journal, days for the rest
 
 
 def logs_storage(manager):
@@ -248,7 +248,7 @@ def logs_storage(manager):
     return {'journal':{'bytes':journal_usage(),'oldest':journal_oldest(),'free':{str(h):sum(size for m,size in archived if m<now-h*3600) for h in LOG_KEEP['journal']},**journal_limits()},
             'audit':{'bytes':sum(p.stat().st_size for p in audit_files()),'rows':len(lines),'oldest':_audit_stamp(lines[0]) if lines else '',
                      'old':sum('' < _audit_stamp(x) < limit for x in lines)},
-            **history,'settings':logging_settings()}
+            **history,'dns':manager.dns_part().storage(),'settings':logging_settings()}
 
 
 def logs_limits(data):
@@ -314,10 +314,20 @@ def logs_clean(data,manager):
     elif what=='audit':
         result={'rows':audit_clean(keep)}
         audit({'event':'logs_cleaned','target':f'audit log older than {keep} days: {result["rows"]} entries'})
+    elif what=='dns':                                                 # 1.29
+        result={'rows':manager.dns_part().clean(keep*24)}
+        audit({'event':'logs_cleaned','target':f'DNS filter statistics older than {keep} days: {result["rows"]} records'})
     else:
         result={'rows':sum(manager.child(i,'history-clean',{'kind':what,'days':keep})['removed'] for i in manager.interfaces())}
         audit({'event':'logs_cleaned','target':f'{what} older than {keep} days: {result["rows"]} records'})
     return {'ok':True,**result}
+
+
+def logs_dns(data,manager):
+    """1.29: how long the statistics of the DNS filter stay and whether stopped sites are named."""
+    manager.dns_part().keep(data.get('hours'),data.get('names'))
+    audit({'event':'logging_changed','target':f'DNS filter statistics: {data["hours"]} h, {"with" if data["names"] else "without"} names of sites'})
+    return {'ok':True}
 
 
 # -- forwarding (RFC 5424), once a minute by the sampler's unit

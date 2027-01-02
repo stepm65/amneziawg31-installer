@@ -3,6 +3,18 @@
 What is new in each release. The release script puts the section of its version into the GitHub release text.
 Русский: [CHANGELOG.ru.md](CHANGELOG.ru.md).
 
+## [1.29.0] — 2027-01-02
+
+- **An outage of a site is one message.** When the router of a site is gone, the bot lists the devices behind it in the message about it instead of writing about each one.
+  - When the router is back and a device is not, that device gets its own message.
+  - Several devices lost at once behind a router that is connected are one message too.
+  - The exchange of that site with others sends nothing on top while the router is away.
+  - A router that does not answer ping but keeps the VPN up does not count as gone.
+  - The monitoring journal marks such outages “together with the client”. It is switched off in Maintenance → Telegram.
+- **How long the statistics of the DNS filter stay:** 1, 2, 7 or 30 days in Maintenance → Logs → Storage. Their size and the button “Clean” are there too.
+  - The names of stopped sites can be left out. Then only their number stays, and the names already written down are deleted.
+  - With a term longer than two days the page of the DNS filter shows a longer period as well.
+
 ## [1.28.0] — 2027-01-01
 
 - **A check after the update.** Before an update the panel remembers what works, and compares afterwards: VPN servers, clients and databases, routes, firewall and NAT, the DNS filter, the panel, services and the files of the program. The result is in Maintenance → Update.

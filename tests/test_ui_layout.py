@@ -38,7 +38,7 @@ def ui(tmp_path, monkeypatch):
                     'errors':2,'warnings':1,'error_sources':['server:awg0'],'last_error':{'at':1797985000,'source':'server:awg0'}}
         if op=='logs-storage':
             return {'journal':{'bytes':4096,'oldest':1797000000,'free':{'168':0,'24':0,'1':0},'mb':0,'days':0},'audit':{'bytes':10,'rows':1,'oldest':'','old':0},
-                    'connections':{'rows':0,'oldest':0},'traffic':{'rows':0,'oldest':0},
+                    'connections':{'rows':0,'oldest':0},'traffic':{'rows':0,'oldest':0},'dns':{'rows':0,'bytes':0,'oldest':0,'hours':48,'names':True},
                     'settings':{'history':False,'retention_days':30,'masking':'partial','traffic_days':32,'client_traffic_days':62}}
         if op=='logs-forward-status':return {'enabled':False}
         if op=='logging-status':return {'settings':{'history':False,'retention_days':30,'masking':'partial'},

@@ -1,7 +1,8 @@
 # The logs (1.19): one feed of all services, storage and clean-up, forwarding to a log server and errors in Telegram.
 LG_HOURS = ('1', '24', '168', '720')
 LG_LEVELS = ('all', 'warning', 'error')
-LG_KEEP = {'journal': (168, 24, 1), 'audit': (30, 90, 180, 365), 'connections': (30, 7, 1, 0), 'traffic': (30, 7, 0)}
+LG_KEEP = {'journal': (168, 24, 1), 'audit': (30, 90, 180, 365), 'connections': (30, 7, 1, 0), 'traffic': (30, 7, 0), 'dns': (7, 1, 0)}
+LG_DNS = (24, 48, 168, 720)
 LG_GROUPS = ('panel', 'vpn', 'backup', 'audit')
 
 
@@ -87,7 +88,8 @@ def lg_storage(request, lt):
     oldest = datetime.fromisoformat(audit['oldest']).timestamp() if audit['oldest'] else 0
     facts = {'journal': (human_size(journal['bytes']), day(journal['oldest']), limit), 'audit': (f'{human_size(audit["bytes"])} · {rows_of(audit["rows"])}', day(oldest), lt('files30')),
              'connections': (rows_of(data['connections']['rows']), day(data['connections']['oldest']), lt('days', n=keep['retention_days'])),
-             'traffic': (rows_of(data['traffic']['rows']), day(data['traffic']['oldest']), f'{keep["traffic_days"]} / ' + lt('days', n=keep['client_traffic_days']))}
+             'traffic': (rows_of(data['traffic']['rows']), day(data['traffic']['oldest']), f'{keep["traffic_days"]} / ' + lt('days', n=keep['client_traffic_days'])),
+             'dns': (f'{human_size(data["dns"]["bytes"])} · {rows_of(data["dns"]["rows"])}', day(data['dns']['oldest']), lt('days', n=data['dns']['hours'] // 24))}
     rows, dialogs = [], ''
     for key, (size, start, most) in facts.items():
         rows.append([f'<b>{h(lt(key))}</b><small>{h(lt(key + "_h"))}</small>', h(size), h(start), h(most),
@@ -107,8 +109,12 @@ def lg_storage(request, lt):
     limits = (f'<form method="post" action="/maintenance/logs/limits" class="mb-stack lg-part" data-confirm-op="logs-limits">{csrf(request)}<h3>{h(lt("limits"))}</h3><small>{h(lt("limits_h"))}</small>'
               + mb_div('mb-cols', mb_field('mb', lt('mb'), journal['mb'], kind='number', attrs='min="0" max="10000" required'), mb_field('days', lt('maxdays'), journal['days'], kind='number', attrs='min="0" max="365" required'), lg_password(lt))
               + mb_div('nx-actions', mb_submit(lt('save'))) + '</form>')
+    names = data['dns']['names']
+    sites = (f'<form method="post" action="/maintenance/logs/dns" class="mb-stack lg-part" id="dns-keep">{csrf(request)}<h3>{h(lt("dns_keep"))}</h3><small>{h(lt("dns_keep_h"))}</small>'
+             + mb_div('mb-cols', mb_field('hours', lt('dns_term'), data['dns']['hours'], [(n, lt('days', n=n // 24)) for n in LG_DNS])) + mb_check('names', lt('dns_names'), names)
+             + f'<small>{h(lt("dns_names_h"))}</small>' + mb_div('nx-actions', mb_submit(lt('save'))) + '</form>')
     return (mb_div('mb-stack', mb_table([lt('s_what'), lt('s_size'), lt('s_from'), lt('s_limit'), ''], rows, ''),
-                   f'<small>{h(lt("elsewhere"))} {mb_link("/maintenance?tab=connections", tr(lang_of(request), "maint_p_connections"))}</small>', limits) + dialogs)
+                   f'<small>{h(lt("elsewhere"))} {mb_link("/maintenance?tab=connections", tr(lang_of(request), "maint_p_connections"))}</small>', limits, sites) + dialogs)
 
 
 def lg_forward(request, lt):
@@ -200,6 +206,15 @@ async def logs_clean_route(request: Request):
     except RuntimeError as exc: return lg_failed(request, 'log-storage', exc)
     if 'bytes' in result: return lg_done(request, 'log-storage', 'freed', n=human_size(result['bytes']))
     return lg_done(request, 'log-storage', 'cleaned', n=result.get('rows', 0))
+
+
+@app.post('/maintenance/logs/dns')
+async def logs_dns_route(request: Request):
+    form = await lg_form(request)
+    hours = str(form.get('hours', ''))
+    try: ctl('logs-dns', {'hours': int(hours) if hours.isdigit() and len(hours) < 4 else 0, 'names': 'names' in form})
+    except RuntimeError as exc: return lg_failed(request, 'log-storage', exc)
+    return lg_done(request, 'log-storage', 'dns_saved')
 
 
 @app.post('/maintenance/logs/limits')

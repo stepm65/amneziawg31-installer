@@ -103,6 +103,7 @@ def mb_telegram_extra(opts,t):
     groups += mb_div('mb-cols',*(mb_check('mx_'+k,mt(msg),settings.get(k,k in ('down','full'))) for k,msg in
                      [('down','nolink'),('poor','badlink'),('full','fullback'),('partial','partialback')]))
     extra = opts.get('insight',{})
+    groups += mb_check('mx_branch',mt('tgbranch'),extra.get('branch',True))+f'<small>{h(mt("tgbranch_h"))}</small>'
     groups += mb_check('mx_mass',mt('tgmass'),extra.get('mass',True))+mb_check('mx_worse',mt('tgworse'),extra.get('worse',False))
     pause = opts.get('mute',{})
     active = pause.get('until',0)>time.time()
@@ -138,7 +139,7 @@ def mb_telegram_parse(form):
             scope = form['mx_scope']
             pause = dict(scope=scope,until=until,iface=form['mx_iface'].strip() if scope!='all' else '',
                          name=form['mx_name'].strip() if scope in ('client','group') else '')
-        return dict(grouping=g,mute=pause,insight={k:'mx_'+k in form for k in ('mass','worse')})
+        return dict(grouping=g,mute=pause,insight={k:'mx_'+k in form for k in ('branch','mass','worse')})
     except (ValueError,TypeError,KeyError,OverflowError):
         raise HTTPException(400) from None
 
@@ -531,6 +532,12 @@ class MonitorView:
                        finish=w['finish'] if w['finish']<=self.now else None,closed='work') for w in works
                        if w['start']<=self.now and w['finish']>=(start or self.now-MB_SECONDS[self.period])
                        for name in w['members']]
+        # 1.29: a device that was silent only while its client was away is marked so.
+        gone = {}
+        for e in events:
+            p = byname.get((e['iface'],e['name']))
+            if p and e['kind']=='down' and e['target']==p['ip']:
+                gone.setdefault((e['iface'],e['name']),[]).append((e['start'],e['finish'] or self.now))
         for e in sorted(events,key=lambda e:e['start'],reverse=True):
             p = byname.get((e['iface'],e['name']))
             if not p or e['start']>end or (e['finish'] or self.now)<start:
@@ -550,7 +557,8 @@ class MonitorView:
             record = [link_stamp(e['start'],'%Y-%m-%d %H:%M:%S'),p['iface'],p['name'],e['target'],mt(e['kind']),mt(status),self.duration(age)]
             records.append(record+[link_stamp(e['finish'],'%Y-%m-%d %H:%M:%S')])
             rows.append([link_exact(e['start']),f'<b>{h(p["name"])}</b><small>{h(e["iface"]+" · "+e["target"])}</small>',
-                         h(mt(e['kind'])),self.tone(status),self.duration(age),mb_link(detail,mt('detailslog'))])
+                         h(mt(e['kind']))+(f'<small>{h(mt("withclient"))}</small>' if kind=='LAN' and e['kind']=='down' and any(
+                             a-300<=e['start']<=b for a,b in gone.get((e['iface'],e['name']),())) else ''),self.tone(status),self.duration(age),mb_link(detail,mt('detailslog'))])
         if q.get('report'):
             return mb_csv([mt('since')+(' '+zone_mark()),mt('server'),mt('name'),mt('target'),mt('type'),mt('status'),mt('duration'),mt('until')+(' '+zone_mark())],records)
         table = mb_table([mt('since')+(' '+zone_mark()),mt('name'),mt('type'),mt('status'),mt('duration'),mt('details')],rows,mt('noresults'))

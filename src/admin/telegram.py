@@ -407,7 +407,7 @@ def validate_link_preferences(opts):
             raise ValueError('Invalid notification grouping')
     if 'insight' in opts:
         extra = opts['insight']
-        if not isinstance(extra,dict) or set(extra)!={'mass','worse'} or any(type(v) is not bool for v in extra.values()):
+        if not isinstance(extra,dict) or not {'mass','worse'}<=set(extra)<={'mass','worse','branch'} or any(type(v) is not bool for v in extra.values()):
             raise ValueError('Invalid notification settings')
     mute = opts.get('mute',{})
     if mute!={}:

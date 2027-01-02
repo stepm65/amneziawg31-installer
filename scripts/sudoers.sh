@@ -24,7 +24,7 @@ AWG31_SUDO_COMMANDS=(
   backup-remote-set backup-remote-test
   audit-search logging-status logging-set logs-read handshake-debug support-report
   guard-status dns-status dns-set dns-rule dns-list client-dns
-  logs-view logs-text logs-storage logs-limits logs-clean logs-forward-status logs-forward-set telegram-logs
+  logs-view logs-text logs-storage logs-limits logs-clean logs-dns logs-forward-status logs-forward-set telegram-logs
 )
 
 # The Telegram bot runs as its own user with a narrower list: it cannot delete

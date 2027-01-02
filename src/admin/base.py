@@ -198,7 +198,8 @@ def audit(data, *, monitor=None):
     path = audit_file(); path.parent.mkdir(parents=True,exist_ok=True,mode=0o700)
     record={'timestamp':datetime.now(timezone.utc).isoformat(),'event':event,'target':target}
     if monitor:
-        record['monitor'] = {k:mask_text(v) if isinstance(v,str) else v for k,v in monitor.items()}
+        shown = lambda v: mask_text(v) if isinstance(v,str) else [shown(x) for x in v] if isinstance(v,list) else v  # noqa: E731
+        record['monitor'] = {k:shown(v) for k,v in monitor.items()}
     who=actor()
     if who: record['actor']=who
     fd=audit_open(path)

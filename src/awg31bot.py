@@ -1747,6 +1747,11 @@ class Bot:
             lines.append('VPN · '+html.escape(info['ip']))
         if info.get('label'):
             lines.append('LAN'+(' · '+html.escape(info['label']+' · '+info['address']) if prefs.get('lan') else ''))
+        behind = info.get('behind') if self.branch() else None
+        if behind:                                          # 1.29: one message about a site, not one for each device in it
+            shown = ', '.join(html.escape(label+' · '+ip) for label,ip in behind) if prefs.get('lan') else ''
+            lines.append((('Ещё не отвечают за ним' if recovery else 'За ним не отвечают') if ru else ('Still silent behind it' if recovery else 'Silent behind it'))
+                         +f" · {len(behind)}/{info.get('devices',len(behind))}"+('\n'+shown if shown else ''))
         since = int(info['since'])
         lines.append(('Начало' if ru else 'Started')+' · '+bot_when(since,'ru' if ru else 'en'))
         lines.append(('Проверок подряд' if ru else 'Consecutive checks')+' · '+str(info['count']))
@@ -1768,6 +1773,37 @@ class Bot:
         if prefs.get('link') and re.fullmatch(r'https://[A-Za-z0-9.-]+(?::[0-9]{1,5})?',url):
             lines.append(f'<a href="{url}/servers/{iface}/clients/{name}/diagnostics">'+('Открыть диагностику' if ru else 'Open diagnostics')+'</a>')
         return '\n'.join(lines)
+
+    def branch(self):
+        """1.29: one message about a site when its router is gone. On unless switched off."""
+        return (self.config.get('monitor_options') or {}).get('insight',{}).get('branch',True) is True
+
+    def branch_alerts(self,fresh,dealt):
+        """Devices behind one client that fell silent, or came back, in the same check are one message. Returns the entries dealt with."""
+        if not self.branch():
+            return set()
+        ru,groups,done = self.config['lang']=='ru',{},set()
+        for index,entry in enumerate(fresh):
+            info,iface = entry.get('monitor') or {},str(entry.get('target','')).split('/')[0]
+            if (index in dealt or entry.get('event') not in ('mon_down','mon_back','mon_poor') or not info.get('label') or info.get('held') or info.get('reminder')
+                    or not IFACE_RE.fullmatch(iface) or not NAME_RE.fullmatch(info.get('name',''))):
+                continue
+            groups.setdefault((iface,info['name'],entry['event'],info.get('at')),[]).append((index,info))
+        for (iface,name,event,_),rows in groups.items():
+            if len(rows)<2:
+                continue
+            done |= {index for index,_ in rows}
+            if not self.on(event):
+                continue
+            lan = self.config.get('monitor_options',{}).get('lan')
+            title = {'mon_down':('Устройства не отвечают','Devices do not reply'),'mon_back':('Устройства снова отвечают','Devices reply again'),
+                     'mon_poor':('Ухудшение связи с устройствами','Link to devices degraded')}[event][not ru]
+            lines = [f'<b>{title} · {len(rows)}</b>',f'{name} · {iface}']+([', '.join(html.escape(i['label']+' · '+i['address']) for _,i in rows)] if lan else [])
+            if event=='mon_down':
+                lines.append('Сам клиент на связи' if ru else 'The client itself is connected')
+            lines.append(('Начало' if ru else 'Started')+' · '+bot_when(min(int(i['since']) for _,i in rows),'ru' if ru else 'en'))
+            self.notify('\n'.join(lines)+self.insight_link(f'/servers/{iface}/clients/{name}/diagnostics','Открыть диагностику' if ru else 'Open diagnostics'))
+        return done
 
     def service_alerts(self,services):
         ru = self.config['lang']=='ru'
@@ -1818,6 +1854,8 @@ class Bot:
                     self.notify(self.link_alert(event,target,info))
 
     def monitor_event(self,event,target,info):
+        if info and (info.get('held') if self.branch() else info.get('late') or info.get('only')):
+            return                                          # the message about the client says it, or the separate ones did
         opts = self.config.get('monitor_options',{})
         mute,g = opts.get('mute',{}),opts.get('grouping',{})
         iface = target.split('/')[0]
@@ -1962,6 +2000,7 @@ class Bot:
         if failed and self.on('login_failed'):
             self.notify(self.t('n_login_failed', count=len(failed), target=failed[-1].get('target', '')))
         dealt = self.mass_alerts(fresh)
+        dealt |= self.branch_alerts(fresh, dealt)
         for index, entry in enumerate(fresh):
             if index in dealt:
                 continue

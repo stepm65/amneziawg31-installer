@@ -116,7 +116,7 @@ def test_nobody_uses_it_and_wrong_settings(home):
     (home.path / 'dns.json').write_text(json.dumps({'servers': {'awg0': {'on': 'yes', 'level': 'x'}, '../x': {'on': True}}, 'upstream': 'evil', 'rules': {'allow': ['a"b.example', 5], 'block': 'x'},
                                                     'lists': [{'id': '../../etc/passwd', 'url': ''}, {'id': 'own-00000001', 'url': 'http://x.example'}]}))
     data = dns.load()
-    assert data == {'servers': {'awg0': {'on': False, 'level': 'light', 'threats': True, 'strict': False}}, 'upstream': '', 'rules': {'allow': [], 'block': []}, 'lists': []}
+    assert data == {'servers': {'awg0': {'on': False, 'level': 'light', 'threats': True, 'strict': False}}, 'upstream': '', 'rules': {'allow': [], 'block': []}, 'lists': [], 'stats': {'hours': 48, 'names': True}}
 
 
 def test_operations_of_the_panel(home, monkeypatch):

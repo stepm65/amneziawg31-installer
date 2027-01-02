@@ -514,6 +514,87 @@ def monitor_record(con,p,address,state,event,options,now,handshake):
                     (key,address,kind,state['since'],now,json.dumps(snapshot)))
 
 
+def client_away(own,hosts,handshake):
+    """1.29: is the client itself gone, not only its reply to ping? A device behind it that replies, or a handshake
+    made since, says it is there: some routers do not answer ping at all."""
+    if own.get('status')!='down' or any(v.get('status') in ('ok','poor') and v.get('at',0)>=own.get('first',0) for v in hosts):
+        return False
+    return not handshake or handshake<own.get('first',0)+120
+
+
+def clients_away(con,names):
+    """1.29: those of the clients whose own outage is reported already: a pair of sites says nothing on top of it."""
+    found = []
+    for name in names:
+        row = con.execute("SELECT * FROM clients WHERE name=? AND enabled=1 AND monitor!='{}'",(name,)).fetchone()
+        if not row:
+            continue
+        options,state = json.loads(row['monitor']),json.loads(row['monitor_state'])
+        own = state.get(row['ip'],{})
+        if own.get('alarm')=='down' and _time.time()-own.get('at',0)<=options['interval']*2+30 and (options['notify'] or own.get('told')):
+            found.append((name,own,[state.get(v['ip'],{}) for v in monitor_hosts(options)],row['public_key']))
+    stats = live_stats() if found else {}
+    return {name for name,own,hosts,key in found if client_away(own,hosts,(stats.get(key) or {}).get('handshake',0))}
+
+
+def monitor_behind(item,prior,event,own,away,options):
+    """1.29: a device behind a client that is gone is not news of its own. Its alarm is marked `held` while that lasts;
+    when the client is back and the device is not, it gets its full number of checks and is then told `late`."""
+    held = bool(prior.get('held')) and bool(item.get('alarm'))
+    # Not held when the message about the client is out already and did not count this device.
+    said = options.get('notify') or own.get('told') or own.get('alarm')!='down' or own.get('sent')==own.get('at')
+    covered = lambda alarm: bool(away and said) if alarm=='down' else own.get('status')=='poor' and bool(options.get('notify'))
+    if event=='mon_back':
+        return event,dict(held=True) if prior.get('held') else {}
+    if event and not item.get('reminder'):
+        if covered(item['alarm']):
+            item['held'] = True
+            return event,dict(held=True)
+        return event,{}
+    if not held:
+        return event,{}
+    item.pop('reminder',None)
+    if covered(item['alarm']) or item['status']=='unknown' or own.get('status')=='down':
+        item['held'] = True
+        return None,{}
+    seen = prior.get('after',0)+1
+    if seen<options.get('fail',3) or item['status']!=item['alarm']:
+        item.update(held=True,after=seen)
+        return None,{}
+    item['sent'] = item['at']
+    return 'mon_'+item['alarm'],dict(late=True)
+
+
+def monitor_news(p,options,hosts,state,updated,news,handshake):
+    """[(event, who, facts)] of one client in one cycle. `behind`: the devices that do not reply together with it."""
+    told = []
+    own = updated.get(p['ip'],{})
+    for event,address,host,item,extra in news:
+        notify = (host or options)['notify']
+        if not host:
+            silent = [[v['label'],ip] for ip,v in hosts.items() if updated.get(ip,{}).get('status')=='down']
+            if event!='mon_poor' and silent:
+                extra = dict(behind=silent,devices=len(hosts))
+            # Only a device behind this client is to be reported: its message would be lost with the client, so the client is named.
+            if not options['notify']:
+                away = client_away(own,[updated.get(a,{}) for a in hosts],handshake)
+                if event=='mon_down' and away and any(hosts[ip]['notify'] for _,ip in silent):
+                    own['told'] = True
+                if own.get('told') or event=='mon_back' and state.get(address,{}).get('told'):
+                    notify,extra = True,dict(extra,only=True)
+        if notify:
+            info = {k:v for k,v in item.items() if k not in ('held','after','told')}
+            if extra.get('late'):
+                info.pop('reminder',None)
+            told.append((event,p['name']+' · '+('LAN' if host else 'VPN'),
+                         dict(info,name=p['name'],ip=p['ip'],address=address,group=p['group_name'],label=host['label'] if host else '',
+                              handshake=handshake,threshold=options.get(item['cause']),**extra)))
+    before = state.get(p['ip'],{})
+    if before.get('told') and own.get('alarm') and 'told' not in own:
+        own['told'] = True
+    return told
+
+
 def monitor_run(details=None,budget=30,workers=None):
     """Use a bounded pool without holding the controller lock during ICMP checks.
 
@@ -612,7 +693,9 @@ def monitor_run(details=None,budget=30,workers=None):
                     hs = stats.get(p['public_key'],{}).get('handshake',0)
                     updated = dict(state,at=now,work=wid)
                     hosts = {item['ip']:item for item in monitor_hosts(options)}
-                    for address,sample in samples:
+                    news = []
+                    # The client itself first: what it does decides about the devices behind it.
+                    for address,sample in sorted(samples,key=lambda s:s[0]!=p['ip']):
                         con.execute('DELETE FROM monitor_manual WHERE peer=? AND target=? AND at<=?',(key,address,now))
                         if sample is None:
                             skipped.append([p['name'],address,'route' if dict(targets)[address] is None else 'unavailable'])
@@ -625,17 +708,23 @@ def monitor_run(details=None,budget=30,workers=None):
                             if address==p['ip'] and sample and sample['avg'] is None:
                                 con.execute('INSERT OR IGNORE INTO monitor_planned VALUES(?,?,?,?,?)',
                                             (wid,key,address,now,options['interval']))
-                        elif event:
-                            monitor_record(con,p,address,item,event,options,now,hs)
+                        else:
+                            extra = {}
                             host = hosts.get(address)
-                            if (host or options)['notify']:
-                                alerts.append([event,p['name']+' · '+('LAN' if host else 'VPN')])
-                                if details is not None:
-                                    details.append(dict(item,name=p['name'],ip=p['ip'],address=address,group=p['group_name'],
-                                                        label=host['label'] if host else '',handshake=hs,
-                                                        threshold=options.get(item['cause'])))
+                            if host:
+                                own = updated.get(p['ip'],{})
+                                away = client_away(own,[updated.get(a,{}) for a in hosts],hs)
+                                event,extra = monitor_behind(item,state.get(address,{}),event,own,away,options)
+                            if event and not extra.get('late'):
+                                monitor_record(con,p,address,item,event,options,now,hs)
+                            if event:
+                                news.append((event,address,host,item,extra))
                         if sample is not None:
                             link_save(con,key,address,now,options['interval'],sample,options.get('packets',10))
+                    told = monitor_news(p,options,hosts,state,updated,news,hs)
+                    alerts.extend([event,who] for event,who,_ in told)
+                    if details is not None:
+                        details.extend(info for _,_,info in told)
                     con.execute('UPDATE clients SET monitor_state=? WHERE name=?',(json.dumps(updated),p['name']))
                 monitor_cycle(con,now,started,len(tasks),done,skipped,queued)
                 if details:
